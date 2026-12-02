@@ -76,7 +76,7 @@ impl WolCapture {
             AUTO_LOGIN, BACK, COUNTRY, FORGET, HEADING, LOCALE, NICKNAME as NICKNAME_COMBO, SERVER,
             WINS,
         };
-        let page = my_info_shown(&state.frontend)?;
+        let page = my_info_shown(&state.frontend, &state.dialogs)?;
         let data = page.data.clone();
         let snapshot = json!({
             "selected_data": data,
@@ -165,7 +165,7 @@ impl WolCapture {
                 let rect = layout_button(&state.renderer.gpu, FORGET)?;
                 welcome_click(state, rect);
                 let requests = self.requests(&mut state.frontend.wol, frame)?;
-                let page = my_info_shown(&state.frontend)?;
+                let page = my_info_shown(&state.frontend, &state.dialogs)?;
                 let names: Vec<&str> = page.nicknames.iter().map(String::as_str).collect();
                 ensure!(
                     requests == [WolServiceRequest::ForgetCredential { slot: 1 }]
@@ -223,7 +223,7 @@ impl WolCapture {
         let row = index
             .and_then(|index| page.combos[index].iter().position(&matches))
             .context("no matching row")?;
-        let popup = my_info::drop_down(&state.frontend.shell_controller, control)
+        let popup = my_info::drop_down(&state.dialogs, control)
             .context("the drop list did not open")?
             .popup;
         // A row below the first page: step the bar's down arrow there.
@@ -231,7 +231,7 @@ impl WolCapture {
             let bar = popup.scrollbar().context("drop list scrollbar")?;
             welcome_click(state, RectPx::new(bar.x, bar.y + bar.h - 3, bar.w, 2));
         }
-        let popup = my_info::drop_down(&state.frontend.shell_controller, control)
+        let popup = my_info::drop_down(&state.dialogs, control)
             .context("drop list")?
             .popup;
         let rect = popup.row_rect(row).context("row rect")?;

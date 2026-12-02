@@ -383,6 +383,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             &state.platform.window,
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
             &state.process_assets,
             &state.strings,
             &state.settings,

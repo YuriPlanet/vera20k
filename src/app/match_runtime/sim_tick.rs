@@ -1363,11 +1363,7 @@ fn advance_in_game_runtime_mode(
     // ExecuteDoList64CD0C is a blocking message box inside this frame. Even
     // exact-step diagnostics must not admit another Logic pass while it waits.
     if super::network_failure::pending(&state.frontend.screen, &state.match_state) {
-        super::network_failure::show(
-            &state.platform,
-            &mut state.frontend.shell_controller,
-            &mut state.match_state,
-        );
+        super::network_failure::show(&state.platform, &mut state.dialogs, &mut state.match_state);
         return false;
     }
     if crate::app::App::house_outcome_wait_pending(&state.match_state.sim_runtime) {
@@ -1723,7 +1719,7 @@ fn advance_in_game_runtime_mode(
         if super::network_failure::pending(&state.frontend.screen, &state.match_state) {
             super::network_failure::show(
                 &state.platform,
-                &mut state.frontend.shell_controller,
+                &mut state.dialogs,
                 &mut state.match_state,
             );
             return false;
@@ -3431,6 +3427,8 @@ fn finish_simulation_frame(
                         &state.config,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,

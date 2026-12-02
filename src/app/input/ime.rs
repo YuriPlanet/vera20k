@@ -152,6 +152,8 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.movie_player,
             &state.movies,
@@ -175,6 +177,8 @@ fn edit_target<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -215,8 +219,8 @@ fn edit_target<R>(
                 ImeTarget::MainMenuConversionName,
                 crate::app::frontend::shell_layout::load_saved_game_layout(
                     &renderer.gpu,
-                    frontend,
                     saved_games,
+                    shell_layout,
                 )
                 .browser,
             ),
@@ -263,13 +267,21 @@ fn edit_target<R>(
         ),
         (
             ImeTarget::LanLobbyChat,
-            crate::app::shell_lan::ime_chat_rect(&renderer.gpu, frontend, exit),
+            crate::app::shell_lan::ime_chat_rect(
+                &renderer.gpu,
+                frontend,
+                dialogs,
+                shell_layout,
+                exit,
+            ),
         ),
         (
             ImeTarget::SetupChat,
             crate::app::input::multiplayer_setup::ime_chat_rect(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -443,7 +455,7 @@ impl GuiScreen {
 fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
     use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
     use crate::ui::pause_menu::InGameMenuState;
-    let shell = &state.frontend.shell_controller;
+    let shell = &state.dialogs;
     // A Choose Map modal takes the keys over the page that opened it.
     let chooser = state
         .frontend
@@ -588,13 +600,9 @@ fn gui_armed(state: &AppState) -> bool {
         }
         _ => None,
     });
-    by_screen.flatten().unwrap_or_else(|| {
-        state
-            .frontend
-            .shell_controller
-            .top_id()
-            .is_some_and(|dialog| armed(dialog.0))
-    })
+    by_screen
+        .flatten()
+        .unwrap_or_else(|| state.dialogs.top_id().is_some_and(|dialog| armed(dialog.0)))
 }
 
 /// Android: the WOL lobby's own dialog (`0x113`) takes the keys, with no page
@@ -629,6 +637,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 &state.platform,
                 &state.renderer.bit_font,
                 &mut state.frontend,
+                &mut state.dialogs,
                 code,
                 text,
             );
@@ -688,6 +697,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.maps,
                         &state.movie_player,
                         &state.movies,
@@ -907,6 +917,7 @@ fn commit(state: &mut AppState, text: &str) {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.maps,
                 &state.movie_player,
                 &state.movies,

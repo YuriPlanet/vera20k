@@ -25,9 +25,11 @@ use super::{
     PhysicalSize, PlatformState, SfxPlayer, WindowEvent, WindowId,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::maps::Maps;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::InGameMenuState;
+use crate::ui::shell::controller::DialogController;
 use winit::event::{ElementState, KeyEvent};
 
 /// One window input, routed to the layer that takes it.
@@ -451,6 +453,7 @@ impl App {
                     &state.renderer.gpu,
                     &mut state.frontend,
                     &mut state.movies,
+                    &mut state.dialogs,
                     &state.match_state,
                     &mut sounds,
                     state.settings.wide_main_menu(),
@@ -472,6 +475,8 @@ impl App {
                 None => Self::handle_campaign_mouse_move(
                     &state.renderer.gpu,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
@@ -479,6 +484,8 @@ impl App {
                 Some(true) => Self::handle_campaign_mouse_down(
                     &state.renderer.gpu,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
@@ -490,12 +497,13 @@ impl App {
                     None => Self::handle_load_saved_game_mouse_move(
                         &state.renderer.gpu,
                         &mut state.frontend,
+                        &state.shell_layout,
                         &state.match_state.input,
                         &mut state.saved_games,
                     ),
                     Some(pressed) => Self::handle_load_saved_game_mouse(
                         &state.renderer.gpu,
-                        &state.frontend,
+                        &state.shell_layout,
                         &state.match_state.input,
                         &mut state.saved_games,
                         pressed,
@@ -524,7 +532,9 @@ impl App {
                     let mut sounds = UiSounds::default();
                     crate::app::input::coop_score::cursor_moved(
                         &state.renderer,
-                        &mut state.frontend,
+                        &state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.match_state,
                         &state.strings,
                         &mut sounds,
@@ -560,7 +570,8 @@ impl App {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 crate::app::updater::notes::cursor_moved(
                     &state.renderer.gpu,
-                    &mut state.frontend,
+                    &state.frontend,
+                    &mut state.dialogs,
                     &state.match_state.input,
                 );
             }
@@ -616,7 +627,8 @@ impl App {
                     Input::Key(event) => network_failure::key(
                         &state.platform,
                         &state.renderer,
-                        &mut state.frontend,
+                        &state.frontend,
+                        &mut state.dialogs,
                         &mut state.match_state,
                         &mut sounds,
                         event,
@@ -624,14 +636,16 @@ impl App {
                     Input::Move => network_failure::cursor_moved(
                         &state.platform,
                         &state.renderer,
-                        &mut state.frontend,
+                        &state.frontend,
+                        &mut state.dialogs,
                         &mut state.match_state,
                         &mut sounds,
                     ),
                     Input::Button(button, edge) => network_failure::mouse(
                         &state.platform,
                         &state.renderer,
-                        &mut state.frontend,
+                        &state.frontend,
+                        &mut state.dialogs,
                         &mut state.match_state,
                         &mut sounds,
                         button,
@@ -677,6 +691,7 @@ impl App {
                     && preview_zoom::pointer(
                         &state.platform.window,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.match_state.input,
                         None,
                     ) =>
@@ -751,7 +766,7 @@ impl App {
                 match input {
                     Input::Key(event) => {
                         if let PhysicalKey::Code(code) = event.physical_key {
-                            Self::raise_shell_message_box(&mut state.frontend);
+                            Self::raise_shell_message_box(&state.frontend, &mut state.dialogs);
                             Self::handle_main_menu_dialog_key(
                                 state,
                                 code,
@@ -764,13 +779,15 @@ impl App {
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         crate::app::updater::notes::cursor_moved(
                             &state.renderer.gpu,
-                            &mut state.frontend,
+                            &state.frontend,
+                            &mut state.dialogs,
                             &state.match_state.input,
                         );
                         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                         super::shell_mod_import::cursor_moved(
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
                             &state.match_state.input,
                         );
                         Self::shell_menu_pointer(
@@ -788,12 +805,13 @@ impl App {
                         );
                     }
                     Input::Button(MouseButton::Left, edge) => {
-                        Self::raise_shell_message_box(&mut state.frontend);
+                        Self::raise_shell_message_box(&state.frontend, &mut state.dialogs);
                         // Add Mod's parts list takes its own presses.
                         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                         if super::shell_mod_import::pointer_button(
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
                             edge.is_pressed(),
                         ) {
                             return;
@@ -805,7 +823,8 @@ impl App {
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         crate::app::updater::notes::wheel(
                             &state.renderer.gpu,
-                            &mut state.frontend,
+                            &state.frontend,
+                            &mut state.dialogs,
                             _lines,
                         );
                         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -813,6 +832,7 @@ impl App {
                             &state.platform.window,
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
                             _lines,
                         );
                     }
@@ -833,6 +853,7 @@ impl App {
                     && preview_zoom::pointer(
                         &state.platform.window,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.match_state.input,
                         Some(edge.is_pressed()),
                     ) => {}
@@ -1011,6 +1032,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &mut state.process_assets,
                 &mut state.settings,
             );
@@ -1046,7 +1068,7 @@ impl App {
             .validation_modal
             .is_some()
         {
-            Self::close_validation_modal_from_controller(&mut state.frontend);
+            Self::close_validation_modal_from_controller(&mut state.frontend, &mut state.dialogs);
             return true;
         }
         // The random-map dialog sits over a hidden chooser when it was opened
@@ -1076,7 +1098,9 @@ impl App {
             use crate::app::frontend::shell_transition::ShellSlideKind;
             let step = crate::app::shell_main_menu::ClientStep::Leave(
                 ShellSlideKind::ChooseMap,
-                Box::new(|state: &mut AppState| Self::close_choose_map_modal(&mut state.frontend)),
+                Box::new(|state: &mut AppState| {
+                    Self::close_choose_map_modal(&mut state.frontend, &mut state.dialogs)
+                }),
             );
             Self::apply_step(state, step);
             return true;
@@ -1214,6 +1238,7 @@ impl App {
                         &state.renderer.gpu,
                         &mut state.frontend,
                         &mut state.movies,
+                        &mut state.dialogs,
                         &state.settings,
                         crate::ui::movies_credits_shell::MoviesCreditsAction::MainMenu,
                     ) {
@@ -1224,15 +1249,20 @@ impl App {
             // The movie list's Back reopens Movies & Credits.
             ScreenPage::MovieList => {
                 Self::leave_shell_dialog(state, ShellSlideKind::MovieList, |state| {
-                    Self::open_movies_credits_page(&mut state.frontend, &mut state.movies)
+                    Self::open_movies_credits_page(
+                        &mut state.frontend,
+                        &mut state.movies,
+                        &mut state.dialogs,
+                    )
                 })
             }
             ScreenPage::Mods => Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
-                Self::close_mods_page(&mut state.frontend);
+                Self::close_mods_page(&mut state.frontend, &mut state.dialogs);
                 Self::open_launcher_options_dialog(
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.process_assets,
                     &state.strings,
                     &state.audio,
@@ -1246,7 +1276,11 @@ impl App {
             }
             ScreenPage::Campaign => {
                 Self::leave_shell_dialog(state, ShellSlideKind::Campaign, |state| {
-                    Self::commit_campaign_back(&mut state.frontend, &state.persistence.repository)
+                    Self::commit_campaign_back(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.persistence.repository,
+                    )
                 })
             }
             ScreenPage::LoadSavedGame => {
@@ -1286,6 +1320,8 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
@@ -1367,6 +1403,8 @@ impl App {
                 &mut state.renderer,
                 &state.diag,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &mut state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
@@ -1407,12 +1445,15 @@ impl App {
             && crate::app::frontend::preview_zoom::key(
                 &state.platform.window,
                 &mut state.frontend,
+                &mut state.dialogs,
                 event,
             ))
             || Self::shell_menu_key(
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.movie_player,
                 &state.movies,
@@ -1453,6 +1494,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.maps,
                     &state.movie_player,
                     &state.movies,
@@ -1477,6 +1519,7 @@ impl App {
                         &state.platform.window,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &mut sounds,
                         code,
                     );
@@ -1581,6 +1624,7 @@ impl App {
                         &state.config,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.maps,
                         &mut state.process_assets,
                         &mut state.settings,
@@ -1672,6 +1716,7 @@ impl App {
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &mut sounds,
                 code,
             );
@@ -1711,6 +1756,8 @@ impl App {
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1743,6 +1790,8 @@ impl App {
                         &state.renderer,
                         &state.diag,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1769,6 +1818,7 @@ impl App {
                 &state.platform,
                 &state.renderer.bit_font,
                 &mut state.frontend,
+                &mut state.dialogs,
                 code,
                 event.text.as_deref(),
             ))
@@ -1786,6 +1836,8 @@ impl App {
                 &mut state.renderer,
                 &state.diag,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &mut state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
@@ -1823,13 +1875,19 @@ impl App {
         match screen {
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             ScreenPage::MainMenu => {
-                crate::app::updater::notes::wheel(&state.renderer.gpu, &mut state.frontend, lines);
+                crate::app::updater::notes::wheel(
+                    &state.renderer.gpu,
+                    &state.frontend,
+                    &mut state.dialogs,
+                    lines,
+                );
             }
             // Nothing under VERA's enlarged map preview takes it.
             ScreenPage::NetworkSetup | ScreenPage::Skirmish
                 if crate::app::frontend::preview_zoom::wheel(
                     &state.platform.window,
                     &mut state.frontend,
+                    &mut state.dialogs,
                 ) => {}
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::input::multiplayer_setup::wheel(state, lines);
@@ -1837,15 +1895,20 @@ impl App {
             // A mission catalog's list. gamemd's list has no wheel case
             // (`0x00618D40`), so Ares's list does not scroll.
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
-                Self::campaign_catalog_wheel(&mut state.frontend, lines)
+                Self::campaign_catalog_wheel(&mut state.dialogs, lines)
             }
-            ScreenPage::Mods => {
-                Self::handle_mods_wheel(&state.renderer.gpu, &mut state.frontend, lines)
-            }
+            ScreenPage::Mods => Self::handle_mods_wheel(
+                &state.renderer.gpu,
+                &state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                lines,
+            ),
             ScreenPage::Skirmish => {
                 Self::handle_skirmish_shell_mouse_wheel(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.maps,
                     &state.match_state,
                     &state.strings,
@@ -1905,24 +1968,24 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         process_assets: &ProcessAssets,
         saved_games: &mut SavedGamesPage,
         sfx_player: &mut Option<SfxPlayer>,
     ) -> Option<Instant> {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
-            ScreenPage::MovieList | ScreenPage::Mods => {
-                Self::poll_family_list(window, &mut frontend.shell_controller)
-            }
+            ScreenPage::MovieList | ScreenPage::Mods => Self::poll_family_list(window, dialogs),
             // A mission catalog's or Ares's list, which shows no emblem.
             ScreenPage::Campaign
                 if process_assets.client_campaigns().is_some()
                     || (frontend.campaign.as_ref()).is_some_and(|c| c.menu().list().is_some()) =>
             {
-                Self::poll_family_list(window, &mut frontend.shell_controller)
+                Self::poll_family_list(window, dialogs)
             }
             ScreenPage::Campaign => Self::poll_campaign(frontend, process_assets, sfx_player),
             ScreenPage::LoadSavedGame => {
-                Self::update_load_saved_game_scroll(renderer, frontend, saved_games);
+                Self::update_load_saved_game_scroll(renderer, saved_games, shell_layout);
                 None
             }
             _ => None,
@@ -2058,6 +2121,7 @@ impl App {
                 if let Some(session) = self.shell_capture.as_mut() {
                     session.prepare_state(
                         &mut state.frontend,
+                        &mut state.shell_layout,
                         &mut state.maps,
                         &mut state.match_state,
                         &mut state.strings,
@@ -3041,6 +3105,7 @@ impl ApplicationHandler for App {
                         &state.saved_games,
                         &mut state.frontend,
                         &state.movies,
+                        &mut state.dialogs,
                     );
                 }
                 if !active {
@@ -3056,6 +3121,7 @@ impl ApplicationHandler for App {
                     super::shell_mod_import::pointer_button(
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         false,
                     );
                     if let Some(browser) = state
@@ -3075,7 +3141,7 @@ impl ApplicationHandler for App {
                         dialog.reset_interaction();
                     }
                     if state.frontend.lan.is_some() {
-                        state.frontend.shell_controller.gui_mut().cancel_pointer();
+                        state.dialogs.gui_mut().cancel_pointer();
                     }
                     // The login page's own buttons let go; an account
                     // popup over it keeps its press.
@@ -3083,7 +3149,7 @@ impl ApplicationHandler for App {
                         state.frontend.wol.as_ref().map(|visit| &visit.page)
                     {
                         let dialog = crate::ui::wol_login::DIALOG;
-                        state.frontend.shell_controller.drop_pointer_in(dialog);
+                        state.dialogs.drop_pointer_in(dialog);
                     }
                     if let Some(lobby) = state
                         .frontend
@@ -3095,7 +3161,9 @@ impl ApplicationHandler for App {
                     }
                     if state.frontend.multiplayer_setup.is_some() {
                         crate::app::input::multiplayer_setup::drop_pointer(
-                            &mut state.frontend,
+                            &state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &state.match_state,
                             false,
                         );
@@ -3111,11 +3179,11 @@ impl ApplicationHandler for App {
                         crate::ui::skirmish_shell::random_map_page::DIALOG,
                     ]
                     .map(Some)
-                    .contains(&state.frontend.shell_controller.top_id())
+                    .contains(&state.dialogs.top_id())
                     {
-                        state.frontend.shell_controller.gui_mut().cancel_pointer();
+                        state.dialogs.gui_mut().cancel_pointer();
                     }
-                    Self::release_campaign_slider(&mut state.frontend.shell_controller);
+                    Self::release_campaign_slider(&mut state.dialogs);
                 }
                 Self::set_window_active(
                     &mut state.platform,
@@ -3232,6 +3300,7 @@ impl ApplicationHandler for App {
                 &state.platform.window,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.process_assets,
                 &state.settings,
                 path,
@@ -3448,6 +3517,8 @@ impl ApplicationHandler for App {
                         &state.config,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
@@ -3458,12 +3529,7 @@ impl ApplicationHandler for App {
                 |state| {
                     use crate::app::input::coop_score;
                     coop_score::active(&state.frontend)
-                        .then(|| {
-                            coop_score::poll(
-                                &state.platform.window,
-                                &mut state.frontend.shell_controller,
-                            )
-                        })
+                        .then(|| coop_score::poll(&state.platform.window, &mut state.dialogs))
                         .flatten()
                 },
                 |state| {
@@ -3478,6 +3544,8 @@ impl ApplicationHandler for App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.movies,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
                         &mut state.saved_games,
                         &mut state.audio.sfx_player,
@@ -3488,6 +3556,7 @@ impl ApplicationHandler for App {
                         &state.platform.window,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
@@ -3507,6 +3576,7 @@ impl ApplicationHandler for App {
                         &state.diag,
                         &mut state.frontend,
                         &state.movies,
+                        &mut state.dialogs,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -3521,6 +3591,7 @@ impl ApplicationHandler for App {
                         &state.platform.window,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.dialogs,
                     )
                 },
                 |state| {
@@ -3530,6 +3601,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
+                        &mut state.dialogs,
                         &state.match_state,
                         &state.settings,
                         &state.saved_games,
@@ -3579,6 +3651,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
+                        &mut state.dialogs,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,

@@ -27,6 +27,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::shell::connection::{ConnectionPage, ConnectionRow};
+use crate::ui::shell::controller::DialogController;
 
 /// The network FPS whose 1000/FPS ms interval Main_Tick arms
 /// (`MainTick55D4FB`): the relay's rate in sequenced online play, else the
@@ -1288,6 +1289,7 @@ pub(crate) fn service_wait(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1427,7 +1429,7 @@ pub(crate) fn service_wait(
                     false
                 };
             if interrupted {
-                super::network_failure::show(platform, &mut frontend.shell_controller, match_state);
+                super::network_failure::show(platform, dialogs, match_state);
             }
             return WaitPass::Running;
         }

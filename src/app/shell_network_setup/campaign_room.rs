@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_bootstrap::PreparedCampaignStart;
@@ -23,6 +24,7 @@ use crate::map::source::{LoadedMapIni, LoadedMapSource, is_logical_name, valid_s
 use crate::sim::campaign_carry_over::StageCarryOver;
 use crate::sim::scenario_bootstrap::AuthoredCampaignStart;
 use crate::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishHumanSlot};
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 use crate::util::file_system;
 
@@ -588,6 +590,8 @@ pub(crate) fn local_map_verified(
 pub(crate) fn report_local_files(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -616,6 +620,8 @@ pub(crate) fn report_local_files(
         super::chat_notice(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -671,6 +677,8 @@ pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
 fn committed_room(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -688,6 +696,8 @@ fn committed_room(
         report_local_files(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -705,6 +715,8 @@ fn committed_room(
 pub(super) fn set_difficulty(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -721,6 +733,8 @@ pub(super) fn set_difficulty(
         committed_room(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -735,6 +749,8 @@ pub(crate) fn resume_after_wol_result<'a>(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -752,6 +768,8 @@ pub(crate) fn resume_after_wol_result<'a>(
     committed_room(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -763,6 +781,8 @@ pub(crate) fn resume_after_wol_result<'a>(
             game_config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -970,6 +990,8 @@ pub(super) fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -988,6 +1010,8 @@ pub(super) fn select(
         return committed_room(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -995,12 +1019,14 @@ pub(super) fn select(
             None,
         );
     }
-    if super::dialog(frontend, match_state).wol()
+    if super::dialog(frontend, shell_layout, match_state).wol()
         && !crate::app::shell_wol::lobby_campaign_rooms(frontend.wol.as_ref())
     {
         super::chat_notice(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1090,6 +1116,8 @@ pub(super) fn select(
         Ok(room) => committed_room(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1101,6 +1129,8 @@ pub(super) fn select(
             super::chat_notice(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,

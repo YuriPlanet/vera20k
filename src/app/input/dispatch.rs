@@ -34,6 +34,7 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 #[cfg(test)]
 use crate::sim::command::Command;
 use crate::sim::selection::SelectAction;
+use crate::ui::shell::controller::DialogController;
 
 #[cfg(all(test, tests_app_input_d_z))]
 #[path = "area_guard_tests.rs"]
@@ -149,7 +150,8 @@ pub(crate) fn handle_mouse_input(
         crate::app::match_runtime::network_failure::mouse(
             &state.platform,
             &state.renderer,
-            &mut state.frontend,
+            &state.frontend,
+            &mut state.dialogs,
             &mut state.match_state,
             &mut sounds,
             button,
@@ -274,6 +276,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     &mut state.renderer,
                     &state.diag,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &mut state.maps,
                     &mut state.match_state,
                     &mut state.process_assets,
@@ -332,6 +336,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
+                &state.dialogs,
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
@@ -355,6 +360,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &mut state.renderer,
                 &state.diag,
                 &state.frontend,
+                &state.dialogs,
                 &mut state.match_state,
                 &state.strings,
                 &mut sounds,
@@ -464,6 +470,7 @@ pub(crate) fn tactical_mouse(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -592,6 +599,7 @@ pub(crate) fn tactical_mouse(
                     renderer,
                     diag,
                     frontend,
+                    dialogs,
                     match_state,
                     strings,
                     sounds,
@@ -705,6 +713,7 @@ pub(crate) fn band_box_left_up(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -717,6 +726,7 @@ pub(crate) fn band_box_left_up(
         renderer,
         diag,
         frontend,
+        dialogs,
         match_state,
         strings,
         sounds,
@@ -733,6 +743,7 @@ fn left_up_branches(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -776,6 +787,7 @@ fn left_up_branches(
             renderer,
             diag,
             frontend,
+            dialogs,
             match_state,
             strings,
             sounds,
@@ -851,6 +863,7 @@ fn tactical_left_up(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1107,7 +1120,7 @@ fn tactical_left_up(
             .tactical_zoom(&frontend.screen)
             .map_or((sx, sy), |zoom| zoom.source_to_window(sx, sy));
         let admitted = ordinary && settings.right_click_orders();
-        let now = frontend.shell_controller.now();
+        let now = dialogs.now();
         let double_click = match_state.input.note_tactical_selection_click(
             admitted,
             now,
@@ -1585,6 +1598,7 @@ pub(crate) fn minimap_mouse(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &mut MatchState,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1649,6 +1663,7 @@ pub(crate) fn minimap_mouse(
                 renderer,
                 diag,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 sounds,
@@ -1678,6 +1693,7 @@ pub(crate) fn minimap_mouse(
                     renderer,
                     diag,
                     frontend,
+                    dialogs,
                     match_state,
                     strings,
                     sounds,
@@ -1723,7 +1739,8 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             crate::app::match_runtime::network_failure::cursor_moved(
                 &state.platform,
                 &state.renderer,
-                &mut state.frontend,
+                &state.frontend,
+                &mut state.dialogs,
                 &mut state.match_state,
                 &mut sounds,
             );
@@ -1805,6 +1822,8 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
                 &mut state.renderer,
                 &state.diag,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &mut state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,

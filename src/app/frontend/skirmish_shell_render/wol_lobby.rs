@@ -19,6 +19,7 @@ use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::main_menu_shell_chrome::WolPageArt;
 use crate::render::shell_paint::{self, ModalDepths};
 use crate::render::shell_text::ShellTextDraw;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::ui::wol_lobby::*;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
@@ -98,6 +99,7 @@ pub(crate) fn paint_wol_lobby_children(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     ui: &WolLobbyState,
@@ -213,6 +215,7 @@ pub(crate) fn paint_wol_lobby_children(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             ui.gui(),
@@ -378,6 +381,7 @@ pub(crate) fn paint_wol_lobby_popup(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     ui: &WolLobbyState,
@@ -473,6 +477,7 @@ pub(crate) fn paint_wol_lobby_popup(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             ui.gui(),
@@ -497,6 +502,7 @@ pub(crate) fn paint_wol_player_card(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     view: &crate::app::shell_wol::player_card::PlayerCardView,
@@ -531,6 +537,7 @@ pub(crate) fn paint_wol_player_card(
                     ime,
                     bit_font,
                     frontend,
+                    dialogs,
                     match_state,
                     strings,
                     Some(atlas),
@@ -564,6 +571,7 @@ pub(crate) fn paint_wol_player_card(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             lobby.ui.gui(),
@@ -586,6 +594,7 @@ pub(crate) fn paint_wol_card_countries(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     scale: ShellScale,
@@ -604,6 +613,7 @@ pub(crate) fn paint_wol_card_countries(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         ui.gui(),

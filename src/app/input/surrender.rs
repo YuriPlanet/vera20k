@@ -11,6 +11,7 @@
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -23,6 +24,7 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, PlatformState};
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::{InGameMenuState, ModalOutcome};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::modal::{BoxParts, message_box_parts};
@@ -48,6 +50,8 @@ pub(crate) fn open(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -63,6 +67,8 @@ pub(crate) fn open(
             renderer,
             diag,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -88,6 +94,8 @@ pub(crate) fn open(
         config,
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         process_assets,
         strings,
@@ -167,6 +175,8 @@ pub(super) fn pointer(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -200,6 +210,8 @@ pub(super) fn pointer(
                 renderer,
                 diag,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
                 process_assets,
                 strings,
@@ -215,6 +227,8 @@ pub(super) fn pointer(
                 renderer,
                 diag,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
                 process_assets,
                 strings,
@@ -242,6 +256,8 @@ pub(crate) fn key(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -256,6 +272,8 @@ pub(crate) fn key(
         renderer,
         diag,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         process_assets,
         strings,
@@ -275,6 +293,8 @@ fn activate(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -290,6 +310,8 @@ fn activate(
         renderer,
         diag,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         process_assets,
         strings,

@@ -13,6 +13,7 @@ use crate::app::frontend::menu_page_render::{
 };
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
@@ -35,6 +36,7 @@ use crate::ui::campaign_shell::{
     CAMPAIGN_LIST, CAMPAIGN_PAGE, CampaignLayout, CampaignMenu, CampaignShellState, DIFFICULTY_MAX,
     EMBLEMS,
 };
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::geom::{RectPx, ShellScale, centred_in_window};
 use vera20k_gui::shell::trackbar::TrackbarRange;
@@ -290,6 +292,8 @@ pub(crate) fn render_campaign_page<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -308,6 +312,8 @@ pub(crate) fn render_campaign_page<R>(
             frontend,
             movie_player,
             movies,
+            dialogs,
+            shell_layout,
             match_state,
             strings,
             settings,
@@ -317,19 +323,19 @@ pub(crate) fn render_campaign_page<R>(
             rows,
         ));
     }
-    if !crate::app::App::ensure_campaign_art(renderer, frontend, process_assets) {
+    if !crate::app::App::ensure_campaign_art(renderer, frontend, shell_layout, process_assets) {
         return Ok(false);
     }
-    let wide = frontend.wide_menus;
+    let wide = shell_layout.wide();
     let layout = shell_layout::campaign_layout(&renderer.gpu, wide);
     let page = FamilyPage::Campaign;
-    let tree = page.tree(&renderer.gpu, frontend, wide);
+    let tree = page.tree(&renderer.gpu, frontend, dialogs, wide);
     let panel = page_panel_state(
         frontend,
         strings,
         ShellSlideKind::Campaign,
         true,
-        |frontend| page.status_key(&frontend.shell_controller),
+        |_| page.status_key(dialogs),
         layout.page.status_help,
     );
     // The teardown slide's repaint leaves every child blank.
@@ -351,7 +357,7 @@ pub(crate) fn render_campaign_page<R>(
     let stock = CampaignMenu::Stock;
     let menu = (frontend.campaign.as_ref()).map_or(&stock, CampaignShellState::menu);
     let mut frame = FamilyFrame::new("Campaign Shell", layout.page(menu), panel, title).on(
-        &frontend.shell_controller,
+        dialogs,
         page.dialog(),
         &tree,
     );
@@ -433,6 +439,7 @@ pub(crate) fn render_campaign_page<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             gui,
@@ -448,6 +455,8 @@ pub(crate) fn render_campaign_page<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,
@@ -467,6 +476,8 @@ fn render_catalog<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -483,14 +494,14 @@ fn render_catalog<R>(
     };
     let difficulty = campaign.difficulty();
     let difficulty_key = campaign.difficulty_label_key();
-    let layout = shell_layout::campaign_catalog_layout(&renderer.gpu, frontend.wide_menus);
-    catalog::sync(&mut frontend.shell_controller, &layout, rows, difficulty);
+    let layout = shell_layout::campaign_catalog_layout(&renderer.gpu, shell_layout.wide());
+    catalog::sync(dialogs, &layout, rows, difficulty);
     let panel = page_panel_state(
         frontend,
         strings,
         ShellSlideKind::Campaign,
         true,
-        |front| FamilyPage::Campaign.status_key(&front.shell_controller),
+        |_| FamilyPage::Campaign.status_key(dialogs),
         layout.page.status_help,
     );
     let leaving = panel.leaving;
@@ -504,7 +515,7 @@ fn render_catalog<R>(
     frame.backdrop = !is_wide;
     frame.wide =
         main_menu::wide_still_draws(renderer, frontend, &layout.page, WidePage::Campaign);
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     frame.buttons = controller
         .root_in(CAMPAIGN_DIALOG)
         .map(|root| (controller.gui(), root));
@@ -593,6 +604,7 @@ fn render_catalog<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             gui,
@@ -613,6 +625,8 @@ fn render_catalog<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,

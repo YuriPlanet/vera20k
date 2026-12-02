@@ -837,7 +837,7 @@ impl RestartCapture {
                         "MapSelect notice is not one button"
                     );
                     ensure!(
-                        state.frontend.shell_controller.top_id()
+                        state.dialogs.top_id()
                             == Some(crate::ui::shell::descriptor::DialogResourceId(0xCE)),
                         "MapSelect notice has wrong controller template"
                     );
@@ -891,7 +891,7 @@ impl RestartCapture {
                         );
                         App::handle_shell_message_box_mouse(state, true);
                         ensure!(
-                            box_pressed(&state.frontend.shell_controller)
+                            box_pressed(&state.dialogs)
                                 == Some(crate::ui::shell::modal::control::OK),
                             "MapSelect OK press missed"
                         );
@@ -1021,7 +1021,7 @@ impl RestartCapture {
                         );
                         App::handle_shell_message_box_mouse(state, true);
                         ensure!(
-                            box_pressed(&state.frontend.shell_controller)
+                            box_pressed(&state.dialogs)
                                 == Some(if answer_no {
                                     crate::ui::shell::modal::control::CANCEL
                                 } else {

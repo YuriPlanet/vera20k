@@ -53,6 +53,7 @@ use crate::render::shell_text_reveal::PathAReveal;
 use crate::render::sidebar_chrome::SidebarChromeEntry;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
 use crate::ui::shell::checkbox::CheckboxFace;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{
     FAMILY_CAPTION_W, RectPx, SDBTNANM_CELL_W_NARROW, ShellAlign, ShellScale,
 };
@@ -611,6 +612,7 @@ pub(crate) fn paint_gui_children(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     gui: &Gui,
@@ -621,6 +623,7 @@ pub(crate) fn paint_gui_children(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         gui,
@@ -639,6 +642,7 @@ pub(crate) fn paint_gui_styled(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     gui: &Gui,
@@ -653,6 +657,7 @@ pub(crate) fn paint_gui_styled(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         gui,
@@ -671,6 +676,7 @@ pub(crate) fn paint_gui_styled_into(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     gui: &Gui,
@@ -685,6 +691,7 @@ pub(crate) fn paint_gui_styled_into(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             Some(atlas),
@@ -704,6 +711,7 @@ pub(crate) fn paint_gui_ids(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     gui: &Gui,
@@ -718,6 +726,7 @@ pub(crate) fn paint_gui_ids(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         gui,
@@ -735,6 +744,7 @@ pub(crate) fn paint_gui_ids_into(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     gui: &Gui,
@@ -752,6 +762,7 @@ pub(crate) fn paint_gui_ids_into(
             ime,
             bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             gui,
@@ -769,6 +780,7 @@ pub(crate) fn paint_gui_with(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
@@ -784,6 +796,7 @@ pub(crate) fn paint_gui_with(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         Some(atlas),
@@ -808,6 +821,7 @@ pub(crate) fn paint_gui_into(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
@@ -1361,7 +1375,7 @@ pub(crate) fn paint_gui_into(
                 };
                 let caret = match style.caret_of {
                     Some(caret_of) => caret_of(node),
-                    None => frontend.shell_controller.caret_visible(node),
+                    None => dialogs.caret_visible(node),
                 };
                 edit.focused |= style.caret_of.is_some() && caret;
                 let rgb = text_rgb(gui, node, true, style.rgb, None);

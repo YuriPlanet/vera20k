@@ -1226,6 +1226,7 @@ impl WolCapture {
         &self,
         game_config: Option<&GameConfig>,
         frontend: &FrontendState,
+        dialogs: &crate::ui::shell::controller::DialogController,
     ) -> Value {
         let visit = frontend.wol.as_ref();
         json!({
@@ -1242,7 +1243,7 @@ impl WolCapture {
             }),
             "login": visit.and_then(|visit| visit.login()).map(|login| {
                 use crate::ui::wol_login::{FORGET, NICKNAME, PASSWORD, REMEMBER};
-                let ui = &frontend.shell_controller;
+                let ui = dialogs;
                 let flag = |id, prop, default| ui.flag(LOGIN_DIALOG, id, prop, default);
                 json!({
                     "nickname": ui.text(LOGIN_DIALOG, NICKNAME),
@@ -1386,11 +1387,16 @@ fn join_lobby(state: &mut AppState) {
     );
 }
 
-fn wol_setup_settled(frontend: &FrontendState, host: bool) -> bool {
+fn wol_setup_settled(
+    frontend: &FrontendState,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+    host: bool,
+) -> bool {
     MoviesCapture::slide_settled(
         frontend,
         ShellSlideKind::NetworkSetup(crate::app::shell_network_setup::setup_dialog(
             frontend,
+            shell_layout,
             host,
             crate::ui::multiplayer_setup::SetupFlavor::Wol,
         )),
@@ -1590,16 +1596,15 @@ fn welcome_click(state: &mut AppState, rect: RectPx) {
 }
 
 /// The open `0x10F` and the shell's widgets it stands on.
-fn login_mut(
-    frontend: &mut FrontendState,
+fn login_mut<'a>(
+    frontend: &'a mut FrontendState,
+    dialogs: &'a mut crate::ui::shell::controller::DialogController,
 ) -> Result<(
-    &mut crate::ui::wol_login::WolLoginState,
-    &mut crate::ui::shell::controller::DialogController,
+    &'a mut crate::ui::wol_login::WolLoginState,
+    &'a mut crate::ui::shell::controller::DialogController,
 )> {
     match frontend.wol.as_mut().map(|visit| &mut visit.page) {
-        Some(crate::app::shell_wol::WolPage::Login(login)) => {
-            Ok((login, &mut frontend.shell_controller))
-        }
+        Some(crate::app::shell_wol::WolPage::Login(login)) => Ok((login, dialogs)),
         _ => bail!("0x10F is not open"),
     }
 }
@@ -1623,6 +1628,8 @@ fn login_click(state: &mut AppState, rect: RectPx) {
 fn setup_view(
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1631,6 +1638,8 @@ fn setup_view(
     setup::view(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1710,6 +1719,8 @@ fn press_header(
     let view = setup_view(
         &state.renderer,
         &state.frontend,
+        &state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &state.match_state,
         &state.process_assets,
@@ -1723,6 +1734,8 @@ fn press_header(
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
         &state.frontend,
+        &state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &state.match_state,
         &state.process_assets,
@@ -1738,6 +1751,8 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
         &state.frontend,
+        &state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &state.match_state,
         &state.process_assets,
@@ -1767,12 +1782,15 @@ struct MyInfoShown {
     texts: Vec<(u16, String)>,
 }
 
-fn my_info_shown(frontend: &FrontendState) -> Result<MyInfoShown> {
+fn my_info_shown(
+    frontend: &FrontendState,
+    dialogs: &crate::ui::shell::controller::DialogController,
+) -> Result<MyInfoShown> {
     use crate::app::shell_wol::my_info;
     use crate::ui::wol_my_info::*;
     let page = my_info::page(frontend.wol.as_ref()).context("0x114")?;
-    let root = my_info::root(&frontend.shell_controller).context("0x114's widgets")?;
-    let gui = frontend.shell_controller.gui();
+    let root = my_info::root(dialogs).context("0x114's widgets")?;
+    let gui = dialogs.gui();
     let flag = |id: u16, prop: Prop| {
         crate::ui::shell::page::get(gui, root, id, prop) != Some(&vera20k_gui::Value::Bool(false))
     };

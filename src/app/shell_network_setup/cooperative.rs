@@ -14,6 +14,7 @@ use crate::app::frontend::skirmish_session::cooperative::{
 use crate::skirmish_launch::SkirmishLaunchMode;
 use crate::skirmish_modes::MpModeClass;
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -26,6 +27,7 @@ use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::strings::Strings;
 use crate::skirmish_modes::SkirmishGameMode;
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 /// What the slots read from the session: the scenario file names in catalog
 /// order (`[0xA8B8CC]`), the nodes' names local first (`0xA8DA78`), the
@@ -455,6 +457,8 @@ pub(super) fn map_used(
 pub(super) fn guest_joined(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -491,6 +495,8 @@ pub(super) fn guest_joined(
             crate::app::shell_lan::append_room_chat(
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,

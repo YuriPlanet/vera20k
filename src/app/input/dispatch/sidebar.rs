@@ -8,6 +8,7 @@ use super::{
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
     cancel_build_by_type, preferred_command_owner, queue_build_by_type, schedule_command,
@@ -27,6 +28,7 @@ use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
 use crate::ui::game_screen::GameScreen;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::sidebar::SidebarAction;
 
 /// The sidebar command one wheel notch resolves to.
@@ -628,6 +630,8 @@ pub(crate) fn apply_sidebar_action(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -643,6 +647,8 @@ pub(crate) fn apply_sidebar_action(
         renderer,
         diag,
         frontend,
+        dialogs,
+        shell_layout,
         match_state,
         process_assets,
         strings,
@@ -661,6 +667,8 @@ fn apply_sidebar_action_inner(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -683,6 +691,8 @@ fn apply_sidebar_action_inner(
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -696,6 +706,8 @@ fn apply_sidebar_action_inner(
             config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,

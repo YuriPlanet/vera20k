@@ -3,6 +3,7 @@
 
 mod start;
 use super::*;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
@@ -14,6 +15,7 @@ use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::strings::Strings;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 use crate::ui::multiplayer_setup::*;
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 use anyhow::Context;
 pub(crate) use start::begin_external_lan_go;
@@ -47,6 +49,8 @@ fn held_while_starting(phase: StartPhase, action: &SetupAction, kick: bool) -> b
 fn kicks_guest(
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -62,6 +66,8 @@ fn kicks_guest(
         && super::view(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -85,12 +91,14 @@ fn guest_on_row(session: &MatchSession, row: u8) -> Option<(usize, LaunchTeam)> 
 }
 
 pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
-    let dialog = super::dialog(&state.frontend, &state.match_state);
+    let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
     let phase = super::start_phase(state.frontend.network_setup_protocol.as_ref());
     let kick = phase.in_progress()
         && kicks_guest(
             &state.renderer,
             &state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -105,6 +113,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             state.config.game_config(),
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &mut state.process_assets,
@@ -113,6 +123,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Accept => accept(
             &state.renderer,
             &mut state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,
@@ -131,6 +143,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     // its completion resumes this ordinary Back transition.
                     if let Err(error) = crate::app::lan_service::request_setup_back(
                         &mut state.frontend,
+                        &state.shell_layout,
                         &state.maps,
                         &mut state.match_state,
                     ) {
@@ -177,6 +190,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                             &state.config,
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.dialogs,
                             &mut state.maps,
                             &state.match_state,
                             &mut state.process_assets,
@@ -190,6 +204,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Toggle { control } => toggle(
             &state.renderer,
             &mut state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,
@@ -199,6 +215,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Trackbar { control, value } => trackbar(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,
@@ -210,6 +228,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             state.config.game_config(),
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &mut state.process_assets,
@@ -220,6 +240,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Join { control } => join(
             &state.renderer,
             &mut state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,
@@ -229,6 +251,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::DropRow { row, group } => drop_row(
             &state.renderer,
             &mut state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
             &state.process_assets,
@@ -240,6 +264,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             super::wol::chat(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -252,6 +278,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             super::wol::emote(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -264,6 +292,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             if let Some(view) = super::view(
                 &state.renderer,
                 &state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -273,7 +303,9 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             {
                 ui.page_rows(&view.pages, forward);
                 crate::app::input::multiplayer_setup::drop_pointer(
-                    &mut state.frontend,
+                    &state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.match_state,
                     true,
                 );
@@ -282,7 +314,9 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupAction::GameOptions(open) => {
             crate::app::input::multiplayer_setup::drop_pointer(
-                &mut state.frontend,
+                &state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.match_state,
                 true,
             );
@@ -297,7 +331,9 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         SetupAction::MapOffer { download } => {
             crate::app::input::multiplayer_setup::drop_pointer(
-                &mut state.frontend,
+                &state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.match_state,
                 false,
             );
@@ -318,6 +354,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         SetupAction::Page => {
             crate::app::shell_wol::page::open_page_dialog(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &mut state.platform,
                 &mut state.match_state,
                 &state.strings,
@@ -338,6 +375,8 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             crate::app::shell_lan::append_room_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -368,6 +407,8 @@ pub(super) fn queue(protocol: &mut Option<NetworkSetupProtocol>, request: Networ
 fn toggle(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -377,6 +418,8 @@ fn toggle(
     let current = super::view(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -427,7 +470,7 @@ fn toggle(
     }
     match_state.session.set_network_options(options)?;
     super::bans::clear_banned_rows(frontend, match_state)?;
-    host_option_edited(frontend, match_state)?;
+    host_option_edited(frontend, shell_layout, match_state)?;
     queue(
         &mut frontend.network_setup_protocol,
         NetworkSetupRequest::PublishOptions,
@@ -439,9 +482,10 @@ fn toggle(
 /// remote acceptance at once (`005E9850`); BC leaves that to peers' A0.
 pub(super) fn host_option_edited(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
 ) -> anyhow::Result<()> {
-    if super::dialog(frontend, match_state).wol() {
+    if super::dialog(frontend, shell_layout, match_state).wol() {
         super::wol::clear_guest_acceptance(
             &mut frontend.network_setup_protocol,
             &mut match_state.session,
@@ -453,6 +497,8 @@ pub(super) fn host_option_edited(
 fn trackbar(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -463,6 +509,8 @@ fn trackbar(
     let current = super::view(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -481,6 +529,8 @@ fn trackbar(
         return super::campaign_room::set_difficulty(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -507,7 +557,7 @@ fn trackbar(
             &mut match_state.session,
             teams,
         )
-        .and_then(|()| host_option_edited(frontend, match_state));
+        .and_then(|()| host_option_edited(frontend, shell_layout, match_state));
     } else if control == ROOM_SIZE {
         // The room's Max players, which the online lobby lists; the next
         // Create Game starts from it.
@@ -518,7 +568,7 @@ fn trackbar(
         }
         session.set_network_people_limit(people)?;
         frontend.room_limits.players = session.network_people_limit().unwrap_or(people);
-        if super::dialog(frontend, match_state).wol() {
+        if super::dialog(frontend, shell_layout, match_state).wol() {
             queue(
                 &mut frontend.network_setup_protocol,
                 NetworkSetupRequest::Advertise,
@@ -566,7 +616,7 @@ fn trackbar(
         }
         match_state.session.set_network_options(options)?;
     }
-    host_option_edited(frontend, match_state)?;
+    host_option_edited(frontend, shell_layout, match_state)?;
     queue(
         &mut frontend.network_setup_protocol,
         NetworkSetupRequest::PublishOptions,
@@ -578,6 +628,8 @@ fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
@@ -588,6 +640,8 @@ fn select(
     let current = super::view(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -612,6 +666,8 @@ fn select(
             game_config,
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -631,6 +687,7 @@ fn select(
             return super::team_menus::select(
                 game_config,
                 frontend,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -644,7 +701,7 @@ fn select(
         let group = current.headers[page_row]
             .as_ref()
             .map(|header| header.group);
-        return add_ai(frontend, match_state, group, combo.row, value);
+        return add_ai(frontend, shell_layout, match_state, group, combo.row, value);
     }
     let (column, _) =
         SetupColumn::decode(control).ok_or_else(|| anyhow::anyhow!("unknown setup combo"))?;
@@ -660,8 +717,15 @@ fn select(
             _ => None,
         };
         if let Some(observer) = observer.filter(|_| column == SetupColumn::Player) {
-            let change = super::service::move_player(frontend, match_state, index, team, observer)?;
-            super::service::publish_choices(frontend, match_state, change);
+            let change = super::service::move_player(
+                frontend,
+                shell_layout,
+                match_state,
+                index,
+                team,
+                observer,
+            )?;
+            super::service::publish_choices(frontend, shell_layout, match_state, change);
             return Ok(());
         }
     }
@@ -694,7 +758,7 @@ fn select(
         }
         // Then online ([0xAC116C]) the advertisement 0x78F000: the game
         // record and user limit count Open Observer rows.
-        if super::dialog(frontend, match_state).wol() {
+        if super::dialog(frontend, shell_layout, match_state).wol() {
             queue(
                 &mut frontend.network_setup_protocol,
                 NetworkSetupRequest::Advertise,
@@ -756,11 +820,25 @@ fn select(
             .is_observer()
     };
     if let Some((index, _)) = guest {
-        let change = super::service::place_player(frontend, match_state, index, slot, observer)?;
-        super::service::publish_choices(frontend, match_state, change);
+        let change = super::service::place_player(
+            frontend,
+            shell_layout,
+            match_state,
+            index,
+            slot,
+            observer,
+        )?;
+        super::service::publish_choices(frontend, shell_layout, match_state, change);
         return Ok(());
     }
-    commit_row(frontend, match_state, row as u8, slot, observer)
+    commit_row(
+        frontend,
+        shell_layout,
+        match_state,
+        row as u8,
+        slot,
+        observer,
+    )
 }
 
 /// Writes the choices of a row this player edits, then sends them: a
@@ -768,6 +846,7 @@ fn select(
 /// its options.
 fn commit_row(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     row: u8,
     slot: crate::skirmish_launch::SkirmishLocalSlot,
@@ -786,9 +865,15 @@ fn commit_row(
         // The host's own Watch, or Join from the spectators.
         if launch.local_player().is_observer() != observer {
             let index = launch.local_player_index;
-            let change =
-                super::service::place_player(frontend, match_state, index, slot, observer)?;
-            super::service::publish_choices(frontend, match_state, change);
+            let change = super::service::place_player(
+                frontend,
+                shell_layout,
+                match_state,
+                index,
+                slot,
+                observer,
+            )?;
+            super::service::publish_choices(frontend, shell_layout, match_state, change);
             return Ok(());
         }
         queue(
@@ -815,6 +900,8 @@ fn commit_row(
 fn join(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -824,6 +911,8 @@ fn join(
     let current = super::view(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -857,13 +946,15 @@ fn join(
         SetupGroup::ClosedSeats => anyhow::bail!("closed seats have no Join"),
         SetupGroup::Spectators => true,
     };
-    commit_row(frontend, match_state, row, slot, observer)
+    commit_row(frontend, shell_layout, match_state, row, slot, observer)
 }
 
 /// The host drops a dragged roster row on another box ([`put_on_team`]).
 fn drop_row(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -874,6 +965,8 @@ fn drop_row(
     let current = super::view(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -895,8 +988,8 @@ fn drop_row(
         _ => LaunchTeam::None,
     };
     let observer = group == SetupGroup::Spectators;
-    let change = put_on_team(frontend, match_state, row, team, observer)?;
-    super::service::publish_choices(frontend, match_state, change);
+    let change = put_on_team(frontend, shell_layout, match_state, row, team, observer)?;
+    super::service::publish_choices(frontend, shell_layout, match_state, change);
     Ok(())
 }
 
@@ -906,6 +999,7 @@ fn drop_row(
 /// caller publishes the change.
 pub(super) fn put_on_team(
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     row: u8,
     team: LaunchTeam,
@@ -923,7 +1017,14 @@ pub(super) fn put_on_team(
         } else {
             team
         };
-        return super::service::move_player(frontend, match_state, index, team, observer);
+        return super::service::move_player(
+            frontend,
+            shell_layout,
+            match_state,
+            index,
+            team,
+            observer,
+        );
     }
     let mut slot = session
         .network_row_choices(row)
@@ -943,6 +1044,7 @@ pub(super) fn put_on_team(
 /// Player list's AI does.
 fn add_ai(
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     group: Option<SetupGroup>,
     row: u8,
@@ -973,7 +1075,7 @@ fn add_ai(
         .ok_or_else(|| anyhow::anyhow!("the AI's row has no choices"))?;
     slot.team = team;
     match_state.session.set_network_row_choices(row, slot)?;
-    if super::dialog(frontend, match_state).wol() {
+    if super::dialog(frontend, shell_layout, match_state).wol() {
         queue(
             &mut frontend.network_setup_protocol,
             NetworkSetupRequest::Advertise,
@@ -993,6 +1095,8 @@ fn add_ai(
 pub(super) fn accept(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -1001,6 +1105,8 @@ pub(super) fn accept(
     let current = super::view(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1043,7 +1149,11 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
     if !super::quick_match(state.frontend.network_setup_protocol.as_ref())
         && !super::external(state.frontend.network_setup_protocol.as_ref())
     {
-        super::persist_setup_preferences(&mut state.frontend, &state.match_state);
+        super::persist_setup_preferences(
+            &mut state.frontend,
+            &state.shell_layout,
+            &state.match_state,
+        );
     }
     let campaign = super::campaign_room::prepared_start(
         state.config.game_config(),
@@ -1110,7 +1220,7 @@ pub(super) fn try_commit_start(state: &mut AppState, agreed_seed: u32) -> anyhow
     }
     // VERA's LAN room comes back after the match; the original one does not.
     use crate::app::match_runtime::session::NetworkRoomReturn;
-    let dialog = super::dialog(&state.frontend, &state.match_state);
+    let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
     let room_return =
         if !dialog.modern || super::external(state.frontend.network_setup_protocol.as_ref()) {
             NetworkRoomReturn::Lobby
@@ -1162,6 +1272,7 @@ pub(crate) fn open_choose_map(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     maps: &mut Maps,
     match_state: &MatchState,
     process_assets: &mut ProcessAssets,
@@ -1184,6 +1295,7 @@ pub(crate) fn open_choose_map(
         config,
         renderer,
         frontend,
+        dialogs,
         maps,
         match_state,
         process_assets,
@@ -1198,6 +1310,7 @@ pub(crate) fn open_choose_map(
 pub(crate) fn commit_map_selection(
     game_config: Option<&GameConfig>,
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -1271,7 +1384,7 @@ pub(crate) fn commit_map_selection(
     if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
         protocol.invalidate_received_preview(map_changed);
     }
-    if super::dialog(frontend, match_state).wol() {
+    if super::dialog(frontend, shell_layout, match_state).wol() {
         // C2 ChooseMap 0x790F68: acceptance clears only for a new
         // filename or title; the advertisement always follows (78F000).
         if changed {

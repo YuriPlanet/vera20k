@@ -69,23 +69,26 @@ pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
     [
         service::poll_wait(state),
         {
-            let open = leaf_lists_open(&state.frontend);
-            leaf::poll(
-                &mut state.frontend.shell_controller,
-                &state.platform.window,
-                open,
-            )
+            let open = leaf_lists_open(&state.frontend, &state.dialogs);
+            leaf::poll(&mut state.dialogs, &state.platform.window, open)
         },
         buddy::poll(
             &mut state.frontend,
+            &mut state.dialogs,
             &state.platform.window,
             &state.strings,
             &state.renderer,
         ),
-        page::poll_scroll_repeat(&mut state.frontend, &state.platform.window),
+        page::poll_scroll_repeat(
+            &state.frontend,
+            &mut state.dialogs,
+            &state.platform.window,
+        ),
         {
             let (at, step) = lobby::poll(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
@@ -109,7 +112,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
 }
 
 /// The login, persona and My Information pages' scrollbar repeats run.
-fn leaf_lists_open(frontend: &FrontendState) -> bool {
+fn leaf_lists_open(frontend: &FrontendState, dialogs: &DialogController) -> bool {
     matches!(
         frontend.wol.as_ref().map(|visit| &visit.page),
         Some(
@@ -119,7 +122,7 @@ fn leaf_lists_open(frontend: &FrontendState) -> bool {
                 | WolPage::AddBuddyQuery(_)
                 | WolPage::MyInformation(_)
         )
-    ) || options::translate_popup(frontend).is_some()
+    ) || options::translate_popup(frontend, dialogs).is_some()
 }
 
 /// `0x0077DED0`, called only at `WOL_Main` entry (`0x0077B307`): the
@@ -170,6 +173,7 @@ use super::{App, AppState};
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -265,7 +269,7 @@ pub(crate) struct WolVisit {
     provider: WolProvider,
     /// Full retail controls belong to explicit native UI captures only.
     legacy_ui: bool,
-    /// [`FrontendState::wide_menus`], for the layouts that see the visit alone.
+    /// [`ShellLayout::wide`], for the layouts that see the visit alone.
     pub(crate) wide_menus: bool,
     live_service: Option<live_service::LiveService>,
     requests: Vec<WolServiceRequest>,
@@ -531,6 +535,7 @@ pub(crate) fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::mod
 pub(crate) fn start_aborted(state: &mut AppState) {
     crate::app::shell_network_setup::abandon_for_wol_runner(
         &mut state.frontend,
+        &state.shell_layout,
         &state.maps,
         &mut state.match_state,
     );
@@ -598,6 +603,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
         } else {
             quick_match::run(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &mut state.match_state.session,
                 &state.process_assets,
                 &state.strings,
@@ -614,6 +620,8 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
     match (buddy_mode, postmatch, buddy_runner) {
         (true, false, true) => buddy::stopped(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &mut state.match_state,
@@ -624,6 +632,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
         ),
         (true, _, _) => lobby::open_runner(
             &mut state.frontend,
+            &mut state.dialogs,
             &mut state.match_state.session,
             &state.process_assets,
             &state.strings,
@@ -696,6 +705,8 @@ impl App {
     /// That first page is the returned step.
     pub(super) fn open_wol_welcome_page(
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
         game_config: Option<&GameConfig>,
         process_assets: &ProcessAssets,
         renderer: &RendererState,
@@ -706,7 +717,7 @@ impl App {
             &mut frontend.main_menu_shell_state,
             settings,
         );
-        Self::destroy_current_shell_dialog(frontend);
+        Self::destroy_current_shell_dialog(frontend, dialogs);
         // The message boxes paint from the skirmish chrome atlas.
         let _ = Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings);
         read_wol_settings(frontend, settings);
@@ -715,8 +726,8 @@ impl App {
         let saved_shuffle = audio.enter_wol_lobby_music(lobby_music, now_ms);
         let mut visit = WolVisit::open(saved_shuffle);
         visit.provider = frontend.wol_capture_provider.unwrap_or(WolProvider::Online);
-        visit.set_legacy_ui(frontend.native_shell_ui);
-        visit.wide_menus = frontend.wide_menus;
+        visit.set_legacy_ui(shell_layout.native_controls());
+        visit.wide_menus = shell_layout.wide();
         frontend.wol = Some(visit);
         // Persona I/O is selected by the new visit's provider, never a
         // previous visit (or the absence of one).
@@ -741,18 +752,15 @@ impl App {
         visit.page = WolPage::Welcome;
         leaf::open_art(
             &mut state.frontend,
+            &state.shell_layout,
             &state.process_assets,
             &state.renderer,
             WOL_WELCOME_DIALOG,
         );
-        state.frontend.shell_controller.reset_to(WOL_WELCOME_DIALOG);
+        state.dialogs.reset_to(WOL_WELCOME_DIALOG);
         let filled =
             persona::welcome_texts(&state.frontend, state.config.game_config(), &state.strings);
-        Self::wol_welcome_sync(
-            &mut state.frontend.shell_controller,
-            &state.renderer,
-            &filled,
-        );
+        Self::wol_welcome_sync(&mut state.dialogs, &state.renderer, &filled);
     }
 
     /// Builds `0x10E`'s widgets once (`filled`: the persona texts its init
@@ -809,7 +817,7 @@ impl App {
                 None => None,
             });
         if let Some(open) = open {
-            let top = state.frontend.shell_controller.top_id();
+            let top = state.dialogs.top_id();
             if let Some(shell_box) = open.filter(|open| top == Some(open.dialog)) {
                 let parts = shell_layout::shell_box_parts(&state.renderer.gpu, &shell_box);
                 let down = match at {
@@ -819,7 +827,8 @@ impl App {
                 };
                 let mut sounds = UiSounds::default();
                 let pressed = Self::shell_box_pointer(
-                    &mut state.frontend,
+                    &state.frontend,
+                    &mut state.dialogs,
                     &state.match_state,
                     &mut sounds,
                     &shell_box,
@@ -839,18 +848,13 @@ impl App {
             }
             return;
         }
-        if Self::wol_welcome_sync(&mut state.frontend.shell_controller, &state.renderer, &[])
-            .is_none()
-        {
+        if Self::wol_welcome_sync(&mut state.dialogs, &state.renderer, &[]).is_none() {
             return;
         }
         // The dialog's hit test writes the status help on a move
         // (`0x00622CCB`); a pressed button holds the mouse, so none arrives
         // until the next move after its release.
-        let held = state
-            .frontend
-            .shell_controller
-            .pressed_node_in(WOL_WELCOME_DIALOG);
+        let held = state.dialogs.pressed_node_in(WOL_WELCOME_DIALOG);
         let events = match at {
             leaf::Pointer::Move if held.is_some() => {
                 state.frontend.shell_status_line.repaint();
@@ -860,6 +864,7 @@ impl App {
                 let mut sounds = UiSounds::default();
                 let events = leaf::pointer(
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.platform.window,
                     &state.match_state,
                     &mut sounds,
@@ -877,7 +882,7 @@ impl App {
             _ => {
                 let mut sounds = UiSounds::default();
                 let result = leaf::pointer_quiet(
-                    &mut state.frontend,
+                    &mut state.dialogs,
                     &state.platform.window,
                     &state.match_state,
                     &mut sounds,
@@ -960,6 +965,7 @@ impl App {
                     let mut sounds = UiSounds::default();
                     page::cursor_moved(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.platform.window,
                         &state.match_state,
                         &state.renderer,
@@ -977,6 +983,7 @@ impl App {
                     let mut sounds = UiSounds::default();
                     page::mouse(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &mut state.platform,
                         &mut state.match_state,
                         &state.strings,
@@ -1000,6 +1007,7 @@ impl App {
                         let mut sounds = UiSounds::default();
                         persona::cursor_moved(
                             &mut state.frontend,
+                            &mut state.dialogs,
                             &state.platform.window,
                             &state.match_state,
                             &state.renderer,
@@ -1021,6 +1029,7 @@ impl App {
                     let mut sounds = UiSounds::default();
                     my_info::cursor_moved(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.platform.window,
                         &state.match_state,
                         &state.renderer,
@@ -1041,6 +1050,7 @@ impl App {
                     let mut sounds = UiSounds::default();
                     buddy::cursor_moved(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.platform.window,
                         &state.match_state,
                         &state.renderer,
@@ -1061,6 +1071,7 @@ impl App {
                     let mut sounds = UiSounds::default();
                     quick_match::cursor_moved(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.platform.window,
                         &state.match_state,
                         &state.renderer,
@@ -1078,6 +1089,8 @@ impl App {
                     let mut sounds = UiSounds::default();
                     let step = quick_match::mouse(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.platform.window,
                         state.config.game_config(),
@@ -1108,6 +1121,7 @@ impl App {
                     let mut sounds = UiSounds::default();
                     login::cursor_moved(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.platform.window,
                         &state.match_state,
                         &state.renderer,
@@ -1125,6 +1139,7 @@ impl App {
                     let mut sounds = UiSounds::default();
                     let step = login::mouse(
                         &mut state.frontend,
+                        &mut state.dialogs,
                         &state.platform.window,
                         state.config.game_config(),
                         &state.match_state,
@@ -1203,6 +1218,7 @@ impl App {
                     Box::new(|state: &mut AppState| {
                         options::commit_close(
                             &mut state.frontend,
+                            &mut state.dialogs,
                             state.config.game_config(),
                             &mut state.settings,
                             &mut state.audio,
@@ -1216,6 +1232,8 @@ impl App {
             2 => {
                 let step = quick_match::cancel(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     state.config.game_config(),
                     &state.match_state,
@@ -1288,6 +1306,7 @@ impl App {
             _ if page::open(state.frontend.wol.as_ref()) => Some(|state, code, text| {
                 page::key_press(
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &mut state.platform,
                     &mut state.match_state,
                     &state.strings,
@@ -1299,6 +1318,7 @@ impl App {
             Some(WolPage::Login(_)) => Some(|state, code, text| {
                 let step = login::key_press(
                     &mut state.frontend,
+                    &mut state.dialogs,
                     &state.renderer,
                     state.config.game_config(),
                     state.platform.modifiers.live(),
@@ -1355,7 +1375,7 @@ impl App {
             logout(visit);
             visit.authenticated = false;
         }
-        page::close_stale(&mut state.frontend);
+        page::close_stale(&state.frontend, &mut state.dialogs);
         // The mode-loop pass (0x0077B402) before the welcome runs.
         apply_wol_preferences(&mut state.frontend, &mut state.audio);
         leaf::free_art(&mut state.frontend.wol_art, crate::ui::wol_login::DIALOG);
@@ -1383,13 +1403,12 @@ impl App {
         if let Some(visit) = state.frontend.wol.take() {
             state.audio.leave_wol_lobby_music(visit.saved_shuffle);
         }
-        page::close_stale(&mut state.frontend);
+        page::close_stale(&state.frontend, &mut state.dialogs);
         state.frontend.wol_art.clear();
         state.frontend.shell_route = ShellRoute::MainMenu;
-        Self::destroy_current_shell_dialog(&mut state.frontend);
+        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
         state
-            .frontend
-            .shell_controller
+            .dialogs
             .reset_to(crate::ui::shell::descriptor::DialogResourceId(0x00E2));
     }
 

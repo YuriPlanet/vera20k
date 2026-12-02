@@ -19,6 +19,7 @@ use super::{
 };
 use crate::app::frontend::state::FrontendState;
 use crate::app::shell_wol::WolVisit;
+use crate::ui::shell::controller::DialogController;
 
 /// `0x007A5890`'s failure tail: rejoin flag from the pending channel, the
 /// pending and current channels cleared, the wait closed, the lists
@@ -35,10 +36,12 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
             lobby.members.clear();
             lobby.step = Step::Ready;
         }
-        close_wait(&mut state.frontend);
+        close_wait(&mut state.frontend, &mut state.dialogs);
         if game {
             super::quick_match::game_joined(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -58,6 +61,8 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
         }
         super::buddy::stopped(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &mut state.match_state,
@@ -77,9 +82,11 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
         lobby.step = Step::Ready;
         lobby.shown = true;
         lobby.covered = false;
-        close_wait(&mut state.frontend);
+        close_wait(&mut state.frontend, &mut state.dialogs);
         let join = selected_admits(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -97,14 +104,14 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
     lobby.step = Step::Ready;
     lobby.shown = true;
     lobby.covered = false;
-    close_wait(&mut state.frontend);
+    close_wait(&mut state.frontend, &mut state.dialogs);
     refill_games(&mut state.frontend, &state.maps, &state.strings);
     refill_players(&mut state.frontend);
     if close {
         close_runner(state);
     } else if entry {
         // The entry wait takes this event as success; [0xB77DD8] is reset.
-        entry_shown(&mut state.frontend);
+        entry_shown(&mut state.frontend, &mut state.dialogs);
     } else if rejoin {
         switch_lobby(state);
     }
@@ -112,7 +119,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
 
 /// The runner after its first join: `[0xB77DD8] = 0`, message `0x593`
 /// (both lists requested), the wait closed and `0x113` shown.
-fn entry_shown(frontend: &mut FrontendState) {
+fn entry_shown(frontend: &mut FrontendState, dialogs: &mut DialogController) {
     if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
         lobby.shown = true;
         lobby.step = Step::Ready;
@@ -120,7 +127,7 @@ fn entry_shown(frontend: &mut FrontendState) {
         lobby.games_at = now + GAMES_PERIOD;
         lobby.lobbies_at = now + LOBBIES_PERIOD;
     }
-    close_wait(frontend);
+    close_wait(frontend, dialogs);
     request(
         frontend.wol.as_mut(),
         WolServiceRequest::ListChannels { kind: 0, flags: 0 },
@@ -187,7 +194,12 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         }
     };
     if switching_room(state.frontend.wol.as_ref()) {
-        take_visit(&mut state.frontend, &state.maps, &mut state.match_state);
+        take_visit(
+            &mut state.frontend,
+            &state.shell_layout,
+            &state.maps,
+            &mut state.match_state,
+        );
         lobby_mut(state.frontend.wol.as_mut())
             .expect("checked")
             .shown = false;
@@ -203,7 +215,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
     });
     request_listed(&mut state.frontend, &listed);
     if joined.channel.kind == GAME_CHANNEL {
-        close_wait(&mut state.frontend);
+        close_wait(&mut state.frontend, &mut state.dialogs);
         // As a guest, unless the lobby made this player the room's host
         // while the join slid in ([`host_changed`]).
         let observe = state.frontend.multiplayer_shell_runtime.lan_observer();
@@ -218,9 +230,11 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
     if quick_match_runner(state.frontend.wol.as_ref()) {
         // 0x7A5E86..0x7A5EC8: no TXT_JOINED_S in modes 1-3; the wait closes
         // and the lobby's user list sends the request (0x7A7B0D..0x7A7B3B).
-        close_wait(&mut state.frontend);
+        close_wait(&mut state.frontend, &mut state.dialogs);
         super::quick_match::lobby_users_listed(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             state.config.game_config(),
             &state.match_state,
@@ -245,6 +259,8 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         );
         message_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -255,6 +271,8 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
     }
     let join = selected_admits(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &state.match_state,
         &state.process_assets,
@@ -267,9 +285,9 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
     refill_lobbies(state.frontend.wol.as_mut());
     refill_players(&mut state.frontend);
     if entry {
-        entry_shown(&mut state.frontend);
+        entry_shown(&mut state.frontend, &mut state.dialogs);
     } else {
-        close_wait(&mut state.frontend);
+        close_wait(&mut state.frontend, &mut state.dialogs);
     }
 }
 
@@ -314,6 +332,8 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
         if quick_match_runner(state.frontend.wol.as_ref()) {
             super::quick_match::game_joined(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -329,6 +349,8 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
         if modern && let Some(line) = joined_game_line(&users, &room) {
             message_line(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -420,6 +442,8 @@ fn join_error(state: &mut AppState, code: u32) {
         let text = state.strings.text(key);
         message_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -451,6 +475,7 @@ fn join_error(state: &mut AppState, code: u32) {
             }
             show_box(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &state.strings,
                 key,
                 false,
@@ -465,6 +490,8 @@ fn join_error(state: &mut AppState, code: u32) {
                     .replacen("%X", &format!("{code:X}"), 1);
             message_line(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -503,7 +530,7 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
             // The rejected create no longer owns a live admission. Keep the
             // normal error box/return tail, but ignore a late success callback.
             lobby.step = Step::Ready;
-            close_wait(&mut state.frontend);
+            close_wait(&mut state.frontend, &mut state.dialogs);
             let key = if code == BAD_CHANNEL_KEY {
                 "TXT_BAD_CHANKEY"
             } else {
@@ -514,7 +541,14 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
             } else {
                 BoxThen::CreateFailed
             };
-            show_box(&mut state.frontend, &state.strings, key, false, then);
+            show_box(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.strings,
+                key,
+                false,
+                then,
+            );
             if code == ROOM_NAME_TAKEN {
                 replace_box_body(
                     state.frontend.wol.as_mut(),
@@ -523,7 +557,7 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
             }
         }
         Ok(members) => {
-            close_wait(&mut state.frontend);
+            close_wait(&mut state.frontend, &mut state.dialogs);
             let nickname = nickname(&state.frontend.wol_account);
             let found = members.iter().any(|member| {
                 crate::util::native_string::crt_strcmpi(&member.name, &nickname).is_eq()
@@ -538,6 +572,8 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
                 } else {
                     create_ended(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.maps,
                         &state.platform.window,
                         &mut state.match_state,

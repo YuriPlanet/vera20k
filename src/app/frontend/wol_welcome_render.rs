@@ -17,6 +17,7 @@ use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass, software_cursor,
 };
@@ -42,6 +43,7 @@ use crate::render::gpu::GpuContext;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::{self, CURSOR_DEPTH, PARENT_BACKGROUND_DEPTH, push_entry_scaled};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::geom::ShellAlign;
@@ -78,6 +80,7 @@ pub(crate) fn page_dialogs_paint(
     ime: &ImeState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
 ) -> Option<(RectPx, WolLobbyPaint)> {
@@ -93,6 +96,7 @@ pub(crate) fn page_dialogs_paint(
                 ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 dialog,
@@ -108,6 +112,7 @@ pub(crate) fn page_dialogs_paint(
             ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             received,
@@ -210,6 +215,8 @@ impl Painted {
 /// the empty backdrop (a dialog has closed, under a box or the wait box).
 fn painted(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     renderer: &RendererState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -238,7 +245,7 @@ fn painted(
         WolPage::QuickMatch(_) => wol_quick_match::DIALOG,
         WolPage::Backdrop { .. } | WolPage::Message { .. } => return None,
     };
-    leaf::open_art(frontend, process_assets, renderer, dialog);
+    leaf::open_art(frontend, shell_layout, process_assets, renderer, dialog);
     let painted = |page, status_help, spec, body| Painted {
         dialog,
         page,
@@ -248,7 +255,7 @@ fn painted(
     };
     Some(match dialog {
         WOL_WELCOME_DIALOG => {
-            crate::app::App::wol_welcome_sync(&mut frontend.shell_controller, renderer, &[]);
+            crate::app::App::wol_welcome_sync(dialogs, renderer, &[]);
             let layout = crate::app::frontend::shell_layout::wol_welcome_layout(&renderer.gpu);
             let spec = layout.page_spec();
             painted(
@@ -288,7 +295,14 @@ fn painted(
         wol_options::DIALOG => {
             let spec = options::menu_spec(frontend.wol.as_ref());
             let layout = options::layout(frontend.wol.as_ref(), &renderer.gpu);
-            options::sync_gui(frontend, strings, &renderer.gpu, options_profile, audio);
+            options::sync_gui(
+                frontend,
+                dialogs,
+                strings,
+                &renderer.gpu,
+                options_profile,
+                audio,
+            );
             painted(
                 layout.page.clone(),
                 layout.page.status_help,
@@ -298,7 +312,14 @@ fn painted(
         }
         SOUND_DIALOG => {
             let layout = options::sound_layout(&renderer.gpu);
-            options::sync_gui(frontend, strings, &renderer.gpu, options_profile, audio);
+            options::sync_gui(
+                frontend,
+                dialogs,
+                strings,
+                &renderer.gpu,
+                options_profile,
+                audio,
+            );
             painted(
                 layout.page.clone(),
                 layout.page.status_help,
@@ -307,13 +328,13 @@ fn painted(
             )
         }
         wol_my_info::DIALOG => {
-            my_info::sync(&mut frontend.shell_controller, renderer);
+            my_info::sync(dialogs, renderer);
             let layout = my_info::layout(&renderer.gpu);
             let help = layout.page.status_help;
             painted(layout.page.clone(), help, &wol_my_info::PAGE, Body::MyInfo)
         }
         wol_buddy::DIALOG => {
-            buddy::sync(frontend, renderer);
+            buddy::sync(frontend, dialogs, renderer);
             let layout = buddy::layout(&renderer.gpu);
             painted(
                 layout.page.clone(),
@@ -323,7 +344,7 @@ fn painted(
             )
         }
         wol_quick_match::DIALOG => {
-            quick_match::sync(frontend, renderer);
+            quick_match::sync(frontend, dialogs, renderer);
             let layout = quick_match::layout(frontend.wol.as_ref(), &renderer.gpu);
             let spec = &wol_quick_match::PAGE;
             painted(
@@ -334,7 +355,7 @@ fn painted(
             )
         }
         _ => {
-            persona::sync(frontend, renderer);
+            persona::sync(frontend, dialogs, renderer);
             let layout = persona::layout(frontend.wol.as_ref(), &renderer.gpu)?;
             let spec = crate::ui::wol_persona::WolPersonaLayout::spec(dialog);
             painted(
@@ -352,6 +373,8 @@ pub(crate) fn render_wol_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -367,8 +390,22 @@ pub(crate) fn render_wol_page<R>(
     if frontend.main_menu_shell_chrome.is_none() || frontend.wol.is_none() {
         return Ok(false);
     }
-    crate::app::shell_network_setup::verify_sync(&renderer.gpu, frontend, match_state);
-    let painted = painted(frontend, renderer, process_assets, strings, settings, audio);
+    crate::app::shell_network_setup::verify_sync(
+        &renderer.gpu,
+        frontend,
+        shell_layout,
+        match_state,
+    );
+    let painted = painted(
+        frontend,
+        dialogs,
+        shell_layout,
+        renderer,
+        process_assets,
+        strings,
+        settings,
+        audio,
+    );
     let kind = painted.as_ref().map(Painted::kind);
     let page = match &painted {
         Some(painted) => painted.page.clone(),
@@ -390,7 +427,7 @@ pub(crate) fn render_wol_page<R>(
         // The boxes stay centred where the page is wide, as the pointer has
         // them (`shell_layout::shell_box_parts`).
         let parts = shell_box.parts(screen_w, screen_h, scale.centred());
-        let controller = &mut frontend.shell_controller;
+        let controller = &mut *dialogs;
         crate::ui::shell::menu_page::sync_box(controller, shell_box, &parts);
         parts
     });
@@ -430,18 +467,17 @@ pub(crate) fn render_wol_page<R>(
         let status_key = match painted.as_ref().map(|painted| painted.dialog) {
             // The lobby writes its own line.
             _ if matches!(body, Some(Body::Lobby(_))) => None,
-            Some(crate::ui::wol_login::DIALOG) => crate::app::shell_wol::login_status_key(
-                &frontend.shell_controller,
-                &match_state.input,
-            ),
-            Some(crate::ui::wol_options::DIALOG) => options::status_key(frontend),
+            Some(crate::ui::wol_login::DIALOG) => {
+                crate::app::shell_wol::login_status_key(dialogs, &match_state.input)
+            }
+            Some(crate::ui::wol_options::DIALOG) => options::status_key(frontend, dialogs),
             Some(crate::ui::wol_quick_match::DIALOG) => {
                 quick_match::status_key(frontend.wol.as_ref())
             }
             Some(SOUND_DIALOG) => None,
             // The control the last move hovered (none arrives while a button
             // holds the mouse).
-            Some(dialog) => leaf::status_key(&frontend.shell_controller, dialog),
+            Some(dialog) => leaf::status_key(dialogs, dialog),
             None => None,
         };
         let status_text = match body {
@@ -543,7 +579,7 @@ pub(crate) fn render_wol_page<R>(
         Some(Body::Buddy(_)) => Some((crate::ui::wol_buddy::DIALOG, buddy_box)),
         _ => None,
     };
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     let group_boxes =
         match frames.and_then(|(dialog, ids)| Some((controller.root_in(dialog)?, ids))) {
             Some((root, ids)) => {
@@ -562,6 +598,7 @@ pub(crate) fn render_wol_page<R>(
                     &platform.ime,
                     &renderer.bit_font,
                     frontend,
+                    dialogs,
                     match_state,
                     strings,
                     gui,
@@ -593,6 +630,7 @@ pub(crate) fn render_wol_page<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             controller.gui(),
@@ -612,6 +650,7 @@ pub(crate) fn render_wol_page<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 &dialog.ui,
@@ -628,6 +667,7 @@ pub(crate) fn render_wol_page<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 &crate::ui::shell::modal::wol_add_buddy_layout(screen_w, screen_h),
@@ -645,6 +685,7 @@ pub(crate) fn render_wol_page<R>(
         (Some(painted), Some(Body::MyInfo | Body::Widgets)) => {
             Some(crate::app::shell_wol::leaf::paint(
                 frontend,
+                dialogs,
                 &platform.ime,
                 match_state,
                 strings,
@@ -662,6 +703,7 @@ pub(crate) fn render_wol_page<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 login,
@@ -681,6 +723,7 @@ pub(crate) fn render_wol_page<R>(
                             &platform.ime,
                             &renderer.bit_font,
                             frontend,
+                            dialogs,
                             match_state,
                             strings,
                             form,
@@ -703,6 +746,7 @@ pub(crate) fn render_wol_page<R>(
                     &platform.ime,
                     &renderer.bit_font,
                     frontend,
+                    dialogs,
                     match_state,
                     strings,
                     &lobby.ui,
@@ -725,6 +769,7 @@ pub(crate) fn render_wol_page<R>(
                         &platform.ime,
                         &renderer.bit_font,
                         frontend,
+                        dialogs,
                         match_state,
                         strings,
                         &view,
@@ -737,6 +782,7 @@ pub(crate) fn render_wol_page<R>(
                                 &platform.ime,
                                 &renderer.bit_font,
                                 frontend,
+                                dialogs,
                                 match_state,
                                 strings,
                                 scale,
@@ -760,6 +806,7 @@ pub(crate) fn render_wol_page<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 &lobby.ui,
@@ -778,6 +825,7 @@ pub(crate) fn render_wol_page<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 &dialog.ui,
@@ -797,18 +845,27 @@ pub(crate) fn render_wol_page<R>(
                 &platform.ime,
                 renderer,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 verify,
                 &crate::app::shell_network_setup::verify_layout(
                     &renderer.gpu,
                     frontend,
+                    shell_layout,
                     match_state,
                 ),
             )
         });
 
-    let page_dialogs = page_dialogs_paint(&platform.ime, renderer, frontend, match_state, strings);
+    let page_dialogs = page_dialogs_paint(
+        &platform.ime,
+        renderer,
+        frontend,
+        dialogs,
+        match_state,
+        strings,
+    );
 
     // The column: the slide engine draws it while a slide runs, the empty
     // backdrop draws it shut, otherwise the page's buttons paint from their
@@ -827,13 +884,11 @@ pub(crate) fn render_wol_page<R>(
             &draws,
         )),
         (Some(painted), None) => {
-            let controller = &frontend.shell_controller;
+            let controller = &*dialogs;
             let ids: Vec<u16> = match &painted.body {
                 Body::Welcome(layout) => {
                     let active = controller.top_id() == Some(painted.dialog);
-                    let pressed = active
-                        .then(|| crate::app::App::wol_held(&frontend.shell_controller))
-                        .flatten();
+                    let pressed = active.then(|| crate::app::App::wol_held(dialogs)).flatten();
                     let shown = layout.painted_buttons(pressed);
                     shown.iter().map(|button| button.id).collect()
                 }
@@ -872,6 +927,7 @@ pub(crate) fn render_wol_page<R>(
                         &platform.ime,
                         &renderer.bit_font,
                         frontend,
+                        dialogs,
                         match_state,
                         strings,
                         atlas,
@@ -896,6 +952,7 @@ pub(crate) fn render_wol_page<R>(
         &platform.ime,
         &renderer.bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         [title, status],
@@ -912,13 +969,14 @@ pub(crate) fn render_wol_page<R>(
         frontend.skirmish_shell_chrome.as_ref(),
     ) {
         box_dialog = Some(parts.dialog);
-        let held = crate::app::App::wol_held(&frontend.shell_controller);
+        let held = crate::app::App::wol_held(dialogs);
         let look = BoxLook::new(atlas.mode_two_dialog_background(None), BOX_DEPTHS);
-        let tree = controller_tree(&frontend.shell_controller, shell_box.dialog);
+        let tree = controller_tree(dialogs, shell_box.dialog);
         let draw = paint_shell_box(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             Some(atlas),
@@ -979,9 +1037,10 @@ pub(crate) fn render_wol_page<R>(
             texts,
         }
     };
-    let translate = crate::app::shell_wol::options::translate_popup(frontend).filter(|_| {
-        painted.as_ref().map(|painted| painted.dialog) == Some(crate::ui::wol_options::DIALOG)
-    });
+    let translate =
+        crate::app::shell_wol::options::translate_popup(frontend, dialogs).filter(|_| {
+            painted.as_ref().map(|painted| painted.dialog) == Some(crate::ui::wol_options::DIALOG)
+        });
     let widget_children = widget_children.map(|mut widgets| {
         if let Some(list) = translate {
             hide_glyphs_under(&mut widgets.texts, list.rect);
@@ -1053,13 +1112,14 @@ pub(crate) fn render_wol_page<R>(
                 frontend,
                 movie_player,
                 movies,
+                shell_layout,
                 match_state,
                 settings,
                 saved_games,
                 CURSOR_DEPTH,
             ),
             effects: None,
-            smooth_art: settings.draws_smooth_online_menus(frontend.native_shell_ui),
+            smooth_art: settings.draws_smooth_online_menus(shell_layout.native_controls()),
         },
     );
     platform.window.request_redraw();

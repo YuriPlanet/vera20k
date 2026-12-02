@@ -9,6 +9,7 @@ use super::audio::{AudioVolume, apply_volume, set_volume};
 use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
@@ -23,6 +24,7 @@ use crate::ui::main_menu_dialogs::options::{
     LauncherOptionsValues, LauncherParentResult, LauncherTrackbarId as S, OptionsDialogState, ROWS,
     Setting, admitted_initial_position, admitted_volume_position,
 };
+use crate::ui::shell::controller::DialogController;
 
 /// Project the retained signed profile into the fresh native-shaped controls.
 ///
@@ -391,6 +393,8 @@ pub(crate) fn dispatch_launcher_parent_result(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -422,6 +426,8 @@ pub(crate) fn dispatch_launcher_parent_result(
                 config,
                 renderer,
                 frontend,
+                dialogs,
+                shell_layout,
                 match_state,
                 process_assets,
                 strings,
@@ -438,6 +444,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                     platform,
                     renderer,
                     frontend,
+                    dialogs,
                     process_assets,
                     strings,
                     audio,
@@ -449,7 +456,13 @@ pub(crate) fn dispatch_launcher_parent_result(
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             super::persist_options_profile(config, settings);
-            App::open_mods_page(config.game_config(), &renderer.gpu, frontend);
+            App::open_mods_page(
+                config.game_config(),
+                &renderer.gpu,
+                frontend,
+                dialogs,
+                shell_layout,
+            );
         }
     }
 }

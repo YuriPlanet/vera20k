@@ -13,6 +13,7 @@ use crate::app::frontend::menu_page_render::{
 };
 use crate::app::frontend::movies_credits_render::family_list_hovered;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{CellRow, GuiStyle, paint_gui_into};
 use crate::app::frontend::state::FrontendState;
@@ -68,9 +69,9 @@ fn detail_lines(row: &Listed, in_use: bool) -> [Option<String>; 5] {
 
 /// The page's statics take their texts, written only on a change: the
 /// empty folder's hint and the selected row's lines, or none.
-fn sync_texts(frontend: &mut FrontendState, selected: Option<usize>) {
+fn sync_texts(frontend: &FrontendState, dialogs: &mut DialogController, selected: Option<usize>) {
     let dialog = PAGE.dialog;
-    let Some(root) = frontend.shell_controller.root_in(dialog) else {
+    let Some(root) = dialogs.root_in(dialog) else {
         return;
     };
     let mods = &frontend.mods;
@@ -85,7 +86,7 @@ fn sync_texts(frontend: &mut FrontendState, selected: Option<usize>) {
             }
         }
     }
-    let gui = frontend.shell_controller.gui_mut();
+    let gui = dialogs.gui_mut();
     let count = gui.tree().children(root).map_or(0, <[NodeId]>::len);
     for index in 0..count {
         let Some(child) = gui
@@ -130,6 +131,8 @@ pub(crate) fn render_mods_page<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -142,31 +145,24 @@ pub(crate) fn render_mods_page<R>(
         return Ok(false);
     }
     let layout =
-        crate::app::frontend::shell_layout::mods_layout(&renderer.gpu, frontend.wide_menus);
+        crate::app::frontend::shell_layout::mods_layout(&renderer.gpu, shell_layout.wide());
     let (scale, dialog) = (layout.page.scale, PAGE.dialog);
     // Use This Mod is dark while the selection is nothing to change to, Check
     // Files while it is the original game.
     let mods = &frontend.mods;
-    let selected = family_list_selected(&frontend.shell_controller, dialog);
+    let selected = family_list_selected(dialogs, dialog);
     let enabled = [
         (mods_shell::USE, mods.switch_to(selected).is_some()),
         (mods_shell::CHECK, mods.picked_is_mod(selected)),
     ];
     let rect_of = |id| layout.rect_of(id);
-    let tree = page_tree(
-        &mut frontend.shell_controller,
-        dialog,
-        mods_shell::nodes,
-        rect_of,
-        &enabled,
-    );
+    let tree = page_tree(dialogs, dialog, mods_shell::nodes, rect_of, &enabled);
     // Android: the name dialog's widgets; the dialog itself is drawn after
     // the page, in `App::draw_name_dialog_over`.
     #[cfg(target_os = "android")]
-    crate::app::App::sync_name_dialog(&renderer.gpu, frontend);
-    sync_texts(frontend, selected);
-    let status =
-        |frontend: &FrontendState| mods_status_key(&frontend.shell_controller).map(str::to_owned);
+    crate::app::App::sync_name_dialog(&renderer.gpu, frontend, dialogs);
+    sync_texts(frontend, dialogs, selected);
+    let status = |_: &FrontendState| mods_status_key(dialogs).map(str::to_owned);
     let kind = ShellSlideKind::Mods;
     let panel = page_panel_state(
         frontend,
@@ -179,11 +175,8 @@ pub(crate) fn render_mods_page<R>(
     // As for the movie list: the teardown slide repaints the dialog over its
     // children, and nothing draws them again before it is gone.
     let leaving = panel.leaving;
-    let mut frame = FamilyFrame::new("Mods Shell", &layout.page, panel, PAGE.title_key).on(
-        &frontend.shell_controller,
-        dialog,
-        &tree,
-    );
+    let mut frame = FamilyFrame::new("Mods Shell", &layout.page, panel, PAGE.title_key)
+        .on(dialogs, dialog, &tree);
     let is_wide = layout.page.is_wide();
     frame.backdrop = !is_wide;
     frame.wide =
@@ -196,7 +189,7 @@ pub(crate) fn render_mods_page<R>(
         frame.cursor = frontend.mods.name_dialog.is_none();
     }
     let mods = &frontend.mods;
-    let controller = &frontend.shell_controller;
+    let controller = &*dialogs;
     let gui = controller.gui();
     if let Some(page) = mods.page.as_ref().filter(|_| !leaving)
         && let Some(node) = find_family_list(controller, dialog)
@@ -247,6 +240,7 @@ pub(crate) fn render_mods_page<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 Some(atlas),
@@ -283,6 +277,7 @@ pub(crate) fn render_mods_page<R>(
                 &platform.ime,
                 &renderer.bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 Some(atlas),
@@ -300,6 +295,8 @@ pub(crate) fn render_mods_page<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,
@@ -317,6 +314,8 @@ pub(crate) fn render_mods_page<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         settings,
         saved_games,

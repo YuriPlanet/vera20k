@@ -27,6 +27,7 @@ use winit::event_loop::ActiveEventLoop;
 use crate::app::PlatformState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
@@ -158,6 +159,7 @@ pub(crate) fn show<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -172,6 +174,7 @@ pub(crate) fn show<R>(
             frontend,
             movie_player,
             movies,
+            shell_layout,
             match_state,
             settings,
             saved_games,
@@ -210,6 +213,7 @@ fn prepare_image<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -223,6 +227,7 @@ fn prepare_image<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,

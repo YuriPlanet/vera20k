@@ -29,6 +29,7 @@ use super::WolPage;
 use super::leaf::{self, Pointer};
 use super::lobby;
 use super::service::{self, WolServiceRequest};
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::maps::Maps;
@@ -38,6 +39,7 @@ use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::app::{App, AppState};
 use crate::ui::lan_shell::LanChatLine;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::{self, PageEvent};
 use crate::ui::wol_lobby::{GAME_CHANNEL, MEMBER_OPERATOR, WolChannel};
 use crate::ui::wol_login::WolAccountGlobals;
@@ -246,6 +248,7 @@ pub(crate) fn page_open(wol: Option<&WolVisit>) -> bool {
 /// the list widget then keeps its view ([`vera20k_gui::Gui::log_rows`]).
 fn with_transcript(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     f: impl FnOnce(&mut WolQuickMatchPage, &dyn Fn(&mut WolQuickMatchPage, LanChatLine)),
 ) {
@@ -254,8 +257,8 @@ fn with_transcript(
         .rect_of(crate::ui::wol_quick_match::TRANSCRIPT)
         .unwrap_or_default();
     let width = layout.page.scale.base_rect(rect).w;
-    let root = sync(frontend, renderer);
-    let gui = frontend.shell_controller.gui_mut();
+    let root = sync(frontend, dialogs, renderer);
+    let gui = dialogs.gui_mut();
     let font = &renderer.bit_font;
     let Some(WolPage::QuickMatch(dialog)) = frontend.wol.as_mut().map(|visit| &mut visit.page)
     else {
@@ -280,10 +283,11 @@ fn with_transcript(
 /// A line for `0x117`'s transcript (`0x005E2700` with `0x117` on top).
 pub(crate) fn append_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     line: LanChatLine,
 ) {
-    with_transcript(frontend, renderer, |ui, add| add(ui, line));
+    with_transcript(frontend, dialogs, renderer, |ui, add| add(ui, line));
 }
 
 pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolQuickMatchLayout {
@@ -301,18 +305,22 @@ pub(crate) fn status_key(wol: Option<&WolVisit>) -> Option<&str> {
 }
 
 /// Builds and places `0x117`'s widgets; under a box they take no pointer.
-pub(crate) fn sync(frontend: &mut FrontendState, renderer: &RendererState) -> Option<NodeId> {
+pub(crate) fn sync(
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
+    renderer: &RendererState,
+) -> Option<NodeId> {
     let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
     let boxed = App::wol_box_owns_input(frontend.wol.as_ref());
     let root = leaf::sync(
-        &mut frontend.shell_controller,
+        dialogs,
         &renderer.bit_font,
         DIALOG,
         layout.page.scale,
         spec,
         |id| layout.rect_of(id),
     )?;
-    let gui = frontend.shell_controller.gui_mut();
+    let gui = dialogs.gui_mut();
     for id in [CANCEL, TRANSCRIPT] {
         let hit = layout.rect_of(id).filter(|_| !boxed).unwrap_or_default();
         page::set(gui, root, id, Prop::HitRect, Value::Rect(hit));
@@ -323,6 +331,8 @@ pub(crate) fn sync(frontend: &mut FrontendState, renderer: &RendererState) -> Op
 /// `0x005E2700` into the current dialog's transcript.
 fn line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -334,6 +344,8 @@ fn line(
     crate::app::shell_lan::append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -347,6 +359,8 @@ fn line(
 
 fn csf_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -358,6 +372,8 @@ fn csf_line(
     let text = strings.text(key);
     line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -370,6 +386,8 @@ fn csf_line(
 
 fn csf_name_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -385,6 +403,8 @@ fn csf_name_line(
     );
     line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -407,6 +427,7 @@ fn nickname(account: &WolAccountGlobals) -> String {
 /// request's PRT names) belongs to the transport.
 pub(super) fn run(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -432,6 +453,7 @@ pub(super) fn run(
     globals.search = None;
     lobby::open_runner(
         frontend,
+        dialogs,
         session,
         process_assets,
         strings,
@@ -495,6 +517,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
     if let Some(key) = original_game_refusal(state.frontend.mods.title(), &state.process_assets) {
         lobby::quick_match_box(
             &mut state.frontend,
+            &mut state.dialogs,
             &state.strings,
             key,
             lobby::QuickMatchBoxThen::Return,
@@ -533,6 +556,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
         }
         lobby::quick_match_box(
             &mut state.frontend,
+            &mut state.dialogs,
             &state.strings,
             key,
             lobby::QuickMatchBoxThen::Return,
@@ -544,6 +568,8 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
     }
     open_dialog(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.process_assets,
         &state.renderer,
         &state.settings,
@@ -558,6 +584,8 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
 /// (`0x4A9`) and shown.
 fn open_dialog(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
@@ -572,8 +600,8 @@ fn open_dialog(
     }));
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
     let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-    super::leaf::open_art(frontend, process_assets, renderer, DIALOG);
-    frontend.shell_controller.reset_to(DIALOG);
+    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
+    dialogs.reset_to(DIALOG);
 }
 
 /// The runner loop's stage tests (`0x0079FF50..0x0079FFC5`): stage 2 joins
@@ -595,6 +623,8 @@ pub(super) fn advance(state: &mut AppState) {
     };
     let step = lobby::quick_match_join(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &state.platform.window,
         &mut state.match_state,
@@ -611,6 +641,8 @@ pub(super) fn advance(state: &mut AppState) {
     set_stage(state.frontend.wol.as_mut(), stage::IN_LOBBY, Some(20));
     runner_request(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.maps,
         state.config.game_config(),
         &state.match_state,
@@ -630,6 +662,8 @@ pub(super) fn advance(state: &mut AppState) {
 /// ([`lobby::leaving`]): a timeout there finds the lobby already left.
 fn runner_request(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -647,6 +681,8 @@ fn runner_request(
     {
         request(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             game_config,
             match_state,
@@ -662,6 +698,8 @@ fn runner_request(
 /// no stage test): the request; a refused one sets event 5.
 pub(super) fn lobby_users_listed(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -672,6 +710,8 @@ pub(super) fn lobby_users_listed(
 ) {
     if !request(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         game_config,
         match_state,
@@ -680,20 +720,25 @@ pub(super) fn lobby_users_listed(
         renderer,
         options_profile,
     ) {
-        event_5(frontend, strings);
+        event_5(frontend, dialogs, strings);
     }
 }
 
 /// `0x00788800` returned 1 (still in the old channel after its leave):
 /// `[0xB77E14] = 1`, stage 0 and `WOL:ChannelJoinFailure`; the runner ends
 /// (`0x007A010A..0x007A0149`).
-pub(super) fn lobby_join_failed(frontend: &mut FrontendState, strings: &Strings) {
+pub(super) fn lobby_join_failed(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    strings: &Strings,
+) {
     if let Some(globals) = globals_mut(frontend.wol.as_mut()) {
         globals.failure = FAILURE_NO_AGENT;
         globals.set(stage::FAILED, None);
     }
     lobby::quick_match_box(
         frontend,
+        dialogs,
         strings,
         "WOL:ChannelJoinFailure",
         lobby::QuickMatchBoxThen::Exit,
@@ -755,6 +800,8 @@ impl MatchRequest {
 /// `Pings` report to the matchbot belong to the transport.
 fn request(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -809,6 +856,8 @@ fn request(
     };
     csf_line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -839,6 +888,8 @@ fn request(
 /// public text is dropped and its private text only logged.
 pub(super) fn ansi_message(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -859,6 +910,8 @@ pub(super) fn ansi_message(
     }
     matchbot_text(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         game_config,
         match_state,
@@ -881,6 +934,8 @@ fn starts_with(text: &str, prefix: &str) -> bool {
 /// `0x007A16B0`: the matchbot's commands.
 fn matchbot_text(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -908,6 +963,8 @@ fn matchbot_text(
             // Event 0x11 re-pings (transport); the stage stays.
             csf_line(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -922,6 +979,8 @@ fn matchbot_text(
     if starts_with(text, "Exit") {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -933,6 +992,7 @@ fn matchbot_text(
         service::request(frontend.wol.as_mut(), WolServiceRequest::LeaveChannel);
         lobby::quick_match_box(
             frontend,
+            dialogs,
             strings,
             "WOL:MatchFailExit",
             lobby::QuickMatchBoxThen::Exit,
@@ -945,6 +1005,8 @@ fn matchbot_text(
         }
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -958,6 +1020,8 @@ fn matchbot_text(
     if starts_with(text, "Info ") {
         line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -971,6 +1035,8 @@ fn matchbot_text(
     if starts_with(text, "Pool ") {
         csf_name_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -989,6 +1055,8 @@ fn matchbot_text(
         }
         start(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             game_config,
             match_state,
@@ -1009,6 +1077,8 @@ fn matchbot_text(
     if private {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1062,6 +1132,8 @@ fn start_role<'a>(payload: &'a str, local: &str) -> Option<StartRole<'a>> {
 /// RESIDUAL: each path's `0x0052F3F0` UDP re-init is the transport's.
 fn start(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -1077,6 +1149,8 @@ fn start(
             let guest = guest.to_owned();
             found_with(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1086,6 +1160,8 @@ fn start(
             );
             csf_line(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1097,6 +1173,7 @@ fn start(
             set_stage(frontend.wol.as_mut(), stage::CREATING, Some(30));
             lobby::quick_match_create(
                 frontend,
+                dialogs,
                 maps,
                 game_config,
                 &match_state.session,
@@ -1110,6 +1187,8 @@ fn start(
             let host = host.to_owned();
             found_with(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1120,6 +1199,8 @@ fn start(
             let name = format!("{host}'s_game");
             csf_name_line(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1142,6 +1223,8 @@ fn start(
         None => {
             csf_line(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1153,6 +1236,8 @@ fn start(
             set_stage(frontend.wol.as_mut(), stage::IN_LOBBY, Some(20));
             runner_request(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 game_config,
                 match_state,
@@ -1467,6 +1552,8 @@ fn official_duel<'a>(
 /// the transport's; it is always unknown here.
 fn found_with(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1479,6 +1566,8 @@ fn found_with(
     }
     csf_name_line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1490,6 +1579,8 @@ fn found_with(
     );
     csf_line(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1509,6 +1600,8 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
             .unwrap_or_default();
         csf_name_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -1521,6 +1614,8 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
     } else {
         csf_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.match_state,
             &state.process_assets,
@@ -1578,6 +1673,8 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
         }
         return lobby::quick_match_join_game(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &mut state.match_state,
@@ -1602,6 +1699,8 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
     let host = search.name.trim_end_matches("'s_game").to_owned();
     csf_name_line(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.maps,
         &state.match_state,
         &state.process_assets,
@@ -1621,6 +1720,8 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
 /// timeout later goes back to stage 2.
 pub(super) fn game_joined(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1631,6 +1732,8 @@ pub(super) fn game_joined(
     if ok {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1643,6 +1746,8 @@ pub(super) fn game_joined(
     } else {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1661,6 +1766,8 @@ pub(super) fn game_joined(
 /// `TXT_MISMATCH` sends players to Westwood's site for a newer version.
 pub(super) fn game_refused(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1670,6 +1777,8 @@ pub(super) fn game_refused(
 ) {
     game_joined(
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1680,6 +1789,8 @@ pub(super) fn game_refused(
     if let Some(key) = refusal_line(reason) {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             match_state,
             process_assets,
@@ -1799,7 +1910,11 @@ pub(crate) fn start_aborted(state: &mut AppState) {
 
 /// Event 5 (`0x007A0226..0x007A027D`): only at stage 0 does it end the
 /// runner, after the leave and the failure's box.
-pub(super) fn event_5(frontend: &mut FrontendState, strings: &Strings) {
+pub(super) fn event_5(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    strings: &Strings,
+) {
     if stage(frontend.wol.as_ref()) != stage::FAILED {
         return;
     }
@@ -1811,7 +1926,13 @@ pub(super) fn event_5(frontend: &mut FrontendState, strings: &Strings) {
         FAILURE_TIMEOUT => "WOL:MatchTimeout",
         _ => "WOL:MatchFailExit",
     };
-    lobby::quick_match_box(frontend, strings, key, lobby::QuickMatchBoxThen::Exit);
+    lobby::quick_match_box(
+        frontend,
+        dialogs,
+        strings,
+        key,
+        lobby::QuickMatchBoxThen::Exit,
+    );
 }
 
 /// The runner's exit (`0x007A0282..0x007A0427`): the away text cleared,
@@ -1832,6 +1953,7 @@ pub(super) fn exit(state: &mut AppState) {
     if state.frontend.network_setup_protocol.is_some() {
         crate::app::shell_network_setup::abandon_for_wol_runner(
             &mut state.frontend,
+            &state.shell_layout,
             &state.maps,
             &mut state.match_state,
         );
@@ -1845,6 +1967,8 @@ pub(super) fn exit(state: &mut AppState) {
 #[must_use]
 pub(super) fn cancel(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
@@ -1861,6 +1985,8 @@ pub(super) fn cancel(
         Some(Some(host)) => {
             csf_name_line(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 match_state,
                 process_assets,
@@ -1873,6 +1999,8 @@ pub(super) fn cancel(
             // 0x007A1BB0 returned: the runner's stage-3 test asks again.
             runner_request(
                 frontend,
+                dialogs,
+                shell_layout,
                 maps,
                 game_config,
                 match_state,
@@ -1904,11 +2032,13 @@ fn pump(state: &mut AppState) {
                 globals.failure = FAILURE_TIMEOUT;
                 globals.set(stage::FAILED, None);
             }
-            event_5(&mut state.frontend, &state.strings);
+            event_5(&mut state.frontend, &mut state.dialogs, &state.strings);
         }
         _ => {
             csf_line(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.match_state,
                 &state.process_assets,
@@ -1937,6 +2067,7 @@ fn pump(state: &mut AppState) {
             if state.frontend.network_setup_protocol.is_some() {
                 crate::app::shell_network_setup::abandon_for_wol_runner(
                     &mut state.frontend,
+                    &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
                 );
@@ -1962,24 +2093,25 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         dialog.dot_at
     });
-    let repeat = leaf::poll(
-        &mut state.frontend.shell_controller,
-        &state.platform.window,
-        dot_at.is_some(),
-    );
+    let repeat = leaf::poll(&mut state.dialogs, &state.platform.window, dot_at.is_some());
     if dot {
         // 0x005E2AC0's rows take colour -1.
-        with_transcript(&mut state.frontend, &state.renderer, |ui, add| {
-            ui.dot(|ui, text| {
-                add(
-                    ui,
-                    LanChatLine {
-                        text,
-                        color: u32::MAX,
-                    },
-                )
-            })
-        });
+        with_transcript(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.renderer,
+            |ui, add| {
+                ui.dot(|ui, text| {
+                    add(
+                        ui,
+                        LanChatLine {
+                            text,
+                            color: u32::MAX,
+                        },
+                    )
+                })
+            },
+        );
     }
     let stage_deadline =
         globals(state.frontend.wol.as_ref()).and_then(|globals| globals.deadline(now_seconds()));
@@ -2000,14 +2132,22 @@ pub(crate) fn expire_stage(wol: Option<&mut WolVisit>) {
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     renderer: &RendererState,
     sounds: &mut UiSounds,
 ) {
-    sync(frontend, renderer);
-    leaf::pointer(frontend, window, match_state, sounds, Pointer::Move);
-    let help = leaf::status_key(&frontend.shell_controller, DIALOG).map(str::to_owned);
+    sync(frontend, dialogs, renderer);
+    leaf::pointer(
+        frontend,
+        dialogs,
+        window,
+        match_state,
+        sounds,
+        Pointer::Move,
+    );
+    let help = leaf::status_key(dialogs, DIALOG).map(str::to_owned);
     if let Some(dialog) = dialog_mut(frontend.wol.as_mut()) {
         dialog.help = help;
     }
@@ -2017,6 +2157,8 @@ pub(super) fn cursor_moved(
 #[must_use]
 pub(super) fn mouse(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
@@ -2029,11 +2171,14 @@ pub(super) fn mouse(
     sounds: &mut UiSounds,
     pressed: bool,
 ) -> Option<ClientStep> {
-    if shell_transition::blocks_shell_input(frontend, exit) || sync(frontend, renderer).is_none() {
+    if shell_transition::blocks_shell_input(frontend, exit)
+        || sync(frontend, dialogs, renderer).is_none()
+    {
         return None;
     }
     let events = leaf::pointer(
         frontend,
+        dialogs,
         window,
         match_state,
         sounds,
@@ -2042,6 +2187,8 @@ pub(super) fn mouse(
     if events.contains(&PageEvent::Activated(CANCEL)) {
         return cancel(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             game_config,
             match_state,
@@ -2072,6 +2219,7 @@ pub(super) fn postmatch(state: &mut AppState) {
     if !disconnected && ask && state.frontend.wol_buddies.valid_new(&opponent, &local) {
         super::persona::open_add_buddy_query(
             &mut state.frontend,
+            &mut state.dialogs,
             &state.process_assets,
             &state.strings,
             &state.renderer,

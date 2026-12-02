@@ -14,6 +14,7 @@ use crate::app::frontend::menu_page_render::{
 };
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::{
     ColumnDraw, ExternalMenuWait, ShellFrameWave, external_menu_wait,
@@ -44,6 +45,7 @@ use crate::render::shell_ui_style_assets::{
     ShellUiAssetLocator, ShellUiAssetPair, ShellUiAssetResolver, mod_art_candidates,
 };
 use crate::ui::main_menu_shell::{MAIN_MENU_PAGE, MainMenuMovieBase, MainMenuShellLayout};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page::MenuPageLayout;
@@ -741,6 +743,8 @@ pub(crate) fn render_main_menu_shell<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -773,6 +777,8 @@ pub(crate) fn render_main_menu_shell<R>(
             frontend,
             movie_player,
             movies,
+            dialogs,
+            shell_layout,
             match_state,
             process_assets,
             strings,
@@ -799,6 +805,8 @@ fn render_main_menu<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -864,7 +872,7 @@ fn render_main_menu<R>(
     } else {
         let key = match cover {
             MainMenuCover::Joining => Some("GUI:ConnectingToPlayers".to_owned()),
-            _ => FamilyPage::MainMenu.status_key(&frontend.shell_controller),
+            _ => FamilyPage::MainMenu.status_key(dialogs),
         };
         let text = help_text(strings, key.as_deref());
         paint_shell_status_line(&mut frontend.shell_status_line, text, page.status_help)
@@ -882,12 +890,12 @@ fn render_main_menu<R>(
         title: title_window.filter(|_| !backdrop),
         status,
     };
-    let tree = FamilyPage::MainMenu.tree(&renderer.gpu, frontend, wide_main_menu);
+    let tree = FamilyPage::MainMenu.tree(&renderer.gpu, frontend, dialogs, wide_main_menu);
     // An open box paints over the page next, with the cursor above it.
     let boxed = frontend.shell_message_box.is_some();
     let title = MAIN_MENU_PAGE.title_key;
     let mut frame = FamilyFrame::new("Main Menu Shell", &page, panel, title).on(
-        &frontend.shell_controller,
+        dialogs,
         MAIN_MENU_PAGE.dialog,
         &tree,
     );
@@ -906,6 +914,8 @@ fn render_main_menu<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,
@@ -921,6 +931,8 @@ fn render_main_menu<R>(
             frontend,
             movie_player,
             movies,
+            dialogs,
+            shell_layout,
             match_state,
             strings,
             settings,
@@ -950,6 +962,8 @@ pub(crate) fn render_shell_message_box_over_page<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -958,23 +972,24 @@ pub(crate) fn render_shell_message_box_over_page<R>(
     destination: &wgpu::Texture,
 ) {
     sync_shell_menu_settings(renderer, &mut frontend.shell_message_box);
-    let parts = sync_shell_message_box(&renderer.gpu, frontend);
+    let parts = sync_shell_message_box(&renderer.gpu, frontend, dialogs);
     // The box's lists keep their widgets on the box as it lays out now.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let _ = crate::app::updater::notes::sync(&renderer.gpu, frontend);
+    let _ = crate::app::updater::notes::sync(&renderer.gpu, frontend, dialogs);
     #[cfg(any(
         windows,
         target_os = "macos",
         target_os = "linux",
         target_os = "android"
     ))]
-    let _ = crate::app::shell_mod_import::sync(renderer, frontend);
+    let _ = crate::app::shell_mod_import::sync(renderer, frontend, dialogs);
     let (Some(overlay), Some(chrome)) = (
         parts.and_then(|parts| {
             build_shell_message_box_overlay(
                 &platform.ime,
                 renderer,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 &parts,
@@ -990,7 +1005,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
     }];
     // Over the online client's pages the box matches the page. Read before
     // the cursor's sprite borrows the match state.
-    let smooth_art = settings.draws_smooth_online_menus(frontend.native_shell_ui)
+    let smooth_art = settings.draws_smooth_online_menus(shell_layout.native_controls())
         && matches!(
             crate::app::input::precedence::presented(
                 platform,
@@ -1020,6 +1035,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
                 frontend,
                 movie_player,
                 movies,
+                shell_layout,
                 match_state,
                 settings,
                 saved_games,
@@ -1036,12 +1052,13 @@ pub(crate) fn render_shell_message_box_over_page<R>(
 /// Its rects; none while no box is open.
 fn sync_shell_message_box(
     gpu: &GpuContext,
-    frontend: &mut FrontendState,
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
 ) -> Option<crate::ui::shell::modal::BoxParts> {
     let message_box = frontend.shell_message_box.as_ref()?;
     let parts = shell_layout::shell_box_parts(gpu, &message_box.shell_box);
     if let Some(message_box) = frontend.shell_message_box.as_ref() {
-        let controller = &mut frontend.shell_controller;
+        let controller = dialogs;
         crate::ui::shell::menu_page::sync_box(controller, &message_box.shell_box, &parts);
     }
     Some(parts)
@@ -1081,6 +1098,7 @@ fn build_shell_message_box_overlay(
     ime: &ImeState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
     match_state: &MatchState,
     strings: &Strings,
     parts: &crate::ui::shell::modal::BoxParts,
@@ -1126,7 +1144,7 @@ fn build_shell_message_box_overlay(
     })
     .or_else(|| atlas.mode_two_dialog_background(None));
     let shell_box = &message_box.shell_box;
-    let controller = &frontend.shell_controller;
+    let controller = dialogs;
     let pressed = controller
         .top_id()
         .and_then(|top| crate::ui::shell::menu_page::pressed_id(controller, top));
@@ -1173,6 +1191,7 @@ fn build_shell_message_box_overlay(
         ime,
         &renderer.bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         Some(atlas),
@@ -1187,35 +1206,39 @@ fn build_shell_message_box_overlay(
     // dialog's picture, which has no list backing, so their sprites go over
     // the box's and their text after its own.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let notes = crate::app::updater::notes::node(&renderer.gpu, frontend).map(|(node, notes)| {
-        use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, paint_gui_styled};
-        use crate::app::updater::notes::LIST_ID;
-        // The rows are the list's `Items`, written as it was built.
-        let gui = frontend.shell_controller.gui();
-        // A change's further rows hang under its text.
-        let indent_of = |id: i32, row: usize| {
-            (id == LIST_ID)
-                .then(|| notes.row(row).map(|(_, indent)| indent))
-                .flatten()
-        };
-        let style = GuiStyle {
-            indent_of: Some(&indent_of),
-            solid_lists: true,
-            ..Default::default()
-        };
-        paint_gui_styled(
-            ime,
-            &renderer.bit_font,
-            frontend,
-            match_state,
-            strings,
-            gui,
-            node,
-            parts.scale,
-            &[],
-            style,
-        )
-    });
+    let notes =
+        crate::app::updater::notes::node(&renderer.gpu, frontend, dialogs).map(|(node, notes)| {
+            use crate::app::frontend::skirmish_shell_render::gui_paint::{
+                GuiStyle, paint_gui_styled,
+            };
+            use crate::app::updater::notes::LIST_ID;
+            // The rows are the list's `Items`, written as it was built.
+            let gui = dialogs.gui();
+            // A change's further rows hang under its text.
+            let indent_of = |id: i32, row: usize| {
+                (id == LIST_ID)
+                    .then(|| notes.row(row).map(|(_, indent)| indent))
+                    .flatten()
+            };
+            let style = GuiStyle {
+                indent_of: Some(&indent_of),
+                solid_lists: true,
+                ..Default::default()
+            };
+            paint_gui_styled(
+                ime,
+                &renderer.bit_font,
+                frontend,
+                dialogs,
+                match_state,
+                strings,
+                gui,
+                node,
+                parts.scale,
+                &[],
+                style,
+            )
+        });
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     let notes = notes.map(|mut notes| {
         let controls = notes.take_lane(crate::render::hud_paint::Material::Controls);
@@ -1228,6 +1251,7 @@ fn build_shell_message_box_overlay(
             ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             &controls,
@@ -1242,26 +1266,30 @@ fn build_shell_message_box_overlay(
         target_os = "linux",
         target_os = "android"
     ))]
-    let import_parts = crate::app::shell_mod_import::node(&renderer.gpu, frontend).map(|node| {
-        use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, paint_gui_styled};
-        let gui = frontend.shell_controller.gui();
-        let style = GuiStyle {
-            solid_lists: true,
-            ..Default::default()
-        };
-        paint_gui_styled(
-            ime,
-            &renderer.bit_font,
-            frontend,
-            match_state,
-            strings,
-            gui,
-            node,
-            parts.scale,
-            &[],
-            style,
-        )
-    });
+    let import_parts =
+        crate::app::shell_mod_import::node(&renderer.gpu, frontend, dialogs).map(|node| {
+            use crate::app::frontend::skirmish_shell_render::gui_paint::{
+                GuiStyle, paint_gui_styled,
+            };
+            let gui = dialogs.gui();
+            let style = GuiStyle {
+                solid_lists: true,
+                ..Default::default()
+            };
+            paint_gui_styled(
+                ime,
+                &renderer.bit_font,
+                frontend,
+                dialogs,
+                match_state,
+                strings,
+                gui,
+                node,
+                parts.scale,
+                &[],
+                style,
+            )
+        });
     #[cfg(any(
         windows,
         target_os = "macos",

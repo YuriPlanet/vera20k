@@ -28,11 +28,6 @@ pub(crate) struct FrontendState {
     pub(crate) shell_dialog_background: Option<(String, String)>,
     pub(crate) main_menu_shell_state: crate::ui::main_menu_shell::MainMenuShellState,
     pub(crate) single_player_shell_state: crate::ui::single_player_shell::SinglePlayerShellState,
-    /// Shared descriptor-driven input authority for the front-end shell dialogs
-    /// (0xE2 main menu, 0x100 single player). Owns hit-test + press-must-match;
-    /// its press/hover state is mirrored back into the per-shell structs above for
-    /// the render path (substrate Slice 2).
-    pub(crate) shell_controller: crate::ui::shell::controller::DialogController,
     /// Built at startup, dropped while a match runs and built again for the
     /// first shell screen after it (`App::ensure_main_menu_shell_chrome`).
     pub(crate) main_menu_shell_chrome:
@@ -43,10 +38,6 @@ pub(crate) struct FrontendState {
     pub(crate) main_menu_movie_clock: super::main_menu_shell_render::MenuMovieClock,
     /// Terminal menu failure; retained for the error screen and input gate.
     pub(crate) main_menu_shell_error: Option<String>,
-    /// `[VERA] WideMainMenu=` as this frame and the input up to the next one
-    /// have it, which the pages that take no profile paint and hit-test
-    /// with (Campaign, Load Saved Game, Keyboard, Mods, the LAN lobby).
-    pub(crate) wide_menus: bool,
     /// VERA: the pictures behind a match's menus, read as the match starts
     /// and released as it retires
     /// (`skirmish_shell_render::prepare_in_game_pictures`).
@@ -113,10 +104,6 @@ pub(crate) struct FrontendState {
     /// The offline WOL test service's credential store, standing in for the
     /// WOLAPI one for the process.
     pub(crate) wol_test_credentials: Vec<crate::ui::wol_login::WolCredential>,
-    /// Explicit native diagnostics only: WOL visits keep the retail welcome
-    /// `0x10E` and full controls instead of opening at the online sign-in,
-    /// and a LAN guest's BD keeps Accept (`SetupDialog::modern`).
-    pub(crate) native_shell_ui: bool,
     /// A shell capture's WOL provider, which its Internet visit opens with.
     /// Outside captures it is `None` and every visit opens online.
     pub(crate) wol_capture_provider: Option<crate::app::shell_wol::WolProvider>,

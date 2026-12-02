@@ -36,6 +36,7 @@ use super::{
 use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::external_launch::ExternalLaunch;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
@@ -47,6 +48,7 @@ use crate::app::strings::Strings;
 use crate::i18n::tr;
 use crate::net::udp::LanUdpTransport;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply, only_repeats, without_note};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::wol_account::{AccountRequest, AccountSuccess};
 use events::apply_event;
 pub(crate) use events::{decode_external_watch_grant, relay_ticket_is_watch};
@@ -764,6 +766,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
     for (lobby, name) in std::mem::take(&mut state.frontend.online_cleanup.deleted_accounts) {
         forget_deleted_account(
             &mut state.frontend,
+            &mut state.dialogs,
             state.config.game_config(),
             &mut state.settings,
             &lobby,
@@ -847,6 +850,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }) {
             cancel_watch_start(
                 &mut state.frontend,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
@@ -968,6 +972,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                     } else {
                         notice(
                             &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
                             &state.maps,
                             &state.platform.window,
                             &state.match_state,
@@ -984,6 +990,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             restore_accepted_options(state, &service);
             notice(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform.window,
                 &state.match_state,
@@ -1008,6 +1016,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 log::warn!("Could not watch the match: {error:#}");
                 fail_watch(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
                     &state.maps,
                     &state.platform.window,
                     &mut state.match_state,
@@ -1023,6 +1033,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         poll_maps(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform,
             &state.config,
@@ -1036,6 +1048,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             log::warn!("Could not watch the match: {error:#}");
             fail_watch(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
                 &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
@@ -1064,6 +1078,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         show_problem_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &state.match_state,
@@ -1078,6 +1094,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
 
 fn notice(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
@@ -1089,6 +1107,8 @@ fn notice(
     crate::app::shell_lan::append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
         maps,
         match_state,
         process_assets,
@@ -1104,6 +1124,8 @@ fn notice(
 /// The room's map transfer runs only between matches.
 fn poll_maps(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -1116,6 +1138,8 @@ fn poll_maps(
     if !service.spawned && service.pending.is_none() && service.match_id.is_none() {
         maps::poll(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             platform,
             config,
@@ -1148,6 +1172,8 @@ fn problem_chat_open(
 
 fn show_problem_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
@@ -1175,6 +1201,8 @@ fn show_problem_line(
     {
         notice(
             frontend,
+            dialogs,
+            shell_layout,
             maps,
             window,
             match_state,
@@ -1204,6 +1232,8 @@ fn fail_start(state: &mut AppState, text: &str) {
         protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Idle);
         notice(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &state.match_state,

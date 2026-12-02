@@ -22,6 +22,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
 use crate::rules::ini_parser::IniFile;
 use crate::ui::game_screen::GameScreen;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellScale;
 use crate::ui::skirmish_shell::RectPx;
 
@@ -718,6 +719,7 @@ pub(super) fn ensure_zoom_texture(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     maps: &Maps,
     input: &MatchInputState,
     process_assets: &ProcessAssets,
@@ -763,11 +765,16 @@ pub(super) fn ensure_zoom_texture(
         })
         .filter(|layout| layout.picture.w > 0 && layout.picture.h > 0);
     let Some(mut layout) = layout else {
-        crate::app::frontend::preview_zoom::close(&platform.window, frontend);
+        crate::app::frontend::preview_zoom::close(&platform.window, frontend, dialogs);
         return None;
     };
     if let Some(briefing) = &layout.briefing
-        && !crate::app::frontend::preview_zoom::shows_briefing(frontend, input, briefing.frame)
+        && !crate::app::frontend::preview_zoom::shows_briefing(
+            frontend,
+            dialogs,
+            input,
+            briefing.frame,
+        )
     {
         layout.briefing = None;
     }

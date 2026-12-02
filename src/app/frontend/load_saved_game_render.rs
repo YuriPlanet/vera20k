@@ -12,6 +12,7 @@ use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::skirmish_shell_render::gui_paint::ButtonArt;
 use crate::app::frontend::skirmish_shell_render::{paint_saved_browser, push_saved_browser_box};
@@ -25,6 +26,7 @@ use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::saved_seed_browser::BROWSER_DIALOG;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
@@ -35,6 +37,8 @@ pub(crate) fn render_load_saved_game_page<R>(
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -50,8 +54,8 @@ pub(crate) fn render_load_saved_game_page<R>(
     }
     let layout = crate::app::frontend::shell_layout::load_saved_game_layout(
         &renderer.gpu,
-        frontend,
         saved_games,
+        shell_layout,
     );
     let panel = page_panel_state(
         frontend,
@@ -93,6 +97,7 @@ pub(crate) fn render_load_saved_game_page<R>(
         &platform.ime,
         &renderer.bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         frontend.skirmish_shell_chrome.as_ref(),
@@ -107,6 +112,7 @@ pub(crate) fn render_load_saved_game_page<R>(
             &platform.ime,
             &renderer.bit_font,
             frontend,
+            dialogs,
             match_state,
             strings,
             atlas,
@@ -124,6 +130,8 @@ pub(crate) fn render_load_saved_game_page<R>(
         frontend,
         movie_player,
         movies,
+        dialogs,
+        shell_layout,
         match_state,
         strings,
         settings,

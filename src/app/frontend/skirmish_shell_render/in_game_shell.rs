@@ -7,6 +7,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::dialog_page::InGameDialog;
 use crate::app::input::ime::ImeState;
@@ -220,6 +221,7 @@ impl<'a> InGamePaint<'a> {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &'a FrontendState,
+        shell_layout: &ShellLayout,
         match_state: &'a MatchState,
         settings: &RetailOptionsProfile,
     ) -> Self {
@@ -236,7 +238,7 @@ impl<'a> InGamePaint<'a> {
                 frontend,
                 match_state,
             ),
-            art: background_instances(renderer, frontend, match_state, atlas, &shell),
+            art: background_instances(renderer, frontend, shell_layout, match_state, atlas, &shell),
             controls: Vec::new(),
             texts: Vec::new(),
         }
@@ -275,6 +277,7 @@ impl<'a> InGamePaint<'a> {
         ime: &ImeState,
         bit_font: &BitFont,
         frontend: &FrontendState,
+        dialogs: &DialogController,
         match_state: &MatchState,
         strings: &Strings,
         ui: &DialogController,
@@ -286,6 +289,7 @@ impl<'a> InGamePaint<'a> {
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 ui.gui(),
@@ -303,6 +307,7 @@ impl<'a> InGamePaint<'a> {
         ime: &ImeState,
         bit_font: &BitFont,
         frontend: &FrontendState,
+        dialogs: &DialogController,
         match_state: &MatchState,
         strings: &Strings,
         gui: &vera20k_gui::Gui,
@@ -327,6 +332,7 @@ impl<'a> InGamePaint<'a> {
                 ime,
                 bit_font,
                 frontend,
+                dialogs,
                 match_state,
                 strings,
                 atlas,
@@ -356,6 +362,8 @@ pub(super) fn paint_dialog(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -364,7 +372,14 @@ pub(super) fn paint_dialog(
 ) -> InGameShellFrame {
     use crate::ui::shell::in_game_shell::{FOOTER, TITLE};
     let ui = (dialog.ui)(&match_state.match_presentation).expect("the open dialog's controls");
-    let mut paint = InGamePaint::new(platform, renderer, frontend, match_state, settings);
+    let mut paint = InGamePaint::new(
+        platform,
+        renderer,
+        frontend,
+        shell_layout,
+        match_state,
+        settings,
+    );
     let (lower, (key, fallback)) = dialog.lower;
     let under = dialog
         .help_under_held
@@ -390,6 +405,7 @@ pub(super) fn paint_dialog(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         ui,
@@ -401,6 +417,7 @@ pub(super) fn paint_dialog(
         ime,
         bit_font,
         frontend,
+        dialogs,
         match_state,
         strings,
         ui,
@@ -443,15 +460,16 @@ fn push_art_scaled(
 }
 
 /// VERA: the player's own picture for the sidebar's side, behind a match's
-/// menus in a window wider than 4:3 ([`FrontendState::wide_menus`]), and
+/// menus in a window wider than 4:3 ([`ShellLayout::wide`]), and
 /// the battlefield it fills. None without one: the side's art shows.
 fn wide_picture<'a>(
     renderer: &RendererState,
     frontend: &'a FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     shell: &InGameShellGeometry,
 ) -> Option<(&'a MovieBackdrop, RectPx)> {
-    if !frontend.wide_menus || shell.width * 3 <= shell.height * 4 {
+    if !shell_layout.wide() || shell.width * 3 <= shell.height * 4 {
         return None;
     }
     let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(
@@ -471,11 +489,12 @@ fn wide_picture<'a>(
 pub(crate) fn prepare_in_game_pictures(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     settings_dir: Option<&std::path::Path>,
 ) {
-    let folder = frontend
-        .wide_menus
+    let folder = shell_layout
+        .wide()
         .then(|| crate::render::movie_backdrop::picture_folder(settings_dir));
     frontend.in_game_pictures =
         crate::render::movie_backdrop::PlayerPictures::new(folder.flatten());
@@ -490,11 +509,12 @@ pub(crate) fn prepare_in_game_pictures(
 pub(super) fn background_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
+    shell_layout: &ShellLayout,
     match_state: &MatchState,
     atlas: &SidebarChromeAtlas,
     shell: &InGameShellGeometry,
 ) -> Vec<SpriteInstance> {
-    let pictured = wide_picture(renderer, frontend, match_state, shell).is_some();
+    let pictured = wide_picture(renderer, frontend, shell_layout, match_state, shell).is_some();
     shell_art_instances(atlas, shell.layout, shell.width, shell.height, pictured)
 }
 
@@ -587,6 +607,7 @@ pub(super) fn render_in_game_shell_frame<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -600,6 +621,7 @@ pub(super) fn render_in_game_shell_frame<R>(
         frontend,
         movie_player,
         movies,
+        shell_layout,
         match_state,
         settings,
         saved_games,
@@ -669,6 +691,7 @@ pub(super) fn render_shell_frame<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -732,6 +755,7 @@ pub(super) fn render_shell_frame<R>(
             frontend,
             movie_player,
             movies,
+            shell_layout,
             match_state,
             settings,
             saved_games,
@@ -823,7 +847,8 @@ pub(super) fn render_shell_frame<R>(
             current_in_game_shell_layout(platform, renderer, frontend, match_state, settings)
         })
         .and_then(|shell| {
-            let (picture, area) = wide_picture(renderer, frontend, match_state, &shell)?;
+            let (picture, area) =
+                wide_picture(renderer, frontend, shell_layout, match_state, &shell)?;
             let quads = picture.framed(area, super::SHELL_PARENT_BACKGROUND_DEPTH);
             Some((picture, batch.create_instance_buffer(gpu, &quads)?))
         });

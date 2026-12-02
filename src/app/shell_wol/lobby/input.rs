@@ -122,6 +122,7 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
             ),
             WolLobbyEffect::CardButton(id) => super::player_card::button(
                 &mut state.frontend,
+                &mut state.dialogs,
                 &mut state.platform,
                 &mut state.match_state,
                 &state.strings,

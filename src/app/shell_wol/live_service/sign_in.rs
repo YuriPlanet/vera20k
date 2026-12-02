@@ -11,6 +11,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::persistence::account;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::shell_wol::WolVisit;
+use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 
 /// The configured lobby's origin, as [`LiveService::open`] takes it without an
@@ -88,6 +89,7 @@ pub(super) fn forget_sign_in(settings: Option<&std::path::Path>, service: &LiveS
 /// entries that still name it, even if the original form has closed.
 pub(super) fn forget_deleted_account(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     game_config: Option<&GameConfig>,
     settings: &mut RetailOptionsProfile,
     lobby: &str,
@@ -108,7 +110,7 @@ pub(super) fn forget_deleted_account(
         globals.remember = false;
     }
     if let Some(super::WolPage::Login(login)) = frontend.wol.as_mut().map(|visit| &mut visit.page) {
-        login.account_deleted(&mut frontend.shell_controller, name);
+        login.account_deleted(dialogs, name);
     }
 }
 

@@ -20,6 +20,7 @@ use super::service::{self, WolLadderRecord, WolServiceRequest};
 use crate::app::frontend::state::FrontendState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::wol_lobby::{GAME_CHANNEL, WolChannel};
 
 /// The statuses the find sink stores (`0xB76990`); 6 has no writer.
@@ -283,6 +284,7 @@ pub(super) fn remove(frontend: &mut FrontendState, name: &str) {
 /// its rows and enables Refresh again.
 pub(super) fn buddy_list_received(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     renderer: &RendererState,
@@ -299,7 +301,7 @@ pub(super) fn buddy_list_received(
         }
     }
     request_ladder(frontend);
-    super::buddy::buddies_changed(frontend, window, strings, renderer, true);
+    super::buddy::buddies_changed(frontend, dialogs, window, strings, renderer, true);
 }
 
 /// The find sink while a buddy locate is pending: the answer becomes that
@@ -307,6 +309,7 @@ pub(super) fn buddy_list_received(
 /// name is located at once. False when no buddy locate is pending.
 pub(super) fn located(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     renderer: &RendererState,
@@ -317,7 +320,7 @@ pub(super) fn located(
     };
     let games = super::lobby::games(frontend.wol.as_ref()).to_vec();
     frontend.wol_buddies.located(name, result, &games);
-    super::buddy::buddies_changed(frontend, window, strings, renderer, false);
+    super::buddy::buddies_changed(frontend, dialogs, window, strings, renderer, false);
     kick_locate(frontend);
     true
 }
@@ -337,6 +340,7 @@ const LADDER_TABLE_LIMIT: usize = 2000;
 /// not ported.
 pub(super) fn ladder_received(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     strings: &Strings,
     renderer: &RendererState,
@@ -362,7 +366,7 @@ pub(super) fn ladder_received(
     }
     super::lobby::refill_players(frontend);
     request_ladder(frontend);
-    super::buddy::stats_changed(frontend, window, strings, renderer);
+    super::buddy::stats_changed(frontend, dialogs, window, strings, renderer);
 }
 
 #[cfg(all(test, tests_app))]

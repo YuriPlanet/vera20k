@@ -14,6 +14,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::map::rmg::{SeedDescription, saved_seeds};
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::saved_file_input::{self, BrowserInputResult};
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::ui::skirmish_shell::{
@@ -33,6 +34,7 @@ impl App {
     pub(super) fn open_skirmish_setups(
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
         maps: &Maps,
         strings: &Strings,
     ) {
@@ -68,7 +70,7 @@ impl App {
         browser
             .ui
             .set_prop(BROWSER_DIALOG, BACK, vera20k_gui::Prop::Cancel, cancel);
-        Self::blur_player_name(&mut frontend.shell_controller);
+        Self::blur_player_name(dialogs);
         frontend.skirmish_shell_state.setups_browser = Some(browser);
     }
 
