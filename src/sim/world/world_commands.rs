@@ -507,8 +507,24 @@ impl Simulation {
         // planning detach and the per-type dispatch; a refusal returns as
         // the receiver's own refusals do. Without a decider nothing is
         // built and the command runs as stock.
+        let asks = crate::sim::ext_modules::command_allowed_asks(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.trigger_runtime,
+            rules,
+            cmd,
+        );
+        let asked = asks.len();
+        let allowed: Vec<u64> = asks
+            .into_iter()
+            .filter_map(|(actor, ask)| (!self.decide(rules, ask).refuses()).then_some(actor))
+            .collect();
         let narrowed;
-        let cmd = match self.module_admits_command(rules, cmd) {
+        let cmd = match crate::sim::ext_modules::command_admission(cmd, asked, allowed) {
             crate::sim::ext_modules::CommandAdmission::Allowed => cmd,
             crate::sim::ext_modules::CommandAdmission::Refused => {
                 return Err(CommandRefusal::Vetoed);

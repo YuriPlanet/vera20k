@@ -17,6 +17,7 @@ use crate::sim::deploy::own_map_cell;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::module_claims;
+use crate::sim::ext_modules::{harvest_cell_answer, harvest_cell_ask};
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -1026,16 +1027,25 @@ pub(crate) fn dispatch_foot_mission(
                 ctx.overlay_registry,
             )
             .map(|due| {
-                due.decide(|native| sim.module_harvest_cell(rules, id, native))
-                    .then(|| {
-                        crate::sim::slave_manager::slave_master_kick(
-                            &mut sim.substrate,
-                            &mut sim.scenario_rng,
-                            rules,
-                            id,
-                            mission,
-                        )
-                    })
+                due.decide(|native| {
+                    let answer = harvest_cell_ask(&sim.trigger_runtime, id, native)
+                        .and_then(|ask| sim.decide(rules, ask).answer);
+                    harvest_cell_answer(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        native,
+                        answer,
+                    )
+                })
+                .then(|| {
+                    crate::sim::slave_manager::slave_master_kick(
+                        &mut sim.substrate,
+                        &mut sim.scenario_rng,
+                        rules,
+                        id,
+                        mission,
+                    )
+                })
             });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if let Some(delay) = kick? {
@@ -1158,16 +1168,25 @@ pub(crate) fn dispatch_foot_mission(
                 ctx.overlay_registry,
             )
             .map(|due| {
-                due.decide(|native| sim.module_harvest_cell(rules, id, native))
-                    .then(|| {
-                        crate::sim::slave_manager::slave_master_kick(
-                            &mut sim.substrate,
-                            &mut sim.scenario_rng,
-                            rules,
-                            id,
-                            MissionType::AreaGuard,
-                        )
-                    })
+                due.decide(|native| {
+                    let answer = harvest_cell_ask(&sim.trigger_runtime, id, native)
+                        .and_then(|ask| sim.decide(rules, ask).answer);
+                    harvest_cell_answer(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        native,
+                        answer,
+                    )
+                })
+                .then(|| {
+                    crate::sim::slave_manager::slave_master_kick(
+                        &mut sim.substrate,
+                        &mut sim.scenario_rng,
+                        rules,
+                        id,
+                        MissionType::AreaGuard,
+                    )
+                })
             });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             match kick? {
@@ -1818,7 +1837,15 @@ impl Simulation {
             FootIdleSelection::ReturnFalse => return false,
             FootIdleSelection::Queue(mission) => {
                 // Wasm module `IdleMission` (`ext_modules::unit_ai`).
-                if let Some(mission) = self.module_idle_mission(rules, id, Some(mission)) {
+                let answer = crate::sim::ext_modules::idle_mission_ask(
+                    &self.trigger_runtime,
+                    id,
+                    Some(mission),
+                )
+                .and_then(|ask| self.decide(rules, ask).answer);
+                if let Some(mission) =
+                    crate::sim::ext_modules::idle_mission_answer(Some(mission), answer)
+                {
                     let _ = self.mission_queue_exact(
                         id,
                         MissionId::from_known(mission),

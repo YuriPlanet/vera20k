@@ -319,18 +319,28 @@ impl Simulation {
             }
             return true;
         }
-        self.execute_live_trigger_action(
+        let handled = self.execute_live_trigger_action(
             action,
             context,
             effects,
             rules,
             overlay_registry,
             frame_effects,
-        )
+        );
+        // Execute's arms leave the notes their calls leave (an explosion's
+        // area damage, a strike's bullets) for this drain, right after
+        // Execute returns, as each arm's own drain did before its return:
+        // Execute's large frame then stays off the recursion an area
+        // damage's Tag callbacks start (Execute42 -> AreaDamage ->
+        // ObjectHealth -> Tag -> Spring), as Force22's does above.
+        self.apply_call_follow_ups(rules, frame_effects);
+        handled
     }
 
     // Keep this frame out of the Force22 recursion path, also in optimized
-    // builds. The common dispatcher above owns tracing and forced dispatch.
+    // builds. The common dispatcher above owns tracing, forced dispatch and
+    // the drain of the notes an arm's calls leave; an arm drains only between
+    // two calls.
     #[inline(never)]
     fn execute_live_trigger_action(
         &mut self,
@@ -690,7 +700,6 @@ impl Simulation {
                     rules,
                     frame_effects,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             52 => {
                 //Execute6DEFBC..6DF04E: forward live Building array; no House filter.
@@ -1191,7 +1200,6 @@ impl Simulation {
                     frame_effects,
                     false,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             123 | 124 => {
                 // Actual active table entries6DFA0B/6DFA38 dispatch
@@ -1310,7 +1318,6 @@ impl Simulation {
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
                 self.destroy_teams_of_type(type_id, rules);
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             104 => {
                 //6DF562 ->6F1F30 ->6EF5F0: signed+90 writes each member's
@@ -1585,7 +1592,6 @@ impl Simulation {
                 };
                 let shifted =
                     self.chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects);
-                self.apply_call_follow_ups(rules, frame_effects);
                 return shifted.map_or_else(
                     |error| {
                         log::debug!("Action128: {error}");
@@ -1739,15 +1745,13 @@ impl Simulation {
                 let (Some(owner), Some(value)) = (context.incoming_house, value) else {
                     return false;
                 };
-                let started = self.trigger_auto_base_building(
+                return self.trigger_auto_base_building(
                     owner,
                     value,
                     rules,
                     overlay_registry,
                     frame_effects,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
-                return started;
             }
             35 => {
                 // Execute35 6DE1DC..6DE203 uses the incoming House, not
@@ -1945,7 +1949,6 @@ impl Simulation {
                 {
                     return false;
                 }
-                self.apply_call_follow_ups(rules, frame_effects);
             }
             94 => {
                 let Some(waypoint) = action.waypoint_index else {
@@ -1957,7 +1960,7 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                let fired = trigger_nuke_strike(
+                return trigger_nuke_strike(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -1980,14 +1983,12 @@ impl Simulation {
                     rules,
                     waypoint as i32,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
-                return fired;
             }
             96 => {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                let fired = trigger_chemical_strike(
+                return trigger_chemical_strike(
                     self.playfield_bounds(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -1999,16 +2000,12 @@ impl Simulation {
                     rules,
                     waypoint as i32,
                 );
-                self.apply_call_follow_ups(rules, frame_effects);
-                return fired;
             }
             109 => {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                let fired = self.trigger_iron_curtain_at_waypoint(rules, waypoint as i32);
-                self.apply_call_follow_ups(rules, frame_effects);
-                return fired;
+                return self.trigger_iron_curtain_at_waypoint(rules, waypoint as i32);
             }
             46 | 47 => {
                 let locked = action.kind == 46;

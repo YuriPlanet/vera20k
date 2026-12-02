@@ -617,7 +617,7 @@ modules, external modders, freeze), and the later items (peer calls,
   SDK `MoveFrameDecision`, `PathFoundDecision`, `Action::push`,
   `Action::set_facing`. Tests `ext_modules_movement_tests.rs`.
 - `ApproachPoint` (MOV-S18, preview, a cell reference): in
-  `src/sim/ext_modules/paths.rs` (`module_approach_point`), asked in
+  `src/sim/ext_modules/paths.rs` (`approach_point_ask`), asked in
   `movement/foot_approach.rs` `approach_foot_target` (FootClass::Approach_Target
   `0x004D5690`) once the ring search, a CloseRange= spot or a Jumpjet's first
   candidate chose the cell (`0x004D689A`), before the destination is set. The

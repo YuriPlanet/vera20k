@@ -601,7 +601,24 @@ impl Simulation {
                     })
             };
             if reaches {
-                self.module_projectile_motion(rules, id)
+                let now = self.session.binary_frame();
+                let decided = crate::sim::ext_modules::projectiles::projectile_frame_ask(
+                    &self.trigger_runtime,
+                    &mut self.ext_modules,
+                    &self.projectiles,
+                    &self.interner,
+                    now,
+                    rules,
+                    id,
+                )
+                .map(|ask| self.decide(rules, ask));
+                crate::sim::ext_modules::projectiles::projectile_motion(
+                    &mut self.ext_modules,
+                    &self.projectiles,
+                    now,
+                    id,
+                    decided,
+                )
             } else {
                 None
             }

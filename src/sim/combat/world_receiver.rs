@@ -1585,14 +1585,20 @@ fn commit_entity(
             .map_or(event.damage, |receipt| receipt.remaining);
         #[cfg(not(feature = "phobos"))]
         let incoming = event.damage;
-        let decided_incoming = super::damage_incoming::decide_damage_incoming(
-            world,
+        let decided_incoming = super::damage_incoming::damage_incoming_ask(
+            &world.substrate.entities,
+            &world.interner,
+            &world.house_alliances,
+            &world.houses,
+            &world.trigger_runtime,
             rules,
             event,
             incoming,
             scenario_no_damage,
             current_tick,
-        );
+        )
+        .and_then(|ask| world.decide(rules, ask).answer)
+        .and_then(|answer| i32::try_from(answer).ok());
         if let Some(decided) = decided_incoming {
             caller_damage.write(&mut world.voxel_type_damage, rules, decided);
         }
@@ -2128,7 +2134,17 @@ fn commit_entity(
                     attacker_id,
                 );
                 // Wasm module `Retaliate` (`ext_modules::control`).
-                world.module_retaliates(rules, target_id, attacker_id, event.warhead_ref, native)
+                crate::sim::ext_modules::retaliate_ask(
+                    &world.trigger_runtime,
+                    &world.interner,
+                    rules,
+                    target_id,
+                    attacker_id,
+                    event.warhead_ref,
+                    native,
+                )
+                .and_then(|ask| world.decide(rules, ask).answer)
+                .map_or(native, |answer| answer == 1)
             };
             if retaliates
                 && retaliation_reaches(

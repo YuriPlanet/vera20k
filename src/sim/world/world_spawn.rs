@@ -3478,7 +3478,9 @@ impl Simulation {
 
         // Wasm module `DeployAllowed` (veto, `ext_modules::control`): a
         // refusal ends as a blocked deploy does, without its EVA.
-        if !self.module_allows_deploy(rules, stable_id) {
+        if crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, stable_id)
+            .is_some_and(|ask| self.decide(rules, ask).refuses())
+        {
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
             }

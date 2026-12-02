@@ -580,26 +580,41 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
         // (`ext_modules::control`): a replacement this setter's admission
         // refuses keeps the native destination.
         let requested = match requested {
-            Some(native) => match sim.module_destination(self.rules, prepared.receiver, native) {
-                Some(Some(replacement))
-                    if self.destination_available(
-                        &sim.substrate.entities,
-                        &sim.substrate.voxel_anims,
-                        &sim.interner,
-                        &sim.terrain_objects,
-                        &sim.session,
-                        &sim.houses,
-                        sim.map.resolved_terrain.as_ref(),
-                        sim.map.overlay_grid.as_ref(),
-                        prepared.receiver,
-                        Some(replacement),
-                    ) =>
-                {
-                    Some(replacement)
+            Some(native) => {
+                let answer = crate::sim::ext_modules::destination_set_ask(
+                    &sim.trigger_runtime,
+                    &sim.substrate.entities,
+                    prepared.receiver,
+                    native,
+                )
+                .and_then(|ask| sim.decide(self.rules, ask).answer);
+                match crate::sim::ext_modules::destination_set_answer(
+                    &sim.substrate.entities,
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    native,
+                    answer,
+                ) {
+                    Some(Some(replacement))
+                        if self.destination_available(
+                            &sim.substrate.entities,
+                            &sim.substrate.voxel_anims,
+                            &sim.interner,
+                            &sim.terrain_objects,
+                            &sim.session,
+                            &sim.houses,
+                            sim.map.resolved_terrain.as_ref(),
+                            sim.map.overlay_grid.as_ref(),
+                            prepared.receiver,
+                            Some(replacement),
+                        ) =>
+                    {
+                        Some(replacement)
+                    }
+                    Some(None) => None,
+                    _ => Some(native),
                 }
-                Some(None) => None,
-                _ => Some(native),
-            },
+            }
             None => None,
         };
         if sim
