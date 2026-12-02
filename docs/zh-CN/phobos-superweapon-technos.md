@@ -1,14 +1,12 @@
 ---
 layout: default
-title: "超级武器技术门"
+title: "超级武器科技门槛"
 lang: zh-CN
 ---
 
-# 超级武器技术门
+# 超级武器科技门槛
 
-*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
-Phobos 为每个 `[SuperWeaponTypes]` 条目添加了三个可用性键。他们决定一个阵营是否可能拥有超级武器——侧边栏授予、冲锋、命令和人工智能自己的使用——而不是它一旦发射就会产生什么效果。
+Phobos 为每个 `[SuperWeaponTypes]` 条目新增三个可用性键。它们决定一个阵营能否拥有该超级武器——侧边栏授予、充能、命令与 AI 的使用——而不影响它发射后的效果。
 
 ```ini
 [SOMESW]                    ; SuperWeaponType
@@ -17,28 +15,28 @@ SW.AuxTechnos=              ; List of TechnoTypes
 SW.NegTechnos=              ; List of TechnoTypes
 ```
 
-- `SW.AuxTechnos` — 阵营必须拥有至少一项列出的技术。空列表不添加门。
-- `SW.NegTechnos` — 阵营不得拥有任何列出的技术。
-- `SW.TechLevel` — 阵营的科技等级必须达到这个值。这是一个简单的最低限度； `-1`并不特别。使用 `SW.AllowPlayer`/`SW.AllowAI` 来限制 AI 玩家使用武器。
+- `SW.AuxTechnos` — 阵营必须至少拥有一个所列科技对象；列表为空则不加门槛。
+- `SW.NegTechnos` — 阵营不得拥有所列的任何科技对象。
+- `SW.TechLevel` — 阵营的科技等级必须达到该值。它就是个最低值，`-1` 并不特殊。要把武器只留给 AI，请用 `SW.AllowPlayer`/`SW.AllowAI`。
 
-“拥有”是`HouseExt::CountOwnedPresentAndLimboed`：本地活跃计数加上Phobos的独立边缘计数。即使工厂产品已经有了所有者，但仅靠建造是不算数的。进入运输工具或要塞后，已放置的技术仍然有效。 Limbo 跟踪不包括 `Insignificant` 和 `DontScore`；活跃计数器保留自己的本地准入规则，因此当前的`Insignificant=yes`技术可以计数。计数器通过捕获、UnInit 和保存/加载保留签名事件历史记录。
+“拥有”按 `HouseExt::CountOwnedPresentAndLimboed` 统计：原生活跃计数，加上 Phobos 另设的 Limbo 计数。仅仅建造不算，即便工厂产出物此时已有归属。已放置的科技对象进入运输载具或进驻建筑后仍然计入。Limbo 统计排除 `Insignificant` 与 `DontScore`；活跃计数器各自沿用原生的准入规则，因此一个在场的 `Insignificant=yes` 科技对象可以计入。计数器在占领、UnInit 与存读档过程中保留带符号的事件历史。
 
-## 本土身份
+## 原生实现
 
-`SWTypeExt::IsAvailable` (`src/Ext/SWType/SWHelpers.cpp`) 是整个链，按以下顺序：
+`SWTypeExt::IsAvailable`（`src/Ext/SWType/SWHelpers.cpp`）就是整条链，顺序如下：
 
 ```
 TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 → AuxBuilding → Aux/NegBuildings → Aux/NegTechnos
 ```
 
-Phobos将其安装在Ares的 `SuperWeaponTypeClass::IsAvailable` (`src/Misc/Hooks.Ares.cpp`) 上方，因此Ares之门保持在原位，而Phobos的门把它包住。技术向量是`ValueableVector<TechnoTypeClass*>`：每个令牌在每个技术系列（`TechnoTypeClass::Find`）中解析，未知名称被跳过，到达的列表替换保留的列表，并且不存在的键保留它。上文列出的建筑门控条件——原版 `AuxBuilding=` 和 Ares `SW.AuxBuildings`/`SW.NegBuildings`——仍由其现有所有者保留。
+Phobos 把它装在 Ares 的 `SuperWeaponTypeClass::IsAvailable`（`src/Misc/Hooks.Ares.cpp`）之上，因此 Ares 的门槛原位保留，Phobos 的门槛把它们包住。科技对象列表是 `ValueableVector<TechnoTypeClass*>`：每个词条在所有科技对象族中解析（`TechnoTypeClass::Find`），未知名字跳过；读到列表就替换原有列表，键缺失则保留原列表。上文提到的建筑门槛——原版 `AuxBuilding=` 与 Ares 的 `SW.AuxBuildings`/`SW.NegBuildings`——仍归各自的所有者。
 
 ## VERA20K 的归属
 
-- `rules/native_processing.rs` 读取与 Ares 键相同的有序每次传递主体中的三个键，因此稍后命名超级武器的 INI 层会再次替换其列表，并在键不存在时保持级别。
-- `rules/ruleset.rs`为每个注册定义投影一个`PhobosSuperWeaponAvailability`，在`phobos-super-availability-v1`下进行散列——该投影涵盖了效果体VERA20K尚未实现的类型。
-- `sim/superweapon/mod.rs::super_weapon_available` 是单一消费者。它首先应用技术级别测试，最后应用技术列表，围绕原版（或Ares）大门，并且授予遍历和人工智能共享它。
-- `sim/house_tracking/phobos.rs` 拥有 Limbo 计数器和放置历史记录。生命周期的 Unlimbo、Limbo、capture 和 UnInit 钩子更新它们；地图加载种子现有的不稳定 Foot 对象后作者读者。计数器和放置历史记录都会被保存并进行哈希处理。
+- `rules/native_processing.rs` 在与 Ares 键同一趟有序处理中读取这三个键：后一层 INI 再次提到该超级武器时替换其列表，键缺失时保留等级。
+- `rules/ruleset.rs` 为每个已注册定义投影一个 `PhobosSuperWeaponAvailability`，以 `phobos-super-availability-v1` 参与哈希——投影覆盖效果体尚未在 VERA20K 实现的类型。
+- `sim/superweapon/mod.rs::super_weapon_available` 是唯一的消费者：它先判 TechLevel、最后判科技对象列表，包在原版（或 Ares）门槛之外，授予流程与 AI 共用。
+- `sim/house_tracking/phobos.rs` 拥有 Limbo 计数器与放置历史。生命周期的 Unlimbo、Limbo、占领与 UnInit 钩子更新它们；地图加载在作者读取器之后，为既有的 Limbo 步兵对象播种。计数器与放置历史都参与存档与哈希。
 
-不具备此功能的构建不会读取任何键并保留原版 `AuxBuilding` 门。
+不具备该能力的构建不读取任何键，保留原版 `AuxBuilding` 门槛。

@@ -1,19 +1,17 @@
 ---
 layout: default
-title: "可选的 Ares PCX 侧边栏图标"
+title: "可选的 Ares PCX 建造图标"
 lang: zh-CN
 ---
 
-# 可选的 Ares PCX 侧边栏图标
+# 可选的 Ares PCX 建造图标
 
-*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
+只要对局按 [Ares](ares.md) 运行，每个构建都会绘制 ART 中的 `CameoPCX` 与 `AltCameoPCX`，以及 SuperWeaponType 的规则键 `SidebarPCX`；其他对局忽略这些键。文件名要连扩展名一起写。普通与精英键只从该类型在规则里 `Image` 指定的 ART 节读取；该节自身的 `Image` 重定向不影响这两处读取。给出名字后统一转小写，并限制在 31 字节以内。`none` 与 `<none>` 是要按字面尝试的文件名，不是“清空”标记。
 
-在每个构建中，[Ares](ares.md) 游戏都会绘制 ART `CameoPCX` 和 `AltCameoPCX`，以及 SuperWeaponType 规则键 `SidebarPCX`。其他游戏会忽略这些键。文件名包括其扩展名。普通键和升级键只能从类型的规则 `Image` ART 部分读取；该部分自己的 `Image` 重定向不会重定向这些读取。当前名称采用小写形式，且长度限制为 31 个字节。 `none` 和 `<none>` 是字面尝试的文件名，而不是明确的标记。
+现有的资产管理器与 PCX 解码器提供索引像素及其内嵌调色板。带 `--features phobos` 时，3 平面 24 位 PCX 也能加载，颜色按存储值直接使用：Phobos 的 `RGB_PCX_Loader`（`0x6B9D9C`）保留 gamemd 解码器由此打包出的 16 位表面。没有 Phobos 时，gamemd 的调色板转换会把这类文件弄花，VERA 则保留 SHP 后备。加载成功的精英 PCX 优先于普通 PCX，普通 PCX 优先于精英 SHP；PCX 加载失败则回落到现有的 SHP 路径。加载成功的透明 PCX 会保持选中。以 RGB565 打包的洋红为透明，黑色为不透明。目标画布为 60x48，源像素范围原样保留、不做拉伸。
 
-现有的资产管理器和 PCX 解码器提供索引像素及其嵌入式调色板。对于 `--features phobos`，3 平面 24 位 PCX 也会加载，其颜色用作存储：Phobos `RGB_PCX_Loader` (`0x6B9D9C`) 保留 16 位表面 gamemd 的解码器包。如果没有 Phobos，gamemd 的调色板转换会导致此类文件出现乱码，而 VERA 则保留 SHP 后备。升级加载的 PCX 优先于普通 PCX；普通 PCX 优先于升级的 SHP。失败的 PCX 负载会回退到现有的 SHP 路径。成功加载的透明 PCX 保持选中状态。 RGB565 包装的洋红色是透明的；黑色是不透明的。目标画布为 60x48，而源像素范围保留而不拉伸。
+钩子：`StripClass_Draw_DrawPCX`（`0x6A9A43`，Ares.dll `1005E300`）把加载好的 PCX 贴到建造图标格上（`render::sidebar_cameo_atlas`）；`CameoIsElite`（`1003D800`）对该玩家回答“是”时，`TechnoTypeClass_GetCameo`（`0x712045`，`1005E480`）改选精英图像（`app::presentation::sidebar_render::shows_alt_cameo`）。
 
-钩子：StripClass_Draw_DrawPCX（`0x6A9A43`、Ares.dll `1005E300`）将加载的 PCX 位块传送到图标单元格（`render::sidebar_cameo_atlas`）上，并且当 CameoIsElite（`1003D800`）为玩家（`app::presentation::sidebar_render::shows_alt_cameo`）应答时，TechnoTypeClass_GetCameo（`0x712045`、`1005E480`）选取升级的图像。
+图集是派生的表现层状态。对象、精英与超级武器条目各占一个命名空间，以类型标识为键。因此两个共用同一张缺失 PCX 的超级武器可以保住各自不同的 SHP 后备，超级武器也不会在 ID 冲突时继承对象的精英图标。本功能不引入任何新的模拟状态或快照状态。
 
-图集是导出的呈现状态。对象、升级和超级武器条目具有由类型标识键控的独立命名空间。因此，共享缺失 PCX 的两个超级武器可以保留不同的 SHP 后备，并且超级武器无法在 ID 冲突时继承对象的升级图标。此功能不会引入新的模拟或快照状态。
-
-[23-control original-instruction corpus](../../tools/sidebar_oracle/pcx_cameos.md) 建立有界的文件名读取、选择、调色板打包和文字透明度。渲染器回归消耗这些黄金并通过生产解码器和收集器传递合成 PCX 文件。控件提供一些运行时服务；它们不执行完整的本机文件解码器、GPU 呈现或 DLL 启动。 24 位路径来自读取解码器、缓存负载和 Phobos 源，而不是来自该语料库。整个模组的视觉对等尚未建立。现有的猜测 SHP 后备文件名仍然是一个单独的预先存在的限制。不包含模组资产或资源适配器。
+[含 23 个对照项的原始指令语料](../../tools/sidebar_oracle/pcx_cameos.md)确立了文件名读取的边界、选择、调色板打包与颜色字透明度。渲染回归测试消费这些基准，并把合成的 PCX 文件送进生产解码器与收集器。对照项提供了部分运行时服务，但不执行完整的原生文件解码器、GPU 呈现或 DLL 启动。24 位路径来自阅读解码器、缓存加载与 Phobos 源码，而不是本语料。整模组的视觉一致性尚未确立；既有的“猜测 SHP 后备文件名”仍是一项独立的既有局限。不包含模组素材或资源适配器。
