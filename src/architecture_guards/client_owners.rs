@@ -229,7 +229,6 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/lan_service/setup_room.rs", 3),
     ("app/loading/pump.rs", 12),
     ("app/loading/transitions.rs", 2),
-    ("app/map_picture/session.rs", 1),
     ("app/match_runtime/narrative_sync.rs", 3),
     ("app/match_runtime/restore.rs", 1),
     ("app/match_runtime/scenario_pause.rs", 1),
@@ -765,7 +764,8 @@ const PLAY_STATE: Why = Why(
 /// The client's owner structs whose slots are scanned, by file: AppState's
 /// slot types (the guard checks they stay in step with AppState), and
 /// the owners that most code takes in their owner's place: the match's
-/// per-match parts (input, presentation, sound and diagnostics), the
+/// per-match parts (input, presentation, sound and diagnostics), the maps'
+/// parts (scenario catalog, game types, map library and map pictures), the
 /// skirmish and multiplayer pages' shared state, and the saved Options
 /// profile. Render resources such as `GpuContext` are leaves: owner types
 /// that `RendererState` holds.
@@ -776,6 +776,10 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/diagnostics/state.rs", "DiagnosticsState"),
     ("app/frontend/state.rs", "FrontendState"),
     ("app/input/state.rs", "MatchInputState"),
+    ("app/map_library.rs", "MapLibrary"),
+    ("app/map_picture/pictures.rs", "MapPictures"),
+    ("app/maps.rs", "Maps"),
+    ("app/maps.rs", "SkirmishModes"),
     ("app/match_audio.rs", "MatchAudioState"),
     ("app/match_diagnostics.rs", "MatchDiagnosticsState"),
     ("app/match_runtime/state.rs", "MatchState"),
@@ -786,6 +790,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/process_exit.rs", "ProcessExit"),
     ("app/process_random.rs", "ProcessRandom"),
     ("app/renderer_state.rs", "RendererState"),
+    ("app/scenario_catalog.rs", "ScenarioCatalog"),
     ("app/startup.rs", "Startup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
@@ -912,7 +917,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "shell_route"),
     ("FrontendState", "shell_slide_active_shell"),
     ("FrontendState", "single_player_shell_state"),
-    ("FrontendState", "skirmish_modes"),
     ("FrontendState", "skirmish_preview_texture"),
     ("FrontendState", "skirmish_shell_chrome"),
     ("FrontendState", "skirmish_shell_state"),

@@ -210,11 +210,6 @@ pub(crate) struct FrontendState {
     pub(crate) shell_route: crate::app::shell_route::ShellRoute,
     /// Which screen is currently active (MainMenu, Loading, InGame).
     pub(crate) screen: GameScreen,
-    /// Scenario records + their projected shell map entries (F11): one owner,
-    /// projection re-derived on every mutation so indices cannot drift.
-    pub(crate) scenario_catalog: crate::app::scenario_catalog::ScenarioCatalog,
-    /// MPModes rows used by the native Choose Map modal.
-    pub(crate) skirmish_modes: Vec<crate::skirmish_modes::SkirmishGameMode>,
     pub(crate) loading_session: Option<crate::app::loading::pump::LoadingSession>,
     /// Generation running on a worker, if any. Generating a map takes long
     /// enough to freeze the window if done inline, which also means the
@@ -236,12 +231,8 @@ pub(crate) struct FrontendState {
     /// persistence of the old app field. Match paths read the runtime-bound
     /// copy via `overlay_registry()`.
     pub(crate) shell_preview_overlay_registry: Option<std::sync::Arc<OverlayTypeRegistry>>,
-    /// The online map library's catalog and Choose Map's map download.
-    pub(crate) map_library: crate::app::map_library::MapLibrary,
     /// The online login page's lobby counts.
     pub(crate) login_info: crate::app::shell_wol::login_info::LoginInfo,
-    /// VERA's own map pictures for the setup screens' previews.
-    pub(crate) map_pictures: crate::app::map_picture::MapPictures,
     /// The mod this run reads on top of the game folder (`app::mods`).
     pub(crate) mods: crate::app::mods::Mods,
     /// The release check, its main-menu offer and the download (desktop only).

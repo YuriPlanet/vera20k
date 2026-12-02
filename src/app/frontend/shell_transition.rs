@@ -26,6 +26,7 @@ use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::menu_page::MenuPageSpec;
 
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 pub(crate) use crate::ui::shell::slide::{
@@ -416,6 +417,7 @@ pub(crate) fn invalidate_main_menu_dialog_instance(frontend: &mut FrontendState)
 pub(crate) fn drive_shell_entry(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -470,6 +472,7 @@ pub(crate) fn drive_shell_entry(
     show_completion(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -485,6 +488,7 @@ pub(crate) fn drive_shell_entry(
 fn show_completion(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -500,6 +504,7 @@ fn show_completion(
             return crate::app::shell_network_setup::show_statics(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -508,7 +513,7 @@ fn show_completion(
         ShellSlideKind::Skirmish => {
             let (title, game_type, map_label) =
                 crate::app::frontend::skirmish_shell_render::skirmish_right_panel_label_strings(
-                    frontend, strings,
+                    frontend, maps, strings,
                 );
             let statics = &mut frontend.skirmish_shell_state.statics;
             return statics.show(&title, &game_type, &map_label, now);

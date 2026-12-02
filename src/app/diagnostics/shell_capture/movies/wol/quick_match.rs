@@ -401,6 +401,7 @@ impl WolCapture {
     fn qm_host(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let options = crate::app::shell_wol::test_service_matchbot_options(
             &state.frontend,
+            &state.maps,
             state.platform.game_config(),
             &state.match_state,
             &state.process_assets,
@@ -648,6 +649,7 @@ impl WolCapture {
     fn qm_guest(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let mut options = crate::app::shell_wol::test_service_matchbot_options(
             &state.frontend,
+            &state.maps,
             state.platform.game_config(),
             &state.match_state,
             &state.process_assets,
@@ -753,7 +755,7 @@ impl WolCapture {
             options.launch.selected_map_file = Some(QC_HOST_MAP.to_owned());
             options.map_metadata = crate::app::shell_network_setup::local_map_metadata(
                 state.platform.game_config(),
-                &state.frontend.scenario_catalog,
+                state.maps.catalog(),
                 &state.process_assets,
                 QC_HOST_MAP,
             )?;

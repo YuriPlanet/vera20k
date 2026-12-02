@@ -36,6 +36,7 @@ use super::{
 use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -844,6 +845,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }) {
             cancel_watch_start(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
                 &mut service,
@@ -964,6 +966,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                     } else {
                         notice(
                             &mut state.frontend,
+                            &state.maps,
                             &state.platform.window,
                             &state.match_state,
                             &state.process_assets,
@@ -979,6 +982,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             restore_accepted_options(state, &service);
             notice(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform.window,
                 &state.match_state,
                 &state.process_assets,
@@ -1002,6 +1006,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 log::warn!("Could not watch the match: {error:#}");
                 fail_watch(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &mut state.match_state,
                     &state.strings,
@@ -1016,6 +1021,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         poll_maps(
             &mut state.frontend,
+            &state.maps,
             &state.platform,
             &mut state.match_state,
             &state.process_assets,
@@ -1027,6 +1033,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             log::warn!("Could not watch the match: {error:#}");
             fail_watch(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
                 &state.strings,
@@ -1053,6 +1060,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         show_problem_line(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
@@ -1066,6 +1074,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
 
 fn notice(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1076,6 +1085,7 @@ fn notice(
     crate::app::shell_lan::append_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1090,6 +1100,7 @@ fn notice(
 /// The room's map transfer runs only between matches.
 fn poll_maps(
     frontend: &mut FrontendState,
+    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -1100,6 +1111,7 @@ fn poll_maps(
     if !service.spawned && service.pending.is_none() && service.match_id.is_none() {
         maps::poll(
             frontend,
+            maps,
             platform,
             match_state,
             process_assets,
@@ -1130,6 +1142,7 @@ fn problem_chat_open(
 
 fn show_problem_line(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -1156,6 +1169,7 @@ fn show_problem_line(
     {
         notice(
             frontend,
+            maps,
             window,
             match_state,
             process_assets,
@@ -1184,6 +1198,7 @@ fn fail_start(state: &mut AppState, text: &str) {
         protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Idle);
         notice(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
             &state.process_assets,

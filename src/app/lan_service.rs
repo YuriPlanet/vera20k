@@ -6,6 +6,7 @@
 //! explicit VERA transport adaptation; application messages remain the native
 //! 455-byte protocol from5DF9E0/5DFE00/5E00B0.
 
+use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -1222,6 +1223,7 @@ pub(crate) fn restart_lobby_visit(
 fn reject_setup_compatibility(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -1230,6 +1232,7 @@ fn reject_setup_compatibility(
     super::shell_lan::append_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1260,6 +1263,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
             let step = reject_setup_compatibility(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -1279,6 +1283,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
         let step = reject_setup_compatibility(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1366,6 +1371,7 @@ fn reopen_lobby_on_new_network(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -1376,6 +1382,7 @@ fn reopen_lobby_on_new_network(
         platform,
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1385,6 +1392,7 @@ fn reopen_lobby_on_new_network(
         project_games(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1393,6 +1401,7 @@ fn reopen_lobby_on_new_network(
         project_players(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1406,6 +1415,7 @@ pub(crate) fn open(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -1420,6 +1430,7 @@ pub(crate) fn open(
         super::shell_lan::report_error(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1441,6 +1452,7 @@ pub(crate) fn open(
             report_ports_unavailable(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1463,6 +1475,7 @@ pub(crate) fn unavailable(
 pub(crate) fn report_ports_unavailable(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -1476,6 +1489,7 @@ pub(crate) fn report_ports_unavailable(
     super::shell_lan::report_error(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1510,6 +1524,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1579,6 +1594,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
     drain_requests(
         &state.renderer,
         &mut state.frontend,
+        &state.maps,
         &mut state.match_state,
         &state.process_assets,
         &state.strings,
@@ -1599,6 +1615,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         let steps = advance_departure(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1783,6 +1800,7 @@ struct SetupTransportObservation {
 fn advance_departure(
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -1805,6 +1823,7 @@ fn advance_departure(
             super::shell_lan::service_event(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -1829,6 +1848,7 @@ fn advance_departure(
 
 pub(crate) fn request_setup_back(
     frontend: &mut crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
 ) -> anyhow::Result<()> {
     let now = super::match_runtime::frame_pacer::frame_bucket(
@@ -1847,7 +1867,7 @@ pub(crate) fn request_setup_back(
         .as_ref()
         .is_some_and(|protocol| protocol.editable())
     {
-        super::shell_network_setup::remember_setup(frontend, match_state);
+        super::shell_network_setup::remember_setup(frontend, maps, match_state);
     }
     super::shell_network_setup::lock_lan_departure(&mut frontend.network_setup_protocol);
     Ok(())
@@ -2130,6 +2150,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             super::shell_lan::append_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -2401,6 +2422,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             project_games(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -2559,6 +2581,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 observe_participant(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -2581,6 +2604,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             observe_participant(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -2702,6 +2726,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 super::shell_lan::service_event(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,

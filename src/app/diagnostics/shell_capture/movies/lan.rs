@@ -5,6 +5,7 @@
 use super::*;
 use crate::app::frontend::skirmish_session::cooperative::encode_name;
 use crate::app::input::multiplayer_setup as setup_input;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{
     NetworkMapMetadata, NetworkSendRequest, NetworkVacancy, SessionMode,
 };
@@ -606,7 +607,7 @@ impl LanCapture {
     }
     fn host_options(
         &self,
-        frontend: &FrontendState,
+        maps: &Maps,
         session: &MatchSession,
         process_assets: &ProcessAssets,
     ) -> Result<SkirmishLaunchSession> {
@@ -617,10 +618,9 @@ impl LanCapture {
         let values = &self.inputs["host_options"];
         let mode_id = values["mode_id"].as_i64().context("native mode")? as i32;
         let mode = if self.target == LanTarget::CoopGuest {
-            cooperative_mode(&frontend.skirmish_modes)?
+            cooperative_mode(maps.modes())?
         } else {
-            frontend
-                .skirmish_modes
+            maps.modes()
                 .iter()
                 .find(|m| m.id == mode_id)
                 .context("retail native mode")?
@@ -629,13 +629,12 @@ impl LanCapture {
         let file = if self.target == LanTarget::CoopGuest {
             COOP_MAP
         } else if self.target.missing_map() {
-            self.assert_map_absent(&frontend.scenario_catalog, process_assets)?;
+            self.assert_map_absent(maps.catalog(), process_assets)?;
             TRANSFER_FILE
         } else {
             let file = values["map"].as_str().context("native map")?;
             ensure!(
-                frontend
-                    .scenario_catalog
+                maps.catalog()
                     .shell_maps()
                     .iter()
                     .any(|m| m.file_name.eq_ignore_ascii_case(file)),
@@ -679,7 +678,7 @@ impl LanCapture {
                 map_metadata: if self.target == LanTarget::CoopGuest {
                     setup::local_map_metadata(
                         state.platform.game_config(),
-                        &state.frontend.scenario_catalog,
+                        state.maps.catalog(),
                         &state.process_assets,
                         COOP_MAP,
                     )?
@@ -829,12 +828,13 @@ impl LanCapture {
         &mut self,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
         frame: u32,
     ) -> Result<()> {
-        let mode_id = cooperative_mode(&frontend.skirmish_modes)?.id;
+        let mode_id = cooperative_mode(maps.modes())?.id;
         let launch = match_state.session.network_setup().context("BC")?;
         ensure!(launch.mode.id == mode_id, "Use Map left Cooperative");
         let file = launch.selected_map_file.clone().context("campaign map")?;
@@ -858,8 +858,15 @@ impl LanCapture {
             text.starts_with("C0,1,0,"),
             "C0 names another campaign: {text}"
         );
-        let view =
-            setup::view(renderer, frontend, match_state, process_assets, strings).context("BC")?;
+        let view = setup::view(
+            renderer,
+            frontend,
+            maps,
+            match_state,
+            process_assets,
+            strings,
+        )
+        .context("BC")?;
         ensure!(
             view.cooperative && view.cooperative_description.is_some(),
             "BC lacks the campaign description"
@@ -924,6 +931,7 @@ impl LanCapture {
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1239,6 +1247,7 @@ impl LanCapture {
                         lobby::append_chat(
                             &state.renderer,
                             &mut state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -1267,6 +1276,7 @@ impl LanCapture {
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
+                            &state.maps,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -1294,6 +1304,7 @@ impl LanCapture {
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
+                            &state.maps,
                             &mut state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -1378,6 +1389,7 @@ impl LanCapture {
                     lobby::service_event(
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1547,6 +1559,7 @@ impl LanCapture {
                         let layout = setup_input::layout(
                             &state.renderer,
                             &state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -1613,8 +1626,8 @@ impl LanCapture {
                                 .mode
                                 .id;
                             let index = state
-                                .frontend
-                                .scenario_catalog
+                                .maps
+                                .catalog()
                                 .shell_maps()
                                 .iter()
                                 .position(|map| map.player_capacity >= 3)
@@ -1622,6 +1635,7 @@ impl LanCapture {
                             crate::app::shell_network_setup::commit_map_selection(
                                 state.platform.game_config(),
                                 &mut state.frontend,
+                                &state.maps,
                                 &mut state.match_state,
                                 &state.process_assets,
                                 mode_id,
@@ -1745,6 +1759,7 @@ impl LanCapture {
                             let view = setup::view(
                                 &state.renderer,
                                 &state.frontend,
+                                &state.maps,
                                 &state.match_state,
                                 &state.process_assets,
                                 &state.strings,
@@ -1887,6 +1902,7 @@ impl LanCapture {
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -1895,6 +1911,7 @@ impl LanCapture {
                 let layout = setup_input::layout(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -2097,6 +2114,7 @@ impl LanCapture {
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -2205,7 +2223,7 @@ impl LanCapture {
                     )?;
                     self.assert_guest_order(&state.match_state.session, true)?;
                     let launch = self.host_options(
-                        &state.frontend,
+                        &state.maps,
                         &state.match_state.session,
                         &state.process_assets,
                     )?;
@@ -2233,6 +2251,7 @@ impl LanCapture {
                         setup::view(
                             &state.renderer,
                             &state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.process_assets,
                             &state.strings
@@ -2260,6 +2279,7 @@ impl LanCapture {
                     let view = setup::view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2336,6 +2356,7 @@ impl LanCapture {
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -2358,6 +2379,7 @@ impl LanCapture {
                     let view = setup::view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2379,7 +2401,7 @@ impl LanCapture {
                     LanTarget::Accepted | LanTarget::StartPromptAccepted => self.settle(state),
                     LanTarget::ColorChange => {
                         let mut launch = self.host_options(
-                            &state.frontend,
+                            &state.maps,
                             &state.match_state.session,
                             &state.process_assets,
                         )?;
@@ -2399,7 +2421,7 @@ impl LanCapture {
                     }
                     LanTarget::HostChange => {
                         let mut launch = self.host_options(
-                            &state.frontend,
+                            &state.maps,
                             &state.match_state.session,
                             &state.process_assets,
                         )?;
@@ -2528,6 +2550,7 @@ impl LanCapture {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &state.match_state,
                         &state.strings,
                         &mut sounds,
@@ -2548,6 +2571,7 @@ impl LanCapture {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &state.match_state,
                         &state.strings,
                         &mut sounds,
@@ -2586,6 +2610,7 @@ impl LanCapture {
                     self.assert_cooperative_campaign_used(
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2883,6 +2908,7 @@ impl LanCapture {
                     super::super::skirmish::press_diplomacy_tab(state)?;
                     let view = crate::app::input::diplomacy::view(
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.strings,
                     );
@@ -3081,6 +3107,7 @@ impl LanCapture {
                 super::super::skirmish::press_diplomacy_tab(state)?;
                 let view = crate::app::input::diplomacy::view(
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.strings,
                 );
@@ -3430,7 +3457,13 @@ impl LanCapture {
             ))
         };
         let row = |state: &AppState| {
-            diplomacy::view(&state.frontend, &state.match_state, &state.strings).rows[1]
+            diplomacy::view(
+                &state.frontend,
+                &state.maps,
+                &state.match_state,
+                &state.strings,
+            )
+            .rows[1]
                 .as_ref()
                 .and_then(|row| row.allies)
         };
@@ -3615,7 +3648,13 @@ impl LanCapture {
                 )
                 .context("0x73 has no hit geometry")?;
                 let checked = |state: &AppState| {
-                    diplomacy::view(&state.frontend, &state.match_state, &state.strings).rows[1]
+                    diplomacy::view(
+                        &state.frontend,
+                        &state.maps,
+                        &state.match_state,
+                        &state.strings,
+                    )
+                    .rows[1]
                         .as_ref()
                         .and_then(|row| row.chat)
                         .map(|chat| chat.checked)
@@ -3805,7 +3844,13 @@ impl LanCapture {
             }
             2 => {
                 ensure!(
-                    diplomacy::view(&state.frontend, &state.match_state, &state.strings).taunts
+                    diplomacy::view(
+                        &state.frontend,
+                        &state.maps,
+                        &state.match_state,
+                        &state.strings
+                    )
+                    .taunts
                         == Some(true),
                     "TauntsOn is not shown checked"
                 );
@@ -3821,7 +3866,13 @@ impl LanCapture {
                 let rect = layout.control_rect(DiplomacyControl::Taunts);
                 click_in_game(state, RectPx::new(rect.x + 40, rect.y, rect.w - 40, rect.h));
                 ensure!(
-                    diplomacy::view(&state.frontend, &state.match_state, &state.strings).taunts
+                    diplomacy::view(
+                        &state.frontend,
+                        &state.maps,
+                        &state.match_state,
+                        &state.strings
+                    )
+                    .taunts
                         == Some(true),
                     "a caption press toggled TauntsOn"
                 );
@@ -3833,7 +3884,13 @@ impl LanCapture {
                     ),
                 );
                 ensure!(
-                    diplomacy::view(&state.frontend, &state.match_state, &state.strings).taunts
+                    diplomacy::view(
+                        &state.frontend,
+                        &state.maps,
+                        &state.match_state,
+                        &state.strings
+                    )
+                    .taunts
                         == Some(false),
                     "the TauntsOn icon press left it checked"
                 );
@@ -4010,7 +4067,7 @@ fn click_cooperative_mode(state: &mut AppState) -> Result<Vec<String>> {
         &state.renderer,
         &state.frontend,
     );
-    let mode_id = cooperative_mode(&state.frontend.skirmish_modes)?.id;
+    let mode_id = cooperative_mode(state.maps.modes())?.id;
     let modal = state
         .frontend
         .skirmish_shell_state
@@ -4256,6 +4313,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &mut state.maps,
             &state.match_state,
             &state.strings,
             &mut sounds,
@@ -4275,6 +4333,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &mut state.maps,
             &state.match_state,
             &state.strings,
             &mut sounds,
@@ -4302,6 +4361,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut state.platform,
             &state.renderer,
             &mut state.frontend,
+            &mut state.maps,
             &mut state.match_state,
             &mut state.process_assets,
             &state.strings,
@@ -4374,6 +4434,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
     let rect = setup_input::layout(
         &state.renderer,
         &state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,

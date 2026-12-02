@@ -9,6 +9,7 @@ use std::path::Path;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::loading::init::MapMenuEntry;
+use crate::app::maps::Maps;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -436,13 +437,15 @@ pub(super) fn ensure_random_map_setup_preview_texture(
 }
 
 /// The file name of the record the preview box belongs to: what
-/// [`crate::app::map_picture::picture_for_map`] asks the picture for. The
+/// [`crate::app::maps::Maps::picture_for_map`] asks the picture for. The
 /// chooser's selection when it is up, the setup page's otherwise, both
 /// through the same index ([`preview_map_idx`]).
-pub(super) fn selected_record_file_name(frontend: &FrontendState) -> Option<&str> {
-    let index = preview_map_idx(frontend)?;
-    frontend
-        .scenario_catalog
+pub(super) fn selected_record_file_name<'a>(
+    frontend: &FrontendState,
+    maps: &'a Maps,
+) -> Option<&'a str> {
+    let index = preview_map_idx(frontend, maps)?;
+    maps.catalog()
         .records()
         .get(index)
         .map(|record| record.file_name.as_str())
@@ -452,7 +455,7 @@ pub(super) fn selected_record_file_name(frontend: &FrontendState) -> Option<&str
 /// (the loop callback `0x005E66F0` reloads the preview for every new
 /// highlight and restores the session's map afterwards); otherwise the
 /// committed one.
-pub(super) fn preview_map_idx(frontend: &FrontendState) -> Option<usize> {
+pub(super) fn preview_map_idx(frontend: &FrontendState, maps: &Maps) -> Option<usize> {
     let shell = &frontend.skirmish_shell_state;
     let chooser = shell
         .choose_map_modal
@@ -464,10 +467,9 @@ pub(super) fn preview_map_idx(frontend: &FrontendState) -> Option<usize> {
     }
     chooser
         .and_then(|modal| modal.selected_record_index())
-        .and_then(|record| frontend.scenario_catalog.records().get(record))
+        .and_then(|record| maps.catalog().records().get(record))
         .and_then(|record| {
-            frontend
-                .scenario_catalog
+            maps.catalog()
                 .shell_maps()
                 .iter()
                 .position(|map| map.file_name.eq_ignore_ascii_case(&record.file_name))
@@ -479,6 +481,7 @@ pub(super) fn ensure_selected_preview_texture(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     preview_box: RectPx,
@@ -486,7 +489,7 @@ pub(super) fn ensure_selected_preview_texture(
     if ensure_random_map_setup_preview_texture(renderer, frontend) {
         return;
     }
-    let Some(selected_map_idx) = preview_map_idx(frontend) else {
+    let Some(selected_map_idx) = preview_map_idx(frontend, maps) else {
         frontend.skirmish_preview_texture = None;
         return;
     };
@@ -494,6 +497,7 @@ pub(super) fn ensure_selected_preview_texture(
         platform,
         renderer,
         frontend,
+        maps,
         process_assets,
         settings,
         selected_map_idx,
@@ -507,16 +511,13 @@ pub(super) fn ensure_map_preview_texture(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     selected_map_idx: usize,
     preview_box: RectPx,
 ) {
-    let selected_entry = frontend
-        .scenario_catalog
-        .shell_maps()
-        .get(selected_map_idx)
-        .cloned();
+    let selected_entry = maps.catalog().shell_maps().get(selected_map_idx).cloned();
     // PreviewClass689D30 applies Header reads even when no preview bitmap is
     // available. The retained Scenario header belongs to the process runtime.
     if let Some(entry) = selected_entry.as_ref() {
@@ -544,19 +545,15 @@ pub(super) fn ensure_map_preview_texture(
         .as_ref()
         .and_then(|entry| decode_preview_for_map_entry(entry, ra2_dir, process_assets.manager()))
         // A bundled or downloadable row carries preview bytes outside the install folder.
-        .or_else(|| crate::app::map_library::catalog_preview(frontend, selected_map_idx));
+        .or_else(|| crate::app::map_library::catalog_preview(maps, selected_map_idx));
     // VERA's own picture of the map, once one is kept, shrunk here by area to
     // the size the box shows it at: it is up to eight times that size, and the
     // GPU's linear filter, which reads four texels, would alias the shrink.
     if hd_setting
         && selected_entry.is_some()
         && !selected_is_random_sentinel
-        && let Some(picture) = crate::app::map_picture::picture_for_map(
-            platform,
-            frontend,
-            process_assets,
-            selected_map_idx,
-        )
+        && let Some(picture) =
+            maps.picture_for_map(platform, &frontend.mods, process_assets, selected_map_idx)
         && preview_fits_texture(
             picture.width,
             picture.height,
@@ -717,6 +714,7 @@ pub(super) fn ensure_zoom_texture(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     input: &MatchInputState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -745,7 +743,7 @@ pub(super) fn ensure_zoom_texture(
             let briefing = preview.briefing.get_or_init(|| {
                 crate::app::map_library::briefing(
                     platform,
-                    shared,
+                    maps,
                     process_assets,
                     strings,
                     preview.selected_map_idx,

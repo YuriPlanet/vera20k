@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -275,6 +276,7 @@ pub(super) fn append_received_line(
 /// row. Returns false when nothing took the line.
 pub(super) fn current_window_line(
     frontend: &mut FrontendState,
+    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -316,6 +318,7 @@ pub(super) fn current_window_line(
         crate::app::shell_lan::append_chat(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,

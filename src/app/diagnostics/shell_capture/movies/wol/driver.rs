@@ -749,10 +749,8 @@ impl WolCapture {
                     ensure!(
                         requests
                             == [WolServiceRequest::JoinChannel {
-                                channel: local_games(
-                                    &state.frontend.scenario_catalog,
-                                    &state.process_assets
-                                )[0]
+                                channel: local_games(state.maps.catalog(), &state.process_assets)
+                                    [0]
                                 .clone(),
                                 key: String::new(),
                             }],
@@ -794,7 +792,7 @@ impl WolCapture {
             WolPhase::Joining if state.frontend.shell_exit.is_none() => {
                 // The result arrives once 0x113 is hidden.
                 let mut channel =
-                    local_games(&state.frontend.scenario_catalog, &state.process_assets)[0].clone();
+                    local_games(state.maps.catalog(), &state.process_assets)[0].clone();
                 channel.users += 1;
                 service_event(
                     state,
@@ -1306,6 +1304,7 @@ impl WolCapture {
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
+                        &state.maps,
                         &state.match_state.input,
                         &state.strings,
                     );
@@ -1338,6 +1337,7 @@ impl WolCapture {
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
+                        &state.maps,
                         &state.match_state.input,
                         &state.strings,
                     );
@@ -1383,6 +1383,7 @@ impl WolCapture {
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
+                        &state.maps,
                         &state.match_state.input,
                         &state.strings,
                     );
@@ -1420,6 +1421,7 @@ impl WolCapture {
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
+                        &state.maps,
                         &state.match_state.input,
                         &state.strings,
                     );
@@ -1630,6 +1632,7 @@ impl WolCapture {
                     let crates = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1646,6 +1649,7 @@ impl WolCapture {
                     let layout = crate::app::input::multiplayer_setup::layout(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1661,6 +1665,7 @@ impl WolCapture {
                         setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -1700,6 +1705,7 @@ impl WolCapture {
                         setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -1714,6 +1720,7 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1801,6 +1808,7 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1872,6 +1880,7 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1912,6 +1921,7 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -1919,6 +1929,7 @@ impl WolCapture {
                     let layout = crate::app::input::multiplayer_setup::layout(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2010,6 +2021,7 @@ impl WolCapture {
                     let wide = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2026,6 +2038,7 @@ impl WolCapture {
                     let layout = crate::app::input::multiplayer_setup::layout(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2064,6 +2077,7 @@ impl WolCapture {
                             && setup_view(
                                 &state.renderer,
                                 &state.frontend,
+                                &state.maps,
                                 &state.match_state,
                                 &state.process_assets,
                                 &state.strings,
@@ -2086,6 +2100,7 @@ impl WolCapture {
                         ) && setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -2102,6 +2117,7 @@ impl WolCapture {
                     let foot = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2150,12 +2166,11 @@ impl WolCapture {
                         .context("room setup")?
                         .mode
                         .id;
-                    let mode =
-                        crate::skirmish_modes::mode_by_id(&state.frontend.skirmish_modes, mode_id)
-                            .context("the room's mode")?;
+                    let mode = crate::skirmish_modes::mode_by_id(state.maps.modes(), mode_id)
+                        .context("the room's mode")?;
                     let two = state
-                        .frontend
-                        .scenario_catalog
+                        .maps
+                        .catalog()
                         .records()
                         .iter()
                         .position(|map| {
@@ -2168,6 +2183,7 @@ impl WolCapture {
                     crate::app::shell_network_setup::commit_map_selection(
                         state.platform.game_config(),
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                         mode_id,
@@ -2264,6 +2280,7 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2290,6 +2307,7 @@ impl WolCapture {
                     let watched = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -2363,6 +2381,7 @@ impl WolCapture {
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,

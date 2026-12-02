@@ -10,6 +10,7 @@ use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -107,6 +108,7 @@ pub(crate) fn dispatch_launcher_preview_event(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
@@ -154,7 +156,8 @@ pub(crate) fn dispatch_launcher_preview_event(
         // The open Options page reads its captions again once the events
         // have run.
         E::LanguageSelected(tag) => {
-            if crate::app::shell_main_menu::use_language(frontend, match_state, strings, &tag) {
+            if crate::app::shell_main_menu::use_language(frontend, maps, match_state, strings, &tag)
+            {
                 settings.choose_language(tag);
             }
         }
@@ -172,6 +175,7 @@ pub(crate) fn dispatch_launcher_preview_event(
                 platform,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -207,6 +211,7 @@ fn apply_box(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     strings: &mut Strings,
@@ -242,7 +247,12 @@ fn apply_box(
         // titles follow, as on a language change.
         C::ShowStringKeys => {
             crate::i18n::set_show_string_keys(on);
-            crate::app::shell_main_menu::refresh_string_key_labels(frontend, match_state, strings);
+            crate::app::shell_main_menu::refresh_string_key_labels(
+                frontend,
+                maps,
+                match_state,
+                strings,
+            );
         }
         // A rule switch, as Terrain Deformation is: the next offline
         // scenario's rules read it, so a running match keeps what it started

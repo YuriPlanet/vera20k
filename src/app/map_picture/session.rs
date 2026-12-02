@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use super::canvas::{Canvas, Field, Picture, Place, Resource, Tile, WorldRect, tiles};
 use super::{MapPictureRequest, PictureArea, placement};
-use crate::app::AppState;
+use crate::app::loading::pump::LoadingRequest;
 use crate::app::presentation::render::GameRenderOutput;
 use crate::map::map_file::MapHeader;
 use crate::map::preview::DecodedPreview;
@@ -78,14 +78,18 @@ impl MapPictureSession {
         FRAME
     }
 
-    /// Check the map is the one asked for, then start loading it.
-    pub(crate) fn prepare_state(&mut self, state: &mut AppState) -> Result<()> {
-        let config = state
-            .platform
+    /// Check the map is the one asked for, and the Battle that loads it, for
+    /// the hidden run to start ([`crate::app::hidden_run`]).
+    pub(crate) fn prepare(
+        &mut self,
+        platform: &mut crate::app::PlatformState,
+        maps: &crate::app::maps::Maps,
+        process_assets: &mut crate::app::process_assets::ProcessAssets,
+    ) -> Result<LoadingRequest> {
+        let config = platform
             .game_config()
             .context("VERA20k has no game folder")?;
-        let assets = state
-            .process_assets
+        let assets = process_assets
             .manager()
             .context("the game's archives are not loaded")?;
         let loaded = crate::map::source::load_map_ini_by_name_or_path_with_assets(
@@ -118,13 +122,13 @@ impl MapPictureSession {
 
         let mut session = crate::app::initialize::quickplay_launch_session(
             self.request.map.clone(),
-            &state.frontend.skirmish_modes,
+            maps.modes(),
         )
         .context("the game has no Battle mode")?;
         session.options.shroud = false;
         session.options.fog_of_war = false;
         crate::app::frontend::skirmish_session::prepare_external_skirmish_countries(
-            &mut state.process_assets,
+            process_assets,
             &session,
         );
         // A fixed seed, so a map always gets the same picture.
@@ -133,14 +137,8 @@ impl MapPictureSession {
             source: crate::app::match_bootstrap::MatchSeedSource::Controlled,
             seed_authority_certifying: false,
         };
-        state.platform.capture.start_map_picture();
-        crate::app::loading::pump::begin_loading(
-            state,
-            crate::app::loading::pump::LoadingRequest::unverified_legacy_skirmish(session, seed),
-        );
-        state.match_state.input.zoom_level = 1.0;
-        state.match_state.input.zoom_target = 1.0;
-        Ok(())
+        platform.capture.start_map_picture();
+        Ok(LoadingRequest::unverified_legacy_skirmish(session, seed))
     }
 
     /// Wait for the battle, then put the camera where the next frame goes.

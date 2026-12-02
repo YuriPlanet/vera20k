@@ -462,6 +462,7 @@ impl Transfers {
         let local = shared::local_transfer_source(
             state.platform.game_config(),
             &mut state.frontend,
+            &state.maps,
             &state.match_state.session,
             &state.process_assets,
             asset.resource,
@@ -533,6 +534,7 @@ impl Transfers {
         setup::accept_network_map_source(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -563,6 +565,7 @@ impl Transfers {
                     let source = shared::local_transfer_source(
                         state.platform.game_config(),
                         &mut state.frontend,
+                        &state.maps,
                         &state.match_state.session,
                         &state.process_assets,
                         resource,
@@ -588,6 +591,7 @@ impl Transfers {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.maps,
                     &mut state.match_state.session,
                     &state.process_assets,
                     loaded,
@@ -611,6 +615,7 @@ impl Transfers {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.maps,
                     &mut state.match_state.session,
                     &state.process_assets,
                     loaded,

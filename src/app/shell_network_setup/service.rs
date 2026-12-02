@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::session::PeerChoicesChange;
 use crate::app::match_runtime::state::MatchState;
@@ -172,6 +173,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             tell_joined(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -214,6 +216,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 super::cooperative::guest_joined(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -258,6 +261,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             tell_joined(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -288,6 +292,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 super::cooperative::guest_joined(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -313,6 +318,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 tell_room(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -327,6 +333,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 super::cooperative::guest_left(
                     state.platform.game_config(),
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state.session,
                     &state.process_assets,
                 )?;
@@ -357,6 +364,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             super::cooperative::guest_left(
                 state.platform.game_config(),
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state.session,
                 &state.process_assets,
             )?;
@@ -443,15 +451,13 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 _ => None,
             };
             if let Some(key) = key.filter(|_| news) {
-                let map = super::map_display_name(
-                    &state.frontend.scenario_catalog,
-                    &state.match_state.session,
-                )
-                .unwrap_or_default()
-                .to_owned();
+                let map = super::map_display_name(state.maps.catalog(), &state.match_state.session)
+                    .unwrap_or_default()
+                    .to_owned();
                 super::chat_notice(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -502,6 +508,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             campaign_room::report_local_files(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -572,8 +579,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     let config = state.platform.game_config()?;
                     let assets = state.process_assets.manager()?;
                     state
-                        .frontend
-                        .scenario_catalog
+                        .maps
+                        .catalog()
                         .verify_network_map(file, &map_metadata, &config.paths.ra2_dir, assets)
                         .map(|verified| {
                             let loose = matches!(
@@ -626,6 +633,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 tell_moved(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -637,6 +645,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 super::cooperative::mode_entered(
                     state.platform.game_config(),
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state.session,
                     &state.process_assets,
                 )?;
@@ -645,6 +654,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 apply_local_map_admission(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -747,6 +757,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 crate::app::shell_lan::append_room_chat(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -840,6 +851,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             prepare_local_map_for_handoff(
                 state.platform.game_config(),
                 &state.frontend,
+                &state.maps,
                 &mut state.match_state.session,
                 &state.process_assets,
             )?;
@@ -857,6 +869,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             }
             super::cooperative::campaign_received(
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state.session,
                 &text,
             )?;
@@ -888,6 +901,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                         crate::app::shell_lan::report_error(
                             &state.renderer,
                             &mut state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -910,6 +924,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             crate::app::shell_lan::report_error(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -1077,6 +1092,7 @@ pub(super) fn publish_choices(
 fn tell_moved(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1144,6 +1160,7 @@ fn tell_moved(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1160,6 +1177,7 @@ fn tell_moved(
 pub(super) fn tell_room(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1174,6 +1192,7 @@ pub(super) fn tell_room(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1188,6 +1207,7 @@ pub(super) fn tell_room(
 fn tell_joined(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1203,6 +1223,7 @@ fn tell_joined(
         tell_room(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1227,6 +1248,7 @@ pub(crate) fn prepare_lan_guest_handoff(state: &mut AppState) -> anyhow::Result<
     if let Err(error) = prepare_local_map_for_handoff(
         state.platform.game_config(),
         &state.frontend,
+        &state.maps,
         &mut state.match_state.session,
         &state.process_assets,
     ) {
@@ -1303,6 +1325,7 @@ fn fail_go_handoff_with_notice(state: &mut AppState, label: &str, fallback: &str
 fn prepare_local_map_for_handoff(
     game_config: Option<&GameConfig>,
     frontend: &FrontendState,
+    maps: &Maps,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
 ) -> anyhow::Result<()> {
@@ -1368,8 +1391,8 @@ fn prepare_local_map_for_handoff(
     let assets = process_assets
         .manager()
         .ok_or_else(|| anyhow::anyhow!("map preparation requires active retail sources"))?;
-    let file = frontend
-        .scenario_catalog
+    let file = maps
+        .catalog()
         .verify_network_map(file, metadata, &config.paths.ra2_dir, assets)
         .ok_or_else(|| {
             anyhow::anyhow!("map preparation completed without the advertised local map")
@@ -1400,6 +1423,7 @@ pub(super) fn install_received_preview_image(
 fn apply_local_map_admission(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1427,8 +1451,8 @@ fn apply_local_map_admission(
         2 => Some("GUI:JoinerMapTransfer"),
         _ => None,
     } {
-        let map_name = super::map_display_name(&frontend.scenario_catalog, &match_state.session)
-            .unwrap_or_default();
+        let map_name =
+            super::map_display_name(maps.catalog(), &match_state.session).unwrap_or_default();
         let text = crate::assets::csf_file::format_csf(
             &strings.label(key, key),
             &[crate::assets::csf_file::CsfArg::Str(map_name)],
@@ -1436,6 +1460,7 @@ fn apply_local_map_admission(
         crate::app::shell_lan::append_room_chat(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -1466,6 +1491,7 @@ pub(crate) fn set_network_map_progress(
 pub(crate) fn accept_network_map_source(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1483,6 +1509,7 @@ pub(crate) fn accept_network_map_source(
     apply_local_map_admission(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1622,16 +1649,25 @@ pub(crate) fn poll(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> Option<Instant> {
-    auto_accept(renderer, frontend, match_state, process_assets, strings);
+    auto_accept(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    );
     seat_queue(frontend, match_state);
     point_out_briefing(
         platform,
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1652,6 +1688,7 @@ pub(crate) fn poll(
 fn auto_accept(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1669,9 +1706,14 @@ fn auto_accept(
     {
         return;
     }
-    if let Err(error) =
-        super::actions::accept(renderer, frontend, match_state, process_assets, strings)
-    {
+    if let Err(error) = super::actions::accept(
+        renderer,
+        frontend,
+        maps,
+        match_state,
+        process_assets,
+        strings,
+    ) {
         log::warn!("automatic Accept refused: {error:#}");
     }
 }
@@ -1727,6 +1769,7 @@ fn point_out_briefing(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1739,17 +1782,17 @@ fn point_out_briefing(
     {
         return;
     }
-    let Some(index) = super::view::local_map_index(frontend, &match_state.session) else {
+    let Some(index) = super::view::local_map_index(frontend, maps, &match_state.session) else {
         return;
     };
-    let Some(record) = frontend.scenario_catalog.records().get(index) else {
+    let Some(record) = maps.catalog().records().get(index) else {
         return;
     };
     if !frontend
         .multiplayer_setup
         .as_mut()
         .is_some_and(|ui| ui.first_briefing_check(&record.file_name))
-        || crate::app::map_library::briefing(platform, frontend, process_assets, strings, index)
+        || crate::app::map_library::briefing(platform, maps, process_assets, strings, index)
             .is_none()
     {
         return;
@@ -1757,6 +1800,7 @@ fn point_out_briefing(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,

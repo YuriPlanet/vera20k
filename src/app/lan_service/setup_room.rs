@@ -2,6 +2,7 @@
 //! queued setup requests, host timing and the player-row projection.
 
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -557,6 +558,7 @@ pub(crate) fn prepare_host_timing(
 pub(super) fn observe_participant(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -578,6 +580,7 @@ pub(super) fn observe_participant(
     project_players(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -588,6 +591,7 @@ pub(super) fn observe_participant(
 pub(super) fn project_players(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -628,6 +632,7 @@ pub(super) fn project_players(
     super::shell_lan::service_event(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,

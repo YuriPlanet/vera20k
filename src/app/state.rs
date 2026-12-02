@@ -51,6 +51,9 @@ pub(crate) struct AppState {
     pub(crate) exit: crate::app::process_exit::ProcessExit,
     /// What the process does about a lost graphics device.
     pub(crate) device_loss: crate::app::device_loss::DeviceLoss,
+    /// The maps the menus offer: the scenario catalog, the game types, the
+    /// online map library and the map pictures.
+    pub(crate) maps: crate::app::maps::Maps,
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.

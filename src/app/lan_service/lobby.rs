@@ -2,6 +2,7 @@
 //! requests, and the host/guest join offer, confirm, denial and cancel exchange.
 
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -65,6 +66,7 @@ pub(super) fn chat_line(
 pub(super) fn project_games(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -85,6 +87,7 @@ pub(super) fn project_games(
     super::shell_lan::service_event(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -96,6 +99,7 @@ pub(super) fn project_games(
 pub(super) fn drain_requests(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -111,6 +115,7 @@ pub(super) fn drain_requests(
         if let Err(error) = lobby_request(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -138,6 +143,7 @@ pub(super) fn drain_requests(
         project_games(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -148,6 +154,7 @@ pub(super) fn drain_requests(
         project_players(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -159,6 +166,7 @@ pub(super) fn drain_requests(
 fn lobby_request(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -184,6 +192,7 @@ fn lobby_request(
             project_players(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -246,6 +255,7 @@ fn lobby_request(
                 super::shell_lan::service_event(
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,

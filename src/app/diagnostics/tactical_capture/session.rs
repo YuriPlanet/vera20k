@@ -223,6 +223,7 @@ impl TacticalCaptureSession {
                 ensure!(
                     crate::app::App::start_random_map_generation(
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.random,
@@ -240,7 +241,7 @@ impl TacticalCaptureSession {
             return Ok(());
         }
         let profile = self.request.profile()?;
-        profile.check_roster_mode(&state.frontend.skirmish_modes)?;
+        profile.check_roster_mode(state.maps.modes())?;
         let capture = &profile.capture;
         ensure!(
             state.renderer.gpu.config().width == capture.output_width
@@ -441,6 +442,7 @@ impl TacticalCaptureSession {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.maps,
                 &mut state.match_state,
                 &state.process_assets,
             );

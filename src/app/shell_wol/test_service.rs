@@ -32,6 +32,7 @@ use super::{
 use super::{WolProvider, WolServiceRequest, service_event};
 use crate::app::AppState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -121,7 +122,7 @@ fn answer_setup(state: &mut AppState, request: NetworkSetupRequest) {
         let result = locate(
             &String::from_utf16_lossy(name),
             stand_in_hash(&state.process_assets),
-            &stand_in_map(&state.frontend.scenario_catalog),
+            &stand_in_map(state.maps.catalog()),
         );
         service_event(state, WolServiceEvent::Located(result));
         return;
@@ -142,6 +143,7 @@ fn answer_setup(state: &mut AppState, request: NetworkSetupRequest) {
     if request == NetworkSetupRequest::Advertise {
         super::lobby::republish_channel(
             &mut state.frontend,
+            &state.maps,
             &state.match_state.session,
             &state.process_assets,
         );
@@ -312,14 +314,14 @@ fn host_options(
         .ok_or_else(|| anyhow::anyhow!("no joined setup"))?
         .clone();
     let mode = state
-        .frontend
-        .skirmish_modes
+        .maps
+        .modes()
         .iter()
         .find(|mode| mode.id == launch.mode.id)
         .ok_or_else(|| anyhow::anyhow!("no setup mode"))?;
     let file = state
-        .frontend
-        .scenario_catalog
+        .maps
+        .catalog()
         .records()
         .iter()
         .find(|record| {
@@ -353,7 +355,7 @@ fn host_options(
     launch.selected_map_file = Some(file.clone());
     let map_metadata = crate::app::shell_network_setup::local_map_metadata(
         state.platform.game_config(),
-        &state.frontend.scenario_catalog,
+        state.maps.catalog(),
         &state.process_assets,
         &file,
     )?;
@@ -403,7 +405,7 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
         WolServiceRequest::ListChannels { kind, .. } => WolServiceEvent::Channels {
             kind,
             channels: if kind == GAME_CHANNEL {
-                games(stand_in_hash(&state.process_assets), &stand_in_map(&state.frontend.scenario_catalog))
+                games(stand_in_hash(&state.process_assets), &stand_in_map(state.maps.catalog()))
             } else {
                 lobbies()
             },
@@ -463,10 +465,10 @@ fn answer(state: &mut AppState, request: WolServiceRequest) {
         } => WolServiceEvent::Located(locate(
             &String::from_utf16_lossy(&name),
             stand_in_hash(&state.process_assets),
-            &stand_in_map(&state.frontend.scenario_catalog),
+            &stand_in_map(state.maps.catalog()),
         )),
         WolServiceRequest::Locate(name) => {
-            WolServiceEvent::Located(locate(&name, stand_in_hash(&state.process_assets), &stand_in_map(&state.frontend.scenario_catalog)))
+            WolServiceEvent::Located(locate(&name, stand_in_hash(&state.process_assets), &stand_in_map(state.maps.catalog())))
         }
         // The user is in the stand-in squad; the stand-in users are in none.
         WolServiceRequest::SquadInfo { id: 0 | SQUAD } => WolServiceEvent::Squad {
@@ -812,6 +814,7 @@ fn match_requested(state: &mut AppState) {
     let local = nickname(&state.frontend.wol_account);
     let options = match matchbot_options(
         &state.frontend,
+        &state.maps,
         state.platform.game_config(),
         &state.match_state,
         &state.process_assets,
@@ -850,6 +853,7 @@ fn match_requested(state: &mut AppState) {
 /// picks through the Quick Match owner's builder.
 pub(crate) fn matchbot_options(
     frontend: &FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -878,6 +882,7 @@ pub(crate) fn matchbot_options(
     };
     super::quick_match::host_options(
         frontend,
+        maps,
         game_config,
         match_state,
         process_assets,

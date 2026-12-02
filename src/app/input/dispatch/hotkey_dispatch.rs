@@ -29,6 +29,7 @@ use crate::app::input::entity_pick::{
 };
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyFallback, HotkeyResolution};
 use crate::app::input::sidebar_eva;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -224,6 +225,7 @@ fn handle_hotkey_pressed_inner(
             &mut state.renderer,
             &state.diag,
             &mut state.frontend,
+            &mut state.maps,
             &mut state.match_state,
             &state.process_assets,
             &mut state.strings,
@@ -454,6 +456,7 @@ fn dispatch_retail_hotkey(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &mut Strings,
@@ -936,6 +939,7 @@ fn dispatch_retail_hotkey(
             platform,
             &mut renderer.performance_overlay,
             frontend,
+            maps,
             match_state,
             strings,
             settings,
@@ -1170,6 +1174,7 @@ pub(crate) fn run_window_command(
     platform: &mut PlatformState,
     performance_overlay: &mut PerformanceOverlay,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     strings: &mut Strings,
     options_profile: &RetailOptionsProfile,
@@ -1199,6 +1204,7 @@ pub(crate) fn run_window_command(
         HotkeyCommand::StringKeys => crate::app::shell_main_menu::toggle_string_keys_view(
             &platform.window,
             frontend,
+            maps,
             match_state,
             strings,
         ),
@@ -1342,6 +1348,7 @@ pub(crate) fn dispatch_command_bar(
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &mut Strings,
@@ -1456,6 +1463,7 @@ pub(crate) fn dispatch_command_bar(
         renderer,
         diag,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -1482,6 +1490,7 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
         &mut state.renderer,
         &state.diag,
         &mut state.frontend,
+        &mut state.maps,
         &mut state.match_state,
         &state.process_assets,
         &mut state.strings,

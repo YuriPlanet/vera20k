@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{NetworkRowKind, PeerChoicesChange};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -23,6 +24,7 @@ use anyhow::Context;
 /// (`grouped`), Bulk Seat Actions wherever the team bar shows.
 pub(super) fn combos(
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     grouped: bool,
     ai_allowed: bool,
@@ -52,7 +54,7 @@ pub(super) fn combos(
         combos.push(menu(
             TEAM_MENU,
             TEAM_MENU_KEY,
-            team_items(frontend, match_state, launch),
+            team_items(frontend, maps, match_state, launch),
         ));
     }
     if grouped
@@ -90,6 +92,7 @@ fn choice(value: i32, text: String, greyed: bool) -> SetupChoice {
 /// quick teams under their heading.
 fn team_items(
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     launch: &SkirmishLaunchSession,
 ) -> Vec<SetupChoice> {
@@ -99,7 +102,7 @@ fn team_items(
         .is_none()
         .then_some(ToolRefusal::TwoTeamsNeeded);
     let starts = set.or_else(|| {
-        view::local_map_index(frontend, &match_state.session)
+        view::local_map_index(frontend, maps, &match_state.session)
             .is_none()
             .then_some(ToolRefusal::Unavailable)
     });
@@ -243,6 +246,7 @@ fn plan_preset(
 pub(super) fn select(
     game_config: Option<&GameConfig>,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
     control: u16,
@@ -254,6 +258,7 @@ pub(super) fn select(
                 if super::teams::team_starts(
                     game_config,
                     frontend,
+                    maps,
                     &mut match_state.session,
                     process_assets,
                     false,

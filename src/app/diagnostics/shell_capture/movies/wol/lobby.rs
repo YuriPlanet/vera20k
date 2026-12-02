@@ -11,6 +11,7 @@ impl WolCapture {
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -110,8 +111,7 @@ impl WolCapture {
         self.event(frame, "Lobby: the public lobby over the hidden room");
         // The destination can fill between listing and joining. The current
         // host and their guests must still be together after the refusal.
-        let destination =
-            local_games(&state.frontend.scenario_catalog, &state.process_assets).remove(0);
+        let destination = local_games(state.maps.catalog(), &state.process_assets).remove(0);
         let switch = |movie: &mut Self, state: &mut AppState| -> Result<()> {
             service_event(
                 state,
@@ -318,6 +318,7 @@ impl WolCapture {
                 let view = setup_view(
                     &state.renderer,
                     &state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -338,6 +339,7 @@ impl WolCapture {
                         && !setup_view(
                             &state.renderer,
                             &state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.process_assets,
                             &state.strings,
@@ -354,6 +356,7 @@ impl WolCapture {
                 crate::app::shell_lan::append_chat(
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -607,6 +610,7 @@ impl WolCapture {
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -699,6 +703,7 @@ impl WolCapture {
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -957,7 +962,7 @@ impl WolCapture {
             state,
             WolServiceEvent::Channels {
                 kind: GAME_CHANNEL,
-                channels: local_games(&state.frontend.scenario_catalog, &state.process_assets),
+                channels: local_games(state.maps.catalog(), &state.process_assets),
             },
         );
         self.event(frame, "controlled lobbies, join and games");
@@ -1318,6 +1323,7 @@ impl WolCapture {
                 );
                 let help = crate::app::shell_wol::lobby::status_help(
                     &state.frontend,
+                    &state.maps,
                     &state.match_state.input,
                     &state.strings,
                 );
@@ -1428,7 +1434,7 @@ impl WolCapture {
             WolTarget::LobbyGameTooltip => {
                 // Rows: Alpha (the retail map), Charlie, Delta, Bravo (the
                 // random map, full).
-                let (_, map) = first_record(&state.frontend.scenario_catalog);
+                let (_, map) = first_record(state.maps.catalog());
                 let random = state
                     .strings
                     .label("TXT_RANDOM_MAP_DESCRIPTION", "TXT_RANDOM_MAP_DESCRIPTION");
@@ -1453,6 +1459,7 @@ impl WolCapture {
                     App::handle_wol_mouse_move(state);
                     let help = crate::app::shell_wol::lobby::status_help(
                         &state.frontend,
+                        &state.maps,
                         &state.match_state.input,
                         &state.strings,
                     );

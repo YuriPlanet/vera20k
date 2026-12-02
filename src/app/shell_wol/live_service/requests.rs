@@ -567,6 +567,7 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
     if result.is_err() {
         notice(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
@@ -802,6 +803,7 @@ pub(super) fn request_setup(
                 }
                 notice(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
@@ -828,6 +830,7 @@ pub(super) fn request_setup(
         NetworkSetupRequest::Advertise => {
             if let Some(channel) = super::lobby::republish_channel(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state.session,
                 &state.process_assets,
             ) {
@@ -846,6 +849,7 @@ pub(super) fn request_setup(
         NetworkSetupRequest::RequestAcceptance | NetworkSetupRequest::ObserverSlot { .. } => {}
         _ => notice(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
             &state.process_assets,

@@ -18,6 +18,7 @@ use super::service;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -184,6 +185,7 @@ pub(super) fn dialog_ended(frontend: &mut FrontendState) {
 /// no path here leaves one set.
 pub(crate) fn stopped(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -192,7 +194,7 @@ pub(crate) fn stopped(
     options_profile: &RetailOptionsProfile,
 ) {
     if frontend.shell_route == ShellRoute::NetworkSetup {
-        crate::app::shell_network_setup::abandon_for_wol_runner(frontend, match_state);
+        crate::app::shell_network_setup::abandon_for_wol_runner(frontend, maps, match_state);
     }
     dialog_ended(frontend);
     super::lobby::buddy_runner_resumes(frontend.wol.as_mut());
@@ -242,6 +244,7 @@ fn returned(
 #[must_use]
 pub(crate) fn commit_close(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -269,6 +272,7 @@ pub(crate) fn commit_close(
         }
         JOIN => join_selected(
             frontend,
+            maps,
             window,
             match_state,
             process_assets,
@@ -297,6 +301,7 @@ pub(crate) fn commit_close(
 #[must_use]
 fn join_selected(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -346,6 +351,7 @@ fn join_selected(
         }
         Some(5) => game_listed(
             frontend,
+            maps,
             window,
             match_state,
             process_assets,
@@ -376,6 +382,7 @@ fn join_selected(
 #[must_use]
 pub(super) fn game_listed(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -392,6 +399,7 @@ pub(super) fn game_listed(
     match (game, again) {
         (Some(game), _) => super::lobby::buddy_join(
             frontend,
+            maps,
             window,
             match_state,
             process_assets,
@@ -577,6 +585,7 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
                 move |state| {
                     let step = crate::app::shell_wol::buddy::commit_close(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &mut state.match_state,
                         &state.process_assets,

@@ -5,6 +5,7 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
@@ -430,6 +431,7 @@ impl App {
         renderer: &mut RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
@@ -447,6 +449,7 @@ impl App {
                 renderer,
                 diag,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,

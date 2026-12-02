@@ -16,6 +16,7 @@ use super::{
     options_screen, request, show_box, show_wait,
 };
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -108,6 +109,7 @@ pub(in crate::app::shell_wol) fn open_runner(
 #[must_use]
 pub(in crate::app::shell_wol) fn quick_match_join(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -119,6 +121,7 @@ pub(in crate::app::shell_wol) fn quick_match_join(
 ) -> Option<ClientStep> {
     join_channel(
         frontend,
+        maps,
         window,
         match_state,
         process_assets,
@@ -140,6 +143,7 @@ pub(in crate::app::shell_wol) fn quick_match_join(
 #[must_use]
 pub(in crate::app::shell_wol) fn quick_match_join_game(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -160,6 +164,7 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
         );
         super::quick_match::game_refused(
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -170,6 +175,7 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
     }
     join_channel(
         frontend,
+        maps,
         window,
         match_state,
         process_assets,
@@ -188,6 +194,7 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
 /// create then run as for Create.
 pub(in crate::app::shell_wol) fn quick_match_create(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     session: &MatchSession,
     process_assets: &ProcessAssets,
@@ -198,7 +205,7 @@ pub(in crate::app::shell_wol) fn quick_match_create(
     let nickname = nickname(&frontend.wol_account);
     let tournament = i32::from(!super::quick_match::quick_coop(frontend.wol.as_ref()));
     let (width, _) = options_screen(gpu, options_profile);
-    let ex_info = ex_info(frontend, session, process_assets);
+    let ex_info = ex_info(frontend, maps, session, process_assets);
     let globals = &mut frontend.wol_lobby_globals;
     if width >= 1024 {
         globals.limit_resolution = false;
@@ -313,6 +320,7 @@ pub(crate) fn host_setup_left(mut wol: Option<&mut WolVisit>) {
 #[must_use]
 pub(in crate::app::shell_wol) fn buddy_join(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -335,6 +343,7 @@ pub(in crate::app::shell_wol) fn buddy_join(
     {
         join_failed_locally(
             frontend,
+            maps,
             window,
             match_state,
             process_assets,
@@ -347,6 +356,7 @@ pub(in crate::app::shell_wol) fn buddy_join(
     }
     continue_join(
         frontend,
+        maps,
         window,
         match_state,
         process_assets,

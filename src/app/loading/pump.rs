@@ -1305,6 +1305,7 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,

@@ -25,6 +25,7 @@ use super::{
 };
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfFile;
@@ -228,20 +229,21 @@ pub(in crate::app::frontend) fn text_covered_by_overlay(rect: RectPx, overlays: 
 /// completion hands them to [`crate::ui::skirmish_shell::SkirmishStatics`].
 pub(crate) fn skirmish_right_panel_label_strings(
     frontend: &FrontendState,
+    maps: &Maps,
     strings: &Strings,
 ) -> (String, String, String) {
     let shell = &frontend.skirmish_shell_state;
     let title = strings.label("GUI:SkirmishGame", "Skirmish Game");
     let game_type = shell
         .selected_mode
-        .resolve(&frontend.skirmish_modes)
+        .resolve(maps.modes())
         .map(|mode| strings.label(&mode.ui_name_key, &mode.ui_name_key))
         .unwrap_or_else(|| strings.label("GUI:Battle", "Battle"));
     // VERA: with no map files the list is empty and no map is selected. The
     // online setup dialogs' map name static `0x5A8` has the template caption
     // `GUI:None` (`tools/storage_oracle/wol_shell.json`), which the LAN and
     // online setup also show with no map.
-    let map_label = skirmish_selected_map_name(frontend)
+    let map_label = skirmish_selected_map_name(frontend, maps)
         .map_or_else(|| strings.label("GUI:None", "None"), str::to_owned);
     (title, game_type, map_label)
 }
@@ -249,9 +251,11 @@ pub(crate) fn skirmish_right_panel_label_strings(
 /// The Skirmish selection's scenario description, Session+0xEA
 /// (`0x00A8B322`): `MPGameOptions__SelectScenario` copies it from the chosen
 /// list entry (`0x005E7D2C`) and `MPDialog__SetMapNameStatic` shows it.
-pub(crate) fn skirmish_selected_map_name(frontend: &FrontendState) -> Option<&str> {
-    frontend
-        .scenario_catalog
+pub(crate) fn skirmish_selected_map_name<'a>(
+    frontend: &FrontendState,
+    maps: &'a Maps,
+) -> Option<&'a str> {
+    maps.catalog()
         .shell_maps()
         .get(frontend.skirmish_shell_state.selected_map_idx)
         .map(|map| map.display_name.as_str())
@@ -383,12 +387,13 @@ fn label_items(
 /// The words `0x102`'s widgets show ([`crate::ui::skirmish_shell::page::sync`]).
 pub(crate) fn skirmish_labels(
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     strings: &Strings,
 ) -> crate::ui::skirmish_shell::page::SkirmishLabels {
     let shell = &frontend.skirmish_shell_state;
-    let maps = frontend.scenario_catalog.shell_maps();
-    let items = label_items(shell, maps)
+    let entries = maps.catalog().shell_maps();
+    let items = label_items(shell, entries)
         .into_iter()
         .map(|item| (item, combo_item_label(frontend, match_state, strings, item)))
         .collect();
@@ -605,6 +610,7 @@ pub(super) fn choose_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     strings: &Strings,
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
@@ -629,24 +635,10 @@ pub(super) fn choose_map_paint(
     let root = choose_map_page::sync_page(controller, modal, layout)?;
     let csf = strings.table();
     let label = |key: &str, fallback: &str| crate::i18n::label(csf, key, fallback);
-    choose_map_page::show_texts(
-        controller,
-        modal,
-        frontend.scenario_catalog.records(),
-        sliding,
-        &label,
-    );
+    choose_map_page::show_texts(controller, modal, maps.catalog().records(), sliding, &label);
     let frontend = &*frontend;
     let modal = frontend.skirmish_shell_state.choose_map_modal.as_ref()?;
-    let rows_of = |id| {
-        Some(choose_map_rows(
-            frontend,
-            strings,
-            modal,
-            layout,
-            id == 0x6EB,
-        ))
-    };
+    let rows_of = |id| Some(choose_map_rows(maps, strings, modal, layout, id == 0x6EB));
     // VERA's search line over the map list shows the search with its
     // composition, or names itself while empty; an empty list says why.
     // The line takes its text once a frame: it moves in, not a copy.
@@ -672,7 +664,7 @@ pub(super) fn choose_map_paint(
     };
     let empty_of = |id: i32| {
         (id == i32::from(choose_map_page::MAP_LIST))
-            .then(|| choose_map_empty_text(frontend, modal))
+            .then(|| choose_map_empty_text(maps, modal))
             .flatten()
     };
     // Native owner-draw lists keep the composed backing; only the
@@ -718,7 +710,7 @@ pub(super) fn choose_map_paint(
 /// The chooser's game-type rows (`modes`) or map rows by their names; only
 /// the rows the list shows are named.
 fn choose_map_rows(
-    frontend: &FrontendState,
+    maps: &Maps,
     strings: &Strings,
     modal: &crate::ui::skirmish_shell::ChooseMapModalState,
     layout: &ChooseMapModalLayout,
@@ -748,7 +740,7 @@ fn choose_map_rows(
             } else if chosen.id == crate::ui::skirmish_shell::FAVORITES_ROW {
                 tr("VERA:Favorites")
             } else {
-                let mode = chosen.resolve(&frontend.skirmish_modes)?;
+                let mode = chosen.resolve(maps.modes())?;
                 strings.label(&mode.ui_name_key, &mode.ui_name_key)
             });
         }
@@ -759,8 +751,8 @@ fn choose_map_rows(
         if let Some(labels) = &modal.row_labels {
             return labels.get(row).cloned();
         }
-        let record = frontend
-            .scenario_catalog
+        let record = maps
+            .catalog()
             .records()
             .get(*modal.filtered_record_indices.get(row)?)?;
         // Starred maps carry a star, except under Favorites, where every
@@ -786,7 +778,7 @@ fn choose_map_rows(
 /// VERA: why an empty Online Maps or Favorites list is empty, which it
 /// shows down the list.
 fn choose_map_empty_text(
-    frontend: &FrontendState,
+    maps: &Maps,
     modal: &crate::ui::skirmish_shell::ChooseMapModalState,
 ) -> Option<String> {
     if modal.map_row_count() > 0 {
@@ -794,7 +786,7 @@ fn choose_map_empty_text(
     } else if modal.random_maps_selected() && modal.search.is_empty() {
         Some(tr("VERA:NoRandomMaps"))
     } else if modal.online_maps_selected() {
-        Some(crate::app::map_library::empty_online_maps_text(frontend))
+        Some(maps.library().empty_online_maps_text())
     } else if modal.favorites_selected() && modal.search.is_empty() {
         Some(tr(if modal.favorites.is_empty() {
             "VERA:NoFavorites"
@@ -913,7 +905,7 @@ pub(super) fn exclude_text_under(out: &mut Vec<ShellTextDraw>, dialog: RectPx) {
 /// The body and first button of Use Map's box. The download and random-map
 /// failure texts are VERA's own; the retail string table has none.
 pub(super) fn choose_map_prompt_labels(
-    frontend: &FrontendState,
+    maps: &Maps,
     strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
 ) -> (String, String) {
@@ -921,9 +913,9 @@ pub(super) fn choose_map_prompt_labels(
     let record = prompt
         .selection
         .record_index
-        .and_then(|index| frontend.scenario_catalog.records().get(index));
+        .and_then(|index| maps.catalog().records().get(index));
     let online = record.and_then(|record| {
-        let map = frontend.map_library.online_map(record)?;
+        let map = maps.library().online_map(record)?;
         Some((map.name.as_str(), record.player_capacity, map.byte_length))
     });
     // The map's name fills in last, so a `{...}` in it stays as written.
@@ -939,7 +931,7 @@ pub(super) fn choose_map_prompt_labels(
             &[("size", &bytes.div_ceil(1024)), ("name", &name)],
         ),
         (ChooseMapPromptKind::Downloading, Some((name, ..))) => {
-            match crate::app::map_library::download_progress(frontend) {
+            match maps.library().download_progress() {
                 Some((received, length)) => tr_fill(
                     "VERA:DownloadingMapPercent",
                     &[

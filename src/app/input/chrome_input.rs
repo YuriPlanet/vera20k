@@ -1204,6 +1204,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         &mut state.renderer,
         &state.diag,
         &mut state.frontend,
+        &mut state.maps,
         &mut state.match_state,
         &state.process_assets,
         &mut state.strings,

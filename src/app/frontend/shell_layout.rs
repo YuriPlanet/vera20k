@@ -7,6 +7,7 @@
 //! misaligns clicks by the scale factor.
 
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
@@ -213,6 +214,7 @@ pub(crate) fn movie_page_layout(
 pub(crate) fn skirmish_layout(
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
 ) -> SkirmishShellLayout {
     use skirmish::{SKIRMISH_ROW_COUNT, compute_layout_for_rows, selected_player_rows};
     let (width, height) = (
@@ -225,7 +227,7 @@ pub(crate) fn skirmish_layout(
         // Choose Map and the pages over it have their own large preview,
         // so the panel keeps the monitor on either layout.
         let layout = if state.panel_map && state.choose_map_modal.is_none() {
-            let rows = selected_player_rows(state, frontend.scenario_catalog.shell_maps());
+            let rows = selected_player_rows(state, maps.catalog().shell_maps());
             skirmish::compute_wide_panel_map_layout(width, height, rows)
         } else {
             skirmish::compute_wide_layout(width, height)
@@ -234,7 +236,7 @@ pub(crate) fn skirmish_layout(
             return layout;
         }
     }
-    let rows = selected_player_rows(state, frontend.scenario_catalog.shell_maps());
+    let rows = selected_player_rows(state, maps.catalog().shell_maps());
     let rows = rows.min(state.shown_rows(rows));
     let layout = compute_layout_for_rows(width, height, rows);
     if fills_window(&renderer.gpu)
@@ -254,6 +256,7 @@ pub(crate) fn skirmish_layout(
 pub(crate) fn sync_skirmish_wide(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     options_profile: &RetailOptionsProfile,
 ) {
     frontend.skirmish_shell_state.panel_map = options_profile.skirmish_panel_map();
@@ -264,8 +267,8 @@ pub(crate) fn sync_skirmish_wide(
             renderer.render_height(&frontend.screen),
         )
         .is_some();
-    let maps = frontend.scenario_catalog.shell_maps();
-    let rows = skirmish::selected_player_rows(&frontend.skirmish_shell_state, maps);
+    let entries = maps.catalog().shell_maps();
+    let rows = skirmish::selected_player_rows(&frontend.skirmish_shell_state, entries);
     frontend.skirmish_shell_state.set_wide(wide, rows);
 }
 

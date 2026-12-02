@@ -347,6 +347,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
             &state.renderer,
             &state.diag,
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.strings,
             &mut sounds,

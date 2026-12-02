@@ -26,6 +26,7 @@
 //! lobby as Quit does, and the pair goes on through Use Saved Campaign.
 
 use crate::app::frontend::skirmish_session::cooperative::CooperativeMissionRow;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::network_match::participant_name;
 use crate::app::match_runtime::session::{
     CooperativeRoundEvent, CooperativeRoundStep, MatchSession, SessionMode,
@@ -71,6 +72,7 @@ pub(crate) fn mission_ended(
     renderer: &crate::app::renderer_state::RendererState,
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &mut crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
@@ -134,8 +136,7 @@ pub(crate) fn mission_ended(
         .cooperative_next_scenario_token()
         .map(|token| format!("{token}.MAP"));
     let index = next.and_then(|file| {
-        frontend
-            .scenario_catalog
+        maps.catalog()
             .records()
             .iter()
             .position(|record| record.file_name == file)
@@ -187,6 +188,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         .stop_buckets(crate::app::match_runtime::frame_pacer::wall_clock_ms());
     let Some(model) = build_model(
         &state.frontend,
+        &state.maps,
         &state.match_state,
         &state.strings,
         can_continue,
@@ -208,8 +210,8 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         .flatten();
     let next_scenario = state.frontend.multiplayer_shell_runtime.scenario_index();
     let next_map = state
-        .frontend
-        .scenario_catalog
+        .maps
+        .catalog()
         .records()
         .get(next_scenario)
         .map(|record| record.file_name.clone());
@@ -280,6 +282,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
 /// game type and `NAME:COOPDESC<campaign+1><map+1>`.
 fn build_model(
     frontend: &crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &crate::app::match_runtime::state::MatchState,
     strings: &crate::app::strings::Strings,
     can_continue: bool,
@@ -325,7 +328,7 @@ fn build_model(
         .and_then(|owner| sim.houses().get(&owner))
         .map_or(0, |house| house.side_index());
     let runtime = &frontend.multiplayer_shell_runtime;
-    let catalog = &frontend.scenario_catalog;
+    let catalog = maps.catalog();
     let map_index = catalog
         .records()
         .get(runtime.scenario_index())
@@ -342,9 +345,7 @@ fn build_model(
     let mode_key = match_state
         .session
         .network_setup()
-        .and_then(|launch| {
-            crate::skirmish_modes::mode_by_id(&frontend.skirmish_modes, launch.mode.id)
-        })
+        .and_then(|launch| crate::skirmish_modes::mode_by_id(maps.modes(), launch.mode.id))
         .map_or_else(|| "GUI:None".to_owned(), |mode| mode.ui_name_key.clone());
     let description = runtime
         .cooperative_setup_view()
@@ -642,7 +643,7 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
         CooperativeRoundStep::Assign => {
             // Native cannot fail here. A refused assignment has sent no
             // begin; leaving with `0x24` returns every peer's Quit.
-            match assign(&mut state.frontend, &mut state.match_state) {
+            match assign(&mut state.frontend, &state.maps, &mut state.match_state) {
                 Ok(next) => run_step(state, next),
                 Err(error) => {
                     log::error!("co-op round assignment failed: {error:#}");
@@ -688,6 +689,7 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
             crate::app::shell_lan::append_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -706,6 +708,7 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
 /// Scenario stream the match returned, then its own ack and `0x32`.
 fn assign(
     frontend: &mut crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
 ) -> anyhow::Result<CooperativeRoundStep> {
     let launch = match_state
@@ -713,8 +716,8 @@ fn assign(
         .network_setup()
         .ok_or_else(|| anyhow::anyhow!("no round roster"))?
         .clone();
-    let map = frontend
-        .scenario_catalog
+    let map = maps
+        .catalog()
         .shell_maps()
         .iter()
         .find(|map| {

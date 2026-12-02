@@ -6,6 +6,7 @@
 use super::actions::queue;
 use super::chat_notice as message;
 use super::*;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
@@ -241,6 +242,7 @@ fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> any
         service::tell_room(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -535,6 +537,7 @@ pub(crate) fn user_kicked(state: &mut AppState, name: &str, line: String) -> any
         crate::app::shell_lan::append_room_chat(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -571,7 +574,7 @@ pub(crate) fn local_left(state: &mut AppState) {
     if super::quick_match(state.frontend.network_setup_protocol.as_ref()) {
         // No dialog: the nodes go with the setup; the runner's stage
         // timeout moves on.
-        super::abandon_for_wol_runner(&mut state.frontend, &mut state.match_state);
+        super::abandon_for_wol_runner(&mut state.frontend, &state.maps, &mut state.match_state);
         return;
     }
     let dialog = super::dialog(&state.frontend, &state.match_state);
@@ -886,6 +889,7 @@ pub(crate) fn verify_poll_scroll(protocol: &mut Option<NetworkSetupProtocol>) ->
 pub(super) fn chat(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -910,6 +914,7 @@ pub(super) fn chat(
             message(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -942,6 +947,7 @@ pub(super) fn chat(
         crate::app::shell_lan::append_room_chat(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -955,6 +961,7 @@ pub(super) fn chat(
 pub(super) fn emote(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -973,6 +980,7 @@ pub(super) fn emote(
         message(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -985,6 +993,7 @@ pub(super) fn emote(
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,

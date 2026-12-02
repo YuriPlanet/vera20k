@@ -20,6 +20,7 @@ use super::{
 };
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -41,6 +42,7 @@ pub(crate) fn render_multiplayer_setup(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -51,6 +53,7 @@ pub(crate) fn render_multiplayer_setup(
     let Some(view) = crate::app::shell_network_setup::view(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -61,6 +64,7 @@ pub(crate) fn render_multiplayer_setup(
     crate::app::input::multiplayer_setup::update_geometry(
         renderer,
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -108,6 +112,7 @@ pub(crate) fn render_multiplayer_setup(
             platform,
             renderer,
             frontend,
+            maps,
             process_assets,
             settings,
             index,
@@ -122,6 +127,7 @@ pub(crate) fn render_multiplayer_setup(
         platform,
         renderer,
         frontend,
+        maps,
         &match_state.input,
         process_assets,
         strings,
@@ -574,7 +580,7 @@ pub(crate) fn render_multiplayer_setup(
                 // starts, copied back by 0x0058BB30 (0x005E67ED).
                 let entry = view
                     .selected_map_index
-                    .and_then(|index| frontend.scenario_catalog.shell_maps().get(index));
+                    .and_then(|index| maps.catalog().shell_maps().get(index));
                 let own_bounds = super::preview::start_marker_bounds(
                     entry
                         .is_some_and(super::preview::is_random_map_sentinel_entry)

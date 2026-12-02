@@ -100,6 +100,7 @@ pub(crate) mod loading;
 mod mac_title_bar;
 pub(crate) mod map_library;
 pub mod map_picture;
+pub(crate) mod maps;
 pub(crate) mod match_audio;
 pub mod match_bootstrap;
 pub(crate) mod match_diagnostics;
@@ -136,6 +137,7 @@ mod shell_campaign;
 pub(crate) mod shell_lan;
 mod shell_load_saved_game;
 mod shell_main_menu;
+pub(crate) mod shell_maps;
 mod shell_menu;
 #[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
 mod shell_mod_import;

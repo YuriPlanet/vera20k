@@ -43,6 +43,7 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::AppState;
+use crate::app::maps::Maps;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::Ime;
@@ -149,6 +150,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.platform,
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -168,6 +170,7 @@ fn edit_target(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     frontend: &crate::app::frontend::state::FrontendState,
+    maps: &Maps,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -252,6 +255,7 @@ fn edit_target(
             crate::app::input::multiplayer_setup::ime_chat_rect(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,
@@ -609,6 +613,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     &state.platform.window,
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.strings,
                     &mut sounds,
@@ -628,6 +633,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     state.platform.game_config(),
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &mut state.match_state,
                     &mut state.process_assets,
                     &state.strings,
@@ -655,6 +661,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.settings,
                         &state.exit,
@@ -867,6 +874,7 @@ fn commit(state: &mut AppState, text: &str) {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.settings,
                 &state.exit,

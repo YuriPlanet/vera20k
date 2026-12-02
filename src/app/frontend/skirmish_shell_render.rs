@@ -5,6 +5,7 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
+use crate::app::maps::Maps;
 
 mod chrome;
 mod controls;
@@ -165,16 +166,21 @@ fn flag_name_for_country_choice<'a>(
 
 /// Each shown row's flag on `0x102`'s widgets: the player's, and each
 /// active computer row's in view of `shown` row slots.
-fn show_skirmish_flags(frontend: &mut FrontendState, root: vera20k_gui::NodeId, shown: usize) {
+fn show_skirmish_flags(
+    frontend: &mut FrontendState,
+    maps: &Maps,
+    root: vera20k_gui::NodeId,
+    shown: usize,
+) {
     let shell = &frontend.skirmish_shell_state;
-    let maps = frontend.scenario_catalog.shell_maps();
+    let entries = maps.catalog().shell_maps();
     let flag = |slot: usize| {
         if slot == 0 {
             let (random, country) = (shell.player_country_random, shell.player_country);
             return flag_name_for_country_choice(&shell.country_catalog, random, country);
         }
         let (_, row, opponent) = shell.paged_opponents(shown).find(|(at, ..)| *at == slot)?;
-        if !player_row_visible(shell, maps, row) || !opponent.is_active() {
+        if !player_row_visible(shell, entries, row) || !opponent.is_active() {
             return None;
         }
         let (random, country) = (opponent.country_random, opponent.country);
@@ -447,10 +453,14 @@ fn render_skirmish_shell_with_atlas(
     crate::app::frontend::shell_layout::sync_skirmish_wide(
         &state.renderer,
         &mut state.frontend,
+        &state.maps,
         &state.settings,
     );
-    let layout =
-        crate::app::frontend::shell_layout::skirmish_layout(&state.renderer, &state.frontend);
+    let layout = crate::app::frontend::shell_layout::skirmish_layout(
+        &state.renderer,
+        &state.frontend,
+        &state.maps,
+    );
     let choose_map_layout = state
         .frontend
         .skirmish_shell_state
@@ -511,9 +521,9 @@ fn render_skirmish_shell_with_atlas(
     let message_box_up = validation.is_some() || message_box.is_some();
     // The boxes on their widgets on the shell controller before they paint,
     // Use Map's raised as its input raises it.
-    let prompt_box = message_box.as_ref().map(|prompt| {
-        shell_box::choose_map_prompt_shell_box(&state.frontend, &state.strings, prompt)
-    });
+    let prompt_box = message_box
+        .as_ref()
+        .map(|prompt| shell_box::choose_map_prompt_shell_box(&state.maps, &state.strings, prompt));
     let size = shell_box::render_size(&state.renderer, &state.frontend.screen);
     let validation_parts = validation
         .as_ref()
@@ -573,6 +583,7 @@ fn render_skirmish_shell_with_atlas(
         &state.platform,
         &state.renderer,
         &mut state.frontend,
+        &mut state.maps,
         &state.process_assets,
         &state.settings,
         preview_rect,
@@ -581,20 +592,19 @@ fn render_skirmish_shell_with_atlas(
         &state.platform,
         &state.renderer,
         &mut state.frontend,
+        &state.maps,
         &state.match_state.input,
         &state.process_assets,
         &state.strings,
         layout.scale,
         !sliding && !leaving && !message_box_up,
     );
-    let selected_entry = preview::preview_map_idx(&state.frontend)
-        .and_then(|index| state.frontend.scenario_catalog.shell_maps().get(index));
+    let selected_entry = preview::preview_map_idx(&state.frontend, &state.maps)
+        .and_then(|index| state.maps.catalog().shell_maps().get(index));
     // Read the picture's run here, while only the catalog is borrowed: the
     // page paints and mutates its own state before the text is collected.
-    let hd_picture_pending =
-        preview::selected_record_file_name(&state.frontend).is_some_and(|name| {
-            crate::app::map_picture::drawing_map(&state.frontend.map_pictures, name)
-        });
+    let hd_picture_pending = preview::selected_record_file_name(&state.frontend, &state.maps)
+        .is_some_and(|name| crate::app::map_picture::drawing_map(state.maps.pictures(), name));
     // The waiting line's rect, at the top of the preview box; its plate goes in
     // with the markers, the text later with the other shell text.
     let hd_status_rect = hd_picture_pending.then(|| {
@@ -708,13 +718,14 @@ fn render_skirmish_shell_with_atlas(
             crate::app::App::sync_skirmish_page(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.strings,
             )
         })
         .flatten();
     if let Some(root) = page_root {
-        show_skirmish_flags(&mut state.frontend, root, layout.shown_rows);
+        show_skirmish_flags(&mut state.frontend, &state.maps, root, layout.shown_rows);
     }
     let mut page_paint = page_root.map_or_else(Default::default, |root| {
         let gui = state.frontend.shell_controller.gui();
@@ -727,11 +738,16 @@ fn render_skirmish_shell_with_atlas(
         let caret_of = |node| gui.focus() == Some(node);
         // VERA's Quick Team Setup and Bulk Seat Actions: a greyed item or
         // heading in the disabled colour (packed `0x0000009F`).
-        let labels = skirmish_labels(&state.frontend, &state.match_state, &state.strings);
+        let labels = skirmish_labels(
+            &state.frontend,
+            &state.maps,
+            &state.match_state,
+            &state.strings,
+        );
         let menu_rows = |id: i32| {
             let rows = crate::ui::skirmish_shell::page::menu_rows(
                 &state.frontend.skirmish_shell_state,
-                state.frontend.scenario_catalog.shell_maps(),
+                state.maps.catalog().shell_maps(),
                 &labels,
                 u16::try_from(id).ok()?,
             )?;
@@ -809,6 +825,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.platform.ime,
                 &state.renderer.bit_font,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.strings,
                 atlas,
@@ -874,6 +891,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.platform.ime,
                 &state.renderer.bit_font,
                 &state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.strings,
                 Some(atlas),

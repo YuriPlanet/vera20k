@@ -39,6 +39,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
         if game {
             super::quick_match::game_joined(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -57,6 +58,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
         }
         super::buddy::stopped(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &mut state.match_state,
             &state.process_assets,
@@ -78,6 +80,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
         close_wait(&mut state.frontend);
         let join = selected_admits(
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -95,7 +98,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
     lobby.shown = true;
     lobby.covered = false;
     close_wait(&mut state.frontend);
-    refill_games(&mut state.frontend, &state.strings);
+    refill_games(&mut state.frontend, &state.maps, &state.strings);
     refill_players(&mut state.frontend);
     if close {
         close_runner(state);
@@ -184,7 +187,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         }
     };
     if switching_room(state.frontend.wol.as_ref()) {
-        take_visit(&mut state.frontend, &mut state.match_state);
+        take_visit(&mut state.frontend, &state.maps, &mut state.match_state);
         lobby_mut(state.frontend.wol.as_mut())
             .expect("checked")
             .shown = false;
@@ -218,6 +221,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         close_wait(&mut state.frontend);
         super::quick_match::lobby_users_listed(
             &mut state.frontend,
+            &state.maps,
             state.platform.game_config(),
             &state.match_state,
             &state.process_assets,
@@ -241,6 +245,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         );
         message_line(
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -250,6 +255,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
     }
     let join = selected_admits(
         &mut state.frontend,
+        &state.maps,
         &state.match_state,
         &state.process_assets,
         &state.strings,
@@ -308,6 +314,7 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
         if quick_match_runner(state.frontend.wol.as_ref()) {
             super::quick_match::game_joined(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -322,6 +329,7 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
         if modern && let Some(line) = joined_game_line(&users, &room) {
             message_line(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -412,6 +420,7 @@ fn join_error(state: &mut AppState, code: u32) {
         let text = state.strings.text(key);
         message_line(
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -456,6 +465,7 @@ fn join_error(state: &mut AppState, code: u32) {
                     .replacen("%X", &format!("{code:X}"), 1);
             message_line(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -528,6 +538,7 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
                 } else {
                     create_ended(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &mut state.match_state,
                         &state.process_assets,

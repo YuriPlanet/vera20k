@@ -20,6 +20,7 @@ fn setup_control_at_row(
         if setup::view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -36,6 +37,7 @@ fn setup_control_at_row(
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -574,6 +576,7 @@ impl LiveLanCapture {
             let view = setup::view(
                 &state.renderer,
                 &state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -690,6 +693,7 @@ impl LiveLanCapture {
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -788,6 +792,7 @@ impl LiveLanCapture {
         let view = setup::view(
             &state.renderer,
             &state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1256,8 +1261,8 @@ impl LiveLanCapture {
             state.match_state.session.set_network_start_seed(seed)?;
         }
         let mode = state
-            .frontend
-            .skirmish_modes
+            .maps
+            .modes()
             .iter()
             .find(|mode| {
                 mode_id.map_or(
@@ -1268,8 +1273,8 @@ impl LiveLanCapture {
             .context("requested retail network mode")?;
         let mode_id = mode.id;
         let map_index = state
-            .frontend
-            .scenario_catalog
+            .maps
+            .catalog()
             .records()
             .iter()
             .position(|map| {
@@ -1283,6 +1288,7 @@ impl LiveLanCapture {
         setup::commit_map_selection(
             state.platform.game_config(),
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
             &state.process_assets,
             mode_id,
@@ -1330,6 +1336,7 @@ impl LiveLanCapture {
             if setup::view(
                 &state.renderer,
                 &state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,

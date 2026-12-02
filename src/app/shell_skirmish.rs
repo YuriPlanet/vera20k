@@ -4,6 +4,7 @@ use crate::app::frontend::shell_layout::{choose_map_layout, skirmish_layout};
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::SaveRepository;
@@ -40,8 +41,12 @@ impl App {
     /// of shell map `map` by start index. A map gives its start waypoints;
     /// the random map gives the starts of the last Generate
     /// (`0x0058B820`'s header), none before one.
-    pub(crate) fn map_start_cells(frontend: &FrontendState, map: usize) -> Vec<(i32, i32)> {
-        let Some(entry) = frontend.scenario_catalog.shell_maps().get(map) else {
+    pub(crate) fn map_start_cells(
+        frontend: &FrontendState,
+        maps: &Maps,
+        map: usize,
+    ) -> Vec<(i32, i32)> {
+        let Some(entry) = maps.catalog().shell_maps().get(map) else {
             return Vec::new();
         };
         if crate::app::frontend::skirmish_shell_render::is_random_map_sentinel_entry(entry) {
@@ -168,6 +173,7 @@ impl App {
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.settings,
             &state.exit,
@@ -181,6 +187,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         exit: &ProcessExit,
@@ -191,6 +198,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             settings,
             exit,
@@ -205,6 +213,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         exit: &ProcessExit,
@@ -230,10 +239,7 @@ impl App {
             &mut frontend.shell_controller,
             modal,
             &layout,
-            (
-                &frontend.skirmish_modes,
-                frontend.scenario_catalog.records(),
-            ),
+            (maps.modes(), maps.catalog().records()),
             event,
         );
         platform.window.request_redraw();
@@ -251,18 +257,18 @@ impl App {
     /// (`0x006ACEE0`), then the runner tears the dialog down: the teardown
     /// slide back to the Single Player page `0x100`, which is the returned
     /// step.
-    pub(super) fn handle_skirmish_back(frontend: &mut FrontendState) -> ClientStep {
-        Self::note_skirmish_scenario(frontend);
+    pub(super) fn handle_skirmish_back(frontend: &mut FrontendState, maps: &Maps) -> ClientStep {
+        Self::note_skirmish_scenario(frontend, maps);
         match crate::ui::skirmish_shell::pack_launch_session_without_start_validation(
             &frontend.skirmish_shell_state,
-            frontend.scenario_catalog.shell_maps(),
-            &frontend.skirmish_modes,
+            maps.catalog().shell_maps(),
+            maps.modes(),
         ) {
             Ok(raw_session) => {
                 if let Err(err) = frontend.multiplayer_shell_runtime.close_shell_transaction(
                     &frontend.skirmish_shell_state,
-                    frontend.scenario_catalog.shell_maps(),
-                    &frontend.skirmish_modes,
+                    maps.catalog().shell_maps(),
+                    maps.modes(),
                     &raw_session,
                 ) {
                     // Invalid Cooperative content has no parity-safe
@@ -456,15 +462,16 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
         action: SkirmishShellAction,
     ) -> Option<ClientStep> {
         match action {
             SkirmishShellAction::StartGame => {
-                Self::start_game_from_shell(window, frontend, strings, options_profile)
+                Self::start_game_from_shell(window, frontend, maps, strings, options_profile)
             }
-            SkirmishShellAction::BackOrExit => Some(Self::handle_skirmish_back(frontend)),
+            SkirmishShellAction::BackOrExit => Some(Self::handle_skirmish_back(frontend, maps)),
             // `0x102` slides out (not torn down) before `0x6B` runs.
             SkirmishShellAction::ChooseMap => Some(ClientStep::Leave(
                 ShellSlideKind::Skirmish,
@@ -473,6 +480,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &state.match_state,
                         &mut state.process_assets,
                         &state.strings,
@@ -488,7 +496,7 @@ impl App {
                 None
             }
             SkirmishShellAction::Setups => {
-                Self::open_skirmish_setups(renderer, frontend, strings);
+                Self::open_skirmish_setups(renderer, frontend, maps, strings);
                 None
             }
             SkirmishShellAction::SwitchLayout => {
@@ -507,6 +515,7 @@ impl App {
         crate::app::frontend::shell_layout::sync_skirmish_wide(
             &state.renderer,
             &mut state.frontend,
+            &state.maps,
             &state.settings,
         );
         state.platform.window.request_redraw();
@@ -587,12 +596,13 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         process_assets: &mut ProcessAssets,
         settings: &mut RetailOptionsProfile,
         key: vera20k_gui::Key,
     ) {
         use crate::ui::skirmish_shell::game_options;
-        let page = skirmish_layout(renderer, frontend);
+        let page = skirmish_layout(renderer, frontend, maps);
         let close = game_options::key(
             &mut frontend.shell_controller,
             &mut frontend.skirmish_shell_state,
@@ -608,6 +618,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -619,7 +630,7 @@ impl App {
         if frontend.skirmish_shell_state.game_options.is_none() {
             return false;
         }
-        let page = skirmish_layout(renderer, frontend);
+        let page = skirmish_layout(renderer, frontend, maps);
         let (x, y) = match_state.input.cursor_px();
         let (cues, close) = game_options::pointer(
             &mut frontend.shell_controller,
@@ -635,7 +646,14 @@ impl App {
         }
         platform.window.request_redraw();
         if at != Pointer::Down {
-            Self::update_skirmish_shell_status_help(&platform.window, frontend, strings, x, y);
+            Self::update_skirmish_shell_status_help(
+                &platform.window,
+                frontend,
+                maps,
+                strings,
+                x,
+                y,
+            );
         }
         true
     }
@@ -647,14 +665,15 @@ impl App {
     pub(crate) fn start_game_from_shell(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
+        maps: &Maps,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) -> Option<ClientStep> {
-        Self::note_skirmish_scenario(frontend);
+        Self::note_skirmish_scenario(frontend, maps);
         match crate::ui::skirmish_shell::launch_session(
             &frontend.skirmish_shell_state,
-            frontend.scenario_catalog.shell_maps(),
-            &frontend.skirmish_modes,
+            maps.catalog().shell_maps(),
+            maps.modes(),
             crate::ui::skirmish_shell::start_skips_side_gates(
                 options_profile.solo_skirmish(),
                 frontend.frontend_rules.as_ref(),
@@ -663,8 +682,8 @@ impl App {
             Ok(raw_session) => {
                 match frontend.multiplayer_shell_runtime.close_shell_transaction(
                     &frontend.skirmish_shell_state,
-                    frontend.scenario_catalog.shell_maps(),
-                    &frontend.skirmish_modes,
+                    maps.catalog().shell_maps(),
+                    maps.modes(),
                     &raw_session,
                 ) {
                     // 0x006ACEE0 packs the session and writes result 0x617;
@@ -732,16 +751,18 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
     ) {
         let mode_id = frontend.skirmish_shell_state.selected_mode.id;
-        let record_index = Self::current_choose_map_record_index(frontend);
+        let record_index = Self::current_choose_map_record_index(frontend, maps);
         Self::open_choose_map_modal(
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -758,6 +779,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -800,25 +822,32 @@ impl App {
             context,
             selected_mode_id,
             current_record_index,
-            &frontend.skirmish_modes,
-            frontend.scenario_catalog.records(),
+            maps.modes(),
+            maps.catalog().records(),
             &layout,
         ));
         // VERA: the starred maps list under Favorites, and online rooms list
         // the online map library under its own row.
-        let favorites = crate::app::map_library::read_favorites(platform, frontend);
-        let online = crate::app::map_library::listed_in_choose_map(frontend, match_state);
+        let favorites = maps.read_favorites(platform);
+        let online = crate::app::shell_maps::listed_in_choose_map(frontend, match_state);
         if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
             if crate::app::worker::THREADS {
-                modal.add_random_maps_row(&frontend.skirmish_modes);
+                modal.add_random_maps_row(maps.modes());
             }
             modal.add_favorites_row(favorites);
             if online {
                 modal.add_online_maps_row();
-                modal.set_online_categories(frontend.map_library.folders());
+                modal.set_online_categories(maps.library().folders());
             }
         }
-        Self::list_cooperative_campaigns(renderer, frontend, &match_state.session, strings, false);
+        Self::list_cooperative_campaigns(
+            renderer,
+            frontend,
+            maps,
+            &match_state.session,
+            strings,
+            false,
+        );
     }
 
     /// List files only when the folder is visible, including when Save or
@@ -854,6 +883,7 @@ impl App {
     fn reload_skirmish_catalog(
         platform: &PlatformState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
         current_record_index: Option<usize>,
@@ -863,7 +893,7 @@ impl App {
         };
         let ra2_dir = config.paths.ra2_dir.clone();
         let selected_file = current_record_index
-            .and_then(|index| frontend.scenario_catalog.records().get(index))
+            .and_then(|index| maps.catalog().records().get(index))
             .map(|record| record.file_name.clone());
         let Some(assets) = process_assets.scenario_rescan_manager() else {
             return current_record_index;
@@ -873,9 +903,8 @@ impl App {
         };
         let remapped =
             Self::remap_record_index(selected_file.as_deref(), current_record_index, &records);
-        frontend.scenario_catalog =
-            crate::app::scenario_catalog::ScenarioCatalog::from_records(records);
-        crate::app::map_library::append_online_records(platform, frontend, process_assets);
+        maps.replace_catalog(records);
+        crate::app::shell_maps::append_online_records(platform, frontend, maps, process_assets);
         remapped
     }
 
@@ -929,6 +958,7 @@ impl App {
     fn list_cooperative_campaigns(
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         session: &MatchSession,
         strings: &Strings,
         clicked: bool,
@@ -941,26 +971,29 @@ impl App {
             modal.filtered_record_indices.clone(),
         );
         let Some(rows) = crate::app::shell_network_setup::cooperative_chooser_rows(
-            frontend, session, strings, mode_id, &records, clicked,
+            frontend, maps, session, strings, mode_id, &records, clicked,
         ) else {
             return;
         };
         let layout = choose_map_layout(renderer, frontend);
         if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
-            modal.replace_rows(rows, frontend.scenario_catalog.records(), &layout, clicked);
+            modal.replace_rows(rows, maps.catalog().records(), &layout, clicked);
         }
     }
 
     /// `[0xA8B254]` as the Skirmish dialog leaves it: its OnSetup and each
     /// map change write the selection's record (`0x006AEB55`, `0x006AD961`,
     /// `0x006ADB4B`).
-    fn note_skirmish_scenario(frontend: &mut FrontendState) {
-        let index = Self::current_choose_map_record_index(frontend).unwrap_or(0);
+    fn note_skirmish_scenario(frontend: &mut FrontendState, maps: &Maps) {
+        let index = Self::current_choose_map_record_index(frontend, maps).unwrap_or(0);
         frontend.multiplayer_shell_runtime.set_scenario_index(index);
     }
 
-    pub(super) fn current_choose_map_record_index(frontend: &FrontendState) -> Option<usize> {
-        let catalog = &frontend.scenario_catalog;
+    pub(super) fn current_choose_map_record_index(
+        frontend: &FrontendState,
+        maps: &Maps,
+    ) -> Option<usize> {
+        let catalog = maps.catalog();
         let map = catalog
             .shell_maps()
             .get(frontend.skirmish_shell_state.selected_map_idx)?;
@@ -976,11 +1009,12 @@ impl App {
     pub(super) fn commit_choose_map_selection(
         game_config: Option<&GameConfig>,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         selection: ChooseMapSelection,
     ) -> bool {
-        let catalog = &frontend.scenario_catalog;
+        let catalog = maps.catalog();
         let Some(record) = selection
             .record_index
             .and_then(|i| catalog.records().get(i))
@@ -1003,6 +1037,7 @@ impl App {
             return crate::app::shell_network_setup::commit_map_selection(
                 game_config,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 mode,
@@ -1014,9 +1049,9 @@ impl App {
         }
         let shell = &mut frontend.skirmish_shell_state;
         shell.selected_mode = selection.mode;
-        crate::ui::skirmish_shell::repair_teams_for_selected_mode(shell, &frontend.skirmish_modes);
-        let maps = frontend.scenario_catalog.shell_maps();
-        crate::ui::skirmish_shell::accept_selected_map(shell, maps, map_idx);
+        crate::ui::skirmish_shell::repair_teams_for_selected_mode(shell, maps.modes());
+        let entries = maps.catalog().shell_maps();
+        crate::ui::skirmish_shell::accept_selected_map(shell, entries, map_idx);
         Self::note_selected_shell_map(frontend, &file_name);
         // `0x102` shows its statics again when its entry slide ends; a changed
         // game type or map name restarts that reveal (`0x006ADA99`, `0x4B2`).
@@ -1030,6 +1065,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &MatchState,
         strings: &Strings,
         sounds: &mut UiSounds,
@@ -1050,6 +1086,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             strings,
             sounds,
@@ -1066,6 +1103,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &MatchState,
         strings: &Strings,
         sounds: &mut UiSounds,
@@ -1078,10 +1116,7 @@ impl App {
             &mut frontend.shell_controller,
             modal,
             &layout,
-            (
-                &frontend.skirmish_modes,
-                frontend.scenario_catalog.records(),
-            ),
+            (maps.modes(), maps.catalog().records()),
             &mut frontend.choose_map_last_mode_row,
             at,
             x,
@@ -1093,6 +1128,7 @@ impl App {
             Self::list_cooperative_campaigns(
                 renderer,
                 frontend,
+                maps,
                 &match_state.session,
                 strings,
                 true,
@@ -1100,7 +1136,14 @@ impl App {
         }
         platform.window.request_redraw();
         let button = input.activated?;
-        Self::choose_map_button(platform, renderer, frontend, &match_state.session, button)
+        Self::choose_map_button(
+            platform,
+            renderer,
+            frontend,
+            maps,
+            &match_state.session,
+            button,
+        )
     }
 
     /// Scrollbar arrow auto-repeat on the chooser's lists; returns the next
@@ -1155,6 +1198,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &MatchState,
         strings: &Strings,
         sounds: &mut UiSounds,
@@ -1164,6 +1208,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             strings,
             sounds,
@@ -1178,6 +1223,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         session: &MatchSession,
         fired_button: ChooseMapModalButton,
     ) -> Option<ClientStep> {
@@ -1200,6 +1246,7 @@ impl App {
                     Self::load_random_map_seed(
                         state.platform.game_config(),
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,
@@ -1213,11 +1260,17 @@ impl App {
                 // No map selected: Use Map does nothing (`0x005E7160`).
                 let selection = modal.accept_selection()?;
                 // VERA: an Online map is downloaded first; the rest of Use
-                // Map runs once it is here (`map_library`).
-                if crate::app::map_library::prompt_download(platform, frontend, selection) {
+                // Map runs once it is here (`shell_maps`).
+                if crate::app::shell_maps::prompt_download(platform, frontend, maps, selection) {
                     return None;
                 }
-                if Self::prompt_choose_map_eject(&platform.window, frontend, session, selection) {
+                if Self::prompt_choose_map_eject(
+                    &platform.window,
+                    frontend,
+                    maps,
+                    session,
+                    selection,
+                ) {
                     return None;
                 }
                 return Some(Self::leave_choose_map_for_use(
@@ -1237,12 +1290,10 @@ impl App {
             }),
             // VERA: stars or unstars the highlighted map.
             ChooseMapModalButton::Favorite => {
-                if let Some((key, starred)) = modal.toggle_favorite(
-                    &frontend.skirmish_modes,
-                    frontend.scenario_catalog.records(),
-                    &layout,
-                ) {
-                    crate::app::map_library::set_favorite(platform, frontend, key, starred);
+                if let Some((key, starred)) =
+                    modal.toggle_favorite(maps.modes(), maps.catalog().records(), &layout)
+                {
+                    crate::app::shell_maps::set_favorite(platform, frontend, maps, key, starred);
                 }
                 platform.window.request_redraw();
                 return None;
@@ -1256,10 +1307,11 @@ impl App {
     pub(super) fn prompt_choose_map_eject(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
+        maps: &Maps,
         session: &MatchSession,
         selection: ChooseMapSelection,
     ) -> bool {
-        if !Self::choose_map_would_eject_ai(frontend, session, selection) {
+        if !Self::choose_map_would_eject_ai(frontend, maps, session, selection) {
             return false;
         }
         if let Some(modal) = chooser(&mut frontend.skirmish_shell_state) {
@@ -1277,12 +1329,13 @@ impl App {
     /// `0x006ACCA0`).
     fn choose_map_would_eject_ai(
         frontend: &FrontendState,
+        maps: &Maps,
         session: &MatchSession,
         selection: ChooseMapSelection,
     ) -> bool {
         let Some(limit) = selection
             .record_index
-            .and_then(|record| frontend.scenario_catalog.records().get(record))
+            .and_then(|record| maps.catalog().records().get(record))
             .map(|record| record.player_capacity)
         else {
             return false;
@@ -1387,6 +1440,7 @@ impl App {
             let step = Self::answer_choose_map_prompt(
                 &state.platform,
                 &mut state.frontend,
+                &mut state.maps,
                 &state.match_state.session,
                 prompt,
                 id == OK,
@@ -1433,6 +1487,7 @@ impl App {
     fn answer_choose_map_prompt(
         platform: &PlatformState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         session: &MatchSession,
         prompt: crate::ui::skirmish_shell::ChooseMapPrompt,
         ok: bool,
@@ -1450,6 +1505,7 @@ impl App {
                     && Self::prompt_choose_map_eject(
                         &platform.window,
                         frontend,
+                        maps,
                         session,
                         prompt.selection,
                     )
@@ -1462,14 +1518,14 @@ impl App {
                 ))
             }
             Answer::Download => {
-                crate::app::map_library::start_download(platform, frontend, prompt.selection);
+                crate::app::shell_maps::start_download(platform, frontend, maps, prompt.selection);
                 None
             }
             Answer::Close => {
                 if let Some(modal) = modal {
                     modal.close_prompt();
                 }
-                crate::app::map_library::cancel_download(frontend);
+                maps.cancel_download();
                 None
             }
             Answer::Wait => None,
@@ -1483,6 +1539,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
         exit: &ProcessExit,
@@ -1497,6 +1554,7 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 settings,
                 exit,
@@ -1509,6 +1567,7 @@ impl App {
                 platform,
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 settings,
                 exit,
@@ -1559,6 +1618,7 @@ impl App {
             let step = Self::answer_choose_map_prompt(
                 &state.platform,
                 &mut state.frontend,
+                &mut state.maps,
                 &state.match_state.session,
                 prompt,
                 id == OK,
@@ -1596,6 +1656,7 @@ impl App {
                     App::commit_choose_map_use(
                         state.platform.game_config(),
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                         selection,
@@ -1608,6 +1669,7 @@ impl App {
     pub(super) fn commit_choose_map_use(
         game_config: Option<&GameConfig>,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         selection: ChooseMapSelection,
@@ -1615,6 +1677,7 @@ impl App {
         if Self::commit_choose_map_selection(
             game_config,
             frontend,
+            maps,
             match_state,
             process_assets,
             selection,
@@ -1684,6 +1747,7 @@ impl App {
     fn update_skirmish_shell_status_help(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
+        maps: &Maps,
         strings: &Strings,
         x: i32,
         y: i32,
@@ -1694,9 +1758,9 @@ impl App {
         if page::pointer_held(gui) {
             return;
         }
-        let maps = frontend.scenario_catalog.shell_maps();
+        let entries = maps.catalog().shell_maps();
         let root = frontend.shell_controller.root_in(page::DIALOG);
-        let target = page::hover_target(gui, root, shell, maps, x, y);
+        let target = page::hover_target(gui, root, shell, entries, x, y);
         let key = target.and_then(|target| {
             crate::ui::skirmish_shell::status_help_key_for_hover_with_catalog(
                 target,
@@ -1734,6 +1798,7 @@ impl App {
     fn update_choose_map_modal_status_help(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
+        maps: &Maps,
         input: &MatchInputState,
         strings: &Strings,
     ) {
@@ -1748,7 +1813,7 @@ impl App {
         };
         let mode_help = match target {
             Target::ModeListRow0x6eb { mode } => mode
-                .resolve(&frontend.skirmish_modes)
+                .resolve(maps.modes())
                 .filter(|mode| !mode.tooltip_key.is_empty())
                 .map(|mode| strings.label(&mode.tooltip_key, ""))
                 .filter(|text| !text.is_empty()),
@@ -1866,12 +1931,14 @@ impl App {
     pub(crate) fn sync_skirmish_page(
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         strings: &Strings,
     ) -> Option<vera20k_gui::NodeId> {
-        let layout = skirmish_layout(renderer, frontend);
+        let layout = skirmish_layout(renderer, frontend, maps);
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
             frontend,
+            maps,
             match_state,
             strings,
         );
@@ -1879,7 +1946,7 @@ impl App {
             &mut frontend.shell_controller,
             &frontend.skirmish_shell_state,
             &layout,
-            frontend.scenario_catalog.shell_maps(),
+            maps.catalog().shell_maps(),
             &labels,
         )
     }
@@ -1892,6 +1959,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -1899,9 +1967,10 @@ impl App {
         options_profile: &RetailOptionsProfile,
         at: Pointer,
     ) -> Option<ClientStep> {
-        let layout = skirmish_layout(renderer, frontend);
+        let layout = skirmish_layout(renderer, frontend, maps);
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
             frontend,
+            maps,
             match_state,
             strings,
         );
@@ -1910,7 +1979,7 @@ impl App {
             &mut frontend.shell_controller,
             &mut frontend.skirmish_shell_state,
             &layout,
-            frontend.scenario_catalog.shell_maps(),
+            maps.catalog().shell_maps(),
             &labels,
             at,
             x,
@@ -1918,13 +1987,14 @@ impl App {
         );
         sounds.extend(cues.into_iter().map(UiSound::from));
         // A pick from Quick Team Setup or Bulk Seat Actions acts on the rows.
-        Self::run_skirmish_menu_pick(platform, frontend, match_state, process_assets);
+        Self::run_skirmish_menu_pick(platform, frontend, maps, match_state, process_assets);
         platform.window.request_redraw();
         let action = action?;
         Self::handle_skirmish_shell_action(
             &platform.window,
             renderer,
             frontend,
+            maps,
             strings,
             options_profile,
             action,
@@ -1955,6 +2025,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &mut state.process_assets,
                     &state.strings,
@@ -1978,6 +2049,7 @@ impl App {
                         state.platform.game_config(),
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,
@@ -1999,6 +2071,7 @@ impl App {
                         state.platform.game_config(),
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,
@@ -2022,6 +2095,7 @@ impl App {
                         &state.platform.window,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.strings,
                         &mut sounds,
@@ -2040,6 +2114,7 @@ impl App {
                             &state.platform.window,
                             &state.renderer,
                             &mut state.frontend,
+                            &state.maps,
                             &state.match_state,
                             &state.strings,
                             &mut sounds,
@@ -2060,6 +2135,7 @@ impl App {
                         &state.platform.window,
                         &state.renderer,
                         &mut state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.strings,
                         &mut sounds,
@@ -2098,6 +2174,7 @@ impl App {
                         &mut state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,
@@ -2141,6 +2218,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &state.match_state,
                         &state.strings,
                         &mut sounds,
@@ -2162,6 +2240,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &state.match_state,
                         &state.strings,
                         &mut sounds,
@@ -2183,6 +2262,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &state.match_state,
                         &state.strings,
                         &mut sounds,
@@ -2201,6 +2281,7 @@ impl App {
                     Self::update_choose_map_modal_status_help(
                         &state.platform.window,
                         &mut state.frontend,
+                        &state.maps,
                         &state.match_state.input,
                         &state.strings,
                     );
@@ -2245,6 +2326,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.maps,
                 &state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -2282,6 +2364,7 @@ impl App {
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &mut state.maps,
             &state.match_state,
             &mut state.process_assets,
             &state.strings,
@@ -2341,6 +2424,7 @@ impl App {
             &state.platform,
             &state.renderer,
             &mut state.frontend,
+            &mut state.maps,
             &state.match_state,
             &mut state.process_assets,
             &state.strings,
@@ -2363,6 +2447,7 @@ impl App {
             Self::update_skirmish_shell_status_help(
                 &state.platform.window,
                 &mut state.frontend,
+                &state.maps,
                 &state.strings,
                 x,
                 y,
@@ -2389,6 +2474,7 @@ impl App {
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.maps,
                 &state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -2411,6 +2497,7 @@ impl App {
         Self::update_skirmish_shell_status_help(
             &state.platform.window,
             &mut state.frontend,
+            &state.maps,
             &state.strings,
             x,
             y,
@@ -2420,6 +2507,7 @@ impl App {
     pub(super) fn handle_skirmish_shell_mouse_wheel(
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         strings: &Strings,
         lines: f32,
@@ -2434,9 +2522,10 @@ impl App {
         {
             return true;
         }
-        let layout = skirmish_layout(renderer, frontend);
+        let layout = skirmish_layout(renderer, frontend, maps);
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
             frontend,
+            maps,
             match_state,
             strings,
         );
@@ -2444,7 +2533,7 @@ impl App {
             &mut frontend.shell_controller,
             &mut frontend.skirmish_shell_state,
             &layout,
-            frontend.scenario_catalog.shell_maps(),
+            maps.catalog().shell_maps(),
             &labels,
             lines,
         )

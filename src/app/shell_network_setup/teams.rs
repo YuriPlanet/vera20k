@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{MatchSession, SeatPick};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -129,6 +130,7 @@ pub(super) fn balance(protocol: &mut Option<NetworkSetupProtocol>) {
 pub(super) fn team_starts(
     game_config: Option<&GameConfig>,
     frontend: &FrontendState,
+    maps: &Maps,
     session: &mut MatchSession,
     process_assets: &mut ProcessAssets,
     keep_picks: bool,
@@ -136,10 +138,10 @@ pub(super) fn team_starts(
     if session.network_teams().is_none() {
         return Ok(false);
     }
-    let Some(map) = view::local_map_index(frontend, session) else {
+    let Some(map) = view::local_map_index(frontend, maps, session) else {
         return Ok(false);
     };
-    let starts = App::map_start_cells(frontend, map);
+    let starts = App::map_start_cells(frontend, maps, map);
     if starts.len() < 2 {
         return Ok(false);
     }
@@ -187,13 +189,7 @@ pub(super) fn team_starts(
     let shared = (session.network_shares_bases() && seats.len() > bases)
         .then(|| shared_bases(&teams, bases))
         .flatten();
-    let drive = App::map_drive_distances(
-        game_config,
-        &frontend.scenario_catalog,
-        process_assets,
-        map,
-        &starts,
-    );
+    let drive = App::map_drive_distances(game_config, maps.catalog(), process_assets, map, &starts);
     let given = if let Some((base_of, base_teams)) = shared {
         let free = vec![None; base_teams.len()];
         let given = crate::ui::skirmish_shell::starts_by_team(

@@ -8,6 +8,7 @@ use super::{WolProvider, WolServiceRequest};
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -76,6 +77,7 @@ pub(crate) fn received(
 /// says was already in it.
 pub(super) fn show(
     frontend: &mut FrontendState,
+    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -109,6 +111,7 @@ pub(super) fn show(
                 crate::app::shell_lan::append_room_chat(
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,
@@ -118,6 +121,7 @@ pub(super) fn show(
                 crate::app::shell_lan::append_wol_lobby_chat(
                     renderer,
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     strings,

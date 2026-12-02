@@ -21,6 +21,7 @@ use super::{
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -49,7 +50,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
             }
             if kind == GAME_CHANNEL {
                 lobby.games = channels;
-                refill_games(&mut state.frontend, &state.strings);
+                refill_games(&mut state.frontend, &state.maps, &state.strings);
                 // The channel-list sink rebuilds an open 0x116's rows.
                 super::buddy::buddies_changed(
                     &mut state.frontend,
@@ -65,6 +66,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                     close_wait(&mut state.frontend);
                     let step = super::buddy::game_listed(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &mut state.match_state,
                         &state.process_assets,
@@ -120,6 +122,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
         }
         WolServiceEvent::VisitJoined(joined) => visit_joined(
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -195,6 +198,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
         WolServiceEvent::ChannelLeft if awaiting_room(&state.match_state.session) => {
             room_not_returned(
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -245,12 +249,13 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 .matches = matches;
             check_next_room(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
             );
-            refill_games(&mut state.frontend, &state.strings);
+            refill_games(&mut state.frontend, &state.maps, &state.strings);
         }
         WolServiceEvent::WatchRefused(code) => {
             watch_refused(&mut state.frontend, &state.strings, code)
@@ -348,6 +353,7 @@ pub(in crate::app::shell_wol) struct ReceivedMessage {
 /// the UTF-16 and action sinks have no mode test.
 pub(in crate::app::shell_wol) fn message_received(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -380,6 +386,7 @@ pub(in crate::app::shell_wol) fn message_received(
         let text = String::from_utf16_lossy(&text);
         super::quick_match::ansi_message(
             frontend,
+            maps,
             game_config,
             match_state,
             process_assets,
@@ -412,6 +419,7 @@ pub(in crate::app::shell_wol) fn message_received(
         crate::app::shell_lan::append_wol_lobby_chat(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -422,6 +430,7 @@ pub(in crate::app::shell_wol) fn message_received(
         crate::app::shell_lan::append_room_chat_sent_at(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -453,6 +462,7 @@ pub(in crate::app::shell_wol) fn message_received(
 /// RESIDUAL: in a match the line is a MessageList row (WOL in-match chain).
 pub(in crate::app::shell_wol) fn located(
     frontend: &mut FrontendState,
+    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -506,6 +516,7 @@ pub(in crate::app::shell_wol) fn located(
     };
     if !super::page::current_window_line(
         frontend,
+        maps,
         platform,
         match_state,
         process_assets,
@@ -530,6 +541,7 @@ pub(in crate::app::shell_wol) fn located(
 /// RESIDUAL: with neither, a match posts a MessageList row (in-match chain).
 pub(in crate::app::shell_wol) fn page_result(
     frontend: &mut FrontendState,
+    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -555,6 +567,7 @@ pub(in crate::app::shell_wol) fn page_result(
     } else {
         super::page::current_window_line(
             frontend,
+            maps,
             platform,
             match_state,
             process_assets,
@@ -647,6 +660,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         if state.frontend.shell_route == ShellRoute::NetworkSetup {
             crate::app::shell_network_setup::abandon_for_wol_runner(
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
             );
         }
@@ -663,6 +677,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
     if state.frontend.shell_route == ShellRoute::NetworkSetup {
         crate::app::shell_network_setup::abandon_for_wol_runner(
             &mut state.frontend,
+            &state.maps,
             &mut state.match_state,
         );
         state.frontend.shell_route = ShellRoute::WolLobby;
@@ -733,6 +748,7 @@ pub(in crate::app::shell_wol) fn kicked(
             );
             visit_settles(
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -755,6 +771,7 @@ pub(in crate::app::shell_wol) fn kicked(
             crate::app::shell_lan::append_wol_lobby_chat(
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -801,6 +818,7 @@ pub(in crate::app::shell_wol) fn kicked(
         );
         message_line(
             &mut state.frontend,
+            &state.maps,
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -818,6 +836,7 @@ pub(in crate::app::shell_wol) fn kicked(
 /// `TXT_CHAN_UNBAN` with the name in the transcript.
 pub(in crate::app::shell_wol) fn channel_ban(
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -839,6 +858,7 @@ pub(in crate::app::shell_wol) fn channel_ban(
     );
     message_line(
         frontend,
+        maps,
         match_state,
         process_assets,
         strings,
@@ -859,6 +879,7 @@ pub(in crate::app::shell_wol) fn channel_ban(
 /// RESIDUAL: the auto-reply `[0xB77E40]`/`[0xB76230]` has no writer here.
 pub(in crate::app::shell_wol) fn page_received(
     frontend: &mut FrontendState,
+    maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -918,6 +939,7 @@ pub(in crate::app::shell_wol) fn page_received(
             crate::app::shell_lan::append_chat(
                 renderer,
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 strings,

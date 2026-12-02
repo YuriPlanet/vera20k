@@ -2,6 +2,7 @@ use super::*;
 use crate::app::frontend::shell_layout::random_map_setup_layout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -1258,7 +1259,7 @@ fn shown_export_path(path: &std::path::Path, home: Option<&std::path::Path>) -> 
 }
 
 impl App {
-    /// Keep the dialog's generated map through [`crate::app::map_library::keep_map`].
+    /// Keep the dialog's generated map through [`crate::app::shell_maps::keep_map`].
     /// New exports use `rmap<seed>.map` in VERA's Maps folder. An existing
     /// export with the same bytes keeps its name; a different map keeps its
     /// file and the new export gets a hash suffix. Choose Map lists the result.
@@ -1266,6 +1267,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         process_assets: &ProcessAssets,
     ) -> Option<std::path::PathBuf> {
         let generated = frontend.random_map_retention.candidate()?;
@@ -1296,10 +1298,11 @@ impl App {
                 .as_ref(),
         );
         let stem = format!("rmap{seed}");
-        match crate::app::map_library::keep_map(
+        match crate::app::shell_maps::keep_map(
             platform,
             renderer,
             frontend,
+            maps,
             process_assets,
             &stem,
             text.as_bytes(),
@@ -1328,6 +1331,7 @@ impl App {
     /// plain data crosses to the worker.
     pub(super) fn start_random_map_generation(
         frontend: &mut FrontendState,
+        maps: &Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         random: &crate::app::process_random::ProcessRandom,
@@ -1353,7 +1357,7 @@ impl App {
             frontend
                 .skirmish_shell_state
                 .selected_mode
-                .resolve(&frontend.skirmish_modes)
+                .resolve(maps.modes())
                 .map(|mode| mode.override_file.clone())
         };
         if network {
@@ -1576,6 +1580,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                     )
@@ -1629,6 +1634,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
     ) {
@@ -1649,6 +1655,7 @@ impl App {
             platform,
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             &options,
@@ -1710,6 +1717,7 @@ impl App {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         options: &crate::map::rmg::RmgOptions,
@@ -1733,19 +1741,7 @@ impl App {
         let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() else {
             return Ok(());
         };
-        // F11: the catalog's mutation guard re-projects the shell map entries
-        // on drop, so the loadable-map projection can never drift from the
-        // records — the old hand-patch by name-position is gone.
-        let index = {
-            let mut records = frontend.scenario_catalog.records_mut();
-            modal.create_random_map(
-                &mut records,
-                &frontend.skirmish_modes,
-                display,
-                options.num_players,
-                &chooser_layout,
-            )
-        };
+        let index = maps.create_random_map(modal, display, options.num_players, &chooser_layout);
         let mode = modal.selected_mode;
         let _ = modal;
         if let Some(index) = index {
@@ -1758,6 +1754,7 @@ impl App {
             if Self::prompt_choose_map_eject(
                 &platform.window,
                 frontend,
+                maps,
                 &match_state.session,
                 selection,
             ) {
@@ -1766,6 +1763,7 @@ impl App {
             Self::commit_choose_map_use(
                 platform.game_config(),
                 frontend,
+                maps,
                 match_state,
                 process_assets,
                 selection,
@@ -1902,6 +1900,7 @@ impl App {
         platform: &mut PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
+        maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
@@ -2105,7 +2104,8 @@ impl App {
         if export_requested {
             // The file goes to VERA's Maps folder, not the game folder, so the
             // dialog says where it went, or that it did not.
-            let exported = Self::export_generated_map(platform, renderer, frontend, process_assets);
+            let exported =
+                Self::export_generated_map(platform, renderer, frontend, maps, process_assets);
             let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(std::path::PathBuf::from);
             if let Some(modal) = random_map_dialog(&mut frontend.skirmish_shell_state) {
@@ -2129,6 +2129,7 @@ impl App {
             let started = options.is_some_and(|options| {
                 Self::start_random_map_generation(
                     frontend,
+                    maps,
                     match_state,
                     process_assets,
                     random,
@@ -2158,6 +2159,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
+                        &mut state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                     )

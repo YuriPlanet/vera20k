@@ -12,6 +12,7 @@ use super::in_game_shell::{
 };
 use super::preview::{build_preview_surface_instance, ensure_map_preview_texture};
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -31,6 +32,7 @@ pub(crate) fn render_coop_score(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -66,6 +68,7 @@ pub(crate) fn render_coop_score(
                 platform,
                 renderer,
                 frontend,
+                maps,
                 process_assets,
                 settings,
                 index,

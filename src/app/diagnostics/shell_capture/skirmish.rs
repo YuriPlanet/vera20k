@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::App;
+use crate::app::maps::Maps;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -454,10 +455,10 @@ fn pin_match_setup(
     }
 }
 
-fn selected_scene(frontend: &FrontendState) -> Result<Value> {
+fn selected_scene(frontend: &FrontendState, maps: &Maps) -> Result<Value> {
     let shell = &frontend.skirmish_shell_state;
-    let map = frontend
-        .scenario_catalog
+    let map = maps
+        .catalog()
         .shell_maps()
         .get(shell.selected_map_idx)
         .context("skirmish capture has no selected map")?;
@@ -483,7 +484,7 @@ fn selected_scene(frontend: &FrontendState) -> Result<Value> {
             "start": format!("{:?}", shell.player_start_position), "team": shell.player_team
         },
         "opponents": shell.opponents.iter().enumerate().map(|(index, row)| json!({
-            "visible": crate::ui::skirmish_shell::player_row_visible(shell, frontend.scenario_catalog.shell_maps(), index + 1),
+            "visible": crate::ui::skirmish_shell::player_row_visible(shell, maps.catalog().shell_maps(), index + 1),
             "enabled": row.enabled, "type": format!("{:?}", row.row_type),
             "country": format!("{:?}", row.country), "country_random": row.country_random,
             "color": row.color_index, "color_claimed": row.color_claimed,
@@ -939,6 +940,7 @@ impl SkirmishCapture {
                 state.platform.game_config(),
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -950,6 +952,7 @@ impl SkirmishCapture {
                 state.platform.game_config(),
                 &state.renderer,
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -1009,6 +1012,7 @@ impl SkirmishCapture {
                 &mut state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -1086,6 +1090,7 @@ impl SkirmishCapture {
                 &mut state.platform,
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.maps,
                 &mut state.match_state,
                 &mut state.process_assets,
                 &state.strings,
@@ -1114,8 +1119,11 @@ impl SkirmishCapture {
     fn add_second_ai(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         use crate::ui::skirmish_shell::{SkirmishAiRowType, SkirmishComboId, SkirmishComboItem};
         let id = SkirmishComboId::AiType(1);
-        let layout =
-            crate::app::frontend::shell_layout::skirmish_layout(&state.renderer, &state.frontend);
+        let layout = crate::app::frontend::shell_layout::skirmish_layout(
+            &state.renderer,
+            &state.frontend,
+            &state.maps,
+        );
         let face = crate::ui::skirmish_shell::combo_rect(
             &layout,
             &state.frontend.skirmish_shell_state,
@@ -1132,7 +1140,7 @@ impl SkirmishCapture {
         App::handle_skirmish_shell_mouse_down(state);
         App::handle_skirmish_shell_mouse_up(state);
         let shell = &state.frontend.skirmish_shell_state;
-        let maps = state.frontend.scenario_catalog.shell_maps();
+        let maps = state.maps.catalog().shell_maps();
         let gui = state.frontend.shell_controller.gui();
         let list = gui
             .popup()
@@ -1161,7 +1169,7 @@ impl SkirmishCapture {
             "AI row 2 did not take Easy"
         );
         self.second_ai_added = true;
-        self.selected_scene = Some(selected_scene(&state.frontend)?);
+        self.selected_scene = Some(selected_scene(&state.frontend, &state.maps)?);
         self.route
             .push(json!({"dialog": 0x102, "frame": frame, "action": "AI row 2 Easy"}));
         Ok(())
@@ -1181,11 +1189,14 @@ impl SkirmishCapture {
             _ => (0x7101, "Game Options"),
         };
         let panel_map = state.frontend.skirmish_shell_state.panel_map;
-        let button =
-            crate::app::frontend::shell_layout::skirmish_layout(&state.renderer, &state.frontend)
-                .statics
-                .get(id)
-                .with_context(|| format!("0x102 has no {action}"))?;
+        let button = crate::app::frontend::shell_layout::skirmish_layout(
+            &state.renderer,
+            &state.frontend,
+            &state.maps,
+        )
+        .statics
+        .get(id)
+        .with_context(|| format!("0x102 has no {action}"))?;
         Self::set_pointer(
             &mut state.match_state.input,
             (button.x + button.w / 2, button.y + button.h / 2),
@@ -1210,8 +1221,11 @@ impl SkirmishCapture {
     }
 
     fn check_short_game(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        let layout =
-            crate::app::frontend::shell_layout::skirmish_layout(&state.renderer, &state.frontend);
+        let layout = crate::app::frontend::shell_layout::skirmish_layout(
+            &state.renderer,
+            &state.frontend,
+            &state.maps,
+        );
         let rect = (layout.statics.get(0x54E)).context("0x102 has no Short Game box")?;
         let icon = crate::ui::skirmish_shell::checkbox_icon_rect(rect, layout.scale);
         Self::set_pointer(
@@ -1225,7 +1239,7 @@ impl SkirmishCapture {
             state.frontend.skirmish_shell_state.short_game,
             "the Short Game box did not take the click"
         );
-        self.selected_scene = Some(selected_scene(&state.frontend)?);
+        self.selected_scene = Some(selected_scene(&state.frontend, &state.maps)?);
         self.route
             .push(json!({"dialog": 0x102, "frame": frame, "action": "check Short Game"}));
         Ok(())
@@ -1448,7 +1462,7 @@ impl SkirmishCapture {
                     &state.settings,
                 )? && self.selected_scene.is_none()
                 {
-                    self.selected_scene = Some(selected_scene(&state.frontend)?);
+                    self.selected_scene = Some(selected_scene(&state.frontend, &state.maps)?);
                 } else if let Some(point) = self
                     .hover
                     .filter(|_| self.selected_scene.is_some() && !self.hovered)
@@ -1465,7 +1479,7 @@ impl SkirmishCapture {
                 {
                     self.open_game_options(state, frame)?;
                 } else if self.selected_scene.is_some() && self.slide_out_tick.is_some() {
-                    let step = App::handle_skirmish_back(&mut state.frontend);
+                    let step = App::handle_skirmish_back(&mut state.frontend, &state.maps);
                     App::apply_step(state, step);
                     ensure!(
                         state.frontend.shell_exit.is_some(),
@@ -1485,7 +1499,7 @@ impl SkirmishCapture {
                         self.side,
                         self.country,
                     );
-                    self.selected_scene = Some(selected_scene(&state.frontend)?);
+                    self.selected_scene = Some(selected_scene(&state.frontend, &state.maps)?);
                     self.route.push(json!({"dialog": 0x102, "frame": frame,
                         "action": "pin match setup", "selection": self.selected_scene}));
                     // The pointer moves onto Start Game (`0x617`), whose help
@@ -1498,6 +1512,7 @@ impl SkirmishCapture {
                     let step = App::start_game_from_shell(
                         &state.platform.window,
                         &mut state.frontend,
+                        &state.maps,
                         &state.strings,
                         &state.settings,
                     );
@@ -1531,6 +1546,7 @@ impl SkirmishCapture {
                                 &state.platform,
                                 &state.renderer,
                                 &mut state.frontend,
+                                &mut state.maps,
                                 &state.match_state,
                                 &mut state.process_assets,
                                 &state.strings,
@@ -1676,6 +1692,7 @@ impl SkirmishCapture {
                             &mut state.platform,
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.maps,
                             &mut state.match_state,
                             &mut state.process_assets,
                             &state.strings,
@@ -1737,6 +1754,7 @@ impl SkirmishCapture {
                             &mut state.platform,
                             &state.renderer,
                             &mut state.frontend,
+                            &mut state.maps,
                             &mut state.match_state,
                             &mut state.process_assets,
                             &state.strings,
@@ -2194,6 +2212,7 @@ impl SkirmishCapture {
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &FrontendState,
+        maps: &Maps,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
     ) -> Result<bool> {
@@ -2369,7 +2388,7 @@ impl SkirmishCapture {
             return Ok(false);
         }
         ensure!(
-            self.selected_scene.as_ref() == Some(&selected_scene(frontend)?),
+            self.selected_scene.as_ref() == Some(&selected_scene(frontend, maps)?),
             "selected skirmish state changed during capture"
         );
         Ok(true)
@@ -2500,6 +2519,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &state.platform,
         &state.renderer,
         &mut state.frontend,
+        &mut state.maps,
         &state.match_state,
         &state.strings,
         &mut sounds,
@@ -2519,6 +2539,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &state.platform,
         &state.renderer,
         &mut state.frontend,
+        &mut state.maps,
         &state.match_state,
         &state.strings,
         &mut sounds,

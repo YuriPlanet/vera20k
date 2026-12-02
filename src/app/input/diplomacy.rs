@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::sim_host::SimWrite;
@@ -333,6 +334,7 @@ pub(crate) fn resolve_rows(
 /// The open dialog's contents from the running match.
 pub(crate) fn view(
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &MatchState,
     strings: &Strings,
 ) -> DiplomacyView {
@@ -390,21 +392,16 @@ pub(crate) fn view(
         view.mode_name = match_state
             .session
             .network_setup()
-            .and_then(|launch| {
-                crate::skirmish_modes::mode_by_id(&frontend.skirmish_modes, launch.mode.id)
-            })
+            .and_then(|launch| crate::skirmish_modes::mode_by_id(maps.modes(), launch.mode.id))
             .map(|mode| strings.text(&mode.ui_name_key));
     }
     // 0x006580E0..0x0065810C: TauntsOn shows in LAN/WOL with LANTaunts /
     // WOLTaunts; the 250 ms refresh never touches it.
     view.taunts = frontend.multiplayer_shell_runtime.taunts_on(mode);
     view.map_name = if mode.execution_topology().is_lockstep() {
-        crate::app::shell_network_setup::map_display_name(
-            &frontend.scenario_catalog,
-            &match_state.session,
-        )
+        crate::app::shell_network_setup::map_display_name(maps.catalog(), &match_state.session)
     } else {
-        crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(frontend)
+        crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(frontend, maps)
     }
     .unwrap_or_default()
     .to_string();
@@ -449,12 +446,13 @@ pub(crate) fn sync(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Option<(DiplomacyLayout, DiplomacyView)> {
     let layout = layout(platform, renderer, frontend, match_state, settings)?;
-    let view = view(frontend, match_state, strings);
+    let view = view(frontend, maps, match_state, strings);
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
     DIALOG.sync(
@@ -472,6 +470,7 @@ pub(super) fn pointer(
     platform: &mut PlatformState,
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    maps: &Maps,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -484,7 +483,7 @@ pub(super) fn pointer(
     let Some(layout) = layout(platform, renderer, frontend, match_state, settings) else {
         return;
     };
-    let view = view(frontend, match_state, strings);
+    let view = view(frontend, maps, match_state, strings);
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
     let mut sounds = UiSounds::default();

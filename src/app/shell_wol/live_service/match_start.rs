@@ -10,6 +10,7 @@ use super::{
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -195,6 +196,7 @@ pub(super) fn begin_start(
 /// and [`poll_watch`] asks the relay to let this game in.
 pub(super) fn prepare_watch(
     frontend: &mut FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
@@ -243,6 +245,7 @@ pub(super) fn prepare_watch(
         campaign_room::report_local_files(
             renderer,
             frontend,
+            maps,
             match_state,
             process_assets,
             strings,
@@ -350,18 +353,20 @@ pub(super) fn poll_watch(state: &mut AppState, service: &mut LiveService) -> Res
 /// any relay route close, and the lobby says why.
 pub(super) fn fail_watch(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     strings: &Strings,
     service: &mut LiveService,
     key: &str,
 ) {
-    cancel_watch_start(frontend, window, match_state, service);
+    cancel_watch_start(frontend, maps, window, match_state, service);
     super::lobby::watch_failed(frontend, strings, key);
 }
 
 pub(super) fn cancel_watch_start(
     frontend: &mut FrontendState,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     service: &mut LiveService,
@@ -369,7 +374,7 @@ pub(super) fn cancel_watch_start(
     service.stop_watching();
     end_room(frontend, window, match_state, service);
     if match_state.session.network_setup().is_some() || frontend.network_setup_protocol.is_some() {
-        crate::app::shell_network_setup::abandon_for_wol_runner(frontend, match_state);
+        crate::app::shell_network_setup::abandon_for_wol_runner(frontend, maps, match_state);
     }
 }
 
@@ -663,6 +668,7 @@ fn enter_restored_start(
             log::warn!("Could not start the watched match: {error:#}");
             fail_watch(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
                 &state.strings,

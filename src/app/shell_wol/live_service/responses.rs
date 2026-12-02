@@ -35,6 +35,7 @@ pub(super) fn apply_response(
         | http::Response::MapPending { .. }) => {
             maps::response(
                 &mut state.frontend,
+                &mut state.maps,
                 &state.platform,
                 &mut state.match_state,
                 &state.process_assets,
@@ -149,6 +150,7 @@ pub(super) fn apply_response(
             ) {
                 notice(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
@@ -171,6 +173,7 @@ pub(super) fn apply_response(
             ) {
                 notice(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
@@ -185,6 +188,7 @@ pub(super) fn apply_response(
             if let Some(text) = service.outdated_notice(message.as_deref()) {
                 notice(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
@@ -205,6 +209,7 @@ pub(super) fn apply_response(
         http::Response::WatchListFailed => {
             super::lobby::watch_list_refresh(
                 &mut state.frontend,
+                &state.maps,
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -255,6 +260,7 @@ pub(super) fn apply_response(
                 {
                     notice(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
@@ -270,6 +276,7 @@ pub(super) fn apply_response(
                 {
                     notice(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
@@ -301,6 +308,7 @@ pub(super) fn apply_response(
                 };
                 super::lobby::watch_list_refresh(
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -319,6 +327,7 @@ pub(super) fn apply_response(
                 );
                 notice(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
@@ -357,6 +366,7 @@ pub(super) fn apply_response(
                     }
                     let step = super::lobby::online_request_failed(
                         &mut state.frontend,
+                        &state.maps,
                         &state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -374,6 +384,7 @@ pub(super) fn apply_response(
             "visit_lobby" => {
                 let step = super::lobby::online_request_failed(
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -390,6 +401,7 @@ pub(super) fn apply_response(
             "watch" => {
                 let step = super::lobby::online_request_failed(
                     &mut state.frontend,
+                    &state.maps,
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -422,6 +434,7 @@ pub(super) fn apply_response(
                 }
                 notice(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
@@ -441,6 +454,7 @@ pub(super) fn apply_response(
                     // lists matches, so the capability check below cannot tell.
                     notice(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
@@ -451,6 +465,7 @@ pub(super) fn apply_response(
                 } else if service.is_room_publication(id) {
                     notice(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
@@ -475,6 +490,7 @@ pub(super) fn apply_response(
                 restore_accepted_options(state, service);
                 notice(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
@@ -523,6 +539,7 @@ pub(super) fn apply_response(
                     // No room comes back: the waiting runner goes to the lobby.
                     super::lobby::room_refused(
                         &mut state.frontend,
+                        &state.maps,
                         &mut state.match_state,
                         &state.process_assets,
                         &state.strings,
@@ -531,6 +548,7 @@ pub(super) fn apply_response(
                 } else if first_failure && failure != http::CommandFailure::AlreadyFinished {
                     notice(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
@@ -554,6 +572,7 @@ pub(super) fn apply_response(
                 if !service.report_failed(id, failure, Instant::now()) {
                     notice(
                         &mut state.frontend,
+                        &state.maps,
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
@@ -565,6 +584,7 @@ pub(super) fn apply_response(
             }
             _ => notice(
                 &mut state.frontend,
+                &state.maps,
                 &state.platform.window,
                 &state.match_state,
                 &state.process_assets,
@@ -580,6 +600,7 @@ pub(super) fn apply_response(
                 let mut sounds = UiSounds::default();
                 super::translation::show(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform,
                     &mut state.match_state,
                     &state.process_assets,
@@ -622,6 +643,7 @@ pub(super) fn apply_response(
         }
         http::Response::Failure(label) => notice(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
@@ -631,6 +653,7 @@ pub(super) fn apply_response(
         ),
         http::Response::LobbyUnreachable => notice(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
@@ -640,6 +663,7 @@ pub(super) fn apply_response(
         ),
         http::Response::LobbyReachable => notice(
             &mut state.frontend,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
@@ -687,6 +711,7 @@ pub(super) fn apply_response(
             {
                 notice(
                     &mut state.frontend,
+                    &state.maps,
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
