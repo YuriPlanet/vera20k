@@ -417,7 +417,7 @@ class VeraActivity : GameActivity() {
         val builder = ShortcutInfo.Builder(this, key)
             .setShortLabel(folder.take(10))
             .setLongLabel(folder)
-            .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher_retail))
+            .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher_vera))
             .setIntent(launch)
         // A long-lived pinned shortcut is the only kind the app may ask the
         // launcher to remove (`removeLongLivedShortcuts`, API 30).
@@ -1008,9 +1008,9 @@ class VeraActivity : GameActivity() {
         val disabled = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         // Already in effect: touching the components would still tear down the
         // task, because disabling the alias that launched it removes the task.
-        if (packageManager.getComponentEnabledSetting(wantedName) == enabled &&
-            packageManager.getComponentEnabledSetting(otherName) == disabled
-        ) {
+        // A fresh install has set neither alias, and the manifest's choice
+        // counts until the player picks the other icon.
+        if (isListed(wantedName) && !isListed(otherName)) {
             updateTaskDescription(veraIcon)
             return
         }
@@ -1029,10 +1029,20 @@ class VeraActivity : GameActivity() {
         Process.killProcess(Process.myPid())
     }
 
+    /** Whether the launcher lists [alias] now. */
+    private fun isListed(alias: ComponentName): Boolean {
+        @Suppress("DEPRECATION") // the ComponentInfoFlags overload needs API 33
+        val declared = packageManager
+            .getActivityInfo(alias, PackageManager.MATCH_DISABLED_COMPONENTS)
+            .enabled
+        return launcherEntryShown(packageManager.getComponentEnabledSetting(alias), declared)
+    }
+
     /** The app switcher's picture and label for the chosen icon. */
     private fun updateTaskDescription(veraIcon: Boolean) {
-        // The adaptive icon is an XML drawable, which decodes to no bitmap; the
-        // foreground PNG is the same artwork the launcher composites.
+        // The adaptive icon is an XML drawable, which decodes to no bitmap, so
+        // the picture is its foreground PNG: the red star, or the VERA emblem
+        // without its radar background.
         val icon = BitmapFactory.decodeResource(
             resources,
             if (veraIcon) {
@@ -1315,6 +1325,16 @@ class VeraActivity : GameActivity() {
             }
         } ?: throw IOException("cannot list $documentId")
     }
+}
+
+/**
+ * Whether a launcher entry is listed, from its `PackageManager` [setting]: the
+ * app's own choice once it made one, else the manifest's `android:enabled`.
+ */
+internal fun launcherEntryShown(setting: Int, declared: Boolean): Boolean = when (setting) {
+    PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> declared
+    else -> false
 }
 
 /** The manifest registers an app-specific FileProvider for mod ZIP share grants. */

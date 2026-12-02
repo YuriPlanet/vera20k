@@ -276,11 +276,14 @@ retail red star read out of the player's `GAME.EXE`, or VERA's artwork when the
 Options page's VERA Icon box is ticked. A launcher icon has to be a resource
 compiled into the package, so Android carries both instead:
 
-- `res/mipmap-*/ic_launcher_retail.png` from `.github/release/icon.png`, the red
-  star the release packages already ship — the default, matching
-  `[VERA] VeraIcon=false`.
-- `res/mipmap-*/ic_launcher_vera.png` from `src/app/vera_icon.png`, the artwork
-  the VERA Icon box selects.
+- `res/mipmap-*/ic_launcher_vera*.png`: the VERA emblem from the macOS title
+  bar's logo (`src/app/title_bar_logo@2x.png`, its left 40 x 44 pixels) on a
+  quiet radar. It is the default, because `[VERA] VeraIcon` is on by default on
+  Android only, and it is also the app's icon in Settings and on a pinned mod
+  shortcut.
+- `res/mipmap-*/ic_launcher_retail*.png` from `.github/release/icon.png`, the red
+  star the release packages already ship, which unticking the VERA Icon box
+  selects.
 
 The red star is game art, not ours: Command & Conquer, Red Alert and Yuri's
 Revenge are trademarks of Electronic Arts Inc., and the program icon is Red
@@ -288,18 +291,23 @@ Alert 2's red star, owned by Electronic Arts. VERA20k is not affiliated with or
 endorsed by Electronic Arts. `.github/release/README.txt.in` and the Windows
 version resource say the same for the release packages.
 
-Each density also has a `*_foreground.png` on a 108 dp canvas with the artwork
-inside the 72 dp safe zone, and `res/mipmap-anydpi-v26/ic_launcher_<name>.xml`
-pairs it with a median-colour background, so every launcher mask crops the icon
-correctly. `res/values/ic_launcher_backgrounds.xml` holds those colours.
+Each density also has a `*_foreground.png` on the adaptive icon's 108 dp
+canvas, and `res/mipmap-anydpi-v26/ic_launcher_<name>.xml` pairs it with a
+background, so every launcher mask crops the icon correctly. The red star sits
+whole inside the middle 72 dp on its median colour, which
+`res/values/ic_launcher_backgrounds.xml` holds. VERA's icon has two drawn
+layers: the emblem over a dark halo, and the radar
+(`ic_launcher_vera_background.png`), which covers the whole 108 dp so a
+launcher's motion effects find radar at the edges too.
 
-The same artwork is the Android 12+ splash icon: each entry's theme
+The foregrounds are the Android 12+ splash icons: each entry's theme
 (`Theme.Vera20k.RetailSplash` / `Theme.Vera20k.VeraSplash`, declared per alias)
-names its own foreground, so the launch window matches the icon the player
-tapped. Before Android 12 the launch window is the shared `splash_background`
-artwork, which both entries use.
+names its own, so the launch window matches the icon the player tapped, and
+VERA's shows the emblem without its radar. `Theme.Vera20k`, the theme a pinned
+mod shortcut opens with, names VERA's. Before Android 12 the launch window is
+the shared `splash_background` artwork, which both entries use.
 
-Regenerate after either source image changes:
+Regenerate after either source image or the script's radar drawing changes:
 
 ```powershell
 python android/tools/make_launcher_icons.py
@@ -307,11 +315,13 @@ python android/tools/make_launcher_icons.py
 
 The Options page's VERA Icon box (`[VERA] VeraIcon`) selects between them at run
 time. A launcher icon is a compiled resource, so the manifest declares two
-`activity-alias` entries — `org.vera20k.LauncherRetail` (enabled) and
-`org.vera20k.LauncherVera` — and `VeraActivity.applyAppIcon` enables one and
+`activity-alias` entries — `org.vera20k.LauncherVera` (enabled) and
+`org.vera20k.LauncherRetail` — and `VeraActivity.applyAppIcon` enables one and
 disables the other through `PackageManager` with `DONT_KILL_APP`. Rust calls it
 at start-up and on every toggle through `vera20k::util::app_icon`, which the
-Android crate hooks in `android_main`.
+Android crate hooks in `android_main`. An alias the app has never set counts as
+the manifest declares it, so a fresh install starts on VERA's icon without a
+switch.
 
 Two behaviours to expect. First, changing the box **closes the game**: disabling the
 alias that launched the task removes that task, and one process cannot serve a
