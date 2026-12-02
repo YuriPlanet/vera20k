@@ -36,7 +36,7 @@ PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
 
 ## 图像和调色板
 
-`PlacementPreview.Shape` 命名一个 SHP；名称中的 `~~~` 将替换为活动地形分机，并且在缺失时附加 `.shp`，以匹配 `TheaterSpecificSHP::Read`。如果没有可用的形状，建筑物的`Buildup=` SHP将在`Frames / 2 - 1`（其阴影部分之前的最后一个构建框架）使用；如果没有堆积，则使用主体 SHP 的框架 0。 `PlacementPreview.ShapeFrame=` 覆盖该框架。
+`PlacementPreview.Shape` 命名一个 SHP；名称中的 `~~~` 将替换为活动地形分机，并且在缺失时附加 `.shp`，以匹配 `TheaterSpecificSHP::Read`。如果没有可用的形状，建筑物的`Buildup=` SHP将在`Frames / 2 - 1`（其阴影部分之前的最后一个构建帧）使用；如果没有堆积，则使用主体 SHP 的帧 0。 `PlacementPreview.ShapeFrame=` 覆盖该帧。
 
 `Remap=yes`（默认）使用地形单位调色板加上放置室的色带进行绘制，就像建筑抽屉一样。 `Remap=no` 加载时使用`PlacementPreview.Palette=`，否则使用单位调色板。丢失的形状或调色板会完全按照上面的方式回落。
 
@@ -65,4 +65,4 @@ PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
 - 幽灵仅绘制身体/堆积图像；围兜、建筑动画、阴影和嵌入阴影不属于放置预览的一部分。
 - 客户端交换机默认跟随源（`yes`）； UI 文档显示`no`。全局规则仍默认为`no`，因此必须启用两者。
 - gamemd 在 `0x6D528A` 钩子之后绘制墙壁自动填充标记 (`0x6D5730`/`0x6D59D0`/`0x6D5C50`)； VERA 在每个“放置”单元格之后绘制预览，仅在放置墙壁时有所不同。
-- 目前还没有测试将预览图像、框架或调色板选择与原版资产或本机输出进行锚定。
+- 目前还没有测试将预览图像、帧或调色板选择与原版资产或本机输出进行锚定。

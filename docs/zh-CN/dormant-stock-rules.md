@@ -36,7 +36,7 @@ CanDetonateTimeBomb=no   ; default no; retail no
 CanDetonateDeathBomb=no  ; default no; retail no
 ```
 
-由`RulesClass::ReadCombatDamage` (`0x0066C545`, `0x0066C564`) 阅读。打开其中一个后，玩家选择一个单独携带玩家阵营炸弹的单位并单击它：光标位于拆除框架（动作0x37），炸弹立即爆炸（`TechnoClass::What_Action_OnObject``0x006FFF8D..0x00700003`）。不会询问该单位的所有者，因此选定的敌人也可以工作。死亡炸弹仅存在于 Ares 中，因此没有 Ares 的游戏仅使用 `CanDetonateTimeBomb`。一名工程师因自己被炸而自行拆除了炸弹。
+由`RulesClass::ReadCombatDamage` (`0x0066C545`, `0x0066C564`) 阅读。打开其中一个后，玩家选择一个单独携带玩家阵营炸弹的单位并单击它：光标位于拆除帧（动作0x37），炸弹立即爆炸（`TechnoClass::What_Action_OnObject``0x006FFF8D..0x00700003`）。不会询问该单位的所有者，因此选定的敌人也可以工作。死亡炸弹仅存在于 Ares 中，因此没有 Ares 的游戏仅使用 `CanDetonateTimeBomb`。一名工程师因自己被炸而自行拆除了炸弹。
 
 单击发送 DETONATE 事件（操作码 0x0A，载体的对象令牌，标头中的炸弹阵营；`FootClass::ClickedAction_Object` `0x004D7616`）。它的执行（`0x004C7823`）会掉落航母的计划令牌并引爆炸弹（`BombClass::Detonate @ 0x00438720`，对于陷入困境的航母来说保持沉默）。
 

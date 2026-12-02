@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用`--features phobos`构建以注册`[ShieldTypes]`，将技术与`ShieldType=`绑定，并读取弹头侧`Shield.*`覆盖。默认版本没有屏蔽状态，并且保持 gamemd 的接收器不变。
+使用`--features phobos`构建以注册`[ShieldTypes]`，将技术与`ShieldType=`绑定，并读取弹头侧`Shield.*`覆盖。默认版本没有护盾状态，并且保持 gamemd 的接收器不变。
 
 ```ini
 [ShieldTypes]
@@ -84,14 +84,14 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 - 负面数据包可以治愈护盾，并在满点时停止，而不会影响生命值。
 - 真正的伤害会通过`Respawn.RestartInCombat*`和`SelfHealing.RestartInCombat*`重新启动恢复计时器，无论护盾是否吸收了它。
 
-## 屏蔽条
+## 护盾条
 
 `ShieldClass::DrawShieldBar_Building`/`DrawShieldBar_Other` 安装在 `TechnoClass::DrawHealthBar`（`0x6F65D1` 建筑物、`0x6F683C` 移动设备）并在原版健康填充之前运行。 VERA 的 `ui_overlays` 发出相同的命令：
 
-- 建筑物在顶部支架锚点处绘制`num_pips`屏蔽点减去`(6,3)`，步进`(-4,+2)`；填充的点使用屏蔽框架，其余的使用空框架（`Pips.Building.Empty`，默认`0`）。
+- 建筑物在顶部支架锚点处绘制`num_pips`护盾点减去`(6,3)`，步进`(-4,+2)`；填充的点使用护盾帧，其余的使用空帧（`Pips.Building.Empty`，默认`0`）。
 - 移动设备在 Foot 左/上括号处绘制最多 17 个点（步兵为 8），步进 `+2` X。选定的对象还会在 `length+1` 处绘制盾牌 `PIPBRD.SHP` 背景（步兵为 `+length+1` 更多）。
-- `Pips`/`Pips.Building`通过屏蔽条件阈值选择绿/黄/红PIPS.SHP帧； X 为 `-1` 的条目回落到 `[AudioVisual] Pips.Shield`/`Pips.Shield.Building`，然后是本机 16/5。
-- `Pips.HideIfNoStrength` 抑制损坏的屏蔽条，并且填充计数在活动时被 `round(hp / Strength * length)` 钳位到 `[1,length]`，在离线时被钳位到 `0`。
+- `Pips`/`Pips.Building`通过护盾条件阈值选择绿/黄/红PIPS.SHP帧； X 为 `-1` 的条目回落到 `[AudioVisual] Pips.Shield`/`Pips.Shield.Building`，然后是本机 16/5。
+- `Pips.HideIfNoStrength` 抑制损坏的护盾条，并且填充计数在活动时被 `round(hp / Strength * length)` 钳位到 `[1,length]`，在离线时被钳位到 `0`。
 
 自定义 `Pips.Background` 名称和每种类型的背景都会被解析，但绘制仍然使用原版 PIPBRD 条带；自定义背景加载保持打开状态。
 
@@ -109,18 +109,18 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 - `sim/shield.rs` — 护盾点和恢复计时器的唯一所有者。
 - `sim/combat/world_receiver.rs` / `receiver_call.rs` — 接收器前置级。
 - `sim/world/world_spawn/construction.rs` — 在 techno 构造函数中创建。
-- `app/presentation/ui_overlays.rs` — 屏蔽条命令； `render/selection_overlay.rs` 提供 PIPS/PIPBRD 帧。
-- `app/presentation/lighting.rs` — SHP 体上的屏蔽 `Tint.Color`/`Tint.Intensity` 字和强度，构建绘图/动画和体素体，像 `ApplyCustomTintValues` 一样为观战者提供，并由 `Tint.VisibleToHouses` 进行门控。
+- `app/presentation/ui_overlays.rs` — 护盾条命令； `render/selection_overlay.rs` 提供 PIPS/PIPBRD 帧。
+- `app/presentation/lighting.rs` — SHP 体上的护盾 `Tint.Color`/`Tint.Intensity` 字和强度，构建绘图/动画和体素体，像 `ApplyCustomTintValues` 一样为观战者提供，并由 `Tint.VisibleToHouses` 进行门控。
 
-屏蔽状态被保存，在`phobos-shield-v1`下进行散列，并且保存记录构建能力。没有绑定条目的目录会使对象无屏蔽。
+护盾状态被保存，在`phobos-shield-v1`下进行散列，并且保存记录构建能力。没有绑定条目的目录会使对象无护盾。
 
 ## 残差
 
-该链拥有伤害、恢复、中断/重生状态、护盾栏和护盾色调。以下 Phobos 屏蔽行为尚未实现并保持开放状态：
+该链拥有伤害、恢复、中断/重生状态、护盾栏和护盾色调。以下 Phobos 护盾行为尚未实现并保持开放状态：
 
 - 自定义`Pips.Background`/每个类型背景名称：仅绘制原版 PIPBRD 条带。
 - 类型缺少 `ShouldUseCellDrawer=` 的建筑槽动画在没有防护罩 `Tint.Intensity` 的情况下保持其单元格发光；它的颜色词仍然带有`Tint.Color`。
-- `IsBrokenAndNonRespawning` 仅从屏蔽类型的 `Respawn=` 门控栏；无法读取可以覆盖它的弹头`Respawn`计时器修改器。
+- `IsBrokenAndNonRespawning` 仅从护盾类型的 `Respawn=` 门控栏；无法读取可以覆盖它的弹头`Respawn`计时器修改器。
 - 对盾牌的负面打击不会消除攻击者的寄生虫（`ShieldClass.cpp` `ParasiteEatingMe` 分支）。
 - `BreakAnim`、`HitAnim`、`HitFlash*`、`IdleAnim*`、`Respawn.Anim` 和 `BreakWeapon`/`Respawn.Weapon` 爆炸：不会产生动画或自火。
 - `SelfHealing.EnabledBy` 和`AllowTransfer`/`AllowTransfer.Convert` 被读取但不被消耗。

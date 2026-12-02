@@ -150,7 +150,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 | `6F3283` | TechnoClass_CanScatter_KillDriver | `10049F90` | 较早移植 |
 | `6F407D` | TechnoClass_Init_1 | `1004A530` | 较早移植：颞槽；捕获管理器和任何插槽的寄生虫都是残留的 |
 | `6F4103` | TechnoClass_Init_2 | `1004A870` | 等效：跳过原版经理； Init_1 取代了它们 |
-| `6F526C` | TechnoClass_DrawExtras_PowerOff | `10049FE0` | 移植：扳手门、框架和偏移以及断电标记 (`app/presentation/ui_overlays.rs`) |
+| `6F526C` | TechnoClass_DrawExtras_PowerOff | `10049FE0` | 移植：扳手门、帧和偏移以及断电标记 (`app/presentation/ui_overlays.rs`) |
 | `6F6A58` | TechnoClass_DrawHealthBar_HidePips_KillDriver | `1004A260` | 较早移植 |
 | `6F6AC9` | TechnoClass_Remove | `1004B140` | 较早移植 |
 | `6F826E` | TechnoClass_CanAutoTargetObject_CivilianEnemy | `10049D00` | 较早移植 |

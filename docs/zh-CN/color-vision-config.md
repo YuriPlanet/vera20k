@@ -47,7 +47,7 @@ lang: zh-CN
 | 在战斗中区分八支队伍（颜色弱） | 乐队增强（#3453，已发货） |
 | 阅读屏幕上的*所有*颜色编码信息（色盲） | 最终帧过滤器（本规范） |
 
-频段增强仅涉及 16 色 `[Colors]` 斜坡及其消费者（精灵图集、体素斜坡纹理、雷达点、目标线、侧边栏行）。该过滤器触及每个像素，包括生命条、选择括号、矿石、超级武器指示器、激光、菜单口音和选项屏幕本身。只需要球队身份的弱色玩家根本不需要启用过滤器。
+频段增强仅涉及 16 色 `[Colors]` 斜坡及其消费者（精灵图集、体素斜坡纹理、雷达点、目标线、侧边栏行）。该过滤器触及每个像素，包括生命条、选择括号、矿石、超级武器指示器、激光、菜单口音和选项屏幕本身。只需要队伍身份的弱色玩家根本不需要启用过滤器。
 
 残留，已记录但未采取行动：频段增强无法帮助颜色较弱的玩家读取*非团队* UI 颜色。如果这在游戏测试中很重要，那么解决方案是对同一过滤器进行更温和的预设，而不是第二种机制。
 
@@ -137,7 +137,7 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 **为什么这个插入点覆盖了UI。** 游戏UI被绘制到`render_game`内的`composition_view`（`src/app/presentation/render/mod.rs`的第4-6阶段），但菜单、得分屏幕、性能覆盖、状态文本、屏幕震动和软件光标直接绘制到`frame.rs:1008-1464`中的`output.texture`上。 `scaled_copy.wgsl` 只是一个在中帧使用的缩放/侧边栏重采样器，并且在 100% 缩放时完全跳过（`src/app/renderer_state.rs:62-95` 使用普通的 `copy_texture_to_texture`）。只有 `frame.rs` 最后的通道才能看到每个像素。
 
-**每个当前路径都使用相同的过滤器。** 地图加载进度屏幕在帧循环之外同步重新绘制：`pump/render.rs`（`present_blank`，`present_native_loading`），`pump.rs`（`present_saved_game_loading`）和`frontend/startup_splash.rs`（`render_and_present`）各自获取一个帧，提交并调用`output.present`自己。因此，仅连接到 `frame.rs` 的过滤器显示整个负载的未校正颜色。 `GpuContext` 拥有过滤器并每帧发布一次矩阵 (`AppState::color_vision_matrix`)；所有五个当前路径在`submit`之前调用`gpu.encode_color_vision(...)`。 Startup 在第一次启动之前发布持久模式，因为尚不存在 `AppState`，并且 `Off` 仍会跳过所有 GPU 工作。如果新的直接 `output.present` 路径忘记了调用，则测试 `every_direct_present_path_encodes_the_shared_filter` 将失败。
+**每个当前路径都使用相同的过滤器。** 地图加载进度屏幕在帧循环之外同步重新绘制：`pump/render.rs`（`present_blank`，`present_native_loading`），`pump.rs`（`present_saved_game_loading`）和`frontend/startup_splash.rs`（`render_and_present`）各自获取一帧，提交并调用`output.present`自己。因此，仅连接到 `frame.rs` 的过滤器显示整个负载的未校正颜色。 `GpuContext` 拥有过滤器并每帧发布一次矩阵 (`AppState::color_vision_matrix`)；所有五个当前路径在`submit`之前调用`gpu.encode_color_vision(...)`。 Startup 在第一次启动之前发布持久模式，因为尚不存在 `AppState`，并且 `Off` 仍会跳过所有 GPU 工作。如果新的直接 `output.present` 路径忘记了调用，则测试 `every_direct_present_path_encodes_the_shared_filter` 将失败。
 
 **屏幕截图和捕获保持未过滤。** 所有回读 (`frame.rs:1471-1576`) 都比过滤器的绘制更早地在同一命令缓冲区中进行编码，因此它们观察到未校正的帧。无需更改屏幕截图代码。
 

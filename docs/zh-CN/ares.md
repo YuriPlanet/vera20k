@@ -39,7 +39,7 @@ Ares=yes
 
 Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在编译时都必须保持工作状态。两个扩展接触一个本机站点的规则和模式位于 [NPatch placeholder](npatch.md#cross-extension-compatibility) 中。
 
-对于普通的选定地图离线加载，Ares Country 加载字段是从保留的 Country 标识中读取的。 `File.LoadScreenPAL`和加载文本颜色在Full_Init之前绑定；后台文件名和 `LoadScreenText` 标签在读取第二个主要国家/地区之后和类型重置之前绑定。加载尝试会保留已解析的调色板直至其退出，而不是重新打开稍后的国家/地区调色板。 CnCNet 的离线路线允许通过同一读取器接收国家/地区，而无需回放缓存的 shell 设置或消耗 PortPool RNG 抽签。活动、观战者和生成地图呈现保留其现有路径；国家/地区行标志和状态使用国家/地区表示链，并且此支持不保证整个框架奇偶性。
+对于普通的选定地图离线加载，Ares Country 加载字段是从保留的 Country 标识中读取的。 `File.LoadScreenPAL`和加载文本颜色在Full_Init之前绑定；后台文件名和 `LoadScreenText` 标签在读取第二个主要国家/地区之后和类型重置之前绑定。加载尝试会保留已解析的调色板直至其退出，而不是重新打开稍后的国家/地区调色板。 CnCNet 的离线路线允许通过同一读取器接收国家/地区，而无需回放缓存的 shell 设置或消耗 PortPool RNG 抽签。活动、观战者和生成地图呈现保留其现有路径；国家/地区行标志和状态使用国家/地区表示链，并且此支持不保证整个帧奇偶性。
 
 对于离线 CnCNet 活动启动，每个游戏都会独立于活动记录 0 传递客户端的显式 `Scenario`，就像上游生成器的 `StartScenario(ScenarioName, 1, 0)` 调用所做的那样。即使其创作的场景不同，保留的第一张唱片也提供了其真实的 CD、最终电影和续集身份。 `CampaignID` 和 `Side` 不选择原版数组条目；空目录在读取种子之前失败。以 Ares 方式读取的游戏也接受字节范围的活动 `Side` 元数据，而任何其他游戏则保留 Side 0/1 准入。这不会更改 VERA 菜单中的指定战役。 [native prefix controls](../../tools/input_oracle/campaign_start_prefix.md) 演示文件名/索引/CD 独立性；他们不验证已安装的旧版模组生成器、完整的任务加载或所有下游战役扩展。
 
@@ -50,8 +50,8 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Custom armor](ares-custom-armor.md)
 - [Supplemental string tables](../../tools/rules_oracle/ares_csf.md)，由游戏加载和默认`asset csf-get` / `csf-grep` 查询共享（Ares 游戏为`--ares On`）。
 - [Per-type SHP building palettes](ares-building-palettes.md)
-- [SHP vehicle art](../../src/app/presentation/instances/shp.rs)：8个上方的`Facings=`（车体桶和炮塔块），`WaterImage=`类型的框架和炮塔，以及在炮塔车体之前绘制的阴影（`Ext/Techno/Hooks.Art.cpp`）。武器的 `Anim=` 列表（8 个或更多）通过面向相同方向选择其枪口动画 ([fire_coord.rs](../../src/sim/combat/fire_coord.rs))
-- [Moving Alpha Lights](../../src/sim/world/alpha_shape.rs)：`AlphaImage=` 的光芒跟随他们的技术、地形、子弹和动画，在物体隐藏、停用、未供电或在地下时移动，并绘制技术的正面框架 (`Ext/Techno/Hooks.Alpha.cpp`)。就像在《Ares》中一样，玩家看到的隐藏的 Techno 不会发光，因此模组的 `InvisibleInGame=yes` 灯和 `AlphaImage=` 会一直保持黑暗，除非玩家拥有它（没有原版灯兼具两者；原版 `TSTLAMP` 仍然会发光）
+- [SHP vehicle art](../../src/app/presentation/instances/shp.rs)：8个上方的`Facings=`（车体桶和炮塔块），`WaterImage=`类型的帧和炮塔，以及在炮塔车体之前绘制的阴影（`Ext/Techno/Hooks.Art.cpp`）。武器的 `Anim=` 列表（8 个或更多）通过面向相同方向选择其枪口动画 ([fire_coord.rs](../../src/sim/combat/fire_coord.rs))
+- [Moving Alpha Lights](../../src/sim/world/alpha_shape.rs)：`AlphaImage=` 的光芒跟随他们的技术、地形、子弹和动画，在物体隐藏、停用、未供电或在地下时移动，并绘制技术的正面帧 (`Ext/Techno/Hooks.Alpha.cpp`)。就像在《Ares》中一样，玩家看到的隐藏的 Techno 不会发光，因此模组的 `InvisibleInGame=yes` 灯和 `AlphaImage=` 会一直保持黑暗，除非玩家拥有它（没有原版灯兼具两者；原版 `TSTLAMP` 仍然会发光）
 - [PCX sidebar icons](ares-pcx-cameos.md)（`CameoPCX`、`AltCameoPCX`、`SidebarPCX`）
 - [EVA voice tags and Side selection](ares-eva.md)
 - [Per-type promotion sounds](ares-promotion-sounds.md)（`Promote.VeteranSound`，`Promote.EliteSound`）

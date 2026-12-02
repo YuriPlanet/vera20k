@@ -86,8 +86,8 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 ## 位置和绘图
 
 - 移动位置使用`GetFootSelectBracketPosition`：8点步兵或17点移动矩形，然后`Anchor.Horizontal`/`Anchor.Vertical`。建筑物使用`GetBuildingSelectBracketPosition`：从`Anchor.Building`投影的Dimension2边和六边形顶点。
-- `PixelSelectionBracketDelta` 和屏蔽类型的 `BracketDelta` 适用于两个分支。 `Offset`，然后`Offset.ShieldDelta`（或护盾信息类型的默认`0,-10`），然后是建筑物`Top`/`LeftTop` 调整。
-- 文本使用GAME.FNT、`FullShadow`、可选的黑色背景和按健康比例选择的绿/黄/红`Text.Color`三元组。当屏蔽存在时，顶部锚点减去原始 12px 文本高度加上 4px。
+- `PixelSelectionBracketDelta` 和护盾类型的 `BracketDelta` 适用于两个分支。 `Offset`，然后`Offset.ShieldDelta`（或护盾信息类型的默认`0,-10`），然后是建筑物`Top`/`LeftTop` 调整。
+- 文本使用GAME.FNT、`FullShadow`、可选的黑色背景和按健康比例选择的绿/黄/红`Text.Color`三元组。当护盾存在时，顶部锚点减去原始 12px 文本高度加上 4px。
 - `Shape=` 数字使用原始（非中心）SHP 抽签。数字为帧 0-9（绿色）、10-19（黄色）和 20-29（红色）；分隔符从 30/32/34 开始。与 Phobos 一样，右对齐会反转字符顺序和间距。 `Shape.PercentageFrame=yes` 相反，绘制根据比例映射的一帧。丢失的形状或调色板文件会记录警告并退回到文本。
 
 ## VERA20K 拥有它的地方
@@ -114,4 +114,4 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 - 每个文本显示都会绘制自己的背景，然后按列表顺序绘制其字形。一位父级的所有 SHP 显示均在该父级的文本显示之后提交，无论它们在 `DigitalDisplayTypes=` 中的顺序如何。只有重叠的文本/SHP 对才能注意到。
 - 构造函数的`VisibleToHouses`默认为`All`。附带的 Phobos 文档在其示例中显示了`owner`，但这里源构造函数是权威的。
 - 自定义 `Shape=` 帧原点应用为存储（非居中），匹配 `BlitterFlags::None`；为居中绘制而创作的形状可能会有所不同。
-- `ValueAsTimer`形状分隔符使用`%`符号框架：Phobos `ShapeTextPrinter::SignSequence`没有`:`，并且额外框架底座是通过健康颜色而不是通过符号来选择的。从 UI 文档中保留单独 `:` 带的形状将不会绘制它。来源对于这个怪癖的文档来说是权威的。
+- `ValueAsTimer`形状分隔符使用`%`符号帧：Phobos `ShapeTextPrinter::SignSequence`没有`:`，并且额外帧底座是通过健康颜色而不是通过符号来选择的。从 UI 文档中保留单独 `:` 带的形状将不会绘制它。来源对于这个怪癖的文档来说是权威的。
