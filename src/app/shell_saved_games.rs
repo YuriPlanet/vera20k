@@ -5,6 +5,7 @@ use super::shell_saved_seeds::saved_browser_rows;
 use super::{App, AppState};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -58,6 +59,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -103,6 +105,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -248,6 +251,7 @@ impl App {
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -573,6 +577,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         saved_games: &mut SavedGamesPage,
         dialogs: &mut DialogController,
@@ -596,6 +601,7 @@ impl App {
                     platform,
                     config,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     shell_layout,

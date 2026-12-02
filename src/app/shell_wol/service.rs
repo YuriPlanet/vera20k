@@ -909,6 +909,7 @@ fn after_server_list(state: &mut AppState) {
         .is_some_and(|visit| visit.provider == WolProvider::Online)
     {
         super::login::open(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -967,6 +968,7 @@ fn after_server_list(state: &mut AppState) {
     }
     prepare_login_dialog(&mut state.frontend, state.config.game_config());
     super::login::open(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -1510,6 +1512,7 @@ fn apply(state: &mut AppState, step: WolStep) {
                     &state.match_state.sim_runtime,
                 );
                 super::my_info::open(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -1525,6 +1528,7 @@ fn apply(state: &mut AppState, step: WolStep) {
             }
         }
         WolStep::OpenLogin => super::login::open(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,

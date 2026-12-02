@@ -871,7 +871,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &mut state.match_state.session,
                 )?;
             }
-            state.frontend.skirmish_preview_texture = None;
+            state.shell_art.clear_map_preview();
             if dialog.wol() && !dialog.host && quick_match {
                 super::wol::quick_match_accept(&mut state.frontend, &state.match_state.session);
             }
@@ -975,7 +975,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 .push(NetworkSetupRequest::PrepareMapForHandoff {
                     received_budget: max_ahead_frames,
                 });
-            state.frontend.skirmish_preview_texture = None;
+            state.shell_art.clear_map_preview();
         }
         NetworkSetupEvent::GoAcknowledged { source_index } => {
             anyhow::ensure!(

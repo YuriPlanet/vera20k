@@ -6,6 +6,7 @@
 //! ## Dependency rules
 //! - Internal to `presentation::render` — only called from mod.rs via `dispatch_draw_passes()`.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -392,6 +393,7 @@ fn encode_radar_pictures(
 pub(super) fn dispatch_draw_passes(
     platform: &PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &mut MatchState,
@@ -1338,6 +1340,7 @@ pub(super) fn dispatch_draw_passes(
         crate::app::frontend::skirmish_shell_render::surrender_draw(
             &platform.ime,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             match_state,
@@ -1541,7 +1544,7 @@ pub(super) fn dispatch_draw_passes(
     }
     // Tournament surrender confirmation over the live battlefield.
     if let Some(dialog) = surrender_draw.as_ref() {
-        dialog.draw(&mut pass, renderer, frontend);
+        dialog.draw(&mut pass, renderer, shell_art, frontend);
         pass.set_scissor_rect(0, 0, target_width, target_height);
     }
 

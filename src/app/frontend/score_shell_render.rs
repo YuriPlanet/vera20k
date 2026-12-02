@@ -23,6 +23,7 @@ use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -80,6 +81,7 @@ pub(crate) fn score_title_text(score_page: &Option<ScorePage>, strings: &Strings
 pub(crate) fn render_score_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -97,7 +99,7 @@ pub(crate) fn render_score_page<R>(
 ) -> Result<bool> {
     if frontend.score_page.is_none()
         || frontend.score_art.is_none()
-        || !family_art_ready(renderer, frontend, process_assets, settings)
+        || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
     }
@@ -112,6 +114,7 @@ pub(crate) fn render_score_page<R>(
     let mut tree = page_tree(dialogs, dialog, crate::ui::score_shell::nodes, rect_of, &[]);
     // Only Continue has status help; the paging pair has none.
     let mut panel = page_panel_state(
+        shell_art,
         frontend,
         strings,
         ShellSlideKind::Score,
@@ -198,7 +201,7 @@ pub(crate) fn render_score_page<R>(
             &mut paint,
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -221,13 +224,13 @@ pub(crate) fn render_score_page<R>(
     let card = page.model.background.is_some();
     let picture = if layout.page.is_wide() && !card {
         let pages = WidePage::score(page.model.side, crate::util::ra2_launch::enabled());
-        main_menu::wide_score_draws(renderer, frontend, &layout.page, pages)
+        main_menu::wide_score_draws(renderer, shell_art, &layout.page, pages)
     } else {
         None
     };
     let shaded = layout.shaded_rect(rows).filter(|_| !leaving);
     let ground = (picture.as_ref().and(shaded))
-        .and_then(|rect| main_menu::wide_score_ground(frontend, rect, SHADE_DEPTH));
+        .and_then(|rect| main_menu::wide_score_ground(shell_art, rect, SHADE_DEPTH));
     let pictured = picture.is_some();
     let wide = layout.page.is_wide().then(|| {
         let blurred = || main_menu::wide_blurred_draws(&layout.page, art.wide_background.as_ref());
@@ -304,6 +307,7 @@ pub(crate) fn render_score_page<R>(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

@@ -20,6 +20,7 @@
 use crate::app::PlatformState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -125,6 +126,7 @@ impl Layers {
     fn of<R>(
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
@@ -158,19 +160,20 @@ impl Layers {
             route_page: route_page(frontend, saved_games, movies),
             fullscreen_movie: movie_player.is_playing(),
             credits_roll: movies.credits_rolling(),
-            launcher_options: App::native_launcher_options_active(frontend),
+            launcher_options: App::native_launcher_options_active(shell_art, frontend),
             in_game_menu: match_state.match_presentation.in_game_menu,
             in_game_shell: crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 match_state,
                 rules,
                 settings,
             ),
             coop_score: crate::app::input::coop_score::active(frontend),
-            campaign_score: App::campaign_score_shell_active(frontend),
-            score: App::score_shell_active(frontend),
+            campaign_score: App::campaign_score_shell_active(shell_art, frontend),
+            score: App::score_shell_active(shell_art, frontend),
         }
     }
 
@@ -284,6 +287,7 @@ pub(crate) fn route_page(
 pub(crate) fn presented<R>(
     platform: &PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -295,6 +299,7 @@ pub(crate) fn presented<R>(
     let layers = Layers::of(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
@@ -310,6 +315,7 @@ pub(crate) fn presented<R>(
 pub(crate) fn modal_page<R>(
     platform: &PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -321,6 +327,7 @@ pub(crate) fn modal_page<R>(
     Layers::of(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
@@ -336,6 +343,7 @@ pub(crate) fn modal_page<R>(
 pub(crate) fn input_layer<R>(
     platform: &PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -352,6 +360,7 @@ pub(crate) fn input_layer<R>(
         ..Layers::of(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,

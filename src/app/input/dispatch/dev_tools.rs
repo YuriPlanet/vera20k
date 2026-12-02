@@ -204,6 +204,7 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,

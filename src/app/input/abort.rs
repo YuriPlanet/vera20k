@@ -8,6 +8,7 @@ use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::SessionMode;
@@ -143,6 +144,7 @@ pub(super) fn pointer(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -196,6 +198,7 @@ pub(super) fn pointer(
                 config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -221,6 +224,7 @@ pub(crate) fn activate(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -258,6 +262,7 @@ pub(crate) fn activate(
         config,
         renderer,
         diag,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,

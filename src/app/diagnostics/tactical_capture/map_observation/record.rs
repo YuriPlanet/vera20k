@@ -2,6 +2,7 @@
 //! draw records, fingerprint, render readiness and the published run.
 
 use super::*;
+use crate::app::frontend::shell_art::ShellArt;
 
 impl TacticalCaptureSession {
     pub(super) fn record_map_frame(
@@ -654,6 +655,7 @@ impl TacticalCaptureSession {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &mut MatchState,
         rules_source: crate::app::shell_rules::RulesSource,
@@ -687,6 +689,7 @@ impl TacticalCaptureSession {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             match_state,
             rules_source,

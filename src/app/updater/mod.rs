@@ -33,6 +33,7 @@ use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::ShellMessageBoxPurpose;
 use crate::app::match_runtime::state::MatchState;
@@ -227,6 +228,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     open_offer(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -247,6 +249,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     show_notice(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -264,6 +267,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     show_notice(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -289,6 +293,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     show_notice(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -307,6 +312,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
             download(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -331,6 +337,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
             if crate::app::state::main_menu_at_rest(
                 &state.platform,
                 &state.renderer,
+                &state.shell_art,
                 &state.frontend,
                 &state.movie_player,
                 &state.movies,
@@ -350,6 +357,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                         crate::app::updater::open_offer(
                             &state.platform.window,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.process_assets,
@@ -378,6 +386,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     &state.config,
                     &state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &mut state.match_state,
@@ -403,6 +412,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 show_failure(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -486,6 +496,7 @@ const CHECK_FAILED: &str = "VERA:UpdateCheckFailed";
 pub(crate) fn open_check(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -500,6 +511,7 @@ pub(crate) fn open_check(
             open_offer(
                 window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -519,6 +531,7 @@ pub(crate) fn open_check(
             open_checking(
                 window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -532,6 +545,7 @@ pub(crate) fn open_check(
                 open_checking(
                     window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -544,6 +558,7 @@ pub(crate) fn open_check(
                 show_notice(
                     window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -563,6 +578,7 @@ pub(crate) fn open_check(
 fn open_checking(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -573,6 +589,7 @@ fn open_checking(
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         process_assets,
@@ -612,6 +629,7 @@ pub(crate) fn lobby_outdated(
 pub(crate) fn open_offer(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -655,6 +673,7 @@ pub(crate) fn open_offer(
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         process_assets,
@@ -670,6 +689,7 @@ pub(crate) fn answer_offer(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -685,6 +705,7 @@ pub(crate) fn answer_offer(
         (0, Offer::Update(release)) => download(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -710,6 +731,7 @@ pub(crate) fn answer_offer(
 fn download(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -745,6 +767,7 @@ fn download(
         show_failure(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -758,6 +781,7 @@ fn download(
     open_progress(
         window,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         process_assets,
@@ -776,6 +800,7 @@ fn download(
 fn open_progress(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -788,6 +813,7 @@ fn open_progress(
     App::open_shell_message_box(
         window,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         process_assets,
@@ -806,6 +832,7 @@ fn open_progress(
 pub(crate) fn cancel_download(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -824,6 +851,7 @@ pub(crate) fn cancel_download(
         open_progress(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -861,6 +889,7 @@ fn restart(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     match_state: &mut MatchState,
@@ -900,6 +929,7 @@ fn restart(
             show_failure(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -915,6 +945,7 @@ fn restart(
 fn show_failure(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -930,6 +961,7 @@ fn show_failure(
     show_notice(
         window,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         process_assets,
@@ -947,6 +979,7 @@ fn show_failure(
 fn show_notice(
     window: &crate::app::state::PlatformWindow,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     dialogs: &mut DialogController,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -957,6 +990,7 @@ fn show_notice(
     App::open_shell_notice(
         window,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         process_assets,

@@ -2,6 +2,7 @@
 //! Existing source, staging, generation and UI owners decide what those bytes mean.
 use super::{LiveService, http};
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -764,6 +765,7 @@ impl Transfers {
     }
     fn accept_download(
         &mut self,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -783,6 +785,7 @@ impl Transfers {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             maps,
             &mut match_state.session,
@@ -815,6 +818,7 @@ impl Transfers {
     }
     fn response(
         &mut self,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -860,6 +864,7 @@ impl Transfers {
                 ..
             }
             | http::Response::MapInstalled { loaded, .. } => self.accept_download(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -1018,6 +1023,7 @@ impl Transfers {
     }
 }
 pub(super) fn response(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -1036,6 +1042,7 @@ pub(super) fn response(
     let mut transfers = std::mem::take(&mut service.maps);
     if transfers
         .response(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,

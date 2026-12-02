@@ -146,6 +146,7 @@ pub(crate) fn handle_mouse_input(
     if modal_page(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
@@ -204,6 +205,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     match modal_page(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
@@ -321,6 +323,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     &state.config,
                     &mut state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -1968,6 +1971,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     match modal_page(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
@@ -2098,6 +2102,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
                     &state.config,
                     &mut state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,

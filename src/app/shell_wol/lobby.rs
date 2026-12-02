@@ -23,6 +23,7 @@
 //! [`Runner::QuickMatch`]) likewise keeps its lobby, game channel and users
 //! here, with the native mode 1-3 branches of the shared sinks.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 
@@ -1372,7 +1373,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     ));
     let _ = App::ensure_skirmish_shell_chrome(
         &state.renderer,
-        &mut state.frontend,
+        &mut state.shell_art,
         &state.process_assets,
         &state.settings,
     );
@@ -1634,6 +1635,7 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
     if let Err(error) = setup::campaign_room::resume_after_wol_result(
         state.config.game_config(),
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -2277,6 +2279,7 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
         &state.frontend.screen,
     );
     let step = join_channel(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -2311,6 +2314,7 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
 /// The dialog's slide a game join begins is the returned step.
 #[must_use]
 fn join_channel(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -2343,6 +2347,7 @@ fn join_channel(
         );
         if game {
             join_failed_locally(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -2607,6 +2612,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
                     &state.frontend.screen,
                 );
                 join_failed_locally(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -2653,6 +2659,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
 /// `0x00789960` returned false: every command back, Join as admitted.
 /// The Buddy List runner goes back to its dialog loop.
 fn join_failed_locally(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -2669,6 +2676,7 @@ fn join_failed_locally(
 ) {
     if buddy_runner(frontend.wol.as_ref()) {
         super::buddy::stopped(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -2725,6 +2733,7 @@ fn join_failed_locally(
 /// again for a Quick Match runner that lobby started.
 fn close_runner(state: &mut AppState) {
     take_visit(
+        &mut state.shell_art,
         &mut state.frontend,
         &state.shell_layout,
         &state.maps,
@@ -2817,6 +2826,7 @@ pub(crate) fn commit_hide(state: &mut AppState) {
 /// is the returned step.
 #[must_use]
 fn begin_join(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -2880,6 +2890,7 @@ fn begin_join(
     let channel = selected_channel(lobby)?;
     lobby.ui.set_commands(false, false, false);
     continue_join(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -3044,6 +3055,7 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
         &state.frontend.screen,
     );
     continue_join(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -3207,6 +3219,7 @@ pub(super) fn watch_refusal_key(code: u32) -> &'static str {
 /// the join's slide is the returned step.
 #[must_use]
 fn continue_join(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -3246,10 +3259,11 @@ fn continue_join(
             lobby.joining = Some(channel);
         }
         dialogs.reset_to(PASSWORD_DIALOG);
-        sync(frontend, strings, renderer);
+        sync(shell_art, frontend, strings, renderer);
         return None;
     }
     join_channel(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -3273,6 +3287,7 @@ fn continue_join(
 /// step.
 #[must_use]
 fn answer_resolution(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -3299,6 +3314,7 @@ fn answer_resolution(
     let window = &platform.window;
     if limit < options_screen(&renderer.gpu, settings).0 {
         join_failed_locally(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -3317,6 +3333,7 @@ fn answer_resolution(
     }
     if channel.keyed() {
         continue_join(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -3333,6 +3350,7 @@ fn answer_resolution(
         )
     } else {
         join_channel(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -3374,6 +3392,7 @@ pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
         &state.frontend.screen,
     );
     let step = popup_action(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -3398,6 +3417,7 @@ pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
 /// A popup's result; a password join's slide is the returned step.
 #[must_use]
 fn popup_action(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -3467,6 +3487,7 @@ fn popup_action(
                 lobby.ui.close_popup();
             }
             create_ended(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -3489,6 +3510,7 @@ fn popup_action(
             match channel {
                 // Spaces become '_' (0x00789AB6).
                 Some(channel) => join_channel(
+                    shell_art,
                     frontend,
                     dialogs,
                     shell_layout,
@@ -3508,6 +3530,7 @@ fn popup_action(
                 ),
                 None => {
                     join_failed_locally(
+                        shell_art,
                         frontend,
                         dialogs,
                         shell_layout,
@@ -3533,6 +3556,7 @@ fn popup_action(
             }
             dialogs.reset_to(super::WOL_LOBBY_DIALOG);
             join_failed_locally(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -3782,6 +3806,7 @@ fn send_emote(
 /// wide screen, the commands go off and `0xC3` shows over the empty
 /// backdrop.
 pub(super) fn begin_create(
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     strings: &Strings,
@@ -3818,7 +3843,7 @@ pub(super) fn begin_create(
     lobby.ui.open_create(width, limit, squad, observer, room);
     dialogs.reset_to(CREATE_DIALOG);
     // Its widgets on their layout before it paints.
-    sync(frontend, strings, renderer);
+    sync(shell_art, frontend, strings, renderer);
 }
 
 /// A lobby action; a leave or a join's slide is the returned step.
@@ -3826,6 +3851,7 @@ pub(super) fn begin_create(
 pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<ClientStep> {
     match action {
         WolLobbyAction::Create => begin_create(
+            &state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.strings,
@@ -3841,6 +3867,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                 &state.frontend.screen,
             );
             return begin_join(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -3859,6 +3886,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
         }
         // A visitor's Back goes back to their room.
         WolLobbyAction::Back if visiting(state.frontend.wol.as_ref()) => back_to_room(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -3945,6 +3973,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                     &state.frontend.screen,
                 );
                 return begin_join(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -4058,6 +4087,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             return Some(runner_switch(crate::ui::wol_shell::WolMode::PlayBuddy));
         }
         WolLobbyAction::BackToRoom => back_to_room(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -4071,18 +4101,33 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
         ),
         // VERA: the other view's lists and edit take the pointer's place.
         WolLobbyAction::View => {
-            sync(&mut state.frontend, &state.strings, &state.renderer);
+            sync(
+                &state.shell_art,
+                &mut state.frontend,
+                &state.strings,
+                &state.renderer,
+            );
             cursor_moved(state);
         }
         // VERA: a shorter list keeps its top row within the rows it shows.
         WolLobbyAction::FilterToggled(control) => {
             state.frontend.wol_lobby_globals.room_filter.toggle(control);
             refill_games(&mut state.frontend, &state.maps, &state.strings);
-            sync(&mut state.frontend, &state.strings, &state.renderer);
+            sync(
+                &state.shell_art,
+                &mut state.frontend,
+                &state.strings,
+                &state.renderer,
+            );
         }
         WolLobbyAction::SearchChanged => {
             refill_games(&mut state.frontend, &state.maps, &state.strings);
-            sync(&mut state.frontend, &state.strings, &state.renderer);
+            sync(
+                &state.shell_art,
+                &mut state.frontend,
+                &state.strings,
+                &state.renderer,
+            );
         }
         // VERA: the online page's Quick Match ends the runner as Buddy List
         // does, with return mode 4, and the Quick Match runner follows.
@@ -4100,6 +4145,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                 &state.frontend.screen,
             );
             return popup_action(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -4149,6 +4195,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
             BoxThen::QuickMatch(then) => super::quick_match::box_closed(state, then),
             BoxThen::JoinFailed { close } => join_failed_tail(state, close),
             BoxThen::CreateFailed => create_ended(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -4173,6 +4220,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                     &state.frontend.screen,
                 );
                 return answer_resolution(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -4252,6 +4300,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
         Step::FindingGame { .. } => {
             request(state.frontend.wol.as_mut(), WolServiceRequest::CancelWait);
             super::buddy::stopped(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -4302,6 +4351,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
 /// step.
 #[must_use]
 pub(super) fn poll(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -4385,6 +4435,7 @@ pub(super) fn poll(
             lobby.step = Step::Ready;
             close_wait(frontend, dialogs);
             super::buddy::stopped(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,

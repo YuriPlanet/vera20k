@@ -1079,6 +1079,7 @@ impl LanCapture {
                 MainMenuCaptureSnapshot::from_state(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.match_state,
                     rules,
@@ -1165,6 +1166,7 @@ impl LanCapture {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             active_rules(
@@ -1702,6 +1704,7 @@ impl LanCapture {
                                 .context("a map for three players")?;
                             crate::app::shell_network_setup::commit_map_selection(
                                 state.config.game_config(),
+                                &mut state.shell_art,
                                 &mut state.frontend,
                                 &state.shell_layout,
                                 &state.maps,
@@ -2703,6 +2706,7 @@ impl LanCapture {
                         &state.platform,
                         &state.config,
                         &state.renderer,
+                        &state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &mut state.maps,
@@ -2829,6 +2833,7 @@ impl LanCapture {
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         active_rules(
@@ -4584,6 +4589,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &state.platform,
             &state.config,
             &state.renderer,
+            &state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &mut state.maps,
@@ -4634,6 +4640,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
         App::handle_random_map_setup_mouse_down(
             &state.platform.window,
             &state.renderer,
+            &state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.match_state,
@@ -4643,6 +4650,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &mut state.maps,

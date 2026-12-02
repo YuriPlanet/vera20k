@@ -3,9 +3,9 @@
 //! Keeps preview decoding, random-map preview cache handling, and live
 //! marker sprite projection separate from the shell render orchestration.
 
-use std::cell::OnceCell;
 use std::path::Path;
 
+use crate::app::frontend::shell_art::{ShellArt, SkirmishPreviewTexture};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
 use crate::app::loading::init::MapMenuEntry;
@@ -17,7 +17,7 @@ use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::assets::asset_manager::AssetManager;
 use crate::map::preview::{DecodedPreview, PreviewSourceBounds};
-use crate::render::batch::{BatchTexture, SpriteInstance};
+use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
 use crate::rules::ini_parser::IniFile;
@@ -28,39 +28,6 @@ use crate::ui::skirmish_shell::RectPx;
 
 use super::chrome::push_entry_grown;
 use super::{SHELL_PREVIEW_SURFACE_DEPTH, START_MARKER_OFFSET_X, START_MARKER_OFFSET_Y};
-
-pub(crate) struct SkirmishPreviewTexture {
-    pub selected_map_idx: usize,
-    pub texture: BatchTexture,
-    /// The size the preview box fits: the texture's own, or for VERA's
-    /// picture of the map the size of the map's own preview whose place it
-    /// shows, so both fill the same rectangle.
-    pub width: u32,
-    pub height: u32,
-    /// Set when the texture holds a random-map setup preview rather than a
-    /// chooser map's thumbnail, carrying the generation it was built from.
-    pub setup_preview_generation: Option<u32>,
-    /// Set when the texture holds a LAN guest's received `Preview.bin`,
-    /// carrying its arrival number.
-    pub received_preview: Option<u32>,
-    /// Whether Options' HD Map Previews was on when a chooser map's texture
-    /// was made; a change remakes it.
-    pub hd_setting: bool,
-    /// When the texture holds VERA's own picture of the map
-    /// (`app::map_picture`) rather than the map's `[PreviewPack]`, the size
-    /// of the preview box it was shrunk for.
-    pub hd_picture: Option<(i32, i32)>,
-    /// The picture the texture was made from, at its own size, for the
-    /// enlarged preview (`frontend::preview_zoom`).
-    pub source: DecodedPreview,
-    /// The enlarged preview's texture of `source`, and the size it was made
-    /// for ([`ensure_zoom_texture`]).
-    pub zoom: Option<(BatchTexture, (u32, u32))>,
-    /// The map's briefing over the enlarged preview
-    /// ([`crate::app::map_library::briefing`]), read when that first shows;
-    /// none for a received or generated picture.
-    pub briefing: OnceCell<Option<String>>,
-}
 
 /// The enlarged preview's margin from the window's edges, in retail pixels.
 const ZOOM_MARGIN: f32 = 12.0;
@@ -73,73 +40,18 @@ const ZOOM_FRAME_RGB: [f32; 3] = [0.55, 0.55, 0.55];
 /// Above every shell draw but the cursor; shell draws keep their order.
 const ZOOM_DEPTH: f32 = 0.00020;
 
-impl SkirmishPreviewTexture {
-    /// `source` as a texture of its own size, a chooser map's thumbnail by
-    /// default; none when the device cannot hold it.
-    fn upload(renderer: &RendererState, source: DecodedPreview) -> Option<Self> {
-        let limit = renderer.gpu.device().limits().max_texture_dimension_2d;
-        if !preview_fits_texture(source.width, source.height, source.rgba.len(), limit) {
-            return None;
-        }
-        let (gpu, (width, height)) = (&renderer.gpu, (source.width, source.height));
-        let texture = (renderer.batch_renderer).create_texture(gpu, &source.rgba, width, height);
-        Some(Self {
-            selected_map_idx: usize::MAX,
-            texture,
-            width,
-            height,
-            setup_preview_generation: None,
-            received_preview: None,
-            hd_setting: false,
-            hd_picture: None,
-            source,
-            zoom: None,
-            briefing: OnceCell::new(),
-        })
-    }
-}
-
-fn preview_fits_texture(width: u32, height: u32, rgba_len: usize, maximum_side: u32) -> bool {
-    width != 0
-        && height != 0
-        && width <= maximum_side
-        && height <= maximum_side
-        && u64::from(width)
-            .checked_mul(u64::from(height))
-            .and_then(|pixels| pixels.checked_mul(4))
-            == Some(rgba_len as u64)
-}
-
 /// A LAN guest whose map did not verify shows the host's `Preview.bin`, or
 /// nothing until it arrives (`0x005E1D3B` skips a null preview).
 pub(super) fn ensure_received_preview_texture(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    shell_art: &mut ShellArt,
+    frontend: &FrontendState,
 ) {
-    let Some((arrival, preview)) = frontend
+    let received = frontend
         .network_setup_protocol
         .as_ref()
-        .and_then(|protocol| protocol.received_preview())
-    else {
-        frontend.skirmish_preview_texture = None;
-        return;
-    };
-    if frontend
-        .skirmish_preview_texture
-        .as_ref()
-        .is_some_and(|texture| texture.received_preview == Some(arrival))
-    {
-        return;
-    }
-    // Network admission bounds the format; the live device can request a
-    // smaller edge limit, and an unavailable surface is refused.
-    let preview = preview.clone();
-    frontend.skirmish_preview_texture =
-        SkirmishPreviewTexture::upload(renderer, preview).map(|texture| SkirmishPreviewTexture {
-            received_preview: Some(arrival),
-            briefing: OnceCell::from(None),
-            ..texture
-        });
+        .and_then(|protocol| protocol.received_preview());
+    shell_art.show_received_preview(renderer, received);
 }
 
 pub(super) fn push_start_marker_sprites(
@@ -269,24 +181,17 @@ pub(super) fn project_preview_start_positions(
 
 pub(super) fn selected_preview_texture_is_current(
     platform: &PlatformState,
-    skirmish_preview_texture: &Option<
-        crate::app::frontend::skirmish_shell_render::SkirmishPreviewTexture,
-    >,
+    preview: Option<&SkirmishPreviewTexture>,
     settings: &RetailOptionsProfile,
     selected_map_idx: usize,
     preview_box: RectPx,
 ) -> bool {
-    skirmish_preview_texture.as_ref().is_some_and(|cached| {
-        // A setup-dialog preview happens to carry the selected index too, so it
-        // has to be rejected explicitly or closing the dialog would leave the
-        // generated image standing in for the chooser's own thumbnail.
-        cached.setup_preview_generation.is_none()
-            && cached.received_preview.is_none()
-            && cached.selected_map_idx == selected_map_idx
-            && cached.hd_setting == settings.shows_hd_map_previews(platform.capture.choices())
-            && cached
-                .hd_picture
-                .is_none_or(|size| size == (preview_box.w, preview_box.h))
+    preview.is_some_and(|cached| {
+        cached.shows_map(
+            selected_map_idx,
+            settings.shows_hd_map_previews(platform.capture.choices()),
+            (preview_box.w, preview_box.h),
+        )
     })
 }
 
@@ -400,7 +305,8 @@ pub(super) fn decode_preview_from_ini(ini: &IniFile, source: &str) -> Option<Dec
 /// rather than borrowing whatever the chooser underneath had selected.
 pub(super) fn ensure_random_map_setup_preview_texture(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    shell_art: &mut ShellArt,
+    frontend: &FrontendState,
 ) -> bool {
     let Some(modal) = frontend
         .skirmish_shell_state
@@ -409,31 +315,12 @@ pub(super) fn ensure_random_map_setup_preview_texture(
     else {
         return false;
     };
-    let Some(preview) = modal.generated_preview.as_ref() else {
-        frontend.skirmish_preview_texture = None;
-        return true;
-    };
-    let generation = modal.preview_generation;
-    let already_current = frontend
-        .skirmish_preview_texture
+    let generated = modal
+        .generated_preview
         .as_ref()
-        .is_some_and(|texture| texture.setup_preview_generation == Some(generation));
-    if already_current {
-        return true;
-    }
-    let source = DecodedPreview {
-        width: preview.width,
-        height: preview.height,
-        rgba: preview.rgba.clone(),
-    };
+        .map(|preview| (modal.preview_generation, preview));
     let selected_map_idx = frontend.skirmish_shell_state.selected_map_idx;
-    frontend.skirmish_preview_texture =
-        SkirmishPreviewTexture::upload(renderer, source).map(|texture| SkirmishPreviewTexture {
-            selected_map_idx,
-            setup_preview_generation: Some(generation),
-            briefing: OnceCell::from(None),
-            ..texture
-        });
+    shell_art.show_generated_preview(renderer, selected_map_idx, generated);
     true
 }
 
@@ -482,23 +369,25 @@ pub(super) fn ensure_selected_preview_texture(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     preview_box: RectPx,
 ) {
-    if ensure_random_map_setup_preview_texture(renderer, frontend) {
+    if ensure_random_map_setup_preview_texture(renderer, shell_art, frontend) {
         return;
     }
     let Some(selected_map_idx) = preview_map_idx(frontend, maps) else {
-        frontend.skirmish_preview_texture = None;
+        shell_art.clear_map_preview();
         return;
     };
     ensure_map_preview_texture(
         platform,
         config,
         renderer,
+        shell_art,
         frontend,
         maps,
         process_assets,
@@ -514,6 +403,7 @@ pub(super) fn ensure_map_preview_texture(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &ProcessAssets,
@@ -535,7 +425,7 @@ pub(super) fn ensure_map_preview_texture(
     if !selected_is_random_sentinel
         && selected_preview_texture_is_current(
             platform,
-            &frontend.skirmish_preview_texture,
+            shell_art.map_preview(),
             settings,
             selected_map_idx,
             preview_box,
@@ -558,12 +448,7 @@ pub(super) fn ensure_map_preview_texture(
         && !selected_is_random_sentinel
         && let Some(picture) =
             maps.picture_for_map(config, &frontend.mods, process_assets, selected_map_idx)
-        && preview_fits_texture(
-            picture.width,
-            picture.height,
-            picture.rgba.len(),
-            renderer.gpu.device().limits().max_texture_dimension_2d,
-        )
+        && crate::app::frontend::shell_art::picture_fits(renderer, &picture)
     {
         // The picture shows the place of the map's own preview in that
         // preview's shape (`map_picture::placement`), so fitted by the
@@ -576,64 +461,19 @@ pub(super) fn ensure_map_preview_texture(
             .filter(|&own| same_shape(own, (picture.width, picture.height)));
         let (fit_w, fit_h) = own.unwrap_or((picture.width, picture.height));
         let fitted = aspect_fit_rect(preview_box, fit_w, fit_h);
-        let texture = picture_texture(renderer, &picture, (fitted.w, fitted.h));
-        frontend.skirmish_preview_texture = Some(SkirmishPreviewTexture {
+        shell_art.show_map_picture(
+            renderer,
             selected_map_idx,
-            texture,
-            width: fit_w,
-            height: fit_h,
-            setup_preview_generation: None,
-            received_preview: None,
             hd_setting,
-            hd_picture: Some((preview_box.w, preview_box.h)),
-            source: picture,
-            zoom: None,
-            briefing: OnceCell::new(),
-        });
+            picture,
+            (fit_w, fit_h),
+            (fitted.w, fitted.h),
+            (preview_box.w, preview_box.h),
+        );
         return;
     }
 
-    frontend.skirmish_preview_texture = decoded
-        .and_then(|decoded| SkirmishPreviewTexture::upload(renderer, decoded))
-        .map(|texture| SkirmishPreviewTexture {
-            selected_map_idx,
-            hd_setting,
-            ..texture
-        });
-}
-
-/// A texture of `picture` for drawing it `size` large: shrunk here by area
-/// when that is smaller, else at its own size for the GPU's linear filter to
-/// enlarge.
-fn picture_texture(
-    renderer: &RendererState,
-    picture: &DecodedPreview,
-    size: (i32, i32),
-) -> BatchTexture {
-    let shrunk = (size.0 > 0 && size.1 > 0 && (size.0 as u32) < picture.width).then(|| {
-        let (width, height) = (size.0 as u32, size.1 as u32);
-        let rgba = crate::render::area_scale::scale(
-            &picture.rgba,
-            picture.width as usize,
-            picture.height as usize,
-            width as usize,
-            height as usize,
-        );
-        (width, height, rgba)
-    });
-    let (width, height, rgba) = match &shrunk {
-        Some((width, height, rgba)) => (*width, *height, rgba.as_slice()),
-        None => (picture.width, picture.height, picture.rgba.as_slice()),
-    };
-    let (_, texture) = renderer.batch_renderer.create_updatable_texture(
-        renderer.gpu.device(),
-        renderer.gpu.queue(),
-        rgba,
-        width,
-        height,
-        wgpu::FilterMode::Linear,
-    );
-    texture
+    shell_art.show_map_thumbnail(renderer, selected_map_idx, hd_setting, decoded);
 }
 
 /// The briefing box's least distance from the enlarged picture's edges, and
@@ -718,6 +558,7 @@ pub(super) fn ensure_zoom_texture(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     maps: &Maps,
@@ -728,9 +569,7 @@ pub(super) fn ensure_zoom_texture(
     shown: bool,
 ) -> Option<ZoomLayout> {
     if !crate::app::frontend::preview_zoom::is_open(&frontend.preview_zoom) {
-        if let Some(preview) = frontend.skirmish_preview_texture.as_mut() {
-            preview.zoom = None;
-        }
+        shell_art.release_zoom_texture();
         return None;
     }
     let margin = (ZOOM_MARGIN * scale.factor()).round() as i32;
@@ -740,25 +579,20 @@ pub(super) fn ensure_zoom_texture(
         renderer.render_width(&frontend.screen) as i32 - 2 * margin,
         renderer.render_height(&frontend.screen) as i32 - 2 * margin,
     );
-    let shared: &FrontendState = frontend;
-    let layout = shared
-        .skirmish_preview_texture
-        .as_ref()
+    // The briefing is read the first time the enlarged preview shows it.
+    if shown {
+        shell_art.read_map_briefing(|map| {
+            crate::app::map_library::briefing(config, maps, process_assets, strings, map)
+        });
+    }
+    let layout = shell_art
+        .map_preview()
         .filter(|_| shown)
         .map(|preview| {
-            let briefing = preview.briefing.get_or_init(|| {
-                crate::app::map_library::briefing(
-                    config,
-                    maps,
-                    process_assets,
-                    strings,
-                    preview.selected_map_idx,
-                )
-            });
             zoom_layout(
                 area,
-                (preview.width, preview.height),
-                briefing.as_deref(),
+                preview.size(),
+                preview.briefing(),
                 &renderer.bit_font,
                 scale.factor(),
             )
@@ -779,23 +613,7 @@ pub(super) fn ensure_zoom_texture(
         layout.briefing = None;
     }
     let fitted = layout.picture;
-    let preview = frontend
-        .skirmish_preview_texture
-        .as_ref()
-        .expect("a fitted picture");
-    let size = (fitted.w as u32, fitted.h as u32);
-    if preview
-        .zoom
-        .as_ref()
-        .is_none_or(|(_, made_for)| *made_for != size)
-    {
-        let texture = picture_texture(renderer, &preview.source, (fitted.w, fitted.h));
-        frontend
-            .skirmish_preview_texture
-            .as_mut()
-            .expect("a fitted picture")
-            .zoom = Some((texture, size));
-    }
+    shell_art.make_zoom_texture(renderer, (fitted.w, fitted.h));
     Some(layout)
 }
 
@@ -922,17 +740,12 @@ impl ZoomDraws {
 pub(super) fn draw_zoom<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     renderer: &'a RendererState,
-    skirmish_preview_texture: &'a Option<
-        crate::app::frontend::skirmish_shell_render::SkirmishPreviewTexture,
-    >,
+    preview: Option<&'a SkirmishPreviewTexture>,
     atlas: &'a SkirmishShellChromeAtlas,
     buffers: &'a ZoomBuffers,
 ) {
     let batch = &renderer.batch_renderer;
-    let Some((zoom, _)) = skirmish_preview_texture
-        .as_ref()
-        .and_then(|preview| preview.zoom.as_ref())
-    else {
+    let Some(zoom) = preview.and_then(SkirmishPreviewTexture::zoom_texture) else {
         return;
     };
     for (texture, buffer) in &buffers.0 {
@@ -1054,15 +867,6 @@ mod tests {
         );
         assert!(briefing.frame.y >= long.picture.y + inset);
         assert!(briefing.frame.y + briefing.frame.h <= long.picture.y + long.picture.h - inset);
-    }
-
-    #[test]
-    fn received_preview_upload_respects_device_edges_and_exact_rgba_shape() {
-        assert!(preview_fits_texture(1024, 1, 4096, 1024));
-        assert!(!preview_fits_texture(1024, 1, 4096, 1023));
-        assert!(!preview_fits_texture(1, 1024, 4096, 1023));
-        assert!(!preview_fits_texture(1024, 1, 4095, 1024));
-        assert!(!preview_fits_texture(0, 1, 0, 1024));
     }
 
     #[test]

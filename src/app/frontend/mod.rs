@@ -17,6 +17,7 @@ pub(crate) mod movies_page;
 pub(crate) mod preview_zoom;
 pub(crate) mod quit_cascade;
 pub(crate) mod score_shell_render;
+pub(crate) mod shell_art;
 pub(crate) mod shell_layout;
 pub(crate) mod shell_pass;
 pub(crate) mod shell_transition;

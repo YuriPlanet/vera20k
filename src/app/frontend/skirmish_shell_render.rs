@@ -39,9 +39,7 @@ pub(crate) use network_failure::render_network_failure;
 mod preview;
 mod text;
 
-pub(crate) use preview::{
-    SkirmishPreviewTexture, is_random_map_sentinel_entry, start_marker_picture,
-};
+pub(crate) use preview::{is_random_map_sentinel_entry, start_marker_picture};
 pub(super) use text::text_covered_by_overlay;
 
 pub(crate) use text::{
@@ -420,18 +418,6 @@ pub(crate) fn render_skirmish_shell_to_target(
     encoder: &mut wgpu::CommandEncoder,
     target: ShellRenderTarget<'_>,
 ) -> anyhow::Result<SkirmishShellAction> {
-    let chrome = state.frontend.skirmish_shell_chrome.take();
-    let result = render_skirmish_shell_with_atlas(state, encoder, target, chrome.as_ref());
-    state.frontend.skirmish_shell_chrome = chrome;
-    result
-}
-
-fn render_skirmish_shell_with_atlas(
-    state: &mut AppState,
-    encoder: &mut wgpu::CommandEncoder,
-    target: ShellRenderTarget<'_>,
-    atlas: Option<&SkirmishShellChromeAtlas>,
-) -> anyhow::Result<SkirmishShellAction> {
     // Collect whatever the generator has produced before laying anything out,
     // so each in-progress preview lands on the next frame drawn and the frame
     // that clears "Working / Please Wait" is the one showing the finished map.
@@ -549,10 +535,10 @@ fn render_skirmish_shell_with_atlas(
     }
     let action = SkirmishShellAction::None;
 
-    let Some(atlas) = atlas else {
+    if state.shell_art.skirmish_chrome().is_none() {
         clear_shell_target(encoder, target);
         return Ok(action);
-    };
+    }
 
     let exit_wave = crate::app::frontend::shell_transition::skirmish_slide_target(
         &state.frontend.skirmish_shell_state,
@@ -585,6 +571,7 @@ fn render_skirmish_shell_with_atlas(
         &state.platform,
         &state.config,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.maps,
         &state.process_assets,
@@ -595,6 +582,7 @@ fn render_skirmish_shell_with_atlas(
         &state.platform,
         &state.config,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.maps,
@@ -604,6 +592,11 @@ fn render_skirmish_shell_with_atlas(
         layout.scale,
         !sliding && !leaving && !message_box_up,
     );
+    // The preview's ensures leave the chrome checked above as it was.
+    let Some(atlas) = state.shell_art.skirmish_chrome() else {
+        clear_shell_target(encoder, target);
+        return Ok(action);
+    };
     let selected_entry = preview::preview_map_idx(&state.frontend, &state.maps)
         .and_then(|index| state.maps.catalog().shell_maps().get(index));
     // Read the picture's run here, while only the catalog is borrowed: the
@@ -642,11 +635,10 @@ fn render_skirmish_shell_with_atlas(
             .and_then(|entry| entry.preview_source_bounds.as_ref()),
     );
     let selected_preview_bounds = selected_preview_bounds.as_ref();
-    let fitted_preview_rect = state
-        .frontend
-        .skirmish_preview_texture
-        .as_ref()
-        .map(|preview| aspect_fit_rect(preview_rect, preview.width, preview.height));
+    let fitted_preview_rect = state.shell_art.map_preview().map(|preview| {
+        let (width, height) = preview.size();
+        aspect_fit_rect(preview_rect, width, height)
+    });
     let projected_start_positions = selected_preview_bounds
         .zip(fitted_preview_rect)
         .map(|(bounds, rect)| project_preview_start_positions(bounds, rect))
@@ -666,12 +658,12 @@ fn render_skirmish_shell_with_atlas(
         && !message_box_up
         && should_draw_start_marker_overlays(fitted_preview_rect, &projected_start_positions);
     let preview_instance = state
-        .frontend
-        .skirmish_preview_texture
-        .as_ref()
+        .shell_art
+        .map_preview()
         .filter(|_| !sliding && !message_box_up)
         .and_then(|preview| {
-            build_preview_surface_instance(preview_rect, preview.width, preview.height)
+            let (width, height) = preview.size();
+            build_preview_surface_instance(preview_rect, width, height)
         });
     let preview_buffer = preview_instance.as_ref().and_then(|instance| {
         state
@@ -810,7 +802,7 @@ fn render_skirmish_shell_with_atlas(
         gui_paint::paint_gui_with(
             &state.platform.ime,
             &state.renderer.bit_font,
-            &state.frontend,
+            &state.shell_art,
             &state.dialogs,
             rules,
             &state.strings,
@@ -840,7 +832,7 @@ fn render_skirmish_shell_with_atlas(
             saved_games::seed_browser_paint(
                 &state.platform.ime,
                 &state.renderer,
-                &state.frontend,
+                &state.shell_art,
                 &state.dialogs,
                 rules,
                 &state.strings,
@@ -864,6 +856,7 @@ fn render_skirmish_shell_with_atlas(
                 text::random_map_paint(
                     &state.platform.ime,
                     &state.renderer.bit_font,
+                    &state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     rules,
@@ -885,6 +878,7 @@ fn render_skirmish_shell_with_atlas(
                 text::choose_map_paint(
                     &state.platform.ime,
                     &state.renderer.bit_font,
+                    &state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.maps,
@@ -912,7 +906,7 @@ fn render_skirmish_shell_with_atlas(
                 saved_games::seed_browser_paint(
                     &state.platform.ime,
                     &state.renderer,
-                    &state.frontend,
+                    &state.shell_art,
                     &state.dialogs,
                     rules,
                     &state.strings,
@@ -951,7 +945,7 @@ fn render_skirmish_shell_with_atlas(
                 shell_box::skirmish_box(
                     &state.platform.ime,
                     &state.renderer.bit_font,
-                    &state.frontend,
+                    &state.shell_art,
                     &state.dialogs,
                     rules,
                     &state.strings,
@@ -979,7 +973,7 @@ fn render_skirmish_shell_with_atlas(
             shell_box::choose_map_prompt_box(
                 &state.platform.ime,
                 &state.renderer.bit_font,
-                &state.frontend,
+                &state.shell_art,
                 &state.dialogs,
                 &state.maps,
                 rules,
@@ -1099,6 +1093,7 @@ fn render_skirmish_shell_with_atlas(
             &mut dropdown_text_draws,
             &state.platform.ime,
             &state.renderer.bit_font,
+            &state.shell_art,
             &state.frontend,
             &mut state.dialogs,
             rules,
@@ -1198,6 +1193,7 @@ fn render_skirmish_shell_with_atlas(
     let cursor_instances: Vec<SpriteInstance> = crate::app::frontend::shell_pass::software_cursor(
         &mut state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
@@ -1274,13 +1270,12 @@ fn render_skirmish_shell_with_atlas(
         count,
         smooth_art,
     );
-    if let (Some(preview), Some((buffer, count))) = (
-        state.frontend.skirmish_preview_texture.as_ref(),
-        preview_buffer.as_ref(),
-    ) {
+    if let (Some(preview), Some((buffer, count))) =
+        (state.shell_art.map_preview(), preview_buffer.as_ref())
+    {
         state.renderer.batch_renderer.draw_with_buffer_passthrough(
             &mut pass,
-            &preview.texture,
+            preview.texture(),
             buffer,
             *count,
         );
@@ -1335,7 +1330,7 @@ fn render_skirmish_shell_with_atlas(
         draw_zoom(
             &mut pass,
             &state.renderer,
-            &state.frontend.skirmish_preview_texture,
+            state.shell_art.map_preview(),
             atlas,
             buffers,
         );

@@ -45,6 +45,7 @@
 use crate::app::AppState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::maps::Maps;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -159,6 +160,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
         edit_target(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.dialogs,
             &state.shell_layout,
@@ -185,6 +187,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
 fn edit_target<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
     dialogs: &crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
@@ -217,6 +220,7 @@ fn edit_target<R>(
         let (target, layout) = match crate::app::input::precedence::input_layer(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
@@ -317,6 +321,7 @@ fn edit_target<R>(
             crate::app::App::choose_map_search_ime_rect(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
@@ -480,6 +485,7 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
     match input_layer(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
@@ -670,6 +676,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 crate::app::App::handle_skirmish_setups_key(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &state.maps,
                     &state.match_state,
@@ -738,6 +745,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     crate::app::App::choose_map_search_text(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.maps,
@@ -967,6 +975,7 @@ fn commit(state: &mut AppState, text: &str) {
             crate::app::App::choose_map_search_text(
                 &state.platform,
                 &state.renderer,
+                &state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.maps,

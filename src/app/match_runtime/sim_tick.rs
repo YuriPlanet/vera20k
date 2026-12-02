@@ -3585,6 +3585,7 @@ fn finish_simulation_frame(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,

@@ -8,6 +8,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
@@ -266,6 +267,7 @@ pub(crate) fn help_text(strings: &Strings, key: Option<&str>) -> String {
 /// dialog repaint (`0x00622C4F`) and pumps no messages until it ends: the
 /// statics stay blank and the monitor window shows the right panel's own art.
 pub(crate) fn page_panel_state(
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     strings: &Strings,
     kind: ShellSlideKind,
@@ -287,7 +289,7 @@ pub(crate) fn page_panel_state(
         .as_ref()
         .map(|wave| wave.button_draws());
     let monitor = if monitor {
-        paint_shell_monitor(frontend)
+        paint_shell_monitor(shell_art, frontend)
     } else {
         None
     };
@@ -377,6 +379,7 @@ impl<'a> PanelStatic<'a> {
 pub(crate) fn paint_panel_statics(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -421,7 +424,7 @@ pub(crate) fn paint_panel_statics(
         &mut paint,
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,
@@ -438,10 +441,12 @@ pub(crate) fn paint_panel_statics(
 /// Advance the showing family dialog's `0x71C` for this recomposition; the
 /// frame loop commits it after present. No timer reaches the static while the
 /// dialog's first-paint slide runs.
-pub(crate) fn paint_shell_monitor(frontend: &mut FrontendState) -> Option<usize> {
-    let frames = frontend
-        .main_menu_shell_chrome
-        .as_ref()
+pub(crate) fn paint_shell_monitor(
+    shell_art: &ShellArt,
+    frontend: &mut FrontendState,
+) -> Option<usize> {
+    let frames = shell_art
+        .main_menu_chrome()
         .map_or(0, |chrome| chrome.warning_monitor_frames.len());
     let timers = !crate::app::frontend::shell_transition::shell_slide_running(frontend);
     frontend.shell_monitor.paint(Instant::now(), frames, timers)
@@ -544,6 +549,7 @@ fn wol_login_title_key(policy: Option<crate::ui::wol_login::LoginPolicy>) -> &'s
 pub(crate) fn render_active_menu_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -563,6 +569,7 @@ pub(crate) fn render_active_menu_page<R>(
         Some(page) => render_menu_page(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
@@ -588,6 +595,7 @@ pub(crate) fn render_active_menu_page<R>(
 pub(crate) fn render_menu_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -613,7 +621,7 @@ pub(crate) fn render_menu_page<R>(
         page.movie_owner(),
     )?;
     if frontend.main_menu_shell_error.is_some()
-        || !family_art_ready(renderer, frontend, process_assets, settings)
+        || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         frontend
             .main_menu_shell_error
@@ -635,8 +643,9 @@ pub(crate) fn render_menu_page<R>(
     let wide_main_menu = settings.wide_main_menu();
     let tree = page.tree(&renderer.gpu, frontend, dialogs, wide_main_menu);
     let layout = page.layout(&renderer.gpu, wide_main_menu);
-    movie::sync_wide_backdrop(renderer, frontend, &layout, page.wide_page());
+    movie::sync_wide_backdrop(renderer, shell_art, frontend, &layout, page.wide_page());
     let panel = page_panel_state(
+        shell_art,
         frontend,
         strings,
         page.slide_kind(),
@@ -649,7 +658,8 @@ pub(crate) fn render_menu_page<R>(
     // Menu pages have no parent background under the movie; while a slide
     // runs the RA2TS area shows the shell background instead.
     frame.backdrop = sliding;
-    frame.wide = movie::wide_backdrop_draws(renderer, frontend, &layout, page.wide_page());
+    frame.wide =
+        movie::wide_backdrop_draws(renderer, shell_art, frontend, &layout, page.wide_page());
     frame
         .under
         .extend(movie::movie_draw(&frontend.main_menu_movie, layout.movie).filter(|_| !sliding));
@@ -657,6 +667,7 @@ pub(crate) fn render_menu_page<R>(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
@@ -679,14 +690,14 @@ pub(crate) fn render_menu_page<R>(
 /// Skirmish family's that the pages' buttons and lists paint with.
 pub(crate) fn family_art_ready(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    shell_art: &mut ShellArt,
     process_assets: &ProcessAssets,
     options_profile: &RetailOptionsProfile,
 ) -> bool {
-    frontend.main_menu_shell_chrome.is_some()
+    shell_art.main_menu_chrome().is_some()
         && crate::app::App::ensure_skirmish_shell_chrome(
             renderer,
-            frontend,
+            shell_art,
             process_assets,
             options_profile,
         )
@@ -780,6 +791,7 @@ impl<'a> FamilyFrame<'a> {
 pub(crate) fn encode_family_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -795,10 +807,8 @@ pub(crate) fn encode_family_page<R>(
     destination: &wgpu::Texture,
     frame: FamilyFrame<'_>,
 ) {
-    let (Some(chrome), Some(atlas)) = (
-        frontend.main_menu_shell_chrome.as_ref(),
-        frontend.skirmish_shell_chrome.as_ref(),
-    ) else {
+    let (Some(chrome), Some(atlas)) = (shell_art.main_menu_chrome(), shell_art.skirmish_chrome())
+    else {
         return;
     };
     let FamilyFrame {
@@ -869,7 +879,7 @@ pub(crate) fn encode_family_page<R>(
             paint_gui_ids(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -896,6 +906,7 @@ pub(crate) fn encode_family_page<R>(
     text.extend(paint_panel_statics(
         &platform.ime,
         &renderer.bit_font,
+        shell_art,
         frontend,
         dialogs,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
@@ -942,6 +953,7 @@ pub(crate) fn encode_family_page<R>(
                 software_cursor(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
                     movie_player,
                     movies,

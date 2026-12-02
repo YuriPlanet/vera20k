@@ -21,6 +21,7 @@ use super::{
     ActiveEventLoop, App, AppState, GameScreen, Instant, PlatformState, Result,
     frontend::startup_splash, render, sim_tick,
 };
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::maps::Maps;
 use crate::app::saved_games_page::SavedGamesPage;
@@ -1099,6 +1100,7 @@ impl App {
     fn render_in_game_shell(
         platform: &mut PlatformState,
         renderer: &mut RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
@@ -1123,6 +1125,7 @@ impl App {
                 shell::render_pause_menu_shell(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
                     movie_player,
                     movies,
@@ -1142,6 +1145,7 @@ impl App {
             ScreenPage::InGameShell(InGameMenuState::AbortConfirm) => shell::render_abort_shell(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
@@ -1159,6 +1163,7 @@ impl App {
             ScreenPage::InGameShell(InGameMenuState::Sound) => shell::render_sound_shell(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
@@ -1176,6 +1181,7 @@ impl App {
             ScreenPage::InGameShell(InGameMenuState::Diplomacy) => shell::render_diplomacy_shell(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -1195,6 +1201,7 @@ impl App {
                 shell::render_restate_shell(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
                     movie_player,
                     movies,
@@ -1214,6 +1221,7 @@ impl App {
                 shell::render_saved_game_shell(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
                     movie_player,
                     movies,
@@ -1250,6 +1258,7 @@ impl App {
     fn show_os_cursor_only_without_game_cursor(
         platform: &mut PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
@@ -1279,6 +1288,7 @@ impl App {
                     || !crate::app::state::use_software_cursor(
                         platform,
                         renderer,
+                        shell_art,
                         frontend,
                         match_state,
                         rules,
@@ -1290,6 +1300,7 @@ impl App {
                         !crate::app::state::use_software_cursor(
                             platform,
                             renderer,
+                            shell_art,
                             frontend,
                             match_state,
                             rules,
@@ -1302,6 +1313,7 @@ impl App {
         crate::app::input::hardware_cursor::show(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
@@ -1609,6 +1621,7 @@ impl App {
                     &state.platform,
                     &state.renderer,
                     &state.diag,
+                    &state.shell_art,
                     &state.frontend,
                     &state.movie_player,
                     &state.movies,
@@ -1709,6 +1722,7 @@ impl App {
         );
         let entry_completed = crate::app::frontend::shell_transition::drive_shell_entry(
             &state.renderer,
+            &state.shell_art,
             &mut state.frontend,
             &state.dialogs,
             &state.shell_layout,
@@ -1803,6 +1817,7 @@ impl App {
                 session.should_capture_current_frame(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.dialogs,
                     &state.shell_layout,
@@ -1832,7 +1847,7 @@ impl App {
         {
             Self::ensure_skirmish_shell_chrome(
                 &state.renderer,
-                &mut state.frontend,
+                &mut state.shell_art,
                 &state.process_assets,
                 &state.settings,
             );
@@ -1845,6 +1860,7 @@ impl App {
         ) {
             Self::ensure_main_menu_shell_chrome(
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.process_assets,
             );
@@ -1862,6 +1878,7 @@ impl App {
         let (page, screen_page) = crate::app::input::precedence::presented(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
@@ -1901,6 +1918,7 @@ impl App {
                 crate::app::frontend::skirmish_shell_render::render_network_failure(
                     &mut state.platform,
                     &mut state.renderer,
+                    &state.shell_art,
                     &mut state.frontend,
                     &state.movie_player,
                     &state.movies,
@@ -1922,6 +1940,7 @@ impl App {
                 && crate::app::frontend::skirmish_shell_render::connection_shell_drawable(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.match_state,
                     crate::app::shell_rules::active_rules(
@@ -1943,6 +1962,7 @@ impl App {
                 crate::app::frontend::skirmish_shell_render::render_connection_shell(
                     &mut state.platform,
                     &mut state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.movie_player,
                     &state.movies,
@@ -1966,6 +1986,7 @@ impl App {
                 crate::app::frontend::skirmish_shell_render::render_keyboard_shell(
                     &mut state.platform,
                     &mut state.renderer,
+                    &state.shell_art,
                     &mut state.frontend,
                     &state.movie_player,
                     &state.movies,
@@ -2054,6 +2075,7 @@ impl App {
                         movies_credits_render::render_movie_list(
                             &mut state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2079,6 +2101,7 @@ impl App {
                         mods_render::render_mods_page(
                             &mut state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2104,6 +2127,7 @@ impl App {
                         campaign_shell_render::render_campaign_page(
                             &mut state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2129,6 +2153,7 @@ impl App {
                         skirmish::render_lan_lobby(
                             &mut state.platform,
                             &mut state.renderer,
+                            &state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2162,6 +2187,7 @@ impl App {
                                 &mut state.platform,
                                 &state.config,
                                 &mut state.renderer,
+                                &mut state.shell_art,
                                 &mut state.frontend,
                                 &mut state.dialogs,
                                 &state.shell_layout,
@@ -2189,6 +2215,7 @@ impl App {
                         wol_welcome_render::render_wol_page(
                             &mut state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -2216,6 +2243,7 @@ impl App {
                         load_saved_game_render::render_load_saved_game_page(
                             &mut state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2241,6 +2269,7 @@ impl App {
                         skirmish::render_launcher_options(
                             &mut state.platform,
                             &mut state.renderer,
+                            &state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2259,7 +2288,7 @@ impl App {
                     }
                     ScreenPage::Skirmish => {
                         skirmish::render_skirmish_shell(state, encoder, texture)?;
-                        Some(if state.frontend.skirmish_shell_chrome.is_some() {
+                        Some(if state.shell_art.skirmish_chrome().is_some() {
                             PresentedShell::Skirmish
                         } else {
                             presented_shell
@@ -2273,6 +2302,7 @@ impl App {
                         match menu_page_render::render_active_menu_page(
                             &mut state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2306,6 +2336,7 @@ impl App {
                         match main_menu_shell_render::render_main_menu_shell(
                             &mut state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2353,6 +2384,7 @@ impl App {
                     main_menu_shell_render::render_shell_message_box_over_page(
                         &mut state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
@@ -2421,6 +2453,7 @@ impl App {
                 let painted = Self::render_in_game_shell(
                     &mut state.platform,
                     &mut state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.dialogs,
                     &state.shell_layout,
@@ -2603,6 +2636,7 @@ impl App {
                             &mut state.platform,
                             &state.config,
                             &mut state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -2628,6 +2662,7 @@ impl App {
                         crate::app::frontend::campaign_score_shell_render::render_campaign_score_page(
                             &mut state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2652,6 +2687,7 @@ impl App {
                         crate::app::frontend::score_shell_render::render_score_page(
                             &mut state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.movie_player,
                             &state.movies,
@@ -2731,6 +2767,7 @@ impl App {
         Self::show_os_cursor_only_without_game_cursor(
             &mut state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
@@ -2757,6 +2794,7 @@ impl App {
                 session.observe_entry_sequence_after_render(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.match_state,
                     rules,
@@ -2791,6 +2829,7 @@ impl App {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &state.shell_art,
                         &state.frontend,
                         &mut state.match_state,
                         rules_source,
@@ -2805,6 +2844,7 @@ impl App {
         if let Some(session) = shell_capture.as_deref_mut() {
             shell_capture_current_frame |= session.should_capture_after_render(
                 &state.renderer.gpu,
+                &state.shell_art,
                 &state.frontend,
                 &state.dialogs,
                 &state.shell_layout,
@@ -3085,6 +3125,7 @@ impl App {
             &state.platform,
             &state.renderer,
             &state.diag,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
@@ -3108,6 +3149,7 @@ impl App {
         let limits = crate::app::match_runtime::redraw_gate::draw_limits(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
@@ -3184,6 +3226,7 @@ impl App {
                     &state.platform,
                     &state.config,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.dialogs,
                     &state.shell_layout,

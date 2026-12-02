@@ -9,6 +9,7 @@
 use super::gui_paint::GuiStyle;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::restate::DIALOG;
@@ -24,6 +25,7 @@ use crate::ui::shell::restate::RestateControl;
 pub(crate) fn render_restate_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -51,6 +53,7 @@ pub(crate) fn render_restate_shell<R>(
     let frame = super::in_game_shell::paint_dialog(
         platform,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -67,7 +70,7 @@ pub(crate) fn render_restate_shell<R>(
             paint.nodes(
                 ime,
                 bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -84,6 +87,7 @@ pub(crate) fn render_restate_shell<R>(
     super::in_game_shell::render_in_game_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

@@ -3,6 +3,7 @@
 //! dialog's open and resume.
 
 use super::created_channel;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::service::WolServiceRequest;
 use crate::app::{App, AppState};
@@ -71,6 +72,7 @@ pub(super) fn new_runner(
 /// runner's lobby list (`0x0079FCF0..0x0079FD35`), whose entry cleared the
 /// observer preference (`0x0079FC40..0x0079FC5D`).
 pub(in crate::app::shell_wol) fn open_runner(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     session: &mut MatchSession,
@@ -98,7 +100,7 @@ pub(in crate::app::shell_wol) fn open_runner(
     }
     super::leaf::free_art(&mut frontend.wol_art, crate::ui::wol_login::DIALOG);
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     show_wait(frontend, dialogs, strings, "TXT_REQ_CHANLIST");
     request(
         frontend.wol.as_mut(),
@@ -111,6 +113,7 @@ pub(in crate::app::shell_wol) fn open_runner(
 /// returned.
 #[must_use]
 pub(in crate::app::shell_wol) fn quick_match_join(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -127,6 +130,7 @@ pub(in crate::app::shell_wol) fn quick_match_join(
     key: &str,
 ) -> Option<ClientStep> {
     join_channel(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -153,6 +157,7 @@ pub(in crate::app::shell_wol) fn quick_match_join(
 /// step is returned.
 #[must_use]
 pub(in crate::app::shell_wol) fn quick_match_join_game(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -196,6 +201,7 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
         return None;
     }
     join_channel(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -360,6 +366,7 @@ pub(crate) fn host_setup_left(mut wol: Option<&mut WolVisit>) {
 /// returned.
 #[must_use]
 pub(in crate::app::shell_wol) fn buddy_join(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -387,6 +394,7 @@ pub(in crate::app::shell_wol) fn buddy_join(
     .is_err()
     {
         join_failed_locally(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -404,6 +412,7 @@ pub(in crate::app::shell_wol) fn buddy_join(
         return None;
     }
     continue_join(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,

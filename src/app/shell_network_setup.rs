@@ -39,6 +39,7 @@ pub(crate) use wol::{
 
 use super::{App, AppState};
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition;
 use crate::app::frontend::skirmish_session::SetupProfile;
@@ -807,6 +808,7 @@ fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
         App::open_lan_lobby(
             &state.platform,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -895,6 +897,7 @@ impl App {
         if let Err(error) = install_setup(
             &state.platform,
             &state.config,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.maps,
@@ -976,6 +979,7 @@ impl App {
         if let Err(error) = install_setup(
             &state.platform,
             &state.config,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.maps,
@@ -1007,6 +1011,7 @@ fn initialize_host_seed(
 fn install_setup(
     platform: &PlatformState,
     config: &crate::app::config::Config,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     maps: &Maps,
@@ -1137,7 +1142,7 @@ fn install_setup(
         platform.window.request_redraw();
         return Ok(());
     }
-    show_dialog(&platform.window, frontend, dialogs, dialog);
+    show_dialog(&platform.window, shell_art, frontend, dialogs, dialog);
     Ok(())
 }
 
@@ -1277,6 +1282,7 @@ pub(crate) fn local_map_metadata(
 /// and clearing the admitted setup through its owner.
 pub(crate) fn commit_back(state: &mut AppState) {
     let dialog = leave_setup(
+        &mut state.shell_art,
         &mut state.frontend,
         &state.shell_layout,
         &state.maps,
@@ -1293,6 +1299,7 @@ pub(crate) fn commit_back(state: &mut AppState) {
 /// (`0x77B44B`) and rejoins the previous chat lobby.
 pub(crate) fn return_after_match(state: &mut AppState) {
     let dialog = leave_setup(
+        &mut state.shell_art,
         &mut state.frontend,
         &state.shell_layout,
         &state.maps,
@@ -1327,6 +1334,7 @@ pub(crate) fn hide_room(
 pub(crate) fn show_room(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -1337,7 +1345,7 @@ pub(crate) fn show_room(
     strings: &Strings,
 ) {
     let dialog = dialog(frontend, shell_layout, match_state);
-    show_dialog(window, frontend, dialogs, dialog);
+    show_dialog(window, shell_art, frontend, dialogs, dialog);
     // Read on the page just shown.
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
@@ -1346,6 +1354,7 @@ pub(crate) fn show_room(
     );
     crate::app::input::multiplayer_setup::unpark_chat(
         renderer,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -1360,6 +1369,7 @@ pub(crate) fn show_room(
 /// The setup's dialog on screen, newly installed or shown again.
 fn show_dialog(
     window: &crate::app::state::PlatformWindow,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     dialog: SetupDialog,
@@ -1367,7 +1377,7 @@ fn show_dialog(
     let route = crate::app::shell_route::ShellRoute::NetworkSetup;
     App::show_shell_page(frontend, dialogs, route, dialog.page().dialog);
     frontend.skirmish_shell_state.choose_map_modal = None;
-    frontend.skirmish_preview_texture = None;
+    shell_art.clear_map_preview();
     shell_transition::invalidate_main_menu_dialog_instance(frontend, dialogs);
     window.request_redraw();
 }
@@ -1383,15 +1393,17 @@ pub(crate) fn lock_lan_departure(protocol: &mut Option<NetworkSetupProtocol>) {
 /// The WOL runner closes every dialog (`LAB_00787F98`) while C2/C9 runs:
 /// the setup is dropped through its owner without reopening a lobby.
 pub(crate) fn abandon_for_wol_runner(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
 ) {
-    leave_setup(frontend, shell_layout, maps, match_state);
+    leave_setup(shell_art, frontend, shell_layout, maps, match_state);
 }
 
 fn leave_setup(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     maps: &Maps,
@@ -1418,7 +1430,7 @@ fn leave_setup(
     }
     frontend.multiplayer_setup = None;
     frontend.network_setup_protocol = None;
-    frontend.skirmish_preview_texture = None;
+    shell_art.clear_map_preview();
     frontend.skirmish_shell_state.choose_map_modal = None;
     if !dialog.wol() {
         crate::app::lan_service::leave_setup(match_state);

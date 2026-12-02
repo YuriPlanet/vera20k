@@ -3,6 +3,7 @@
 //! server's OnGameStart complete later, never the Start click.
 
 use super::*;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::strings::Strings;
@@ -14,6 +15,7 @@ use super::super::chat_notice as message;
 pub(super) fn request_start(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
@@ -45,6 +47,7 @@ pub(super) fn request_start(
         return request_campaign_start(
             game_config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -482,13 +485,14 @@ pub(super) fn request_start(
     if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
         queue_lan_go(protocol, launch, agreed_seed, max_ahead_frames);
     }
-    frontend.skirmish_preview_texture = None;
+    shell_art.clear_map_preview();
     Ok(())
 }
 
 pub(in crate::app::shell_network_setup) fn request_campaign_start(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
@@ -655,7 +659,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             queue_lan_go(protocol, &launch, seed, max_ahead);
         }
     }
-    frontend.skirmish_preview_texture = None;
+    shell_art.clear_map_preview();
     Ok(())
 }
 

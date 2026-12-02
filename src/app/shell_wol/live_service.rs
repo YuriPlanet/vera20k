@@ -849,6 +849,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 && !super::lobby::awaits_watch(state.frontend.wol.as_ref(), &watch.match_id)
         }) {
             cancel_watch_start(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.shell_layout,
                 &state.maps,
@@ -1033,6 +1034,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             if service.watching.is_some() {
                 log::warn!("Could not watch the match: {error:#}");
                 fail_watch(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -1071,6 +1073,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         if let Err(error) = poll_watch(state, &mut service) {
             log::warn!("Could not watch the match: {error:#}");
             fail_watch(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,

@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::app::App;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::strings::Strings;
 use crate::ui::campaign_score_shell::{
     CONTINUE_BUTTON, CampaignScoreLayout, CampaignScoreScreenModel, SCORE_ART_REGION_STATIC,
@@ -236,6 +237,7 @@ impl CampaignScoreCapture {
                     MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
@@ -294,7 +296,7 @@ impl CampaignScoreCapture {
             "campaign capture did not render the production score page"
         );
         ensure!(
-            App::campaign_score_shell_active(&state.frontend),
+            App::campaign_score_shell_active(&state.shell_art, &state.frontend),
             "campaign score capture left its page"
         );
         let held = self.phase == CampaignScorePhase::CampaignScore
@@ -363,6 +365,7 @@ impl CampaignScoreCapture {
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         rules,
@@ -407,7 +410,7 @@ impl CampaignScoreCapture {
             | CampaignAnimationPhase::WaitingForNextFrame => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.frontend),
+                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
                     "campaign animation sequence left the production 0x103 page"
                 );
                 if animation.phase == CampaignAnimationPhase::WaitingForFirstFrame
@@ -428,7 +431,7 @@ impl CampaignScoreCapture {
             CampaignAnimationPhase::Continue => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.frontend),
+                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
                     "campaign Continue probe did not start on dialog 0x103"
                 );
                 click_campaign_continue(state)?;
@@ -489,7 +492,7 @@ impl CampaignScoreCapture {
             CampaignAnimationPhase::WaitingForReopenedFrame => {
                 ensure!(
                     rendered == PresentedShell::Score
-                        && App::campaign_score_shell_active(&state.frontend),
+                        && App::campaign_score_shell_active(&state.shell_art, &state.frontend),
                     "campaign animation reopen did not render dialog 0x103"
                 );
             }
@@ -501,6 +504,7 @@ impl CampaignScoreCapture {
     pub(super) fn should_capture_animation_frame(
         &mut self,
         gpu: &GpuContext,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         rendered: PresentedShell,
@@ -533,7 +537,8 @@ impl CampaignScoreCapture {
             _ => return Ok(false),
         };
         ensure!(
-            rendered == PresentedShell::Score && App::campaign_score_shell_active(frontend),
+            rendered == PresentedShell::Score
+                && App::campaign_score_shell_active(shell_art, frontend),
             "campaign animation sample was requested outside rendered dialog 0x103"
         );
         let Some(emblem_frame) = frontend
@@ -578,6 +583,7 @@ impl CampaignScoreCapture {
 
     pub(super) fn record_animation_sample(
         &mut self,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         width: u32,
         height: u32,
@@ -592,7 +598,7 @@ impl CampaignScoreCapture {
             .take()
             .context("campaign animation readback has no post-render snapshot")?;
         ensure!(
-            App::campaign_score_shell_active(frontend),
+            App::campaign_score_shell_active(shell_art, frontend),
             "campaign score page closed before its sample readback completed"
         );
         let roi_pixels = crop_bgra_roi(pixels, width, height, pending.roi)?;
@@ -738,10 +744,11 @@ impl CampaignScoreCapture {
     /// settled, on [`STEADY_SCRA_FRAME`].
     pub(super) fn should_capture_steady_frame(
         &self,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &crate::ui::shell::controller::DialogController,
     ) -> Result<bool> {
-        if !self.ready(frontend, dialogs)? {
+        if !self.ready(shell_art, frontend, dialogs)? {
             return Ok(false);
         }
         let steady = self.fixture.emblem_frame;
@@ -757,6 +764,7 @@ impl CampaignScoreCapture {
 
     pub(super) fn ready(
         &self,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &crate::ui::shell::controller::DialogController,
     ) -> Result<bool> {
@@ -764,7 +772,7 @@ impl CampaignScoreCapture {
             return Ok(false);
         }
         ensure!(
-            App::campaign_score_shell_active(frontend),
+            App::campaign_score_shell_active(shell_art, frontend),
             "campaign score capture left its page"
         );
         ensure!(
@@ -991,6 +999,7 @@ impl ScoreCapture {
                     MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
@@ -1022,6 +1031,7 @@ impl ScoreCapture {
                 }
                 App::open_score_page(
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -1038,7 +1048,7 @@ impl ScoreCapture {
             return Ok(());
         }
         ensure!(
-            App::score_shell_active(&state.frontend),
+            App::score_shell_active(&state.shell_art, &state.frontend),
             "score capture left the score page"
         );
         let entry_tick = state
@@ -1137,12 +1147,12 @@ impl ScoreCapture {
         Ok(())
     }
 
-    pub(super) fn ready(&self, frontend: &FrontendState) -> Result<bool> {
+    pub(super) fn ready(&self, shell_art: &ShellArt, frontend: &FrontendState) -> Result<bool> {
         if self.phase != Phase::Settling(0) {
             return Ok(false);
         }
         ensure!(
-            App::score_shell_active(frontend),
+            App::score_shell_active(shell_art, frontend),
             "score capture left the score page"
         );
         Ok(match self.target {

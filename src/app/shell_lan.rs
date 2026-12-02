@@ -4,6 +4,7 @@
 
 use super::{App, AppState};
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
@@ -240,6 +241,7 @@ impl App {
     pub(crate) fn open_lan_lobby(
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -267,7 +269,7 @@ impl App {
         ) {
             return;
         }
-        if !Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings) {
+        if !Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings) {
             return;
         }
         match_state
@@ -348,6 +350,7 @@ impl App {
         Self::open_lan_lobby(
             &state.platform,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,

@@ -86,6 +86,9 @@ pub(crate) struct AppState {
     /// The shell's layout switches: the wide menus, latched once per frame,
     /// and a native capture's retail controls.
     pub(crate) shell_layout: crate::app::frontend::shell_layout::ShellLayout,
+    /// The shell's GPU art: the chrome atlases, the pictures behind a
+    /// match's menus and the selected map's preview.
+    pub(crate) shell_art: crate::app::frontend::shell_art::ShellArt,
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.
@@ -184,6 +187,7 @@ pub(crate) fn sync_cursor_space(
 pub(crate) fn main_menu_at_rest<R>(
     platform: &PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -198,6 +202,7 @@ pub(crate) fn main_menu_at_rest<R>(
     input_layer(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
@@ -236,6 +241,7 @@ pub(crate) fn main_menu_not_shown(frontend: &crate::app::frontend::state::Fronte
 pub(crate) fn use_software_cursor(
     platform: &PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -249,6 +255,7 @@ pub(crate) fn use_software_cursor(
             || crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 match_state,
                 rules,

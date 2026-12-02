@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::App;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::maps::Maps;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
@@ -304,6 +305,7 @@ impl CaptureGuard {
 fn guard(
     platform: &PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &crate::ui::shell::controller::DialogController,
     match_state: &MatchState,
@@ -347,6 +349,7 @@ fn guard(
         software_cursor: crate::app::state::use_software_cursor(
             platform,
             renderer,
+            shell_art,
             frontend,
             match_state,
             rules,
@@ -453,26 +456,24 @@ fn pin_match_setup(
     }
 }
 
-fn selected_scene(frontend: &FrontendState, maps: &Maps) -> Result<Value> {
+fn selected_scene(shell_art: &ShellArt, frontend: &FrontendState, maps: &Maps) -> Result<Value> {
     let shell = &frontend.skirmish_shell_state;
     let map = maps
         .catalog()
         .shell_maps()
         .get(shell.selected_map_idx)
         .context("skirmish capture has no selected map")?;
-    let preview = frontend
-        .skirmish_preview_texture
-        .as_ref()
+    let preview = shell_art
+        .map_preview()
         .context("selected map preview is unavailable for this capture checkpoint")?;
     ensure!(
-        preview.selected_map_idx == shell.selected_map_idx
-            && preview.setup_preview_generation.is_none(),
+        preview.map() == shell.selected_map_idx && !preview.is_generated(),
         "capture preview belongs to another selection"
     );
     Ok(json!({
         "map_file": map.file_name, "map_label": map.display_name,
         "map_capacity": map.player_capacity, "mode_id": shell.selected_mode.id,
-        "preview": { "width": preview.width, "height": preview.height },
+        "preview": { "width": preview.size().0, "height": preview.size().1 },
         "parsed_map_sha256": crate::util::sha256::sha256_hex(format!("{map:?}").as_bytes()),
         "parsed_map_hash_encoding": "Rust Debug representation; diagnostic identity only",
         "player": {
@@ -632,6 +633,7 @@ impl SkirmishCapture {
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &crate::ui::shell::controller::DialogController,
         match_state: &MatchState,
@@ -642,6 +644,7 @@ impl SkirmishCapture {
         guard(
             platform,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             match_state,
@@ -750,6 +753,7 @@ impl SkirmishCapture {
         platform: &PlatformState,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &mut MatchState,
         rules_source: crate::app::shell_rules::RulesSource,
@@ -761,7 +765,7 @@ impl SkirmishCapture {
     ) -> Result<()> {
         if matches!(frontend.screen, GameScreen::MissionResult { .. }) {
             ensure!(
-                App::score_shell_active(frontend),
+                App::score_shell_active(shell_art, frontend),
                 "the defeat reached a result screen without the score page"
             );
             let page = frontend.score_page.as_ref().context("score page missing")?;
@@ -1031,6 +1035,7 @@ impl SkirmishCapture {
             App::handle_random_map_setup_mouse_down(
                 &state.platform.window,
                 &state.renderer,
+                &state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.match_state,
@@ -1040,6 +1045,7 @@ impl SkirmishCapture {
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &mut state.maps,
@@ -1118,6 +1124,7 @@ impl SkirmishCapture {
             App::handle_random_map_setup_mouse_down(
                 &state.platform.window,
                 &state.renderer,
+                &state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.match_state,
@@ -1127,6 +1134,7 @@ impl SkirmishCapture {
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &mut state.maps,
@@ -1214,7 +1222,11 @@ impl SkirmishCapture {
             "AI row 2 did not take Easy"
         );
         self.second_ai_added = true;
-        self.selected_scene = Some(selected_scene(&state.frontend, &state.maps)?);
+        self.selected_scene = Some(selected_scene(
+            &state.shell_art,
+            &state.frontend,
+            &state.maps,
+        )?);
         self.route
             .push(json!({"dialog": 0x102, "frame": frame, "action": "AI row 2 Easy"}));
         Ok(())
@@ -1284,7 +1296,11 @@ impl SkirmishCapture {
             state.frontend.skirmish_shell_state.short_game,
             "the Short Game box did not take the click"
         );
-        self.selected_scene = Some(selected_scene(&state.frontend, &state.maps)?);
+        self.selected_scene = Some(selected_scene(
+            &state.shell_art,
+            &state.frontend,
+            &state.maps,
+        )?);
         self.route
             .push(json!({"dialog": 0x102, "frame": frame, "action": "check Short Game"}));
         Ok(())
@@ -1429,6 +1445,7 @@ impl SkirmishCapture {
         self.guard(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.dialogs,
             &state.match_state,
@@ -1450,6 +1467,7 @@ impl SkirmishCapture {
                     MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         rules,
@@ -1529,6 +1547,7 @@ impl SkirmishCapture {
                 if self.settled(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.dialogs,
                     &state.match_state,
@@ -1536,7 +1555,11 @@ impl SkirmishCapture {
                     &state.settings,
                 )? && self.selected_scene.is_none()
                 {
-                    self.selected_scene = Some(selected_scene(&state.frontend, &state.maps)?);
+                    self.selected_scene = Some(selected_scene(
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.maps,
+                    )?);
                 } else if let Some(point) = self
                     .hover
                     .filter(|_| self.selected_scene.is_some() && !self.hovered)
@@ -1573,7 +1596,11 @@ impl SkirmishCapture {
                         self.side,
                         self.country,
                     );
-                    self.selected_scene = Some(selected_scene(&state.frontend, &state.maps)?);
+                    self.selected_scene = Some(selected_scene(
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.maps,
+                    )?);
                     self.route.push(json!({"dialog": 0x102, "frame": frame,
                         "action": "pin match setup", "selection": self.selected_scene}));
                     // The pointer moves onto Start Game (`0x617`), whose help
@@ -1763,6 +1790,7 @@ impl SkirmishCapture {
                         App::handle_random_map_setup_mouse_down(
                             &state.platform.window,
                             &state.renderer,
+                            &state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.match_state,
@@ -1772,6 +1800,7 @@ impl SkirmishCapture {
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &mut state.maps,
@@ -1834,6 +1863,7 @@ impl SkirmishCapture {
                         App::handle_random_map_setup_mouse_down(
                             &state.platform.window,
                             &state.renderer,
+                            &state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.match_state,
@@ -1843,6 +1873,7 @@ impl SkirmishCapture {
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &mut state.maps,
@@ -1987,6 +2018,7 @@ impl SkirmishCapture {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -2071,6 +2103,7 @@ impl SkirmishCapture {
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             rules,
@@ -2127,6 +2160,7 @@ impl SkirmishCapture {
                     &state.platform,
                     &state.renderer,
                     &state.diag,
+                    &state.shell_art,
                     &state.frontend,
                     &mut state.match_state,
                     rules_source,
@@ -2218,6 +2252,7 @@ impl SkirmishCapture {
                     && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         rules,
@@ -2357,6 +2392,7 @@ impl SkirmishCapture {
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &crate::ui::shell::controller::DialogController,
         match_state: &MatchState,
@@ -2366,6 +2402,7 @@ impl SkirmishCapture {
         self.guard(
             platform,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             match_state,
@@ -2377,7 +2414,7 @@ impl SkirmishCapture {
             "skirmish capture did not reach the Skirmish shell"
         );
         ensure!(
-            frontend.skirmish_shell_chrome.is_some(),
+            shell_art.skirmish_chrome().is_some(),
             "skirmish chrome unavailable"
         );
         ensure!(
@@ -2393,6 +2430,7 @@ impl SkirmishCapture {
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &crate::ui::shell::controller::DialogController,
         maps: &Maps,
@@ -2403,6 +2441,7 @@ impl SkirmishCapture {
         self.guard(
             platform,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             match_state,
@@ -2461,6 +2500,7 @@ impl SkirmishCapture {
                             && self.settled(
                                 platform,
                                 renderer,
+                                shell_art,
                                 frontend,
                                 dialogs,
                                 match_state,
@@ -2506,6 +2546,7 @@ impl SkirmishCapture {
                             && self.settled(
                                 platform,
                                 renderer,
+                                shell_art,
                                 frontend,
                                 dialogs,
                                 match_state,
@@ -2522,6 +2563,7 @@ impl SkirmishCapture {
                     && self.settled(
                         platform,
                         renderer,
+                        shell_art,
                         frontend,
                         dialogs,
                         match_state,
@@ -2534,7 +2576,7 @@ impl SkirmishCapture {
         if self.loading == Some(LoadingTarget::DefeatScore) {
             return Ok(self.phase == Phase::Scoring
                 && self.last_presented == Some(PresentedShell::Score)
-                && App::score_shell_active(frontend)
+                && App::score_shell_active(shell_art, frontend)
                 && Self::score_settled(frontend));
         }
         if self.loading == Some(LoadingTarget::DefeatContinue) {
@@ -2544,6 +2586,7 @@ impl SkirmishCapture {
                 && self.settled(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     match_state,
@@ -2575,6 +2618,7 @@ impl SkirmishCapture {
                 && self.settled(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     match_state,
@@ -2619,6 +2663,7 @@ impl SkirmishCapture {
         if !self.settled(
             platform,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             match_state,
@@ -2628,7 +2673,7 @@ impl SkirmishCapture {
             return Ok(false);
         }
         ensure!(
-            self.selected_scene.as_ref() == Some(&selected_scene(frontend, maps)?),
+            self.selected_scene.as_ref() == Some(&selected_scene(shell_art, frontend, maps)?),
             "selected skirmish state changed during capture"
         );
         Ok(true)
@@ -2759,6 +2804,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &state.platform,
         &state.config,
         &state.renderer,
+        &state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &mut state.maps,

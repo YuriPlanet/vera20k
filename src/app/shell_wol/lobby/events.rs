@@ -72,6 +72,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                         &state.frontend.screen,
                     );
                     let step = super::buddy::game_listed(
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -107,6 +108,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                 lobby.step = Step::Ready;
                 close_wait(&mut state.frontend, &mut state.dialogs);
                 super::buddy::lobbies_listed(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -749,6 +751,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
         // the setup is dropped first, as for the lobby.
         if state.frontend.shell_route == ShellRoute::NetworkSetup {
             crate::app::shell_network_setup::abandon_for_wol_runner(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.shell_layout,
                 &state.maps,
@@ -768,6 +771,7 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
     }
     if state.frontend.shell_route == ShellRoute::NetworkSetup {
         crate::app::shell_network_setup::abandon_for_wol_runner(
+            &mut state.shell_art,
             &mut state.frontend,
             &state.shell_layout,
             &state.maps,
@@ -846,6 +850,7 @@ pub(in crate::app::shell_wol) fn kicked(
                 &state.frontend.screen,
             );
             visit_settles(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,

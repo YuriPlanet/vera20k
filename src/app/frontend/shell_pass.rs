@@ -4,6 +4,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -33,6 +34,7 @@ pub(crate) fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectP
 pub(crate) fn software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -48,6 +50,7 @@ pub(crate) fn software_cursor<'a, R>(
     if modal_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
@@ -62,6 +65,7 @@ pub(crate) fn software_cursor<'a, R>(
     top_software_cursor(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
@@ -82,6 +86,7 @@ pub(crate) fn software_cursor<'a, R>(
 pub(crate) fn top_software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -121,6 +126,7 @@ pub(crate) fn top_software_cursor<'a, R>(
     let scale = crate::app::frontend::shell_layout::menu_cursor_scale(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

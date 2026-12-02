@@ -12,6 +12,7 @@
 mod render;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use render::push_progress_meter;
@@ -3671,6 +3672,7 @@ fn fail_loading_with(
             crate::app::App::open_shell_notice(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -3720,6 +3722,7 @@ pub(crate) fn next_native_loading_frame(
 pub(crate) fn present_saved_game_loading(
     platform: &mut crate::app::PlatformState,
     renderer: &mut crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     movie_player: &MoviePlayer<MovieReturn>,
     movies: &MoviesPage,
@@ -3733,7 +3736,7 @@ pub(crate) fn present_saved_game_loading(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &mut crate::app::saved_games_page::SavedGamesPage,
 ) -> anyhow::Result<bool> {
-    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings)
+    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
     {
         anyhow::bail!("Saved-game loading dialog has no shell chrome");
     }
@@ -3755,6 +3758,7 @@ pub(crate) fn present_saved_game_loading(
     crate::app::frontend::skirmish_shell_render::render_saved_game_loading(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
