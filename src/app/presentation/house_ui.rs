@@ -4,7 +4,7 @@
 
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfFile;
 use crate::map::houses::HouseColorMap;
 use crate::rules::color_scheme::ColorSchemeEntry;
@@ -27,11 +27,11 @@ impl<'a> HouseUiSources<'a> {
     pub(crate) fn from_state(
         frontend: &'a FrontendState,
         match_state: &'a MatchState,
-        csf: &'a Option<CsfFile>,
+        csf: Option<&'a CsfFile>,
         computer: &'a str,
     ) -> Self {
         Self {
-            csf: csf.as_ref(),
+            csf,
             computer,
             schemes: crate::app::state::active_rules(frontend, match_state)
                 .map_or(&[][..], |rules| rules.color_schemes.as_slice()),
@@ -93,20 +93,18 @@ impl<'a> HouseUiSources<'a> {
 pub(crate) fn house_ui_name(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     owner: InternedId,
 ) -> Option<String> {
     let sim = &match_state.sim_runtime.presentation()?.simulation;
     let country = sim.houses().get(&owner)?.country();
-    let computer = process_assets.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     Some(
-        HouseUiSources::from_state(frontend, match_state, &process_assets.csf, &computer).ui_name(
+        HouseUiSources::from_state(frontend, match_state, strings.table(), &computer).ui_name(
             sim,
             owner,
             country,
-            |country| {
-                country_display_name(frontend, match_state, &process_assets.csf, sim, country)
-            },
+            |country| country_display_name(frontend, match_state, strings.table(), sim, country),
         ),
     )
 }
@@ -116,7 +114,7 @@ pub(crate) fn house_ui_name(
 pub(crate) fn country_display_name(
     frontend: &FrontendState,
     match_state: &MatchState,
-    csf: &Option<CsfFile>,
+    csf: Option<&CsfFile>,
     sim: &Simulation,
     country: InternedId,
 ) -> Option<String> {
@@ -125,7 +123,7 @@ pub(crate) fn country_display_name(
         .map(|rules| rules.country_display_name_sources(country))
         .unwrap_or((None, None));
     let localized = ui_key
-        .zip(csf.as_ref())
+        .zip(csf)
         .map(|(key, csf)| csf.text(key).into_owned())
         .filter(|text| Some(text.as_str()) != ui_key);
     localized.or_else(|| plain.map(str::to_string))

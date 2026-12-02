@@ -17,6 +17,7 @@ use crate::app::shell_wol::{
     SERVER_STATUS_READY, WolApiStatus, WolLoginAccepted, WolProvider, WolServer, WolServerList,
     WolServiceEvent, WolServiceRequest, service_event,
 };
+use crate::app::strings::Strings;
 use crate::ui::chat_translation::{ChatLanguage, ChatTranslation};
 use crate::ui::shell::geom::RectPx;
 use crate::ui::wol_chat::WolChatLine;
@@ -1040,7 +1041,7 @@ impl WolCapture {
         );
         let message = player_card::layout(state.frontend.wol.as_ref(), &state.renderer.gpu).message;
         let countries = |state: &AppState| {
-            player_card::view(&state.frontend, &state.process_assets, &state.renderer.gpu)
+            player_card::view(&state.frontend, &state.strings, &state.renderer.gpu)
                 .and_then(|view| view.countries.map(|list| (view.rows, list)))
         };
         // The open list's row for `locale` and the top row it should open at.
@@ -1623,8 +1624,9 @@ fn setup_view(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Result<crate::ui::multiplayer_setup::SetupView> {
-    setup::view(renderer, frontend, match_state, process_assets).context("C2/C9 view")
+    setup::view(renderer, frontend, match_state, process_assets, strings).context("C2/C9 view")
 }
 
 /// Row `row`'s combo in `column` and the page row it stands on: VERA's room
@@ -1700,6 +1702,7 @@ fn press_header(
         &state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
     )?;
     let row = view
         .headers
@@ -1711,6 +1714,7 @@ fn press_header(
         &state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
     )
     .header_controls[row]
         .0;
@@ -1724,6 +1728,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
         &state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
     )
     .page
     .buttons

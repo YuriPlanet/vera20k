@@ -11,7 +11,7 @@ use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_paint;
@@ -32,7 +32,7 @@ pub(crate) fn paint_wol_login_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     login: &WolLoginState,
     layout: &WolLoginLayout,
 ) -> HudPaint {
@@ -45,7 +45,7 @@ pub(crate) fn paint_wol_login_children(
         return HudPaint::default();
     };
     let scale = layout.page.scale;
-    let label = |key: &str| process_assets.csf_text(key);
+    let label = |key: &str| strings.text(key);
     let text_of = |id: i32| {
         let id = u16::try_from(id).ok()?;
         let at = |ids: [u16; 2]| ids.iter().position(|other| *other == id);
@@ -88,7 +88,7 @@ pub(crate) fn paint_wol_login_children(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             gui,
             root,
             scale,
@@ -107,7 +107,7 @@ pub(crate) fn paint_wol_login_children(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             gui,
             *panel,
             scale,
@@ -130,7 +130,7 @@ pub(crate) fn paint_wol_login_children(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             Some(atlas),
             gui,
             node,
@@ -149,7 +149,7 @@ pub(crate) fn paint_wol_account_form(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     form: &WolAccountForm,
     layout: &WolAccountFormLayout,
     scale: ShellScale,
@@ -175,11 +175,11 @@ pub(crate) fn paint_wol_account_form(
     let text_of = |id: i32| {
         let id = u16::try_from(id).ok()?;
         match id {
-            FORM_OK => Some(process_assets.csf_text("GUI:OK")),
-            FORM_CANCEL => Some(process_assets.csf_text("GUI:Cancel")),
+            FORM_OK => Some(strings.text("GUI:OK")),
+            FORM_CANCEL => Some(strings.text("GUI:Cancel")),
             FORM_STATUS => Some(form.status.clone()),
             _ => Some(
-                process_assets.csf_text(
+                strings.text(
                     form.fields
                         .get(usize::from(id.checked_sub(FIRST_CAPTION)?))?
                         .label,
@@ -199,7 +199,7 @@ pub(crate) fn paint_wol_account_form(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         ui.gui(),
         root,
         scale,

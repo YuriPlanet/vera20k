@@ -12,6 +12,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 impl App {
@@ -125,6 +126,7 @@ impl App {
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
             wall_ms,
@@ -152,6 +154,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
         );
@@ -308,7 +311,7 @@ impl App {
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         persistence: &PersistenceState,
         audio: &mut AppAudioRuntime,
         active: bool,
@@ -337,7 +340,7 @@ impl App {
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
         );
         // gamemd-derived: the `WM_ACTIVATEAPP` changed edge at 0x007778AC
@@ -427,6 +430,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &mut Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
     ) {
@@ -441,6 +445,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
             ) || crate::app::input::pause_menu::back_from_options(
@@ -455,6 +460,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             current.on_escape(),
@@ -476,6 +482,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
         next: crate::ui::pause_menu::InGameMenuState,
@@ -496,6 +503,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
             );
@@ -583,7 +591,7 @@ impl App {
                 &renderer.performance_overlay,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 audio.launcher_audio_available(),
                 &persistence.options_profile,
             );
@@ -667,6 +675,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
         outcome: crate::ui::pause_menu::ModalOutcome,
@@ -680,6 +689,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 next,
@@ -695,6 +705,7 @@ impl App {
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                 )
@@ -711,6 +722,7 @@ impl App {
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                     crate::ui::pause_menu::InGameMenuState::Closed,
@@ -726,6 +738,7 @@ impl App {
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                     crate::ui::pause_menu::InGameMenuState::Closed,
@@ -769,6 +782,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
     ) {
@@ -789,6 +803,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 wall_ms,
@@ -799,6 +814,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 crate::ui::pause_menu::InGameMenuState::Closed,
@@ -838,6 +854,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             crate::ui::pause_menu::InGameMenuState::Closed,
@@ -854,6 +871,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         wall_ms: u64,
@@ -869,7 +887,7 @@ impl App {
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             &mut sounds,
             persistence,
         );
@@ -879,7 +897,7 @@ impl App {
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             &mut sounds,
             persistence,
         );
@@ -889,7 +907,7 @@ impl App {
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             &mut sounds,
             persistence,
         );
@@ -899,7 +917,7 @@ impl App {
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             &mut sounds,
             persistence,
         );
@@ -909,7 +927,7 @@ impl App {
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             &mut sounds,
             persistence,
         );
@@ -983,6 +1001,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             wall_ms,
@@ -1000,6 +1019,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             &persistence.options_profile,
             elapsed_seconds,
         )
@@ -1037,6 +1057,7 @@ impl App {
         frontend: &mut crate::app::frontend::state::FrontendState,
         match_state: &crate::app::match_runtime::state::MatchState,
         process_assets: &crate::app::process_assets::ProcessAssets,
+        strings: &crate::app::strings::Strings,
         options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
         elapsed_seconds: i32,
     ) -> Option<crate::app::match_runtime::scenario_exit::ScenarioExitDestination> {
@@ -1064,6 +1085,7 @@ impl App {
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     options_profile,
                     elapsed_seconds,
                 ),
@@ -1096,6 +1118,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
     ) {
@@ -1107,6 +1130,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             wall_ms,
@@ -1217,6 +1241,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     model,
                     title,
                     detail,
@@ -1231,6 +1256,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     model,
                     title,

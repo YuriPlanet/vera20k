@@ -15,6 +15,7 @@ use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::render::bit_font::BitFont;
 use crate::render::main_menu_shell_chrome::WolPageArt;
@@ -269,7 +270,7 @@ pub(crate) fn paint(
     frontend: &FrontendState,
     ime: &ImeState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     bit_font: &BitFont,
     dialog: DialogResourceId,
     scale: ShellScale,
@@ -281,7 +282,7 @@ pub(crate) fn paint(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             controller.gui(),
             root,
             scale,

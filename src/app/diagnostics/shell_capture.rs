@@ -37,6 +37,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::audio::sfx::SfxPlayer;
 use crate::net::live_commands::LiveCommandSession;
 use crate::render::frame_readback::PendingTextureReadback;
@@ -2725,7 +2726,7 @@ impl ShellCaptureSession {
         &mut self,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
-        process_assets: &mut ProcessAssets,
+        strings: &mut Strings,
         persistence: &mut PersistenceState,
     ) {
         persistence.options_profile.wide_main_menu = self.request.wide_main_menu;
@@ -2741,12 +2742,7 @@ impl ShellCaptureSession {
             .language
             .clone()
             .unwrap_or_else(|| crate::i18n::DEFAULT_LANGUAGE.to_owned());
-        if !crate::app::shell_main_menu::use_language(
-            frontend,
-            match_state,
-            process_assets,
-            &language,
-        ) {
+        if !crate::app::shell_main_menu::use_language(frontend, match_state, strings, &language) {
             self.fail(format!(
                 "--language {language}: no language file provides it"
             ));
@@ -2827,6 +2823,7 @@ impl ShellCaptureSession {
         frontend: &FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         persistence: &PersistenceState,
     ) -> Result<bool> {
         if let Some(capture) = &self.movies {
@@ -2836,6 +2833,7 @@ impl ShellCaptureSession {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 persistence,
             );
         }
@@ -2900,6 +2898,7 @@ impl ShellCaptureSession {
         frontend: &FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         persistence: &PersistenceState,
     ) -> Result<bool> {
         ensure!(
@@ -2931,6 +2930,7 @@ impl ShellCaptureSession {
             frontend,
             match_state,
             process_assets,
+            strings,
             persistence,
         )?;
         if ready {
@@ -3099,6 +3099,7 @@ impl ShellCaptureSession {
         frontend: &FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         sfx_player: &Option<SfxPlayer>,
         persistence: &PersistenceState,
         surface_format: wgpu::TextureFormat,
@@ -3199,6 +3200,7 @@ impl ShellCaptureSession {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 persistence,
             )?,
             "capture state changed before bundle write"
@@ -3226,6 +3228,7 @@ impl ShellCaptureSession {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 sfx_player,
                 persistence,
             )?),

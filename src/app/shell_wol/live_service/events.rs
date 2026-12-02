@@ -96,6 +96,7 @@ pub(super) fn apply_event(
                     state.platform.game_config(),
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     decode(payload)?,
                 )?;
@@ -114,7 +115,7 @@ pub(super) fn apply_event(
                     &mut state.frontend,
                     &state.platform.window,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     service,
                     "VERA:WatchCouldNotStart",
                 );
@@ -386,6 +387,7 @@ pub(super) fn apply_event(
                         &state.platform,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         service,
                     );
@@ -490,6 +492,7 @@ pub(super) fn apply_event(
                 &state.platform.window,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 service,
                 digest,
@@ -612,6 +615,7 @@ pub(super) fn apply_event(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                 );
                 begin_start(state, service, start)
@@ -638,6 +642,7 @@ pub(super) fn apply_event(
                         &state.platform.window,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &tr(line),
                     );
@@ -729,6 +734,7 @@ pub(super) fn apply_event(
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &tr("VERA:OnlineServiceRefused"),
         ),

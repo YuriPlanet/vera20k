@@ -35,6 +35,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
@@ -827,6 +828,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         dialog: Dialog,
         answer: usize,
@@ -865,6 +867,7 @@ impl App {
                     renderer,
                     frontend,
                     process_assets,
+                    strings,
                     options_profile,
                     plan,
                     action == 0,
@@ -888,6 +891,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
             ),
             2 if selection.choosing_kind() => Self::browse_mod_parts(
@@ -974,6 +978,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         plan: ModImport,
         play: bool,
@@ -985,6 +990,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 anyhow::anyhow!("The game settings could not be read"),
             );
@@ -1010,6 +1016,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 options_profile,
                 anyhow::anyhow!("The import worker could not start"),
             );
@@ -1034,6 +1041,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
     ) -> Option<Instant> {
@@ -1080,6 +1088,7 @@ impl App {
                     renderer,
                     frontend,
                     process_assets,
+                    strings,
                     &persistence.options_profile,
                     tr_fill(
                         "VERA:ModAppended",
@@ -1094,6 +1103,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 folder,
@@ -1104,6 +1114,7 @@ impl App {
                 renderer,
                 frontend,
                 process_assets,
+                strings,
                 &persistence.options_profile,
                 error,
             ),
@@ -1118,6 +1129,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         folder: String,
@@ -1138,6 +1150,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 Some(folder),
@@ -1165,6 +1178,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             &persistence.options_profile,
             title,
         );
@@ -1175,6 +1189,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         error: anyhow::Error,
     ) {
@@ -1184,6 +1199,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             options_profile,
             tr_fill("VERA:ModImportFailed", &[("error", &error)]),
         );
@@ -1194,10 +1210,11 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         title: String,
     ) {
-        let ok = process_assets.csf_label("TXT_OK", "OK");
+        let ok = strings.label("TXT_OK", "OK");
         Self::show_import_box(
             window,
             renderer,

@@ -25,6 +25,7 @@ impl WolCapture {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )?;
         let accepted = human
             .raw_slot_index
@@ -126,6 +127,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?
                     .combo(crate::ui::multiplayer_setup::SetupColumn::Player.control(7))
                 );
@@ -190,6 +192,7 @@ impl WolCapture {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 )?
                 .combos
                 .iter()
@@ -220,6 +223,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?,
                     SetupColumn::Player,
                     spectator,
@@ -262,6 +266,7 @@ impl WolCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )?,
                     SetupColumn::Player,
                     row,
@@ -293,6 +298,7 @@ impl WolCapture {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 );
                 let requests = setup_requests(&mut state.frontend.network_setup_protocol);
                 let (_, seated) = guest(state).context("guest")?;
@@ -333,6 +339,7 @@ impl WolCapture {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 )?;
                 let (page_row, combo) =
                     row_combo(&view, SetupColumn::Player, 1).context("the guest's name")?;
@@ -346,6 +353,7 @@ impl WolCapture {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 )
                 .control_rect(combo.id)
                 .context("the guest's name")?;
@@ -359,11 +367,11 @@ impl WolCapture {
                 let help = setup::view::player_help(
                     &state.frontend.wol_lobby_globals,
                     &state.match_state.session,
-                    &state.process_assets,
+                    &state.strings,
                     &view,
                     combo.id,
                 );
-                let label = |key: &str| state.process_assets.csf_label(key, key);
+                let label = |key: &str| state.strings.label(key, key);
                 let expected = crate::i18n::fill(
                     &label("VERA:PlayerHelp"),
                     &[
@@ -454,6 +462,7 @@ impl WolCapture {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )?;
         ensure!(
             !local(state)
@@ -479,6 +488,7 @@ impl WolCapture {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )?;
         let team_hidden = view
             .combos
@@ -509,9 +519,7 @@ impl WolCapture {
             WolTarget::ClanNoStart => {
                 setup_requests(&mut state.frontend.network_setup_protocol);
                 setup_button(state, crate::ui::multiplayer_setup::START)?;
-                let text = state
-                    .process_assets
-                    .csf_label("TXT_CLAN_NOSTART", "TXT_CLAN_NOSTART");
+                let text = state.strings.label("TXT_CLAN_NOSTART", "TXT_CLAN_NOSTART");
                 let requests = setup_requests(&mut state.frontend.network_setup_protocol);
                 // The line wraps; its first row starts the text.
                 let lines: Vec<String> = state
@@ -543,6 +551,7 @@ impl WolCapture {
                     &mut state.frontend,
                     &state.match_state,
                     &mut state.process_assets,
+                    &state.strings,
                 );
                 let modal = state
                     .frontend
@@ -594,6 +603,7 @@ impl WolCapture {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )?;
         let host_icon = view.row_icons[0].as_ref().is_some_and(|icon| icon.host)
             && !view.row_icons[1].as_ref().is_some_and(|icon| icon.host);
@@ -661,9 +671,7 @@ impl WolCapture {
                         by: member("Tanya", MEMBER_OPERATOR, ""),
                     },
                 );
-                let kicked = state
-                    .process_assets
-                    .csf_label("TXT_USER_KICKED", "TXT_USER_KICKED");
+                let kicked = state.strings.label("TXT_USER_KICKED", "TXT_USER_KICKED");
                 let expected = crate::assets::csf_file::format_csf(
                     &kicked,
                     &[

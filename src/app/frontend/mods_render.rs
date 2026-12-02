@@ -20,6 +20,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
@@ -126,6 +127,7 @@ pub(crate) fn render_mods_page(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -167,7 +169,7 @@ pub(crate) fn render_mods_page(
     let kind = ShellSlideKind::Mods;
     let panel = page_panel_state(
         frontend,
-        process_assets,
+        strings,
         kind,
         true,
         status,
@@ -245,7 +247,7 @@ pub(crate) fn render_mods_page(
                 &renderer.bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 Some(atlas),
                 gui,
                 node,
@@ -281,7 +283,7 @@ pub(crate) fn render_mods_page(
                 &renderer.bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 Some(atlas),
                 gui,
                 root,
@@ -296,7 +298,7 @@ pub(crate) fn render_mods_page(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         encoder,
         destination,

@@ -20,6 +20,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_surface_present::SurfaceEffects;
 use crate::render::shell_text::ShellTextDraw;
@@ -76,6 +77,7 @@ pub(crate) fn render_movie_list(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -105,14 +107,7 @@ pub(crate) fn render_movie_list(
         movie_list_status_key(&frontend.shell_controller).map(str::to_owned)
     };
     let kind = ShellSlideKind::MovieList;
-    let panel = page_panel_state(
-        frontend,
-        process_assets,
-        kind,
-        true,
-        status,
-        page.status_help,
-    );
+    let panel = page_panel_state(frontend, strings, kind, true, status, page.status_help);
     // The teardown slide covers every child with the dialog's own repaint
     // (`0x00622C4F`), and nothing repaints them before the dialog is gone:
     // the list box and the prompt stay blank.
@@ -142,7 +137,7 @@ pub(crate) fn render_movie_list(
                 (id == FAMILY_LIST_ID).then(|| {
                     let rows = list.iter().enumerate();
                     rows.map(|(row, movie)| match shown.contains(&row) {
-                        true => (process_assets.csf_text(movie.label_key), u32::MAX),
+                        true => (strings.text(movie.label_key), u32::MAX),
                         false => (String::new(), u32::MAX),
                     })
                     .collect()
@@ -159,7 +154,7 @@ pub(crate) fn render_movie_list(
                 &renderer.bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 gui,
                 node,
                 page.scale,
@@ -183,7 +178,7 @@ pub(crate) fn render_movie_list(
                 &renderer.bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 gui,
                 root,
                 prompt,
@@ -197,7 +192,7 @@ pub(crate) fn render_movie_list(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         encoder,
         destination,

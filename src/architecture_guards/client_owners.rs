@@ -539,7 +539,7 @@ const GPU_RECOVERY: Why = Why(
 );
 
 /// The client's owner structs whose slots are scanned, by file: AppState's
-/// eight slot types (the guard checks they stay in step with AppState), and
+/// slot types (the guard checks they stay in step with AppState), and
 /// the owners that most code takes in their owner's place: the match's
 /// per-match parts (input, presentation, sound and diagnostics), the
 /// skirmish and multiplayer pages' shared state, and the saved Options
@@ -560,6 +560,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/process_assets.rs", "ProcessAssets"),
     ("app/renderer_state.rs", "RendererState"),
     ("app/state/platform.rs", "PlatformState"),
+    ("app/strings.rs", "Strings"),
     ("ui/skirmish_shell/state/player_name.rs", "SkirmishShellState"),
 ];
 
@@ -837,7 +838,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("MatchState", "scenario_restart_requested"),
     ("MatchState", "ui_modules"),
     ("PersistenceState", "options_profile"),
-    ("ProcessAssets", "csf"),
     ("RetailOptionsProfile", "allow_hi_res_modes"),
     ("RetailOptionsProfile", "allow_mode_toggle"),
     ("RetailOptionsProfile", "allow_vram_sidebar"),

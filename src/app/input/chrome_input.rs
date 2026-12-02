@@ -62,6 +62,7 @@ use crate::app::presentation::sidebar_render::current_sidebar_view;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::render::retained_hud::PICTURE;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::{self, SidebarAction, SidebarPart, SidebarTab, SidebarView};
@@ -610,7 +611,7 @@ fn layout_rects(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Vec<Option<Rect>> {
     crate::app::presentation::layout_parts::placed(
@@ -618,7 +619,7 @@ fn layout_rects(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     )
     .iter()
@@ -699,7 +700,7 @@ fn sync_key(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> SyncKey {
     let presentation = &match_state.match_presentation;
@@ -727,7 +728,7 @@ fn sync_key(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
         ),
         layout_parts: layout_parts(&match_state.match_presentation),
@@ -742,7 +743,7 @@ fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     force: bool,
 ) -> bool {
@@ -759,7 +760,7 @@ fn sync(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     );
     let changed = !built || presentation.in_game_chrome.key.as_ref() != Some(&key);
@@ -1003,7 +1004,7 @@ pub(crate) fn mouse_button(
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &state.persistence,
         true,
     ) {
@@ -1051,6 +1052,7 @@ pub(crate) fn mouse_button(
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
             node,
@@ -1073,7 +1075,7 @@ pub(crate) fn refresh(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> bool {
     sync(
@@ -1081,7 +1083,7 @@ pub(crate) fn refresh(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         true,
     )
@@ -1093,7 +1095,7 @@ pub(crate) fn refresh_pointer(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) {
     if !crate::app::input::campaign_input::is_locked(match_state) {
@@ -1102,7 +1104,7 @@ pub(crate) fn refresh_pointer(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             false,
         );
@@ -1214,7 +1216,8 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         &state.diag,
         &mut state.frontend,
         &mut state.match_state,
-        &mut state.process_assets,
+        &state.process_assets,
+        &mut state.strings,
         &mut state.audio,
         &mut state.persistence,
         id,
@@ -1265,6 +1268,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::SelectTab(tab),
@@ -1287,6 +1291,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::OpenDiplomacy,
@@ -1300,6 +1305,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::OpenPauseMenu,
@@ -1313,6 +1319,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::ToggleRepairMode,
@@ -1335,6 +1342,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 SidebarAction::ToggleSellMode,
@@ -1391,6 +1399,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
                     action,
@@ -1413,6 +1422,7 @@ fn apply_sw(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     persistence: &mut PersistenceState,
     node: NodeId,
@@ -1451,6 +1461,7 @@ fn apply_sw(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             SidebarAction::SuperWeaponPress { section, right },
@@ -1467,6 +1478,7 @@ fn apply_sw(
     _: &mut FrontendState,
     _: &mut MatchState,
     _: &ProcessAssets,
+    _: &Strings,
     _: &mut crate::app::audio_runtime::AppAudioRuntime,
     _: &mut PersistenceState,
     _: NodeId,

@@ -10,6 +10,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
+use crate::app::strings::Strings;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 use crate::ui::multiplayer_setup::*;
 use crate::util::config::GameConfig;
@@ -47,6 +48,7 @@ fn kicks_guest(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     action: &SetupAction,
 ) -> bool {
     let SetupAction::Select { control, value } = *action else {
@@ -55,7 +57,7 @@ fn kicks_guest(
     // 0 keeps the guest; the other two move it.
     !matches!(value, 0 | MOVE_TO_SPECTATORS | GIVE_SEAT)
         && matches!(SetupColumn::decode(control), Some((SetupColumn::Player, _)))
-        && super::view(renderer, frontend, match_state, process_assets)
+        && super::view(renderer, frontend, match_state, process_assets, strings)
             .and_then(|view| view.combo(control).map(|combo| combo.row))
             .is_some_and(|row| guest_on_row(&match_state.session, row).is_some())
 }
@@ -82,6 +84,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &action,
         );
     if held_while_starting(phase, &action, kick) {
@@ -94,12 +97,14 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &mut state.frontend,
             &mut state.match_state,
             &mut state.process_assets,
+            &state.strings,
         ),
         SetupAction::Accept => accept(
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
         ),
         SetupAction::Back => {
             if state
@@ -161,6 +166,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                             &mut state.frontend,
                             &state.match_state,
                             &mut state.process_assets,
+                            &state.strings,
                         )
                     },
                 );
@@ -172,6 +178,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             control,
         ),
         SetupAction::Trackbar { control, value } => trackbar(
@@ -179,6 +186,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             control,
             value,
         ),
@@ -188,6 +196,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &mut state.frontend,
             &mut state.match_state,
             &mut state.process_assets,
+            &state.strings,
             control,
             value,
         ),
@@ -196,6 +205,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             control,
         ),
         SetupAction::DropRow { row, group } => drop_row(
@@ -203,6 +213,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             row,
             group,
         ),
@@ -212,6 +223,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 text,
             );
             Ok(())
@@ -222,6 +234,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
             );
             Ok(())
         }
@@ -232,6 +245,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
             ) && !view.locked
                 && let Some(ui) = state.frontend.multiplayer_setup.as_mut()
             {
@@ -284,7 +298,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &mut state.frontend,
                 &mut state.platform,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 None,
             );
@@ -304,6 +318,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 crate::ui::lan_shell::LanChatLine {
                     text: display.encode_utf16().collect(),
                     color: 0x40ffff,
@@ -332,9 +347,10 @@ fn toggle(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     control: u16,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets)
+    let current = super::view(renderer, frontend, match_state, process_assets, strings)
         .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     anyhow::ensure!(current.enabled(control), "disabled checkbox");
     let mut options = match_state
@@ -408,10 +424,11 @@ fn trackbar(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     control: u16,
     value: i32,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets)
+    let current = super::view(renderer, frontend, match_state, process_assets, strings)
         .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     anyhow::ensure!(current.enabled(control), "disabled slider");
     let range = current
@@ -427,6 +444,7 @@ fn trackbar(
             frontend,
             match_state,
             process_assets,
+            strings,
             value,
         );
     }
@@ -522,10 +540,11 @@ fn select(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &Strings,
     control: u16,
     value: i32,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets)
+    let current = super::view(renderer, frontend, match_state, process_assets, strings)
         .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     let combo = current
         .combo(control)
@@ -547,6 +566,7 @@ fn select(
             frontend,
             match_state,
             process_assets,
+            strings,
             control,
             combo.row,
             value,
@@ -747,9 +767,10 @@ fn join(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     control: u16,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets)
+    let current = super::view(renderer, frontend, match_state, process_assets, strings)
         .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     anyhow::ensure!(current.enabled(control), "Join is not offered");
     let group = current
@@ -787,10 +808,11 @@ fn drop_row(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     row: u8,
     group: SetupGroup,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets)
+    let current = super::view(renderer, frontend, match_state, process_assets, strings)
         .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     let page_row = current
         .headers
@@ -907,8 +929,9 @@ pub(super) fn accept(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> anyhow::Result<()> {
-    let current = super::view(renderer, frontend, match_state, process_assets)
+    let current = super::view(renderer, frontend, match_state, process_assets, strings)
         .ok_or_else(|| anyhow::anyhow!("no setup"))?;
     anyhow::ensure!(current.enabled(ACCEPT), "Accept is not eligible");
     let index = match_state
@@ -1067,6 +1090,7 @@ pub(crate) fn open_choose_map(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &Strings,
 ) {
     // The shared chooser remains a transaction over the selected map. The
     // admitted setup is not edited until Use Map commits its result, and the
@@ -1088,6 +1112,7 @@ pub(crate) fn open_choose_map(
         frontend,
         match_state,
         process_assets,
+        strings,
         mode_id,
         record_index,
     );

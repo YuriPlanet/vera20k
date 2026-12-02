@@ -511,7 +511,7 @@ fn render_skirmish_shell_with_atlas(
     // The boxes on their widgets on the shell controller before they paint,
     // Use Map's raised as its input raises it.
     let prompt_box = message_box.as_ref().map(|prompt| {
-        shell_box::choose_map_prompt_shell_box(&state.frontend, &state.process_assets, prompt)
+        shell_box::choose_map_prompt_shell_box(&state.frontend, &state.strings, prompt)
     });
     let size = shell_box::render_size(&state.renderer, &state.frontend.screen);
     let validation_parts = validation
@@ -582,6 +582,7 @@ fn render_skirmish_shell_with_atlas(
         &mut state.frontend,
         &state.match_state.input,
         &state.process_assets,
+        &state.strings,
         layout.scale,
         !sliding && !leaving && !message_box_up,
     );
@@ -707,7 +708,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
             )
         })
         .flatten();
@@ -725,7 +726,7 @@ fn render_skirmish_shell_with_atlas(
         let caret_of = |node| gui.focus() == Some(node);
         // VERA's Quick Team Setup and Bulk Seat Actions: a greyed item or
         // heading in the disabled colour (packed `0x0000009F`).
-        let labels = skirmish_labels(&state.frontend, &state.match_state, &state.process_assets);
+        let labels = skirmish_labels(&state.frontend, &state.match_state, &state.strings);
         let menu_rows = |id: i32| {
             let rows = crate::ui::skirmish_shell::page::menu_rows(
                 &state.frontend.skirmish_shell_state,
@@ -763,7 +764,7 @@ fn render_skirmish_shell_with_atlas(
             &state.renderer.bit_font,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             atlas,
             gui,
             root,
@@ -778,13 +779,13 @@ fn render_skirmish_shell_with_atlas(
         _ if message_box_up => None,
         (Some(_), Some(seed_layout)) => shell.saved_seed_browser.as_ref().map(|browser| {
             let (key, fallback) = browser.mode.title_label();
-            let title = state.process_assets.csf_label(key, fallback);
+            let title = state.strings.label(key, fallback);
             saved_games::seed_browser_paint(
                 &state.platform.ime,
                 &state.renderer,
                 &state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 atlas,
                 seed_layout,
                 browser,
@@ -798,7 +799,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.renderer.bit_font,
                 &mut state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 atlas,
                 setup_layout,
                 sliding,
@@ -808,7 +809,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.renderer.bit_font,
                 &mut state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 atlas,
                 choose_map_layout,
                 sliding,
@@ -824,7 +825,7 @@ fn render_skirmish_shell_with_atlas(
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     atlas,
                     setups_layout,
                     browser,
@@ -854,7 +855,7 @@ fn render_skirmish_shell_with_atlas(
                     &state.renderer.bit_font,
                     &state.frontend,
                     &state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     Some(atlas),
                     tree,
                     validation,
@@ -873,7 +874,7 @@ fn render_skirmish_shell_with_atlas(
                 &state.renderer.bit_font,
                 &state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 Some(atlas),
                 prompt,
                 prompt_box,
@@ -983,7 +984,7 @@ fn render_skirmish_shell_with_atlas(
             &state.renderer.bit_font,
             &mut state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             atlas,
             &crate::ui::skirmish_shell::game_options::GameOptionsLayout::over(&layout),
         );

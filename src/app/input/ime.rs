@@ -151,6 +151,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.persistence,
         )
     }
@@ -168,6 +169,7 @@ fn edit_target(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     persistence: &crate::app::persistence::PersistenceState,
 ) -> Option<(ImeTarget, RectPx)> {
     use crate::app::input::precedence::{InputLayer, ScreenPage};
@@ -249,6 +251,7 @@ fn edit_target(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
             ),
         ),
         (
@@ -601,7 +604,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     code,
                     text,
@@ -621,6 +624,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     &mut state.frontend,
                     &mut state.match_state,
                     &mut state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     code,
                     text,

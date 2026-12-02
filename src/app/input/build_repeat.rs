@@ -17,8 +17,8 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::sim::production::{BuildQueueState, ProductionCategory, QueueItemView};
 
@@ -126,7 +126,7 @@ pub(crate) fn top_up(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -158,7 +158,7 @@ pub(crate) fn top_up(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             &type_id,

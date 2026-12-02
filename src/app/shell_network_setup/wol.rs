@@ -8,6 +8,7 @@ use super::chat_notice as message;
 use super::*;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 use crate::skirmish_launch::LaunchTeam;
@@ -242,6 +243,7 @@ fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> any
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             dialog,
             "VERA:PlayerLeftRoom",
             name,
@@ -535,6 +537,7 @@ pub(crate) fn user_kicked(state: &mut AppState, name: &str, line: String) -> any
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             LanChatLine {
                 text: line.encode_utf16().collect(),
                 color: u32::MAX,
@@ -767,10 +770,8 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
         }
         1 => crate::app::shell_wol::start_aborted(state),
         2 => {
-            let message = crate::app::shell_wol::message_box(
-                &state.process_assets,
-                "TXT_SCENARIOS_DO_NOT_MATCH",
-            );
+            let message =
+                crate::app::shell_wol::message_box(&state.strings, "TXT_SCENARIOS_DO_NOT_MATCH");
             verify_mut(&mut state.frontend.network_setup_protocol)?.mismatch = Some(message);
         }
         other => anyhow::bail!("unknown negotiation result {other}"),
@@ -887,6 +888,7 @@ pub(super) fn chat(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     text: Vec<u16>,
 ) {
     // 5EDD00's TrimRight("\n\r") result is what WOL sends.
@@ -895,17 +897,25 @@ pub(super) fn chat(
         return;
     }
     let commands = wol_chat::WolChatCommands {
-        page: csf_units(process_assets, "TXT_PAGE_COMMAND"),
-        reply: csf_units(process_assets, "TXT_REPLY_COMMAND"),
-        reply_short: csf_units(process_assets, "TXT_REPLY_COMMAND_SHORT"),
-        online: csf_units(process_assets, "TXT_ONLINE_COMMAND"),
+        page: csf_units(strings, "TXT_PAGE_COMMAND"),
+        reply: csf_units(strings, "TXT_REPLY_COMMAND"),
+        reply_short: csf_units(strings, "TXT_REPLY_COMMAND_SHORT"),
+        online: csf_units(strings, "TXT_ONLINE_COMMAND"),
     };
     let last_pager = crate::app::shell_wol::last_pager(frontend.wol.as_ref()).map(str::to_owned);
     let nickname = local_nickname(&match_state.session);
     let line = wol_chat::parse(&text, &commands, last_pager.is_some());
     let echo = match &line {
         WolChatLine::Notice(key) => {
-            message(renderer, frontend, match_state, process_assets, key, &[]);
+            message(
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                strings,
+                key,
+                &[],
+            );
             return;
         }
         // 0078A470 prints nothing locally on success.
@@ -934,6 +944,7 @@ pub(super) fn chat(
             frontend,
             match_state,
             process_assets,
+            strings,
             LanChatLine { text, color },
         );
     }
@@ -946,6 +957,7 @@ pub(super) fn emote(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) {
     if frontend.multiplayer_setup.is_none() {
         return;
@@ -963,6 +975,7 @@ pub(super) fn emote(
             frontend,
             match_state,
             process_assets,
+            strings,
             "TXT_ENTER_MESSAGE",
             &[],
         );
@@ -974,6 +987,7 @@ pub(super) fn emote(
         frontend,
         match_state,
         process_assets,
+        strings,
         LanChatLine {
             text: wol_chat::emote_echo(&nickname, &text),
             color: wol_chat::EMOTE_COLOR,
@@ -985,8 +999,8 @@ pub(super) fn emote(
     );
 }
 
-fn csf_units(process_assets: &ProcessAssets, key: &str) -> Vec<u16> {
-    process_assets.csf_label(key, "").encode_utf16().collect()
+fn csf_units(strings: &Strings, key: &str) -> Vec<u16> {
+    strings.label(key, "").encode_utf16().collect()
 }
 
 /// `00B73E40` is the login nickname, which the login made the MultiPlayer

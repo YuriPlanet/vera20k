@@ -22,6 +22,7 @@ fn setup_control_at_row(
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )
         .context("setup view")?
         .first_row
@@ -37,6 +38,7 @@ fn setup_control_at_row(
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )
         .context("setup view")?;
         if let Some(combo) = view.combos.iter().find(|combo| {
@@ -574,6 +576,7 @@ impl LiveLanCapture {
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
             )
             .context("isolation setup choices")?;
             let choices = &view.combo(control).context("local Country combo")?.choices;
@@ -689,6 +692,7 @@ impl LiveLanCapture {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )
         .context("Side list view")?;
         let value = view
@@ -786,6 +790,7 @@ impl LiveLanCapture {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )
         .context("start-choice view")?;
         let combo = view.combo(control).context("local Start combo")?;
@@ -1327,6 +1332,7 @@ impl LiveLanCapture {
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
             )
             .and_then(|view| view.combo(control).cloned())
             .is_some_and(|combo| {
@@ -1638,7 +1644,7 @@ impl LiveLanCapture {
                 &mut state.match_state.input,
             );
             if let Some(failure) = self.failure.as_mut() {
-                failure.arm(&state.frontend, &state.match_state, &state.process_assets)?;
+                failure.arm(&state.frontend, &state.match_state, &state.strings)?;
                 self.event(
                     frame,
                     if self.target.desync_failure() {

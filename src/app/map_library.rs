@@ -422,6 +422,7 @@ pub(crate) fn briefing(
     platform: &crate::app::PlatformState,
     frontend: &crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     record_index: usize,
 ) -> Option<String> {
     let record = frontend.scenario_catalog.records().get(record_index)?;
@@ -431,11 +432,11 @@ pub(crate) fn briefing(
         }
         SkirmishScenarioSource::Bundled => crate::map::basic::briefing_text_with_csf(
             catalog_header(frontend, record_index)?,
-            process_assets.csf.as_ref(),
+            strings.table(),
         ),
         SkirmishScenarioSource::ArchiveMap => crate::map::basic::briefing_text_with_csf(
             process_assets.manager()?.get_ref(&record.file_name)?,
-            process_assets.csf.as_ref(),
+            strings.table(),
         ),
         SkirmishScenarioSource::LooseMap(_) => {
             let path = crate::map::source::local_map_path(
@@ -444,7 +445,7 @@ pub(crate) fn briefing(
             )
             .ok()?;
             let bytes = crate::util::file_system::read(path).ok()?;
-            crate::map::basic::briefing_text_with_csf(&bytes, process_assets.csf.as_ref())
+            crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
         }
         _ => None,
     }

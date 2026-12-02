@@ -33,6 +33,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::app::{App, AppState};
 use crate::ui::lan_shell::LanChatLine;
@@ -323,6 +324,7 @@ fn line(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     text: String,
     color: u32,
@@ -332,6 +334,7 @@ fn line(
         frontend,
         match_state,
         process_assets,
+        strings,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color,
@@ -343,28 +346,46 @@ fn csf_line(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     key: &str,
     color: u32,
 ) {
-    let text = process_assets.csf_text(key);
-    line(frontend, match_state, process_assets, renderer, text, color);
+    let text = strings.text(key);
+    line(
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        renderer,
+        text,
+        color,
+    );
 }
 
 fn csf_name_line(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     key: &str,
     name: &str,
     color: u32,
 ) {
     let text = crate::assets::csf_file::format_csf(
-        &process_assets.csf_text(key),
+        &strings.text(key),
         &[crate::assets::csf_file::CsfArg::Str(name)],
     );
-    line(frontend, match_state, process_assets, renderer, text, color);
+    line(
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        renderer,
+        text,
+        color,
+    );
 }
 
 fn nickname(account: &WolAccountGlobals) -> String {
@@ -381,6 +402,7 @@ pub(super) fn run(
     frontend: &mut FrontendState,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -389,10 +411,7 @@ pub(super) fn run(
     if frontend.multiplayer_shell_runtime.lan_observer() {
         frontend.multiplayer_shell_runtime.set_lan_observer(false);
     }
-    let away = process_assets
-        .csf_text("TXT_AWAY_QUICKMATCH")
-        .encode_utf16()
-        .collect();
+    let away = strings.text("TXT_AWAY_QUICKMATCH").encode_utf16().collect();
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
@@ -408,6 +427,7 @@ pub(super) fn run(
         frontend,
         session,
         process_assets,
+        strings,
         renderer,
         options_profile,
         lobby::Runner::QuickMatch,
@@ -468,7 +488,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
     if let Some(key) = original_game_refusal(state.frontend.mods.title(), &state.process_assets) {
         lobby::quick_match_box(
             &mut state.frontend,
-            &state.process_assets,
+            &state.strings,
             key,
             lobby::QuickMatchBoxThen::Return,
         );
@@ -506,7 +526,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
         }
         lobby::quick_match_box(
             &mut state.frontend,
-            &state.process_assets,
+            &state.strings,
             key,
             lobby::QuickMatchBoxThen::Return,
         );
@@ -571,6 +591,7 @@ pub(super) fn advance(state: &mut AppState) {
         &state.platform.window,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
         &state.persistence.options_profile,
         target,
@@ -585,6 +606,7 @@ pub(super) fn advance(state: &mut AppState) {
         state.platform.game_config(),
         &state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
         &state.persistence.options_profile,
     );
@@ -602,6 +624,7 @@ fn runner_request(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -617,6 +640,7 @@ fn runner_request(
             game_config,
             match_state,
             process_assets,
+            strings,
             renderer,
             options_profile,
         );
@@ -630,6 +654,7 @@ pub(super) fn lobby_users_listed(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -638,24 +663,25 @@ pub(super) fn lobby_users_listed(
         game_config,
         match_state,
         process_assets,
+        strings,
         renderer,
         options_profile,
     ) {
-        event_5(frontend, process_assets);
+        event_5(frontend, strings);
     }
 }
 
 /// `0x00788800` returned 1 (still in the old channel after its leave):
 /// `[0xB77E14] = 1`, stage 0 and `WOL:ChannelJoinFailure`; the runner ends
 /// (`0x007A010A..0x007A0149`).
-pub(super) fn lobby_join_failed(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
+pub(super) fn lobby_join_failed(frontend: &mut FrontendState, strings: &Strings) {
     if let Some(globals) = globals_mut(frontend.wol.as_mut()) {
         globals.failure = FAILURE_NO_AGENT;
         globals.set(stage::FAILED, None);
     }
     lobby::quick_match_box(
         frontend,
-        process_assets,
+        strings,
         "WOL:ChannelJoinFailure",
         lobby::QuickMatchBoxThen::Exit,
     );
@@ -719,6 +745,7 @@ fn request(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) -> bool {
@@ -742,12 +769,7 @@ fn request(
     // LoadRecord with registry Options bit 1 clear (VERA reads no
     // registry).
     let nickname = nickname(&frontend.wol_account);
-    let persona = super::persona::load(
-        frontend.wol.as_ref(),
-        game_config,
-        process_assets,
-        &nickname,
-    );
+    let persona = super::persona::load(frontend.wol.as_ref(), game_config, strings, &nickname);
     let locale = frontend
         .wol
         .as_ref()
@@ -775,6 +797,7 @@ fn request(
         frontend,
         match_state,
         process_assets,
+        strings,
         renderer,
         "WOL:RequestingMatch",
         REQUEST_COLOR,
@@ -804,6 +827,7 @@ pub(super) fn ansi_message(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     from: &crate::ui::wol_lobby::WolMember,
@@ -822,6 +846,7 @@ pub(super) fn ansi_message(
         game_config,
         match_state,
         process_assets,
+        strings,
         renderer,
         options_profile,
         text,
@@ -842,6 +867,7 @@ fn matchbot_text(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     text: &str,
@@ -866,6 +892,7 @@ fn matchbot_text(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 key,
                 FAIL_COLOR,
@@ -878,6 +905,7 @@ fn matchbot_text(
             frontend,
             match_state,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchFailExit",
             FAIL_COLOR,
@@ -885,7 +913,7 @@ fn matchbot_text(
         service::request(frontend.wol.as_mut(), WolServiceRequest::LeaveChannel);
         lobby::quick_match_box(
             frontend,
-            process_assets,
+            strings,
             "WOL:MatchFailExit",
             lobby::QuickMatchBoxThen::Exit,
         );
@@ -899,6 +927,7 @@ fn matchbot_text(
             frontend,
             match_state,
             process_assets,
+            strings,
             renderer,
             "GUI:MatchingProgress2",
             u32::MAX,
@@ -910,6 +939,7 @@ fn matchbot_text(
             frontend,
             match_state,
             process_assets,
+            strings,
             renderer,
             text[5..].to_owned(),
             PROGRESS_COLOR,
@@ -921,6 +951,7 @@ fn matchbot_text(
             frontend,
             match_state,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchingPlayerPool",
             &text[5..],
@@ -938,6 +969,7 @@ fn matchbot_text(
             game_config,
             match_state,
             process_assets,
+            strings,
             renderer,
             options_profile,
             &text[6..],
@@ -955,6 +987,7 @@ fn matchbot_text(
             frontend,
             match_state,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchUnknownServerCommand",
             FAIL_COLOR,
@@ -1007,6 +1040,7 @@ fn start(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     payload: &str,
@@ -1015,11 +1049,19 @@ fn start(
     match start_role(payload, &local) {
         Some(StartRole::Host { guest }) => {
             let guest = guest.to_owned();
-            found_with(frontend, match_state, process_assets, renderer, &guest);
+            found_with(
+                frontend,
+                match_state,
+                process_assets,
+                strings,
+                renderer,
+                &guest,
+            );
             csf_line(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 "WOL:MatchCreatingGame",
                 u32::MAX,
@@ -1030,18 +1072,27 @@ fn start(
                 game_config,
                 &match_state.session,
                 process_assets,
+                strings,
                 &renderer.gpu,
                 options_profile,
             );
         }
         Some(StartRole::Guest { host }) => {
             let host = host.to_owned();
-            found_with(frontend, match_state, process_assets, renderer, &host);
+            found_with(
+                frontend,
+                match_state,
+                process_assets,
+                strings,
+                renderer,
+                &host,
+            );
             let name = format!("{host}'s_game");
             csf_name_line(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 "WOL:MatchAttemptingToFindGame",
                 &host,
@@ -1062,6 +1113,7 @@ fn start(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 "WOL:MatchBadParameters",
                 ERROR_COLOR,
@@ -1072,6 +1124,7 @@ fn start(
                 game_config,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 options_profile,
             );
@@ -1380,6 +1433,7 @@ fn found_with(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     opponent: &str,
 ) {
@@ -1390,6 +1444,7 @@ fn found_with(
         frontend,
         match_state,
         process_assets,
+        strings,
         renderer,
         "WOL:MatchFoundWith",
         opponent,
@@ -1399,6 +1454,7 @@ fn found_with(
         frontend,
         match_state,
         process_assets,
+        strings,
         renderer,
         "WOL:MatchOpponentPingUnknown",
         FOUND_COLOR,
@@ -1416,6 +1472,7 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             "WOL:MatchWaitingForJoin",
             &opponent,
@@ -1426,6 +1483,7 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             "WOL:MatchErrorCreatingGame",
             ERROR_COLOR,
@@ -1482,6 +1540,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
             &state.platform.window,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &state.persistence.options_profile,
             game,
@@ -1503,6 +1562,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
         "WOL:MatchGameChannelNotFound",
         &host,
@@ -1520,6 +1580,7 @@ pub(super) fn game_joined(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     ok: bool,
 ) {
@@ -1528,6 +1589,7 @@ pub(super) fn game_joined(
             frontend,
             match_state,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchJoinedGame",
             u32::MAX,
@@ -1538,6 +1600,7 @@ pub(super) fn game_joined(
             frontend,
             match_state,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchErrorJoiningGame",
             ERROR_COLOR,
@@ -1554,15 +1617,24 @@ pub(super) fn game_refused(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     reason: Option<&'static str>,
 ) {
-    game_joined(frontend, match_state, process_assets, renderer, false);
+    game_joined(
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        renderer,
+        false,
+    );
     if let Some(key) = refusal_line(reason) {
         csf_line(
             frontend,
             match_state,
             process_assets,
+            strings,
             renderer,
             key,
             ERROR_COLOR,
@@ -1665,8 +1737,8 @@ pub(super) fn box_closed(state: &mut AppState, then: lobby::QuickMatchBoxThen) {
 /// 11 and the away text set again; event 6 then ends the runner with 0.
 pub(crate) fn start_aborted(state: &mut AppState) {
     let away = state
-        .process_assets
-        .csf_text("TXT_AWAY_QUICKMATCH")
+        .strings
+        .text("TXT_AWAY_QUICKMATCH")
         .encode_utf16()
         .collect();
     if let Some(globals) = globals_mut(state.frontend.wol.as_mut()) {
@@ -1678,7 +1750,7 @@ pub(crate) fn start_aborted(state: &mut AppState) {
 
 /// Event 5 (`0x007A0226..0x007A027D`): only at stage 0 does it end the
 /// runner, after the leave and the failure's box.
-pub(super) fn event_5(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
+pub(super) fn event_5(frontend: &mut FrontendState, strings: &Strings) {
     if stage(frontend.wol.as_ref()) != stage::FAILED {
         return;
     }
@@ -1690,12 +1762,7 @@ pub(super) fn event_5(frontend: &mut FrontendState, process_assets: &ProcessAsse
         FAILURE_TIMEOUT => "WOL:MatchTimeout",
         _ => "WOL:MatchFailExit",
     };
-    lobby::quick_match_box(
-        frontend,
-        process_assets,
-        key,
-        lobby::QuickMatchBoxThen::Exit,
-    );
+    lobby::quick_match_box(frontend, strings, key, lobby::QuickMatchBoxThen::Exit);
 }
 
 /// The runner's exit (`0x007A0282..0x007A0427`): the away text cleared,
@@ -1731,6 +1798,7 @@ pub(super) fn cancel(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) -> Option<ClientStep> {
@@ -1744,6 +1812,7 @@ pub(super) fn cancel(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 "WOL:MatchGameChannelNotFound",
                 &host,
@@ -1755,6 +1824,7 @@ pub(super) fn cancel(
                 game_config,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 options_profile,
             );
@@ -1781,13 +1851,14 @@ fn pump(state: &mut AppState) {
                 globals.failure = FAILURE_TIMEOUT;
                 globals.set(stage::FAILED, None);
             }
-            event_5(&mut state.frontend, &state.process_assets);
+            event_5(&mut state.frontend, &state.strings);
         }
         _ => {
             csf_line(
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 "WOL:MatchTimeout",
                 ERROR_COLOR,
@@ -1895,6 +1966,7 @@ pub(super) fn mouse(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     sounds: &mut UiSounds,
@@ -1916,6 +1988,7 @@ pub(super) fn mouse(
             game_config,
             match_state,
             process_assets,
+            strings,
             renderer,
             options_profile,
         );
@@ -1942,6 +2015,7 @@ pub(super) fn postmatch(state: &mut AppState) {
         super::persona::open_add_buddy_query(
             &mut state.frontend,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &state.persistence.options_profile,
             &opponent,

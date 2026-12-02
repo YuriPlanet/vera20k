@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::app::App;
+use crate::app::strings::Strings;
 use crate::ui::campaign_score_shell::{
     CONTINUE_BUTTON, CampaignScoreLayout, CampaignScoreScreenModel, SCORE_ART_REGION_STATIC,
 };
@@ -247,6 +248,7 @@ impl CampaignScoreCapture {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
+                        &state.strings,
                         synthetic_campaign_end_model(self.fixture.side),
                     );
                 } else {
@@ -254,6 +256,7 @@ impl CampaignScoreCapture {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         CampaignScoreScreenModel {
                             side: self.fixture.side,
@@ -349,6 +352,7 @@ impl CampaignScoreCapture {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         synthetic_campaign_score_model(),
                         "Synthetic campaign score animation capture".into(),
@@ -432,6 +436,7 @@ impl CampaignScoreCapture {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         synthetic_campaign_score_model(),
                         "Synthetic campaign score animation reopen".into(),
@@ -864,7 +869,7 @@ fn changed_bgra_pixel_count(before: &[u8], after: &[u8]) -> Result<usize> {
 fn comparison_model(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Result<ScoreScreenModel> {
     let rules = crate::app::state::active_rules(frontend, match_state)
         .context("score capture needs the rules")?;
@@ -876,7 +881,7 @@ fn comparison_model(
             crate::rules::house_colors::HouseColorIndex(entry as u8),
         ))
     };
-    let computer = process_assets.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     Ok(ScoreScreenModel {
         title_key: "GUI:SkirmishScore",
         game_number: 1,
@@ -958,7 +963,7 @@ impl ScoreCapture {
                 )?
             {
                 let mut model =
-                    comparison_model(&state.frontend, &state.match_state, &state.process_assets)?;
+                    comparison_model(&state.frontend, &state.match_state, &state.strings)?;
                 model.side = self.fixture.side;
                 if let Some(count) = self.fixture.rows {
                     let rows = model.rows.clone();
@@ -968,6 +973,7 @@ impl ScoreCapture {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     model,
                     String::new(),
                     String::new(),

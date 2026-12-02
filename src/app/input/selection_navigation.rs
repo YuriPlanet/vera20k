@@ -8,8 +8,8 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::types::CategoryNavigationKind;
 use crate::app::ui_sound::UiSounds;
 use crate::assets::csf_file::{CsfArg, format_csf};
@@ -96,7 +96,7 @@ pub(super) fn execute_object_navigation(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     direction: ObjectDirection,
@@ -135,7 +135,7 @@ pub(super) fn execute_object_navigation(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         SelectionMutation {
@@ -253,7 +253,7 @@ pub(super) fn execute_combatant_selection(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -300,7 +300,7 @@ pub(super) fn execute_combatant_selection(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         result.mutation,
@@ -329,7 +329,7 @@ pub(super) fn execute_combatant_selection(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         outcome.csf_key(),
     );
@@ -526,7 +526,7 @@ pub(super) fn execute_category_navigation(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     kind: CategoryNavigationKind,
@@ -588,7 +588,7 @@ pub(super) fn execute_category_navigation(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         result.mutation,
@@ -611,7 +611,7 @@ pub(super) fn execute_category_navigation(
         entity_navigation_category(sim, rules, *id, kind)
             .is_some_and(|category| category != result.category)
     });
-    let label = process_assets.csf_text(if mixed {
+    let label = strings.text(if mixed {
         "MSG:Mixed"
     } else {
         category_key(kind, result.category)
@@ -632,9 +632,9 @@ pub(super) fn execute_category_navigation(
         selected.len(),
         worth,
         &label,
-        &process_assets.csf_text("MSG:NavEmpty"),
-        &process_assets.csf_text("MSG:NoUnitsSel"),
-        &process_assets.csf_text("MSG:UnitsWorth"),
+        &strings.text("MSG:NavEmpty"),
+        &strings.text("MSG:NoUnitsSel"),
+        &strings.text("MSG:UnitsWorth"),
     );
     crate::app::input::messages::post_selection_navigation_text(
         platform,

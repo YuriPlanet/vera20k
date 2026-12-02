@@ -14,6 +14,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::net::lan_messages::setup;
@@ -240,6 +241,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sfx_player: &mut Option<SfxPlayer>,
         options_profile: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
     ) {
@@ -284,6 +286,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             &mut sounds,
         );
         play_ui_sounds(frontend, match_state, process_assets, sfx_player, sounds);
@@ -317,6 +320,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &mut state.process_assets,
+            &state.strings,
             &mut state.audio.sfx_player,
             &mut state.persistence.options_profile,
         );
@@ -344,6 +348,7 @@ impl App {
                     &mut state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     LanChatLine {
                         text: text.encode_utf16().collect(),
                         color: u32::MAX,
@@ -374,12 +379,12 @@ pub(crate) fn local_lobby_row(name: &str) -> LanPlayerRow {
 // Original5E87A0 populates AC117C..AC1194 in this order. The join caller
 // compares low-byte narrow labels exactly; case-insensitive matching is only
 // used for Create's duplicate game-name test.
-fn reserved_names(process_assets: &ProcessAssets) -> Vec<String> {
+fn reserved_names(strings: &Strings) -> Vec<String> {
     RESERVED_LABELS
         .iter()
         .map(|key| {
-            process_assets
-                .csf_label(key, key)
+            strings
+                .label(key, key)
                 .encode_utf16()
                 .map(|unit| unit as u8)
                 .take_while(|byte| *byte != 0)
@@ -505,9 +510,18 @@ pub(crate) fn append_chat(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
 ) {
-    append_chat_sent_at(renderer, frontend, match_state, process_assets, line, None);
+    append_chat_sent_at(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        line,
+        None,
+    );
 }
 
 /// [`append_chat`] for a line the WOL service sent at `sent_at` (Unix
@@ -517,6 +531,7 @@ pub(crate) fn append_chat_sent_at(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
     sent_at: Option<u64>,
 ) {
@@ -534,6 +549,7 @@ pub(crate) fn append_chat_sent_at(
         frontend,
         match_state,
         process_assets,
+        strings,
         setup,
         !setup && route == ShellRoute::WolLobby,
         line,
@@ -549,9 +565,18 @@ pub(crate) fn append_room_chat(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
 ) {
-    append_room_chat_sent_at(renderer, frontend, match_state, process_assets, line, None);
+    append_room_chat_sent_at(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        line,
+        None,
+    );
 }
 
 /// [`append_room_chat`] for a line the WOL service sent at `sent_at`.
@@ -560,6 +585,7 @@ pub(crate) fn append_room_chat_sent_at(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
     sent_at: Option<u64>,
 ) {
@@ -569,6 +595,7 @@ pub(crate) fn append_room_chat_sent_at(
             frontend,
             match_state,
             process_assets,
+            strings,
             true,
             false,
             line,
@@ -580,6 +607,7 @@ pub(crate) fn append_room_chat_sent_at(
             frontend,
             match_state,
             process_assets,
+            strings,
             line,
             sent_at,
         );
@@ -594,6 +622,7 @@ pub(crate) fn append_wol_lobby_chat(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     line: LanChatLine,
     sent_at: Option<u64>,
 ) {
@@ -602,6 +631,7 @@ pub(crate) fn append_wol_lobby_chat(
         frontend,
         match_state,
         process_assets,
+        strings,
         false,
         true,
         line,
@@ -614,6 +644,7 @@ fn append_chat_to(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     setup: bool,
     wol_lobby: bool,
     mut line: LanChatLine,
@@ -634,6 +665,7 @@ fn append_chat_to(
             frontend,
             match_state,
             process_assets,
+            strings,
         );
         (layout.chat_log, layout.page.scale, layout.chat_text_scale())
     } else if wol_lobby {
@@ -702,16 +734,18 @@ pub(crate) fn report_error(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     key: &str,
 ) {
-    let text = process_assets.csf_label(key, key).encode_utf16().collect();
+    let text = strings.label(key, key).encode_utf16().collect();
     //5E2700 uses -1 for the ordinary yellow message color.
     append_chat(
         renderer,
         frontend,
         match_state,
         process_assets,
+        strings,
         LanChatLine {
             text,
             color: u32::MAX,
@@ -729,6 +763,7 @@ pub(crate) fn dispatch(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     action: LanLobbyAction,
 ) -> Option<ClientStep> {
@@ -746,6 +781,7 @@ pub(crate) fn dispatch(
             frontend,
             match_state,
             process_assets,
+            strings,
             sounds,
         );
         if crate::app::lan_service::unavailable(platform, match_state) {
@@ -781,7 +817,7 @@ pub(crate) fn dispatch(
         }
         LanLobbyAction::Join { game_id, observe } => {
             match_state.session.take_network_room_return();
-            let reserved = reserved_names(process_assets);
+            let reserved = reserved_names(strings);
             let error = join_error(
                 &frontend.lan.as_ref().expect("active BB").lobby,
                 &name,
@@ -794,7 +830,15 @@ pub(crate) fn dispatch(
                     .expect("active BB")
                     .lobby
                     .set_enabled(true);
-                report_error(renderer, frontend, match_state, process_assets, sounds, key);
+                report_error(
+                    renderer,
+                    frontend,
+                    match_state,
+                    process_assets,
+                    strings,
+                    sounds,
+                    key,
+                );
             } else if let Some(game_id) = game_id {
                 let runtime = frontend.lan.as_mut().expect("active BB");
                 runtime.pending_join = Some(PendingJoin {
@@ -848,6 +892,7 @@ pub(crate) fn dispatch(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 LanChatLine {
                     text: display,
                     // `0x005DDEB9..0x005DDECA`: the echo uses `[0x7EEF44]`;
@@ -881,6 +926,7 @@ pub(crate) fn service_event(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     event: LanServiceEvent,
 ) {
@@ -900,6 +946,7 @@ pub(crate) fn service_event(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     sounds,
                     &name,
                     open,
@@ -916,7 +963,14 @@ pub(crate) fn service_event(
                     .expect("active BB")
                     .select_game(&name, game_id, change);
             }
-            rejoin_host(renderer, frontend, match_state, process_assets, sounds);
+            rejoin_host(
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                strings,
+                sounds,
+            );
         }
         LanServiceEvent::Players { game_id, players } => {
             if runtime.lobby.selected_game().map(|game| game.id) == game_id {
@@ -938,6 +992,7 @@ pub(crate) fn service_event(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 sounds,
                 "TXT_REQUEST_DENIED",
             );
@@ -1010,11 +1065,12 @@ fn rejoin_host(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
 ) {
     let observe = frontend.multiplayer_shell_runtime.lan_observer();
     let name = frontend.multiplayer_shell_runtime.local_participant().name;
-    let name_error = join_name_error(&name, &reserved_names(process_assets));
+    let name_error = join_name_error(&name, &reserved_names(strings));
     let Some(end) = frontend.lan.as_mut().and_then(|runtime| {
         runtime.rejoin_host(
             &mut match_state.session,
@@ -1028,7 +1084,15 @@ fn rejoin_host(
     let host = match end {
         RejoinEnd::HostDidNotReturn(host) => host,
         RejoinEnd::NameRefused(key) => {
-            return report_error(renderer, frontend, match_state, process_assets, sounds, key);
+            return report_error(
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                strings,
+                sounds,
+                key,
+            );
         }
     };
     let text = crate::i18n::tr_fill("VERA:LanHostDidNotReturn", &[("host", &host)]);
@@ -1037,6 +1101,7 @@ fn rejoin_host(
         frontend,
         match_state,
         process_assets,
+        strings,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -1062,6 +1127,7 @@ fn discovery_notice(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     name: &str,
     open: bool,
@@ -1073,7 +1139,7 @@ fn discovery_notice(
         "TXT_GAME_NOW_IN_PROGRESS"
     };
     let text = crate::assets::csf_file::format_csf(
-        &process_assets.csf_label(key, key),
+        &strings.label(key, key),
         &[crate::assets::csf_file::CsfArg::Str(name)],
     );
     let sound = if open {
@@ -1091,6 +1157,7 @@ fn discovery_notice(
         frontend,
         match_state,
         process_assets,
+        strings,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -1237,6 +1304,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut sounds,
             action,
         );
@@ -1411,6 +1479,7 @@ fn lobby_command(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     id: u16,
 ) -> Option<ClientStep> {
@@ -1425,6 +1494,7 @@ fn lobby_command(
         frontend,
         match_state,
         process_assets,
+        strings,
         sounds,
         action,
     )
@@ -1474,6 +1544,7 @@ fn handle_events(state: &mut AppState) {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     id,
                 );
@@ -1506,6 +1577,7 @@ fn handle_events(state: &mut AppState) {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                         action,
                     );
@@ -1584,6 +1656,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut sounds,
             key,
         );

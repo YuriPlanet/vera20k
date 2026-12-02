@@ -24,6 +24,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 
 use crate::app::types::SIM_TICK_MS;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -300,6 +301,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         wall_ms,
@@ -347,7 +349,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
             &state.diag,
             &mut state.frontend,
             &mut state.match_state,
-            &state.process_assets,
+            &state.strings,
             &mut sounds,
             &state.persistence,
             elapsed_score_ticks,
@@ -416,6 +418,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
                 build_campaign_score_screen_model(
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence.options_profile,
                     elapsed_score_ticks,
                 )
@@ -425,6 +428,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence.options_profile,
                     elapsed_seconds,
                     false,
@@ -556,6 +560,7 @@ pub(crate) fn play_outcome_eva(
 fn build_campaign_score_screen_model(
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     profile: &RetailOptionsProfile,
     elapsed_score_ticks: i32,
 ) -> crate::ui::campaign_score_shell::CampaignScoreScreenModel {
@@ -599,7 +604,7 @@ fn build_campaign_score_screen_model(
         &match_state.map_ranking,
         houses.unwrap_or_default(),
         side,
-        |key| resolve_campaign_score_label(process_assets, key),
+        |key| resolve_campaign_score_label(strings, key),
     );
     model.theme = process_assets
         .side_score_theme(
@@ -655,8 +660,8 @@ fn build_campaign_score_screen_model_from_sources(
     model
 }
 
-fn resolve_campaign_score_label(process_assets: &ProcessAssets, native_key: &str) -> String {
-    process_assets.csf_text(native_key)
+fn resolve_campaign_score_label(strings: &Strings, native_key: &str) -> String {
+    strings.text(native_key)
 }
 
 fn format_campaign_score_time(total_seconds: i32) -> String {
@@ -761,6 +766,7 @@ fn build_score_screen_model(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     options_profile: &RetailOptionsProfile,
     elapsed_seconds: i32,
     aborted: bool,
@@ -784,21 +790,21 @@ fn build_score_screen_model(
         snapshot.clone()
     };
     let raw_snapshot = &snapshot;
-    let computer = process_assets.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     let rows = resolve_score_rows(
         sim,
         raw_snapshot,
         &crate::app::presentation::house_ui::HouseUiSources::from_state(
             frontend,
             match_state,
-            &process_assets.csf,
+            strings.table(),
             &computer,
         ),
         |country| {
             crate::app::presentation::house_ui::country_display_name(
                 frontend,
                 match_state,
-                &process_assets.csf,
+                strings.table(),
                 sim,
                 country,
             )
@@ -911,6 +917,7 @@ pub(crate) fn build_aborted_score_screen_model(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     options_profile: &RetailOptionsProfile,
     elapsed_seconds: i32,
 ) -> crate::ui::score_shell::ScoreScreenModel {
@@ -918,6 +925,7 @@ pub(crate) fn build_aborted_score_screen_model(
         frontend,
         match_state,
         process_assets,
+        strings,
         options_profile,
         elapsed_seconds,
         true,
@@ -1395,7 +1403,7 @@ fn advance_in_game_runtime_mode(
             &state.diag,
             &state.frontend,
             &mut state.match_state,
-            &state.process_assets,
+            &state.strings,
             &mut sounds,
             &state.persistence,
         );
@@ -1474,6 +1482,7 @@ fn advance_in_game_runtime_mode(
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
             wall_ms,
@@ -1723,6 +1732,7 @@ fn advance_in_game_runtime_mode(
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 frame_committed,
@@ -1745,6 +1755,7 @@ fn advance_in_game_runtime_mode(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         decision,
@@ -1762,6 +1773,7 @@ fn after_frame(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     frame_committed: bool,
@@ -1806,6 +1818,7 @@ fn after_frame(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
             );
@@ -1838,6 +1851,7 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         frame_committed,
@@ -1887,6 +1901,7 @@ pub(crate) fn service_beside_tick(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -1950,6 +1965,7 @@ pub(crate) fn service_beside_tick(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         decision,
@@ -1979,6 +1995,7 @@ fn after_simulation_pass(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     decision: RuntimePassDecision,
@@ -2038,6 +2055,7 @@ fn after_simulation_pass(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
@@ -2046,7 +2064,7 @@ fn after_simulation_pass(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
         );
     }
@@ -2611,7 +2629,7 @@ fn advance_one_simulation_frame(
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
         );
         state
@@ -3080,7 +3098,7 @@ fn finish_simulation_frame(
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                         &state.persistence,
                         message,
@@ -3389,6 +3407,7 @@ fn finish_simulation_frame(
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         crate::ui::pause_menu::InGameMenuState::Menu,
@@ -3418,7 +3437,7 @@ fn finish_simulation_frame(
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         Some(owner) == local_house,
                         message,
@@ -3432,7 +3451,7 @@ fn finish_simulation_frame(
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         Some(owner) == local_house,
                         message,
@@ -3456,7 +3475,7 @@ fn finish_simulation_frame(
                             &state.diag,
                             &state.frontend,
                             &mut state.match_state,
-                            &state.process_assets,
+                            &state.strings,
                             &mut sounds,
                             &state.persistence,
                         );
@@ -3583,7 +3602,7 @@ fn finish_simulation_frame(
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence,
             );
@@ -3628,7 +3647,7 @@ fn finish_simulation_frame(
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence,
                 message,
@@ -3886,6 +3905,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &state.persistence,
                     *locked,
@@ -3917,7 +3937,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     &state.persistence,
                     csf_label,
@@ -3940,7 +3960,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     &state.persistence,
                     &name,
@@ -3964,7 +3984,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     &state.persistence,
                     &name,
@@ -4023,6 +4043,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
         );

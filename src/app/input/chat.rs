@@ -42,6 +42,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::sim::intern::InternedId;
 use crate::sim::skirmish_cheats::SkirmishCheat;
@@ -229,7 +230,7 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &state.persistence,
                     ChatTarget::Skirmish,
                 );
@@ -263,11 +264,7 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
         };
         // 0x0055E4E2: PlayerPtr's selected beacon picks the branch.
         if beacons::own_selected(&state.match_state) {
-            return open_beacon_edit(
-                &state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-            );
+            return open_beacon_edit(&state.frontend, &mut state.match_state, &state.strings);
         }
         return open_edit(
             &state.platform,
@@ -275,7 +272,7 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
             &state.diag,
             &state.frontend,
             &mut state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
             target,
         );
@@ -398,7 +395,7 @@ pub(crate) fn open_touch_edit(state: &mut AppState) -> bool {
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &state.persistence,
         target,
     );
@@ -453,7 +450,7 @@ fn open_edit(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     target: ChatTarget,
 ) -> bool {
@@ -467,17 +464,12 @@ fn open_edit(
             crate::app::match_runtime::network_match::shared_house_player_name(session, source)
         })
         .or_else(|| {
-            crate::app::presentation::house_ui::house_ui_name(
-                frontend,
-                match_state,
-                process_assets,
-                local,
-            )
+            crate::app::presentation::house_ui::house_ui_name(frontend, match_state, strings, local)
         })
     else {
         return false;
     };
-    let template = process_assets.csf_text("TXT_FROM");
+    let template = strings.text("TXT_FROM");
     let prefix = crate::assets::csf_file::format_csf(
         &template,
         &[crate::assets::csf_file::CsfArg::Str(&name)],
@@ -501,12 +493,12 @@ fn open_edit(
 fn open_beacon_edit(
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> bool {
     let Some(local) = local_house(&match_state.sim_runtime) else {
         return false;
     };
-    let prefix = process_assets.csf_text("TXT_BEACON_MESSAGE");
+    let prefix = strings.text("TXT_BEACON_MESSAGE");
     let rgb = crate::app::input::messages::player_line_rgb(frontend, match_state, local);
     let list = &mut match_state.match_presentation.message_list;
     if list.add_edit(&prefix, rgb, false) {
@@ -539,7 +531,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                     && let Some(name) = crate::app::presentation::house_ui::house_ui_name(
                         &state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         local,
                     )
                 {
@@ -555,7 +547,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                         &state.persistence,
                         &name,
@@ -660,7 +652,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence,
                 target,
@@ -681,7 +673,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     &state.persistence,
                     want,
@@ -707,7 +699,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence,
                 target,
@@ -1020,7 +1012,7 @@ pub(crate) fn send_to_all(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     text: &str,
@@ -1031,7 +1023,7 @@ pub(crate) fn send_to_all(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         ChatTarget::All,
@@ -1046,7 +1038,7 @@ fn send(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     target: ChatTarget,
@@ -1068,7 +1060,7 @@ fn send(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
         );
@@ -1090,7 +1082,7 @@ fn send(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         &name,
@@ -1214,7 +1206,7 @@ pub(crate) fn receive_packet(
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     name: &str,
@@ -1228,7 +1220,7 @@ pub(crate) fn receive_packet(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         name,

@@ -5,9 +5,9 @@
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::shell_paint;
 use crate::render::skirmish_shell_chrome::{SkirmishShellChromeAtlas, SkirmishShellChromeEntry};
@@ -39,7 +39,7 @@ pub(crate) fn render_saved_game_loading(
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -89,7 +89,7 @@ pub(crate) fn render_saved_game_loading(
         false => menu_area(width, height),
     };
     let layout = message_box_parts(1, area);
-    let body = process_assets.csf_label("TXT_LOADING", "Mission is loading. Please wait...");
+    let body = strings.label("TXT_LOADING", "Mission is loading. Please wait...");
     let shell_box = crate::ui::shell::modal::ShellBox::new(
         crate::ui::shell::descriptor::DialogResourceId(0xF0),
         body,
@@ -121,7 +121,7 @@ pub(crate) fn render_saved_game_loading(
         &renderer.bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         Some(atlas),
         tree,
         &shell_box,

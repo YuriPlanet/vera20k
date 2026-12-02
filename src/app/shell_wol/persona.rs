@@ -18,6 +18,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::assets::csf_file::{CsfArg, format_csf};
@@ -47,11 +48,11 @@ fn native_info_file(provider: Option<WolProvider>, directory: &Path) -> Option<W
 pub(super) fn load(
     wol: Option<&WolVisit>,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     name: &str,
 ) -> WolPersona {
     match info_file(wol, game_config) {
-        Some(file) => file.load_persona(name, &|key| process_assets.csf_text(key)),
+        Some(file) => file.load_persona(name, &|key| strings.text(key)),
         None => WolPersona::default(),
     }
 }
@@ -63,13 +64,13 @@ pub(super) fn load(
 pub(super) fn take_side_and_color(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     name: &str,
 ) {
     if let Some((country, color)) = persona_picks(
         info_file(frontend.wol.as_ref(), game_config).as_ref(),
         name,
-        &|key| process_assets.csf_text(key),
+        &|key| strings.text(key),
     ) {
         frontend
             .multiplayer_shell_runtime
@@ -90,12 +91,12 @@ fn persona_picks(
 pub(super) fn save(
     wol: Option<&WolVisit>,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persona: &mut WolPersona,
     name: &str,
 ) {
     if let Some(file) = info_file(wol, game_config) {
-        file.save_persona(persona, name, &|key| process_assets.csf_text(key));
+        file.save_persona(persona, name, &|key| strings.text(key));
     }
 }
 
@@ -122,16 +123,16 @@ pub(super) fn enter_wol_main(frontend: &mut FrontendState, game_config: Option<&
 pub(super) fn welcome_texts(
     frontend: &FrontendState,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Vec<(u16, String)> {
     let nickname = &frontend.wol_account.nickname;
     if nickname.is_empty() {
         return Vec::new();
     }
     profile_texts(
-        process_assets,
+        strings,
         nickname,
-        &load(frontend.wol.as_ref(), game_config, process_assets, nickname),
+        &load(frontend.wol.as_ref(), game_config, strings, nickname),
     )
 }
 
@@ -140,13 +141,13 @@ pub(super) fn welcome_texts(
 /// (`GUI:UnknownStats` for -1) and the update line (`GUI:WelcomeUpdate`
 /// with both date and time, else `GUI:Blank`).
 pub(super) fn profile_texts(
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     name: &str,
     persona: &WolPersona,
 ) -> Vec<(u16, String)> {
     let stat = |value: i32| {
         if value == -1 {
-            process_assets.csf_text("GUI:UnknownStats")
+            strings.text("GUI:UnknownStats")
         } else {
             value.to_string()
         }
@@ -154,21 +155,18 @@ pub(super) fn profile_texts(
     let heading = if name.is_empty() {
         String::new()
     } else {
-        format_csf(
-            &process_assets.csf_text("GUI:UserProfileLabel"),
-            &[CsfArg::Str(name)],
-        )
+        format_csf(&strings.text("GUI:UserProfileLabel"), &[CsfArg::Str(name)])
     };
     let update = if !persona.update_date.is_empty() && !persona.update_time.is_empty() {
         format_csf(
-            &process_assets.csf_text("GUI:WelcomeUpdate"),
+            &strings.text("GUI:WelcomeUpdate"),
             &[
                 CsfArg::Str(&persona.update_date),
                 CsfArg::Str(&persona.update_time),
             ],
         )
     } else {
-        process_assets.csf_text("GUI:Blank")
+        strings.text("GUI:Blank")
     };
     vec![
         (0x06EF, heading),
@@ -188,7 +186,7 @@ pub(super) fn profile_texts(
 pub(super) fn user_locales(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     result: Result<Vec<(String, i32)>, u32>,
 ) -> bool {
     let users = match result {
@@ -211,17 +209,12 @@ pub(super) fn user_locales(
     let Some(locale) = local else {
         return false;
     };
-    let mut persona = load(
-        frontend.wol.as_ref(),
-        game_config,
-        process_assets,
-        &nickname,
-    );
+    let mut persona = load(frontend.wol.as_ref(), game_config, strings, &nickname);
     persona.set_locale(locale, 2);
     save(
         frontend.wol.as_ref(),
         game_config,
-        process_assets,
+        strings,
         &mut persona,
         &nickname,
     );
@@ -248,17 +241,12 @@ pub(super) fn open_locale_page(frontend: &mut FrontendState, renderer: &Renderer
 /// format `0x0084A684`).
 pub(super) fn locale_count(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     count: i32,
 ) {
     let texts: Vec<(i32, String)> = (0..count.max(0))
-        .map(|locale| {
-            (
-                locale,
-                process_assets.csf_text(&format!("WOL:Locale{locale:02}")),
-            )
-        })
+        .map(|locale| (locale, strings.text(&format!("WOL:Locale{locale:02}"))))
         .collect();
     let Some(WolPage::Locale(page)) = frontend.wol.as_mut().map(|visit| &mut visit.page) else {
         return;
@@ -312,6 +300,7 @@ pub(crate) fn commit_auto_login(
 pub(super) fn open_add_buddy_query(
     frontend: &mut FrontendState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     opponent: &str,
@@ -325,7 +314,7 @@ pub(super) fn open_add_buddy_query(
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
     let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
     frontend.shell_controller.reset_to(ADD_BUDDY_DIALOG);
-    let question = add_buddy_text(frontend.wol.as_ref(), process_assets).unwrap_or_default();
+    let question = add_buddy_text(frontend.wol.as_ref(), strings).unwrap_or_default();
     if let Some(root) = sync(frontend, renderer) {
         let gui = frontend.shell_controller.gui_mut();
         page::set(gui, root, TEXT, Prop::Text, Value::Text(question));
@@ -339,15 +328,12 @@ pub(crate) struct AddBuddyQuery {
 }
 
 /// `0x122`'s question.
-pub(crate) fn add_buddy_text(
-    wol: Option<&WolVisit>,
-    process_assets: &ProcessAssets,
-) -> Option<String> {
+pub(crate) fn add_buddy_text(wol: Option<&WolVisit>, strings: &Strings) -> Option<String> {
     let WolPage::AddBuddyQuery(page) = &wol?.page else {
         return None;
     };
     Some(format_csf(
-        &process_assets.csf_text(ADD_BUDDY_TEXT_KEY),
+        &strings.text(ADD_BUDDY_TEXT_KEY),
         &[CsfArg::Str(&page.opponent)],
     ))
 }

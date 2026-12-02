@@ -30,6 +30,7 @@ use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::ui::game_screen::GameScreen;
 
 // ---------------------------------------------------------------------------
@@ -182,6 +183,7 @@ pub(crate) fn refresh_sidebar_projection(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -192,6 +194,7 @@ pub(crate) fn refresh_sidebar_projection(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         false,
@@ -208,6 +211,7 @@ pub(crate) fn republish_sidebar_projection(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -218,6 +222,7 @@ pub(crate) fn republish_sidebar_projection(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         true,
@@ -395,6 +400,7 @@ fn refresh_projection(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     reuse_sim_inputs: bool,
@@ -406,6 +412,7 @@ fn refresh_projection(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
     );
@@ -494,7 +501,7 @@ fn refresh_projection(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         owner,
         &inputs.sw_views,
@@ -521,7 +528,7 @@ fn refresh_projection(
         .cameo_candidates(
             sim,
             rules,
-            process_assets.csf.as_ref(),
+            strings.table(),
             owner,
             &inputs,
             &right_sw_views,
@@ -577,7 +584,7 @@ fn refresh_projection(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             &mut sounds,
             persistence,
         );
@@ -669,7 +676,7 @@ fn refresh_projection(
         .sidebar_projection
         .view_holds_for(&view_inputs);
     if !holds || crate::sim::live_read_check_enabled() {
-        let view = build_view(frontend, match_state, process_assets, &view_inputs, owner);
+        let view = build_view(frontend, match_state, strings, &view_inputs, owner);
         let projection = &mut match_state.match_presentation.sidebar_projection;
         if holds {
             assert_eq!(
@@ -693,7 +700,7 @@ fn refresh_projection(
 fn build_view(
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     inputs: &SidebarViewInputs,
     owner: crate::sim::intern::InternedId,
 ) -> SidebarView {
@@ -769,7 +776,7 @@ fn build_view(
         let entries = crate::app::presentation::observer_strip::observer_entries(
             frontend,
             match_state,
-            process_assets,
+            strings,
             sim,
             houses,
         );
@@ -1473,6 +1480,7 @@ fn refresh_radar_animation_source(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -1485,6 +1493,7 @@ fn refresh_radar_animation_source(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             wall_ms,
@@ -1556,6 +1565,7 @@ fn refresh_radar_animation_source(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             wall_ms,

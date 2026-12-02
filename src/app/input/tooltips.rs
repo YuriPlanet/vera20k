@@ -19,8 +19,8 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::sidebar_render::{current_sidebar_side, current_sidebar_view};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::map::entities::EntityCategory;
 use crate::render::batch::SpriteInstance;
@@ -103,7 +103,7 @@ pub(crate) fn on_mouse_move(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) {
     let now = now_ms(diag, match_state);
@@ -121,7 +121,7 @@ pub(crate) fn on_mouse_move(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             TextDemand::At(x, y),
         );
@@ -138,7 +138,7 @@ pub(crate) fn on_mouse_move(
                 renderer,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 persistence,
                 TextDemand::At(x, y),
             );
@@ -184,7 +184,7 @@ pub(crate) fn update(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> u64 {
     let now = now_ms(diag, match_state);
@@ -197,7 +197,7 @@ pub(crate) fn update(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             TextDemand::Pass(now),
         );
@@ -495,7 +495,7 @@ fn tactical_tip_text(
     platform: &PlatformState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> String {
     let input = &match_state.input;
     let Some(view) = match_state.sim_view() else {
@@ -510,13 +510,13 @@ fn tactical_tip_text(
     }
     // CursorCheat returns coordinates before reaching the entity picker.
     if input.cursor_coordinates {
-        return tactical_tip_at_cursor(platform, frontend, match_state, process_assets, view);
+        return tactical_tip_at_cursor(platform, frontend, match_state, strings, view);
     }
     tactical_hover_text(
         &match_state.sim_runtime,
         &input.tactical_tip_seen,
         input.cursor_px(),
-        || tactical_tip_at_cursor(platform, frontend, match_state, process_assets, view),
+        || tactical_tip_at_cursor(platform, frontend, match_state, strings, view),
     )
 }
 
@@ -541,7 +541,7 @@ fn tactical_tip_at_cursor(
     platform: &PlatformState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     view: crate::sim::runtime::SimView<'_>,
 ) -> String {
     let input = &match_state.input;
@@ -559,7 +559,7 @@ fn tactical_tip_at_cursor(
     tactical_world_tip_text_for_viewer(
         view,
         source,
-        process_assets.csf.as_ref(),
+        strings.table(),
         world,
         input.cursor_coordinates,
         match_state.sim_runtime.frame(),
@@ -571,7 +571,7 @@ pub(crate) fn answer_kept_tactical_tip(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) {
     let input = &match_state.input;
@@ -594,7 +594,7 @@ pub(crate) fn answer_kept_tactical_tip(
     {
         // Prepare during the show delay as well. It can expire while the
         // tick owns the world, before the next opportunity to pick.
-        let text = tactical_tip_text(platform, frontend, match_state, process_assets);
+        let text = tactical_tip_text(platform, frontend, match_state, strings);
         *input.tactical_tip_seen.borrow_mut() = (input.cursor_px(), text);
     } else {
         input.tactical_tip_seen.borrow_mut().1.clear();
@@ -639,11 +639,11 @@ fn dynamic_tip_text(
 /// gadget's enable test fails. Cameo tips return before this step, and the
 /// repair/sell ids never reach it. `disabled == false` returns the tip
 /// unchanged, so this is the native branch, not an added gate.
-fn with_disabled_suffix(process_assets: &ProcessAssets, tip: String, disabled: bool) -> String {
+fn with_disabled_suffix(strings: &Strings, tip: String, disabled: bool) -> String {
     if !disabled || tip.is_empty() {
         return tip;
     }
-    let suffix = process_assets.csf_text(TIP_LABEL_DISABLED);
+    let suffix = strings.text(TIP_LABEL_DISABLED);
     format_csf(
         TIP_DISABLED_FORMAT,
         &[CsfArg::Str(&tip), CsfArg::Str(&suffix)],
@@ -666,16 +666,14 @@ fn sidebar_button_tip(view: &SidebarView, id: u16) -> Option<(&'static str, bool
 }
 
 fn sidebar_button_tip_text(
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     cursor: CursorVisibility,
     view: &SidebarView,
     id: u16,
 ) -> String {
     dynamic_tip_text(cursor, || {
         sidebar_button_tip(view, id)
-            .map(|(label, disabled)| {
-                with_disabled_suffix(process_assets, process_assets.csf_text(label), disabled)
-            })
+            .map(|(label, disabled)| with_disabled_suffix(strings, strings.text(label), disabled))
             .unwrap_or_default()
     })
 }
@@ -765,7 +763,7 @@ fn sync_in_game_regions(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     demand: TextDemand,
 ) {
@@ -774,7 +772,7 @@ fn sync_in_game_regions(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         demand,
     );
@@ -793,7 +791,7 @@ fn in_game_regions(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     demand: TextDemand,
 ) -> Vec<TipRegion> {
@@ -833,7 +831,7 @@ fn in_game_regions(
         ),
         &|| {
             dynamic_tip_text(cursor, || {
-                tactical_tip_text(platform, frontend, match_state, process_assets)
+                tactical_tip_text(platform, frontend, match_state, strings)
             })
         },
     ));
@@ -846,9 +844,8 @@ fn in_game_regions(
     );
     regions.push(region(ID_POWER_TIP, tip_rect(frame, power_rect), &|| {
         dynamic_tip_text(cursor, || {
-            process_assets
-                .csf
-                .as_ref()
+            strings
+                .table()
                 .map(|csf| {
                     format_csf(
                         csf.text(TIP_LABEL_POWER_DRAIN).as_ref(),
@@ -864,25 +861,25 @@ fn in_game_regions(
     for (i, tab) in view.tabs.iter().enumerate() {
         let id = ID_TAB_BASE + i as u16;
         regions.push(region(u32::from(id), tip_rect(frame, tab.rect), &|| {
-            sidebar_button_tip_text(process_assets, cursor, view, id)
+            sidebar_button_tip_text(strings, cursor, view, id)
         }));
     }
     regions.push(region(
         crate::app::input::chrome_input::ID_REPAIR as u32,
         tip_rect(frame, view.repair_button.rect),
-        &|| process_assets.csf_text("TXT_REPAIR_MODE"),
+        &|| strings.text("TXT_REPAIR_MODE"),
     ));
     regions.push(region(
         crate::app::input::chrome_input::ID_SELL as u32,
         tip_rect(frame, view.sell_button.rect),
-        &|| process_assets.csf_text("TXT_SELL_MODE"),
+        &|| strings.text("TXT_SELL_MODE"),
     ));
     for (id, button) in [
         (ID_SCROLL_DOWN, &view.scroll_down_button),
         (ID_SCROLL_UP, &view.scroll_up_button),
     ] {
         regions.push(region(u32::from(id), tip_rect(frame, button.rect), &|| {
-            sidebar_button_tip_text(process_assets, cursor, view, id)
+            sidebar_button_tip_text(strings, cursor, view, id)
         }));
     }
     let game_mode_nonzero = match_state.session_mode().is_nonzero();
@@ -891,7 +888,7 @@ fn in_game_regions(
         .zip(&view.top_buttons)
     {
         regions.push(region(u32::from(id), tip_rect(frame, button.rect), &|| {
-            process_assets.csf_text(label)
+            strings.text(label)
         }));
     }
     for (slot, item) in view.items.iter().enumerate() {
@@ -911,16 +908,10 @@ fn in_game_regions(
                             ))
                         })
                         .map_or(0, |sw| sw.money_amount);
-                    let money_format = process_assets
-                        .csf
-                        .as_ref()
-                        .map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
+                    let money_format = strings.table().map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
                     superweapon_money_tip(money_format.as_deref(), &item.display_name, amount)
                 } else {
-                    let money_format = process_assets
-                        .csf
-                        .as_ref()
-                        .map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
+                    let money_format = strings.table().map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
                     cameo_tip_text(
                         money_format.as_deref(),
                         &item.display_name,
@@ -950,7 +941,7 @@ fn in_game_regions(
         regions.push(region(
             u32::from(id),
             TipRect::new(rect.x, rect.y, rect.w, rect.h),
-            &|| process_assets.csf_text(label),
+            &|| strings.text(label),
         ));
     }
     // Phobos left superweapon sidebar: `SWButtonClass` shows the same super
@@ -968,10 +959,7 @@ fn in_game_regions(
                             Some(crate::sim::superweapon::financial_type(rules, super_type))
                         })
                         .map_or(0, |super_type| super_type.money_amount);
-                    let money_format = process_assets
-                        .csf
-                        .as_ref()
-                        .map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
+                    let money_format = strings.table().map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
                     superweapon_money_tip(money_format.as_deref(), &entry.view.display_name, amount)
                 });
                 regions.push(TipRegion {

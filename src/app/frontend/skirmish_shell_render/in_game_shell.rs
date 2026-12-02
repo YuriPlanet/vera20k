@@ -11,9 +11,9 @@ use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -273,7 +273,7 @@ impl<'a> InGamePaint<'a> {
         bit_font: &BitFont,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         ui: &DialogController,
         ids: &[u16],
         style: super::gui_paint::GuiStyle<'_>,
@@ -284,7 +284,7 @@ impl<'a> InGamePaint<'a> {
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 ui.gui(),
                 root,
                 ids,
@@ -301,7 +301,7 @@ impl<'a> InGamePaint<'a> {
         bit_font: &BitFont,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         gui: &vera20k_gui::Gui,
         root: vera20k_gui::NodeId,
         ids: &[u16],
@@ -325,7 +325,7 @@ impl<'a> InGamePaint<'a> {
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 atlas,
                 gui,
                 node,
@@ -354,7 +354,7 @@ pub(super) fn paint_dialog(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     dialog: &InGameDialog,
     extras: impl FnOnce(&mut InGamePaint<'_>, &DialogController),
@@ -376,10 +376,10 @@ pub(super) fn paint_dialog(
         match u16::try_from(id).ok()? {
             TITLE => dialog
                 .title
-                .map(|(key, fallback)| process_assets.csf_label(key, fallback)),
+                .map(|(key, fallback)| strings.label(key, fallback)),
             FOOTER => crate::app::input::dialog_page::help(ui, under)
-                .map(|key| process_assets.csf_label(key, (dialog.help_fallback)(key))),
-            _ => Some(process_assets.csf_label(key, fallback)),
+                .map(|key| strings.label(key, (dialog.help_fallback)(key))),
+            _ => Some(strings.label(key, fallback)),
         }
     };
     let style = super::gui_paint::GuiStyle {
@@ -394,7 +394,7 @@ pub(super) fn paint_dialog(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         ui,
         &[lower, TITLE],
         style,
@@ -405,7 +405,7 @@ pub(super) fn paint_dialog(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         ui,
         &[FOOTER],
         style,

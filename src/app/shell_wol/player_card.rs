@@ -13,10 +13,10 @@ use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
 use crate::app::shell_wol::buddies::WolBuddies;
+use crate::app::strings::Strings;
 use crate::app::web_link;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::geom::RectPx;
@@ -98,7 +98,7 @@ fn buttons(layout: &WolPlayerCardLayout, own: bool) -> [(u16, RectPx); 4] {
 
 /// Puts the open card's buttons on its box, the first one by whose card it
 /// is, each taking a press while it can act.
-pub(super) fn sync(frontend: &mut FrontendState, process_assets: &ProcessAssets, gpu: &GpuContext) {
+pub(super) fn sync(frontend: &mut FrontendState, strings: &Strings, gpu: &GpuContext) {
     let Some(name) = card(frontend.wol.as_ref()).map(|card| card.name.clone()) else {
         return;
     };
@@ -111,7 +111,7 @@ pub(super) fn sync(frontend: &mut FrontendState, process_assets: &ProcessAssets,
     .collect();
     let value = country_value(frontend.wol.as_ref(), gpu);
     let layout = layout(frontend.wol.as_ref(), gpu);
-    let shown = rows(frontend, process_assets, &name);
+    let shown = rows(frontend, strings, &name);
     // Each shown row hovers from its caption to its value's end.
     let rows: Vec<RectPx> = (layout.rows.iter().take(shown.len()))
         .map(|(caption, value)| {
@@ -136,7 +136,7 @@ pub(super) fn sync(frontend: &mut FrontendState, process_assets: &ProcessAssets,
             let [w, h] = scale.art_size(entry.pixel_size[0], entry.pixel_size[1]);
             RectPx::new(x, y, w.round() as i32, h.round() as i32)
         });
-    let status = status_help(frontend, process_assets).unwrap_or_default();
+    let status = status_help(frontend, strings).unwrap_or_default();
     // Each row's caption and value, then the status line.
     let statics = |id: u16| {
         if id == CARD_STATUS {
@@ -225,13 +225,10 @@ fn own_locale(frontend: &FrontendState) -> i32 {
 }
 
 /// Change Country: `0xFE`'s rows, every `WOL:Locale%02d`, with yours lit.
-fn open_countries(frontend: &mut FrontendState, process_assets: &ProcessAssets, gpu: &GpuContext) {
-    let rows = locale_rows((0..LOCALE_COUNT).map(|locale| {
-        (
-            locale,
-            process_assets.csf_text(&format!("WOL:Locale{locale:02}")),
-        )
-    }));
+fn open_countries(frontend: &mut FrontendState, strings: &Strings, gpu: &GpuContext) {
+    let rows = locale_rows(
+        (0..LOCALE_COUNT).map(|locale| (locale, strings.text(&format!("WOL:Locale{locale:02}")))),
+    );
     let locale = own_locale(frontend);
     if let Some(value) = country_value(frontend.wol.as_ref(), gpu)
         && let Some(ui) = card_ui_mut(frontend.wol.as_mut())
@@ -304,7 +301,7 @@ pub(super) fn button(
     frontend: &mut FrontendState,
     platform: &mut PlatformState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     id: u16,
 ) {
@@ -316,7 +313,7 @@ pub(super) fn button(
             frontend,
             platform,
             match_state,
-            process_assets,
+            strings,
             renderer,
             name,
             action,
@@ -328,7 +325,7 @@ fn act(
     frontend: &mut FrontendState,
     platform: &mut PlatformState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     name: String,
     action: WolCardAction,
@@ -340,12 +337,12 @@ fn act(
                 frontend,
                 platform,
                 match_state,
-                process_assets,
+                strings,
                 renderer,
                 Some(&name),
             );
         }
-        WolCardAction::Country => open_countries(frontend, process_assets, &renderer.gpu),
+        WolCardAction::Country => open_countries(frontend, strings, &renderer.gpu),
         WolCardAction::Buddy => match buddy(&frontend.wol_buddies, &name) {
             Some(known) => super::buddies::remove(frontend, &known),
             None => super::buddies::add(frontend, name),
@@ -367,10 +364,7 @@ pub(super) fn key_press(wol: Option<&WolVisit>, code: Option<KeyCode>) -> bool {
 
 /// The hovered button's help while the card is open, else the help of the
 /// row under the pointer.
-pub(super) fn status_help(
-    frontend: &FrontendState,
-    process_assets: &ProcessAssets,
-) -> Option<String> {
+pub(super) fn status_help(frontend: &FrontendState, strings: &Strings) -> Option<String> {
     let ui = card_ui(frontend.wol.as_ref())?;
     let card = ui.card.as_ref()?;
     let open = ui.countries_open();
@@ -388,7 +382,7 @@ pub(super) fn status_help(
             let row = hovered.and_then(|id| id.checked_sub(CARD_ROWS));
             let help = row
                 .and_then(|row| {
-                    rows(frontend, process_assets, &card.name)
+                    rows(frontend, strings, &card.name)
                         .into_iter()
                         .nth(usize::from(row))
                 })
@@ -397,7 +391,7 @@ pub(super) fn status_help(
         }
     };
     Some(crate::i18n::fill(
-        &process_assets.csf_text(key),
+        &strings.text(key),
         &[("name", &card.name)],
     ))
 }
@@ -414,8 +408,8 @@ struct CardRow {
 /// own card always, Unknown without one), the season's rank and OS or
 /// Unranked, and the season's wins and losses. The badge and the season
 /// explain themselves under the pointer.
-fn rows(frontend: &FrontendState, process_assets: &ProcessAssets, name: &str) -> Vec<CardRow> {
-    let label = |key: &str| process_assets.csf_text(key);
+fn rows(frontend: &FrontendState, strings: &Strings, name: &str) -> Vec<CardRow> {
+    let label = |key: &str| strings.text(key);
     let row = |caption: &str, value: String| CardRow {
         caption: label(caption),
         value,
@@ -429,7 +423,7 @@ fn rows(frontend: &FrontendState, process_assets: &ProcessAssets, name: &str) ->
         ..row("VERA:Username", name.to_owned())
     }];
     rows.extend(clan(frontend.wol.as_ref(), name).map(|clan| row("GUI:Clan", clan)));
-    let country = super::lobby::locale_name(frontend.wol.as_ref(), process_assets, name)
+    let country = super::lobby::locale_name(frontend.wol.as_ref(), strings, name)
         .or_else(|| own(&frontend.wol_account, name).then(|| label("WOL:Locale00")));
     rows.extend(country.map(|country| row("VERA:Country", country)));
     let ladder = frontend
@@ -462,15 +456,15 @@ fn rows(frontend: &FrontendState, process_assets: &ProcessAssets, name: &str) ->
 /// The open card's rows and buttons.
 pub(crate) fn view(
     frontend: &FrontendState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gpu: &GpuContext,
 ) -> Option<PlayerCardView> {
     let card = card(frontend.wol.as_ref())?;
     let name = card.name.as_str();
     let own = own(&frontend.wol_account, name);
-    let label = |key: &str| process_assets.csf_text(key);
+    let label = |key: &str| strings.text(key);
     let badge = super::lobby::player_badge(&frontend.wol_lobby_globals, name);
-    let rows = rows(frontend, process_assets, name)
+    let rows = rows(frontend, strings, name)
         .into_iter()
         .map(|row| (row.caption, row.value))
         .collect();

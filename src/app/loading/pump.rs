@@ -1307,6 +1307,7 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             crate::ui::lan_shell::LanChatLine {
                 text: text.encode_utf16().collect(),
                 color: u32::MAX,
@@ -1451,6 +1452,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         wall_ms,
@@ -2524,7 +2526,7 @@ fn poll_network_load_wait(
             // Retire the held result and its asset lease through the normal
             // failure path before the world can be installed.
             state.frontend.loading_session = Some(session);
-            let text = state.process_assets.csf_text("TXT_SYSTEM_NOT_RESPONDING");
+            let text = state.strings.text("TXT_SYSTEM_NOT_RESPONDING");
             return Ok(LoadingPump::Failed(anyhow::anyhow!(text)));
         }
         let LoadingStage::AwaitingPeers { result, .. } = session.stage else {
@@ -2865,7 +2867,7 @@ pub(crate) fn selected_map_start_assignments(
 fn ensure_loading_composition_snapshot(
     gpu: &GpuContext,
     frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
 ) {
     let snapshot = {
         let Some(session) = frontend.loading_session.as_ref() else {
@@ -2898,7 +2900,7 @@ fn ensure_loading_composition_snapshot(
                 build_loading_composition(
                     initial.map_data(),
                     launch_session,
-                    process_assets.csf.as_ref(),
+                    strings.table(),
                     render_size,
                     scale,
                     &assignments,
@@ -2915,7 +2917,7 @@ fn ensure_loading_composition_snapshot(
                 let assignments = selected_map_start_assignments(launch_session, Some(projection));
                 build_random_map_loading_composition(
                     launch_session,
-                    process_assets.csf.as_ref(),
+                    strings.table(),
                     render_size,
                     scale,
                     preview,
@@ -2935,7 +2937,7 @@ fn ensure_loading_composition_snapshot(
         let snapshot = {
             let mut snapshot = snapshot;
             if let Some(country) = native.late_country_loading.as_ref() {
-                snapshot.bind_country_loading(country, process_assets.csf.as_ref());
+                snapshot.bind_country_loading(country, strings.table());
             }
             snapshot
         };
@@ -2979,6 +2981,7 @@ pub(crate) fn ensure_native_loading_atlas(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
 ) -> anyhow::Result<()> {
     if !is_native_loading_session(frontend) {
@@ -3031,7 +3034,7 @@ pub(crate) fn ensure_native_loading_atlas(
             .ok_or_else(|| anyhow::anyhow!("campaign loading lost its asset manager"))?;
         let mut metadata = crate::rules::campaign_loading::CampaignLoadingMetadata::default();
         let mut names = match_state.campaign_names.clone();
-        let csf = process_assets.csf.as_ref().ok_or_else(|| {
+        let csf = strings.table().ok_or_else(|| {
             anyhow::anyhow!("campaign loading requires the initialized CSF table")
         })?;
         // Original Full_Init686D46 opens MISSIONMD for the current filename.
@@ -3105,7 +3108,7 @@ pub(crate) fn ensure_native_loading_atlas(
         return Ok(());
     }
     let variant = selected_loading_art_variant(frontend);
-    ensure_loading_composition_snapshot(&renderer.gpu, frontend, process_assets);
+    ensure_loading_composition_snapshot(&renderer.gpu, frontend, strings);
     // DrawLoading553311..5533C0 asks the current mode's Cooperative slot,
     // then selects by ScenarioName rather than the active progress record.
     let cooperative_background = frontend
@@ -3307,6 +3310,7 @@ pub(crate) fn render_loading_screen(
         &mut state.frontend,
         &mut state.match_state,
         &mut state.process_assets,
+        &state.strings,
         &mut state.audio,
         encoder,
         destination,
@@ -3325,6 +3329,7 @@ fn encode_loading_screen(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -3346,6 +3351,7 @@ fn encode_loading_screen(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
     )?;
     if let Some(session) = frontend.loading_session.as_mut()
@@ -3411,6 +3417,7 @@ pub(crate) fn advance_hidden_network_loading(state: &mut AppState) {
         &mut state.frontend,
         &mut state.match_state,
         &mut state.process_assets,
+        &state.strings,
         &mut state.audio,
     )
     .and_then(|()| advance_loading(state, false))
@@ -3446,7 +3453,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     &state.persistence,
                     destroyed,
@@ -3579,6 +3586,7 @@ fn fail_loading_with(
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 text,
             );
@@ -3627,6 +3635,7 @@ pub(crate) fn present_saved_game_loading(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     persistence: &crate::app::persistence::PersistenceState,
 ) -> anyhow::Result<bool> {
     if !crate::app::App::ensure_skirmish_shell_chrome(
@@ -3657,7 +3666,7 @@ pub(crate) fn present_saved_game_loading(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         &mut encoder,
         &output.texture,

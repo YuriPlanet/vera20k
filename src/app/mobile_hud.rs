@@ -375,7 +375,8 @@ fn apply(state: &mut AppState, command: Command) {
                     &state.diag,
                     &mut state.frontend,
                     &mut state.match_state,
-                    &mut state.process_assets,
+                    &state.process_assets,
+                    &mut state.strings,
                     &mut state.audio,
                     &mut state.persistence,
                     bar,
@@ -417,7 +418,7 @@ fn apply(state: &mut AppState, command: Command) {
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence,
             );
@@ -477,6 +478,7 @@ fn sidebar(state: &mut AppState, action: SidebarAction) {
         &mut state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &mut state.persistence,
         action,
@@ -524,7 +526,7 @@ fn select_type(state: &mut AppState, type_name: &str) {
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &mut sounds,
         &state.persistence,
         keep,
@@ -548,7 +550,7 @@ fn select(state: &mut AppState, ids: Vec<u64>) {
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &mut sounds,
         &state.persistence,
         ids,
@@ -671,7 +673,7 @@ fn building_order(state: &mut AppState, action: &str) {
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &mut sounds,
         &state.persistence,
         &owner,
@@ -920,7 +922,7 @@ fn snapshot(state: &mut AppState) -> Value {
     let match_state = &state.match_state;
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
-    let csf = state.process_assets.csf.as_ref();
+    let csf = state.strings.table();
 
     let aim = input.targeting_mode.as_ref().map(|mode| match mode {
         crate::app::types::TargetingMode::BuildingPlacement(_) => "building",

@@ -7,8 +7,8 @@ use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::ui::shell::connection::{self, ConnectionButton, ConnectionLayout, connection_layout};
 use crate::ui::shell::page::PageEvent;
@@ -79,7 +79,7 @@ fn pointer(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     down: Option<bool>,
@@ -143,7 +143,7 @@ fn pointer(
                     &frontend.screen,
                     match_state,
                     persistence,
-                    process_assets,
+                    strings,
                     row,
                 )
             }
@@ -165,7 +165,7 @@ pub(crate) fn cursor_moved(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -174,7 +174,7 @@ pub(crate) fn cursor_moved(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         None,
@@ -186,7 +186,7 @@ pub(crate) fn mouse(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
     button: MouseButton,
@@ -198,7 +198,7 @@ pub(crate) fn mouse(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             Some(pressed),

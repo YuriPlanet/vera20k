@@ -546,6 +546,7 @@ pub(crate) fn render_game(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.persistence,
         vsw,
         vsh,
@@ -717,7 +718,7 @@ pub(crate) fn render_game(
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &state.persistence,
     );
     let after_sidebar = render_started.map(|_| Instant::now());
@@ -1075,6 +1076,7 @@ pub(crate) fn render_game(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.persistence,
         encoder,
         &composition_view,
@@ -1319,7 +1321,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend.screen,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
             kind,
             &mut banner_huds,
@@ -1355,7 +1357,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
             &mut edit_hud,
         );
@@ -1374,7 +1376,7 @@ fn upload_to_gpu(
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &state.persistence,
     );
     let mut timer_hud = std::mem::take(&mut state.match_state.match_presentation.super_timer_hud);
@@ -1396,7 +1398,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
         );
         super_timer_fill.extend(boxes);
@@ -1415,7 +1417,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
         );
         let layout_parts = &mut state.match_state.match_presentation.added_part_huds.field;

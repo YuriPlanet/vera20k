@@ -13,8 +13,8 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::instances::CellVisibilityState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::types::{
     CursorFeedbackKind, CursorId, HoverTargetKind, ScrollDir, SoftwareCursorSequence,
 };
@@ -157,7 +157,7 @@ pub(crate) fn answer_kept_questions(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) {
     let targets = CursorTargets::read(platform, frontend, match_state);
@@ -183,7 +183,7 @@ pub(crate) fn answer_kept_questions(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     );
 }

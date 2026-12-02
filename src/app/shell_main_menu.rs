@@ -17,6 +17,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::ui::main_menu_dialogs::options::LauncherParentResult;
@@ -35,13 +36,13 @@ use crate::util::time::{Duration, Instant};
 pub(crate) fn use_language(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     tag: &str,
 ) -> bool {
     if !crate::i18n::select(tag) {
         return false;
     }
-    refresh_string_key_labels(frontend, match_state, process_assets);
+    refresh_string_key_labels(frontend, match_state, strings);
     true
 }
 
@@ -50,17 +51,16 @@ pub(crate) fn use_language(
 pub(crate) fn refresh_string_key_labels(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
 ) {
-    if let Some(csf) = process_assets.csf.as_mut() {
-        crate::i18n::apply(csf);
+    if let Some(csf) = strings.apply_language() {
         crate::map::scenario_sources::relabel_records(
             &mut frontend.scenario_catalog.records_mut(),
             csf,
         );
     }
-    crate::app::loading::transitions::resolve_status_texts(frontend, match_state, process_assets);
-    crate::app::input::keyboard::refresh_title(frontend, process_assets);
+    crate::app::loading::transitions::resolve_status_texts(frontend, match_state, strings);
+    crate::app::input::keyboard::refresh_title(frontend, strings);
     // The login form keeps its status line as resolved text; the rest of
     // that page resolves every frame.
     if let Some(visit) = frontend.wol.as_mut()
@@ -78,13 +78,13 @@ pub(crate) fn toggle_string_keys_view(
     window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
 ) {
     if !crate::i18n::string_keys_enabled() {
         return;
     }
     let keys = crate::i18n::toggle_string_keys();
-    refresh_string_key_labels(frontend, match_state, process_assets);
+    refresh_string_key_labels(frontend, match_state, strings);
     log::info!("String keys: {}", if keys { "keys" } else { "values" });
     window.request_redraw();
 }
@@ -335,6 +335,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         model: crate::ui::score_shell::ScoreScreenModel,
         title: String,
         detail: String,
@@ -343,8 +344,8 @@ impl App {
         // The page draws the main menu's chrome, dropped for the match.
         Self::ensure_main_menu_shell_chrome(renderer, frontend, process_assets);
         let texts = ScoreTexts {
-            game: format_game_number(&model, &process_assets.csf_text("TXT_GAME")),
-            time: format_elapsed(&model, &process_assets.csf_text("TXT_TIME_FORMAT_HOURS")),
+            game: format_game_number(&model, &strings.text("TXT_GAME")),
+            time: format_elapsed(&model, &strings.text("TXT_TIME_FORMAT_HOURS")),
             headers: [
                 "GUI:Player",
                 "GUI:Kills",
@@ -352,7 +353,7 @@ impl App {
                 "GUI:Built",
                 "GUI:Score",
             ]
-            .map(|key| process_assets.csf_text(key)),
+            .map(|key| strings.text(key)),
         };
         // A rules set may name its own picture for this country
         // (`[EndGameScreens]`). A name the install cannot open is not fatal:
@@ -406,6 +407,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         model: crate::ui::campaign_score_shell::CampaignScoreScreenModel,
         title: String,
@@ -428,7 +430,7 @@ impl App {
             .theme
             .clone()
             .unwrap_or_else(|| crate::app::match_runtime::scenario_exit::SCORE_THEME.to_owned());
-        let page = CampaignScorePage::open(&model, |key| process_assets.csf_text(key), now);
+        let page = CampaignScorePage::open(&model, |key| strings.text(key), now);
         frontend.campaign_score_page = Some(page);
         frontend.shell_first_paint_slide = None;
         frontend.screen = GameScreen::MissionResult { title, detail };
@@ -490,6 +492,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         model: crate::ui::campaign_score_shell::CampaignEndModel,
     ) {
         use crate::ui::campaign_score_shell::{CAMPAIGN_END_DIALOG, CampaignScorePage};
@@ -499,7 +502,7 @@ impl App {
         }
         let page = CampaignScorePage::open_campaign_end(
             model,
-            |key| process_assets.csf_label(key, ""),
+            |key| strings.label(key, ""),
             Instant::now(),
         );
         frontend.campaign_score_page = Some(page);
@@ -742,6 +745,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &state.persistence,
                 );
@@ -759,6 +763,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
             );
         }
@@ -810,6 +815,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) {
         if process_assets.uses_client_catalog()
@@ -817,7 +823,7 @@ impl App {
                 || frontend.scenario_catalog.shell_maps().is_empty())
         {
             Self::open_shell_notice(
-                window, renderer, frontend, process_assets, options_profile,
+                window, renderer, frontend, process_assets, strings, options_profile,
                 "No playable skirmish maps were found in this mod's client catalog. Check that the full mod folder was extracted.".into(),
             );
             return;
@@ -871,6 +877,7 @@ impl App {
         frontend: &mut FrontendState,
         input: &MatchInputState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
     ) -> Result<()> {
@@ -909,15 +916,7 @@ impl App {
             process_assets,
         );
         crate::app::frontend::status_screen::render(
-            renderer,
-            frontend,
-            input,
-            process_assets,
-            encoder,
-            view,
-            &title,
-            &text,
-            buttons,
+            renderer, frontend, input, strings, encoder, view, &title, &text, buttons,
         );
         Ok(())
     }
@@ -931,7 +930,7 @@ impl App {
         platform: &PlatformState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
-        process_assets: &mut ProcessAssets,
+        strings: &mut Strings,
     ) -> Option<Instant> {
         if !crate::i18n::string_keys_enabled() {
             return None;
@@ -939,8 +938,8 @@ impl App {
         let settings_dir = platform
             .game_config()
             .map(|config| config.paths.settings_dir().to_path_buf());
-        if frontend.language_files.poll(settings_dir.as_deref()) {
-            refresh_string_key_labels(frontend, match_state, process_assets);
+        if strings.poll_language_files(settings_dir.as_deref()) {
+            refresh_string_key_labels(frontend, match_state, strings);
             platform.window.request_redraw();
         }
         Some(Instant::now() + Duration::from_secs(1))
@@ -954,6 +953,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &AppAudioRuntime,
         options_profile: &RetailOptionsProfile,
     ) {
@@ -970,7 +970,7 @@ impl App {
             platform,
             &renderer.performance_overlay,
             frontend.shell_route,
-            process_assets,
+            strings,
             audio.launcher_audio_available(),
             options_profile,
         );
@@ -988,13 +988,13 @@ impl App {
         platform: &PlatformState,
         performance_overlay: &PerformanceOverlay,
         shell_route: ShellRoute,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         launcher_audio_available: bool,
         options_profile: &RetailOptionsProfile,
     ) -> crate::ui::main_menu_dialogs::OptionsDialogState {
         use crate::app::persistence::options::launcher::launcher_dialog_from_profile;
 
-        let labels = Self::launcher_options_labels(shell_route, process_assets);
+        let labels = Self::launcher_options_labels(shell_route, strings);
         // The Display list is VERA's own: it reads the screens attached now, so
         // a screen plugged in or removed since the last launch shows correctly.
         let displays = crate::app::display_target::current_displays(&platform.window)
@@ -1021,19 +1021,16 @@ impl App {
     /// The Options captions the string table names, in the language in use.
     pub(crate) fn launcher_options_labels(
         shell_route: ShellRoute,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
     ) -> crate::ui::main_menu_dialogs::options::LauncherOptionsLabels {
         let mut labels =
             crate::ui::main_menu_dialogs::options::LauncherOptionsLabels::resolve(&|key| {
                 // The labels' own fallbacks stand in while no table is loaded.
-                process_assets
-                    .csf
-                    .is_some()
-                    .then(|| process_assets.csf_text(key))
+                strings.table().is_some().then(|| strings.text(key))
             });
         // VERA's Esc menu opens Options over a page: the button returns there.
         if shell_route != ShellRoute::MainMenu {
-            labels.set("GUI:MainMenu", process_assets.csf_label("GUI:Back", "Back"));
+            labels.set("GUI:MainMenu", strings.label("GUI:Back", "Back"));
         }
         labels
     }
@@ -1053,6 +1050,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &mut Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
         cues: Vec<PageCue>,
@@ -1078,6 +1076,7 @@ impl App {
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 event,
@@ -1143,6 +1142,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &mut state.process_assets,
+            &mut state.strings,
             &mut state.audio,
             &mut state.persistence,
             output.cues,
@@ -1150,7 +1150,7 @@ impl App {
         ) {
             dialog.set_labels(Self::launcher_options_labels(
                 state.frontend.shell_route,
-                &state.process_assets,
+                &state.strings,
             ));
         }
         match output.result {
@@ -1169,6 +1169,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         result,
@@ -1182,6 +1183,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
                     dialog,
@@ -1203,6 +1205,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &mut state.audio,
                             &mut state.persistence,
                             LauncherParentResult::Back,
@@ -1212,6 +1215,7 @@ impl App {
                             &state.renderer,
                             &mut state.frontend,
                             &state.process_assets,
+                            &state.strings,
                             &state.persistence.options_profile,
                         );
                     });
@@ -1229,6 +1233,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
         result: crate::ui::main_menu_dialogs::options::LauncherParentResult,
@@ -1252,6 +1257,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             dialog,
@@ -1268,6 +1274,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
         dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
@@ -1279,6 +1286,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             dialog,
@@ -1338,6 +1346,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
     ) {
@@ -1350,6 +1359,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             dialog,
@@ -1619,6 +1629,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &mut state.process_assets,
+            &mut state.strings,
             &mut state.audio,
             &mut state.persistence,
             Some(down),
@@ -1741,6 +1752,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
             ),
@@ -1759,6 +1771,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &mut state.persistence.options_profile,
                 answer,
             ),
@@ -1768,6 +1781,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
             ),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -1779,6 +1793,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 folder,
@@ -1789,6 +1804,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 which,
                 yes,
@@ -1801,6 +1817,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 &folder,
                 yes,
@@ -1810,6 +1827,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 &dir,
                 yes,
@@ -1825,6 +1843,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 *dialog,
                 answer,
@@ -1860,6 +1879,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence.options_profile,
                     &folder,
                     answer == 0,
@@ -1880,6 +1900,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
     ) {
@@ -1892,6 +1913,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
@@ -1909,6 +1931,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
         );
@@ -1918,6 +1941,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
         );
@@ -2186,6 +2210,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
             ),
             Action::MainMenu => Self::close_single_player_shell(&mut state.frontend),
@@ -2220,6 +2245,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
             ),
             Action::SwitchEdition => {
@@ -2229,6 +2255,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence.options_profile,
                     Purpose::SwitchEdition { ra2 },
                 );
@@ -2241,13 +2268,19 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.audio,
                 &state.persistence.options_profile,
             ),
             Action::MoviesAndCredits => Self::open_movies_credits_page(&mut state.frontend),
             Action::Network | Action::WwOnline if state.process_assets.uses_client_catalog() => {
                 Self::open_shell_notice(
-                    &state.platform.window, &state.renderer, &mut state.frontend, &state.process_assets, &state.persistence.options_profile,
+                    &state.platform.window,
+                    &state.renderer,
+                    &mut state.frontend,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.persistence.options_profile,
                     "This mod's client catalog is available in Skirmish. Choose No mod under Options, Mods to play online or on a network.".into(),
                 );
             }
@@ -2261,6 +2294,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
+                        &state.strings,
                         &mut state.audio.sfx_player,
                         &mut state.persistence.options_profile,
                     ),
@@ -2286,6 +2320,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) {
         Self::open_terminal_confirm(
@@ -2293,6 +2328,7 @@ impl App {
             renderer,
             frontend,
             process_assets,
+            strings,
             options_profile,
             Purpose::ExitGame,
         );
@@ -2303,6 +2339,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         purpose: Purpose,
     ) {
@@ -2310,7 +2347,7 @@ impl App {
         // backdrop (`0x0052FEC0`) and asks; Cancel builds a new 0xE2 (state
         // 0x12, `0x0052DE39..0x0052DE42`).
         Self::destroy_current_shell_dialog(frontend);
-        let csf = |key: &str, fallback: &str| process_assets.csf_label(key, fallback);
+        let csf = |key: &str, fallback: &str| strings.label(key, fallback);
         let shell_box = match purpose {
             Purpose::SwitchEdition { ra2 } => {
                 crate::ui::main_menu_dialogs::edition_confirm(&csf, ra2)
@@ -2343,6 +2380,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 crate::i18n::tr("VERA:SwitchEditionNotSaved"),
             );
@@ -2358,6 +2396,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
         );
@@ -2393,13 +2432,14 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         text: String,
     ) {
         if frontend.shell_message_box.is_some() {
             Self::close_shell_message_box_from_controller(frontend);
         }
-        let ok = process_assets.csf_label("TXT_OK", "OK");
+        let ok = strings.label("TXT_OK", "OK");
         Self::open_shell_message_box(
             window,
             renderer,

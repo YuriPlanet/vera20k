@@ -14,6 +14,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::render::bit_font::BitFont;
 use crate::ui::shell::controller::DialogController;
@@ -444,13 +445,13 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
         action: SkirmishShellAction,
     ) -> Option<ClientStep> {
         match action {
             SkirmishShellAction::StartGame => {
-                Self::start_game_from_shell(window, frontend, process_assets, options_profile)
+                Self::start_game_from_shell(window, frontend, strings, options_profile)
             }
             SkirmishShellAction::BackOrExit => Some(Self::handle_skirmish_back(frontend)),
             // `0x102` slides out (not torn down) before `0x6B` runs.
@@ -463,6 +464,7 @@ impl App {
                         &mut state.frontend,
                         &state.match_state,
                         &mut state.process_assets,
+                        &state.strings,
                     )
                 }),
             )),
@@ -475,7 +477,7 @@ impl App {
                 None
             }
             SkirmishShellAction::Setups => {
-                Self::open_skirmish_setups(renderer, frontend, process_assets);
+                Self::open_skirmish_setups(renderer, frontend, strings);
                 None
             }
             SkirmishShellAction::SwitchLayout => {
@@ -596,6 +598,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
         options_profile: &mut RetailOptionsProfile,
         at: Pointer,
@@ -620,13 +623,7 @@ impl App {
         }
         platform.window.request_redraw();
         if at != Pointer::Down {
-            Self::update_skirmish_shell_status_help(
-                &platform.window,
-                frontend,
-                process_assets,
-                x,
-                y,
-            );
+            Self::update_skirmish_shell_status_help(&platform.window, frontend, strings, x, y);
         }
         true
     }
@@ -638,7 +635,7 @@ impl App {
     pub(crate) fn start_game_from_shell(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) -> Option<ClientStep> {
         Self::note_skirmish_scenario(frontend);
@@ -675,7 +672,7 @@ impl App {
                 }
             }
             Err(err) => {
-                Self::show_skirmish_validation_box(window, frontend, process_assets, &err);
+                Self::show_skirmish_validation_box(window, frontend, strings, &err);
                 None
             }
         }
@@ -686,22 +683,22 @@ impl App {
     fn show_skirmish_validation_box(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         err: &crate::skirmish_launch::LaunchValidationError,
     ) {
         use crate::skirmish_launch::LaunchValidationError as Error;
         let message = match err {
-            Error::MapCapacityExceeded { capacity, .. } => process_assets
-                .csf_label(
+            Error::MapCapacityExceeded { capacity, .. } => strings
+                .label(
                     "TXT_SCENARIO_TOO_SMALL",
                     "This map has a %d player max. The max includes human and computer players.",
                 )
                 .replace("%d", &capacity.to_string()),
-            Error::NoEnabledOpponent => process_assets.csf_label(
+            Error::NoEnabledOpponent => strings.label(
                 "TXT_NEED_AT_LEAST_TWO_PLAYERS",
                 "You need at least two players to start the game!",
             ),
-            Error::SameExplicitTeam { .. } => process_assets.csf_label(
+            Error::SameExplicitTeam { .. } => strings.label(
                 "TXT_CANNOT_ALLY",
                 "Must have more than one team to start a game!",
             ),
@@ -709,7 +706,7 @@ impl App {
             Error::NoSelectedMap => crate::i18n::tr("VERA:NoMapsFound"),
             _ => return log::warn!("Could not start skirmish shell session: {err:?}"),
         };
-        let ok = process_assets.csf_label("TXT_OK", "OK");
+        let ok = strings.label("TXT_OK", "OK");
         let shell = &mut frontend.skirmish_shell_state;
         shell.validation_modal = Some(crate::ui::shell::modal::ShellBox::notice(message, ok));
         Self::blur_player_name(&mut frontend.shell_controller);
@@ -725,6 +722,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
     ) {
         let mode_id = frontend.skirmish_shell_state.selected_mode.id;
         let record_index = Self::current_choose_map_record_index(frontend);
@@ -734,6 +732,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             mode_id,
             record_index,
         );
@@ -741,12 +740,15 @@ impl App {
 
     /// Opens the shared chooser on the caller's current mode and map. Each
     /// dialog supplies its own selection; neither writes the other's state.
+    /// `process_assets` serves VeraX's map reload only.
+    #[cfg_attr(not(feature = "verax"), allow(unused_variables))]
     pub(super) fn open_choose_map_modal(
         platform: &PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         selected_mode_id: i32,
         current_record_index: Option<usize>,
     ) {
@@ -761,7 +763,13 @@ impl App {
         let current_record_index = if frontend.shell_route == ShellRoute::NetworkSetup {
             current_record_index
         } else {
-            Self::reload_skirmish_catalog(platform, frontend, process_assets, current_record_index)
+            Self::reload_skirmish_catalog(
+                platform,
+                frontend,
+                process_assets,
+                strings,
+                current_record_index,
+            )
         };
         let layout = choose_map_layout(renderer, frontend);
         let session = &match_state.session;
@@ -798,13 +806,7 @@ impl App {
                 modal.set_online_categories(frontend.map_library.folders());
             }
         }
-        Self::list_cooperative_campaigns(
-            renderer,
-            frontend,
-            &match_state.session,
-            process_assets,
-            false,
-        );
+        Self::list_cooperative_campaigns(renderer, frontend, &match_state.session, strings, false);
     }
 
     /// List files only when the folder is visible, including when Save or
@@ -841,6 +843,7 @@ impl App {
         platform: &PlatformState,
         frontend: &mut FrontendState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         current_record_index: Option<usize>,
     ) -> Option<usize> {
         let Some(config) = platform.game_config() else {
@@ -850,10 +853,10 @@ impl App {
         let selected_file = current_record_index
             .and_then(|index| frontend.scenario_catalog.records().get(index))
             .map(|record| record.file_name.clone());
-        let (Some(assets), csf) = process_assets.scenario_rescan_sources() else {
+        let Some(assets) = process_assets.scenario_rescan_manager() else {
             return current_record_index;
         };
-        let Some(records) = Self::scan_skirmish_records(&ra2_dir, assets, csf) else {
+        let Some(records) = Self::scan_skirmish_records(&ra2_dir, assets, strings.table()) else {
             return current_record_index;
         };
         let remapped =
@@ -915,7 +918,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         session: &MatchSession,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         clicked: bool,
     ) {
         let Some(modal) = chooser(&mut frontend.skirmish_shell_state) else {
@@ -926,12 +929,7 @@ impl App {
             modal.filtered_record_indices.clone(),
         );
         let Some(rows) = crate::app::shell_network_setup::cooperative_chooser_rows(
-            frontend,
-            session,
-            process_assets,
-            mode_id,
-            &records,
-            clicked,
+            frontend, session, strings, mode_id, &records, clicked,
         ) else {
             return;
         };
@@ -1021,7 +1019,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
     ) -> (bool, Option<ClientStep>) {
         if chooser(&mut frontend.skirmish_shell_state).is_none() {
@@ -1041,7 +1039,7 @@ impl App {
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             Pointer::Down,
         );
@@ -1057,7 +1055,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
         at: Pointer,
     ) -> Option<ClientStep> {
@@ -1084,7 +1082,7 @@ impl App {
                 renderer,
                 frontend,
                 &match_state.session,
-                process_assets,
+                strings,
                 true,
             );
         }
@@ -1145,7 +1143,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
     ) -> Option<ClientStep> {
         chooser(&mut frontend.skirmish_shell_state)?;
@@ -1154,7 +1152,7 @@ impl App {
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             Pointer::Up,
         )
@@ -1191,6 +1189,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
+                        &state.strings,
                         &file,
                         true,
                     );
@@ -1668,7 +1667,7 @@ impl App {
     fn update_skirmish_shell_status_help(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         x: i32,
         y: i32,
     ) {
@@ -1688,7 +1687,7 @@ impl App {
             )
         });
         let preview = target == Some(SkirmishHoverTarget::MapPreview0x468);
-        let text = Self::status_help(frontend, process_assets, key, preview);
+        let text = Self::status_help(frontend, strings, key, preview);
         if (frontend.skirmish_shell_state.statics).hover(&text, Instant::now()) {
             window.request_redraw();
         }
@@ -1698,13 +1697,11 @@ impl App {
     /// that a press enlarges it.
     fn status_help(
         frontend: &FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         key: Option<&str>,
         preview: bool,
     ) -> String {
-        let text = key
-            .map(|key| process_assets.csf_label(key, ""))
-            .unwrap_or_default();
+        let text = key.map(|key| strings.label(key, "")).unwrap_or_default();
         match preview {
             true => crate::app::frontend::preview_zoom::box_help(
                 &frontend.skirmish_preview_texture,
@@ -1721,7 +1718,7 @@ impl App {
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
         input: &MatchInputState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
     ) {
         use crate::ui::skirmish_shell::ChooseMapHoverTarget as Target;
         let (x, y) = input.cursor_px();
@@ -1736,18 +1733,13 @@ impl App {
             Target::ModeListRow0x6eb { mode } => mode
                 .resolve(&frontend.skirmish_modes)
                 .filter(|mode| !mode.tooltip_key.is_empty())
-                .map(|mode| process_assets.csf_label(&mode.tooltip_key, ""))
+                .map(|mode| strings.label(&mode.tooltip_key, ""))
                 .filter(|text| !text.is_empty()),
             _ => None,
         };
         let text = mode_help.unwrap_or_else(|| {
             let key = crate::ui::skirmish_shell::status_help_key_for_choose_map_hover(target);
-            Self::status_help(
-                frontend,
-                process_assets,
-                key,
-                target == Target::Preview0x468,
-            )
+            Self::status_help(frontend, strings, key, target == Target::Preview0x468)
         });
         // A child's hover message writes and repaints the status line.
         if let Some(modal) = chooser(&mut frontend.skirmish_shell_state)
@@ -1858,13 +1850,13 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
     ) -> Option<vera20k_gui::NodeId> {
         let layout = skirmish_layout(renderer, frontend);
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
             frontend,
             match_state,
-            process_assets,
+            strings,
         );
         crate::ui::skirmish_shell::page::sync_page(
             &mut frontend.shell_controller,
@@ -1885,6 +1877,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
         options_profile: &RetailOptionsProfile,
         at: Pointer,
@@ -1893,7 +1886,7 @@ impl App {
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
             frontend,
             match_state,
-            process_assets,
+            strings,
         );
         let (x, y) = match_state.input.cursor_px();
         let (cues, action) = crate::ui::skirmish_shell::page::pointer(
@@ -1915,7 +1908,7 @@ impl App {
             &platform.window,
             renderer,
             frontend,
-            process_assets,
+            strings,
             options_profile,
             action,
         )
@@ -1947,6 +1940,7 @@ impl App {
                     &mut state.frontend,
                     &state.match_state,
                     &mut state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     &mut state.persistence.options_profile,
                     at,
@@ -1969,6 +1963,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
+                        &state.strings,
                         &mut sounds,
                         Some(down),
                     );
@@ -1988,6 +1983,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
+                        &state.strings,
                         &mut sounds,
                         true,
                     );
@@ -2008,7 +2004,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                         Some(down),
                     );
@@ -2026,7 +2022,7 @@ impl App {
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state,
-                            &state.process_assets,
+                            &state.strings,
                             &mut sounds,
                             false,
                         );
@@ -2046,7 +2042,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                         true,
                     );
@@ -2085,6 +2081,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
+                        &state.strings,
                         &mut sounds,
                     );
                     play_ui_sounds(
@@ -2105,7 +2102,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                     );
                     play_ui_sounds(
@@ -2125,7 +2122,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                     );
                     play_ui_sounds(
@@ -2146,7 +2143,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                     );
                     play_ui_sounds(
@@ -2167,7 +2164,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                         Pointer::Move,
                     );
@@ -2185,7 +2182,7 @@ impl App {
                         &state.platform.window,
                         &mut state.frontend,
                         &state.match_state.input,
-                        &state.process_assets,
+                        &state.strings,
                     );
                 }
             },
@@ -2230,6 +2227,7 @@ impl App {
                 &mut state.frontend,
                 &state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence.options_profile,
                 Pointer::Down,
@@ -2266,6 +2264,7 @@ impl App {
             &mut state.frontend,
             &state.match_state,
             &mut state.process_assets,
+            &state.strings,
             &mut sounds,
             &state.persistence.options_profile,
             Pointer::Down,
@@ -2324,6 +2323,7 @@ impl App {
             &mut state.frontend,
             &state.match_state,
             &mut state.process_assets,
+            &state.strings,
             &mut sounds,
             &state.persistence.options_profile,
             Pointer::Up,
@@ -2343,7 +2343,7 @@ impl App {
             Self::update_skirmish_shell_status_help(
                 &state.platform.window,
                 &mut state.frontend,
-                &state.process_assets,
+                &state.strings,
                 x,
                 y,
             );
@@ -2371,6 +2371,7 @@ impl App {
                 &mut state.frontend,
                 &state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence.options_profile,
                 Pointer::Move,
@@ -2390,7 +2391,7 @@ impl App {
         Self::update_skirmish_shell_status_help(
             &state.platform.window,
             &mut state.frontend,
-            &state.process_assets,
+            &state.strings,
             x,
             y,
         );
@@ -2400,7 +2401,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         lines: f32,
     ) -> bool {
         let shell = &frontend.skirmish_shell_state;
@@ -2417,7 +2418,7 @@ impl App {
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
             frontend,
             match_state,
-            process_assets,
+            strings,
         );
         crate::ui::skirmish_shell::page::wheel(
             &mut frontend.shell_controller,

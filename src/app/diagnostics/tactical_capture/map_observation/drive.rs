@@ -579,7 +579,7 @@ impl TacticalCaptureSession {
                             &state.renderer,
                             &state.frontend,
                             &mut state.match_state,
-                            &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                         );
                         Some(MapCommandBarGestureReceipt::capture(
@@ -641,7 +641,7 @@ impl TacticalCaptureSession {
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                     );
                     crate::app::input::dispatch::handle_cursor_moved_in_game(state);

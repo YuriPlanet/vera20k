@@ -1420,7 +1420,7 @@ fn bare_and_aliased_app_imports_cannot_evade_the_scan() {
     assert!(!group_contains_root("use crate::{apple, ui::x};\n", "app"));
 }
 
-/// AppState holds exactly eight named owners; unrelated flat state must not return.
+/// AppState holds exactly its named owners; unrelated flat state must not return.
 #[test]
 fn app_state_contains_only_named_owners() {
     let state_rs = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/state.rs");
@@ -1466,15 +1466,16 @@ fn app_state_contains_only_named_owners() {
         "frontend",
         "match_state",
         "process_assets",
+        "strings",
         "audio",
         "persistence",
     ];
     assert_eq!(
         fields, expected,
-        "AppState must contain exactly the eight F12 owners. A new per-match \
-         fact belongs in MatchState (or one of its owners); a new process fact \
-         belongs in the platform/process/renderer/audio/frontend/persistence/\
-         diagnostics owner it is scoped to."
+        "AppState must contain exactly the owners listed here, in this order. A \
+         new per-match fact belongs in MatchState (or one of its owners); a new \
+         process fact belongs in the platform/renderer/diagnostics/frontend/\
+         process-assets/strings/audio/persistence owner it is scoped to."
     );
 }
 

@@ -6,6 +6,7 @@ use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::net::global::GlobalDestination;
 use crate::net::lan_messages::LanJoinRequest;
 use crate::net::lan_messages::LanMessage;
@@ -66,6 +67,7 @@ pub(super) fn project_games(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
 ) {
     let Some(service) = match_state.lan_service.as_ref() else {
@@ -85,6 +87,7 @@ pub(super) fn project_games(
         frontend,
         match_state,
         process_assets,
+        strings,
         sounds,
         super::shell_lan::LanServiceEvent::Games(games),
     );
@@ -95,6 +98,7 @@ pub(super) fn drain_requests(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     now: u32,
 ) {
@@ -109,6 +113,7 @@ pub(super) fn drain_requests(
             frontend,
             match_state,
             process_assets,
+            strings,
             sounds,
             request,
         ) {
@@ -130,10 +135,24 @@ pub(super) fn drain_requests(
         .retain(|peer| (now.wrapping_sub(peer.last_seen) as i32) <= 360);
     let players_changed = old_participants != service.observed_participants.len();
     if changed {
-        project_games(renderer, frontend, match_state, process_assets, sounds);
+        project_games(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            sounds,
+        );
     }
     if players_changed {
-        project_players(renderer, frontend, match_state, process_assets, sounds);
+        project_players(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            sounds,
+        );
     }
 }
 
@@ -142,6 +161,7 @@ fn lobby_request(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     request: super::shell_lan::LanServiceRequest,
 ) -> anyhow::Result<()> {
@@ -161,7 +181,14 @@ fn lobby_request(
                 .as_mut()
                 .ok_or_else(super::closed_visit)?;
             service.select_game(game_id, change);
-            project_players(renderer, frontend, match_state, process_assets, sounds);
+            project_players(
+                renderer,
+                frontend,
+                match_state,
+                process_assets,
+                strings,
+                sounds,
+            );
         }
         LanServiceRequest::Join { game_id, observe } => {
             let peer = match_state
@@ -221,6 +248,7 @@ fn lobby_request(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     sounds,
                     super::shell_lan::LanServiceEvent::JoinCanceled { game_id },
                 );

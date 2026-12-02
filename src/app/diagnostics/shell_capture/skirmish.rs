@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::App;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::skirmish_launch::LaunchCountry;
 use serde_json::{Value, json};
@@ -748,7 +749,7 @@ impl SkirmishCapture {
         diag: &DiagnosticsState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
         persistence: &PersistenceState,
         frame: u32,
@@ -789,7 +790,7 @@ impl SkirmishCapture {
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 sounds,
                 persistence,
                 &owner,
@@ -808,7 +809,7 @@ impl SkirmishCapture {
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 sounds,
                 persistence,
                 &owner,
@@ -940,6 +941,7 @@ impl SkirmishCapture {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &mut sounds,
                 Some(true),
             );
@@ -949,6 +951,7 @@ impl SkirmishCapture {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &mut sounds,
                 Some(false),
             );
@@ -1006,6 +1009,7 @@ impl SkirmishCapture {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &mut sounds,
             );
             play_ui_sounds(
@@ -1081,6 +1085,7 @@ impl SkirmishCapture {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &mut sounds,
             );
             play_ui_sounds(
@@ -1488,7 +1493,7 @@ impl SkirmishCapture {
                     let step = App::start_game_from_shell(
                         &state.platform.window,
                         &mut state.frontend,
-                        &state.process_assets,
+                        &state.strings,
                         &state.persistence.options_profile,
                     );
                     if let Some(step) = step {
@@ -1523,6 +1528,7 @@ impl SkirmishCapture {
                                 &mut state.frontend,
                                 &state.match_state,
                                 &mut state.process_assets,
+                                &state.strings,
                             )
                         },
                     );
@@ -1667,6 +1673,7 @@ impl SkirmishCapture {
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
+                            &state.strings,
                             &mut sounds,
                         );
                         play_ui_sounds(
@@ -1726,6 +1733,7 @@ impl SkirmishCapture {
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
+                            &state.strings,
                             &mut sounds,
                         );
                         play_ui_sounds(
@@ -1855,6 +1863,7 @@ impl SkirmishCapture {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         crate::ui::shell::abort::AbortButton::Leave,
@@ -1966,7 +1975,7 @@ impl SkirmishCapture {
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     &state.persistence,
                     frame,
@@ -2495,7 +2504,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &state.renderer,
         &mut state.frontend,
         &state.match_state,
-        &state.process_assets,
+        &state.strings,
         &mut sounds,
     );
     play_ui_sounds(
@@ -2514,7 +2523,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &state.renderer,
         &mut state.frontend,
         &state.match_state,
-        &state.process_assets,
+        &state.strings,
         &mut sounds,
     );
     play_ui_sounds(

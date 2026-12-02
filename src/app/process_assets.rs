@@ -100,9 +100,6 @@ pub(crate) struct ProcessAssets {
     /// MapClass's one process-global fallback CellClass (`0x00ABDC50`). Map
     /// reloads bind their resolved grid to this same live identity.
     pub(crate) shared_cell_dummy: crate::map::resolved_terrain::SharedCellDummy,
-    /// CSF string table — localized display names for units, buildings, UI
-    /// text. Loaded once at startup from the retail archives; process-wide.
-    pub(crate) csf: Option<crate::assets::csf_file::CsfFile>,
     /// Process-persistent terrain-load cache. Scenario teardown, failed
     /// loads, reseeds, and save transitions must not clear it.
     pub(crate) tile_variant_selector_cache:
@@ -240,7 +237,6 @@ impl ProcessAssets {
             native_rules: None,
             campaigns: None,
             shared_cell_dummy: Default::default(),
-            csf: None,
             tile_variant_selector_cache: Default::default(),
             native_ini_hashes: None,
             changed_game_files: Vec::new(),
@@ -561,19 +557,6 @@ impl ProcessAssets {
         self.startup_npatch_fixes = rules.as_ref().is_some_and(|rules| rules.npatch_fixes());
         self.rules_keep_ares_off = rules.as_ref().is_some_and(|rules| rules.ares_kept_off());
         Ok((rules, projection))
-    }
-
-    /// A label in the language in use ([`crate::i18n::label`]): VERA's own
-    /// (`VERA:`) come from its language files, the game's from the loaded
-    /// table, and `fallback` stands in while none is loaded.
-    pub(crate) fn csf_label(&self, key: &str, fallback: &str) -> String {
-        crate::i18n::label(self.csf.as_ref(), key, fallback)
-    }
-
-    /// [`Self::csf_label`] with the key itself standing in while no table is
-    /// loaded (a missing label resolves to the CSF's `MISSING:'key'` text).
-    pub(crate) fn csf_text(&self, key: &str) -> String {
-        self.csf_label(key, key)
     }
 
     pub(crate) fn audio_catalog(&self) -> Option<&ProcessAudioCatalog> {
@@ -1529,17 +1512,12 @@ impl ProcessAssets {
         self.manager.as_ref()
     }
 
-    /// Field-level split borrow for a scenario rescan: the scan registers loose
-    /// YRO archives, and its PKT titles resolve through the process CSF. Both
-    /// fields live on this owner, so the pair is borrowed together.
+    /// The resident manager for a scenario rescan, which registers loose YRO
+    /// archives; its PKT titles resolve through the string table
+    /// ([`crate::app::strings::Strings::table`]).
     #[cfg(feature = "verax")]
-    pub(crate) fn scenario_rescan_sources(
-        &mut self,
-    ) -> (
-        Option<&mut AssetManager>,
-        Option<&crate::assets::csf_file::CsfFile>,
-    ) {
-        (self.manager.as_mut(), self.csf.as_ref())
+    pub(crate) fn scenario_rescan_manager(&mut self) -> Option<&mut AssetManager> {
+        self.manager.as_mut()
     }
 
     /// Field-level split borrow: the resident manager and the terrain-variant

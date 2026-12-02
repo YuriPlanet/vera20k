@@ -25,6 +25,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::audio_bag::AudioIndex;
@@ -284,6 +285,7 @@ pub(crate) fn service(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     wall_ms: u64,
@@ -302,6 +304,7 @@ pub(crate) fn service(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             wall_ms,
@@ -315,6 +318,7 @@ pub(crate) fn service(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         wall_ms,
@@ -361,6 +365,7 @@ fn wind_down_retired(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     wall_ms: u64,
@@ -404,6 +409,7 @@ fn wind_down_retired(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             input,
@@ -535,6 +541,7 @@ fn play_head(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     wall_ms: u64,
@@ -572,6 +579,7 @@ fn play_head(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             input,
@@ -659,7 +667,7 @@ fn play_head(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             &mut sounds,
             persistence,
             &text,
@@ -693,6 +701,7 @@ fn play_head(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 input,
@@ -762,6 +771,7 @@ pub(crate) fn retire(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     wall_ms: u64,
@@ -782,6 +792,7 @@ pub(crate) fn retire(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             ScenarioPauseInput::Resume,

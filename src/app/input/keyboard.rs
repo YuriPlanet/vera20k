@@ -11,6 +11,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState, PlatformState};
 use crate::ui::shell::keyboard::*;
@@ -146,7 +147,7 @@ pub(crate) fn in_game_key_edge(
             &state.diag,
             &state.frontend,
             &mut state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
             resolution,
             edge.physical,
@@ -161,7 +162,7 @@ pub(crate) fn in_game_key_edge(
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 &state.persistence,
                 resolution,
@@ -308,7 +309,7 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Option<KeyboardLayout> {
     let layout = layout(platform, renderer, frontend, match_state, persistence)?;
@@ -338,7 +339,7 @@ pub(crate) fn sync(
             })
         });
     let capture = key_name(dialog.captured);
-    let error = dialog.error.map(|key| process_assets.csf_label(key, key));
+    let error = dialog.error.map(|key| strings.label(key, key));
     let dialog = frontend.keyboard_dialog.as_mut()?;
     let rows = Value::Rect(layout.category_rows(dialog.categories.len()));
     dialog.ui.set_scale(layout.scale);
@@ -386,9 +387,9 @@ pub(crate) fn sync(
     Some(layout)
 }
 
-/// A command's name, category or description ([`ProcessAssets::csf_label`]).
-fn localized(process_assets: &ProcessAssets, key: &str, parameter: Option<u8>) -> String {
-    let text = process_assets.csf_label(key, key);
+/// A command's name, category or description ([`Strings::label`]).
+fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> String {
+    let text = strings.label(key, key);
     match parameter {
         Some(value) => text
             .replace("%2d", &format!("{value:2}"))
@@ -402,6 +403,7 @@ pub(crate) fn open(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     parent: KeyboardParent,
@@ -416,6 +418,7 @@ pub(crate) fn open(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             crate::ui::pause_menu::InGameMenuState::Keyboard,
@@ -451,27 +454,27 @@ pub(crate) fn open(
         })
         .map(|(index, metadata)| KeyboardCommandRow {
             command_index: index,
-            name: localized(process_assets, metadata.name_key, metadata.parameter),
-            category: localized(process_assets, metadata.category_key, None),
-            description: localized(process_assets, metadata.description_key, metadata.parameter),
+            name: localized(strings, metadata.name_key, metadata.parameter),
+            category: localized(strings, metadata.category_key, None),
+            description: localized(strings, metadata.description_key, metadata.parameter),
         })
         .collect();
     frontend.keyboard_dialog = Some(KeyboardState::new(
         parent,
         commands,
         vec![localized(
-            process_assets,
+            strings,
             hotkeys::catalog::VERA_CATEGORY_KEY,
             None,
         )],
     ));
-    refresh_title(frontend, process_assets);
+    refresh_title(frontend, strings);
     platform.window.request_redraw();
 }
 /// Resolve the open page's heading into its static, as it opens and after
 /// the string table's labels change; the page paints it from there.
-pub(crate) fn refresh_title(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
-    let text = process_assets.csf_label(KEYBOARD_PAGE.title_key, "Keyboard Options");
+pub(crate) fn refresh_title(frontend: &mut FrontendState, strings: &Strings) {
+    let text = strings.label(KEYBOARD_PAGE.title_key, "Keyboard Options");
     if let Some(dialog) = frontend.keyboard_dialog.as_mut() {
         dialog.title.set_text(&text, Instant::now());
     }
@@ -550,6 +553,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
                     exit,
@@ -563,6 +567,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
             exit,
@@ -577,6 +582,7 @@ pub(crate) fn commit_close(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     exit: KeyboardExit,
@@ -606,6 +612,7 @@ pub(crate) fn commit_close(
             renderer,
             frontend,
             process_assets,
+            strings,
             audio,
             &persistence.options_profile,
         ),
@@ -618,6 +625,7 @@ pub(crate) fn commit_close(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             crate::ui::pause_menu::InGameMenuState::Menu,

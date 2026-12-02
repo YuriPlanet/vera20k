@@ -9,8 +9,8 @@ use crate::app::input::commands::{preferred_command_owner, schedule_command};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
@@ -26,7 +26,7 @@ pub(super) fn queue_stop_for_selected(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -53,7 +53,7 @@ pub(super) fn queue_stop_for_selected(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             crate::app::input::planning_mode::PlanningRefusal::Stop,
             1,
@@ -66,7 +66,7 @@ pub(super) fn queue_stop_for_selected(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         selected_ids.len(),
@@ -156,7 +156,7 @@ pub(super) fn queue_guard_for_selected(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -167,7 +167,7 @@ pub(super) fn queue_guard_for_selected(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             crate::app::input::planning_mode::PlanningRefusal::Guard,
         );
@@ -191,7 +191,7 @@ pub(super) fn queue_guard_for_selected(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         selected.len(),
@@ -222,7 +222,7 @@ pub(super) fn queue_scatter_for_selected(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -251,7 +251,7 @@ pub(super) fn queue_scatter_for_selected(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 persistence,
                 crate::app::input::planning_mode::PlanningRefusal::Scatter,
                 1,
@@ -265,7 +265,7 @@ pub(super) fn queue_scatter_for_selected(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         selected.len(),
@@ -378,7 +378,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
@@ -394,7 +394,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         sounds,
         persistence,
         selected_ids.len(),
@@ -428,7 +428,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             crate::app::input::planning_mode::PlanningRefusal::Deploy,
             commands.len(),
@@ -460,7 +460,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             sounds,
             persistence,
             &owner,

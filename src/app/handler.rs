@@ -18,6 +18,7 @@ use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
 use super::process_assets::ProcessAssets;
 use super::renderer_state::RendererState;
+use super::strings::Strings;
 use super::{
     ActiveEventLoop, App, AppState, ApplicationHandler, ControlFlow, GameScreen, GpuContext,
     Instant, KeyCode, KeyEventExtModifierSupplement, MouseButton, MouseScrollDelta, PhysicalKey,
@@ -103,6 +104,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &mut state.strings,
                 &mut state.audio,
                 &mut state.persistence,
             )
@@ -176,6 +178,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         size: PhysicalSize<u32>,
@@ -192,6 +195,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
@@ -357,6 +361,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
     ) {
@@ -385,6 +390,7 @@ impl App {
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             size,
@@ -502,7 +508,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &mut sounds,
                     );
                     play_ui_sounds(
@@ -634,7 +640,7 @@ impl App {
                     &state.diag,
                     &mut state.frontend,
                     &mut state.match_state,
-                    &mut state.process_assets,
+                    &mut state.strings,
                     &state.persistence,
                     event,
                 ) =>
@@ -663,7 +669,7 @@ impl App {
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &state.persistence,
             ),
             Input::Button(..) => tooltips::on_button_event(&state.diag, &mut state.match_state),
@@ -684,7 +690,7 @@ impl App {
                             &state.renderer,
                             &state.frontend,
                             &mut state.match_state,
-                            &state.process_assets,
+                            &state.strings,
                             &mut sounds,
                             &state.persistence,
                         );
@@ -749,6 +755,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
+                            &mut state.strings,
                             &mut state.audio,
                             &mut state.persistence,
                             None,
@@ -819,7 +826,7 @@ impl App {
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
-        process_assets: &mut ProcessAssets,
+        strings: &mut Strings,
         persistence: &PersistenceState,
         event: &KeyEvent,
     ) -> bool {
@@ -837,7 +844,7 @@ impl App {
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 persistence,
                 crate::app::input::hotkeys::HotkeyResolution::Unhandled,
                 code,
@@ -899,7 +906,7 @@ impl App {
                 &mut renderer.performance_overlay,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 &persistence.options_profile,
                 command,
             );
@@ -956,7 +963,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 Some(KeyCode::Escape),
                 None,
@@ -1188,6 +1195,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     &state.audio,
                     &state.persistence.options_profile,
                 );
@@ -1245,6 +1253,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut sounds,
                     crate::ui::lan_shell::LanLobbyAction::Back,
                 );
@@ -1324,6 +1333,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &mut state.strings,
                 &mut state.audio,
                 &mut state.persistence,
             );
@@ -1366,6 +1376,7 @@ impl App {
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 state.audio.launcher_audio_available(),
                 &state.persistence.options_profile,
                 event,
@@ -1456,6 +1467,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &mut state.process_assets,
+                            &state.strings,
                             &mut sounds,
                             code,
                             text,
@@ -1476,7 +1488,7 @@ impl App {
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state,
-                            &state.process_assets,
+                            &state.strings,
                             &mut sounds,
                             code,
                             text,
@@ -1651,6 +1663,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                     );
@@ -1679,6 +1692,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         crate::ui::shell::abort::AbortButton::Resume,
@@ -1718,6 +1732,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &mut state.strings,
                 &mut state.audio,
                 &mut state.persistence,
             );
@@ -1773,7 +1788,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     lines,
                 );
             }
@@ -1911,6 +1926,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &state.persistence,
                 );
@@ -1979,7 +1995,7 @@ impl App {
                     session.prepare_state(
                         &mut state.frontend,
                         &mut state.match_state,
-                        &mut state.process_assets,
+                        &mut state.strings,
                         &mut state.persistence,
                     );
                 }
@@ -2168,6 +2184,7 @@ impl ApplicationHandler for App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &state.persistence,
                 );
@@ -2673,6 +2690,7 @@ impl ApplicationHandler for App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &mut state.audio,
                             &state.persistence,
                             size,
@@ -2740,6 +2758,7 @@ impl ApplicationHandler for App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &mut state.audio,
                             &state.persistence,
                             size,
@@ -2900,6 +2919,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         size,
@@ -3012,7 +3032,7 @@ impl ApplicationHandler for App {
                     &state.diag,
                     &mut state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &state.persistence,
                     &mut state.audio,
                     active,
@@ -3279,6 +3299,7 @@ impl ApplicationHandler for App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &mut state.process_assets,
+                &state.strings,
                 &mut sounds,
                 false,
             );
@@ -3287,7 +3308,7 @@ impl ApplicationHandler for App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut sounds,
                 false,
             );
@@ -3330,6 +3351,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )
                 },
                 crate::app::input::multiplayer_setup::poll,
@@ -3365,6 +3387,7 @@ impl ApplicationHandler for App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
+                        &state.strings,
                         &state.persistence.options_profile,
                     )
                 },
@@ -3382,6 +3405,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &state.persistence,
                     )
@@ -3407,7 +3431,7 @@ impl ApplicationHandler for App {
                         &state.platform,
                         &mut state.frontend,
                         &mut state.match_state,
-                        &mut state.process_assets,
+                        &mut state.strings,
                     )
                 },
                 |state| Self::campaign_score_animation_deadline(&state.frontend),
@@ -3450,6 +3474,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                     )
                 },

@@ -79,7 +79,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
         buddy::poll(
             &mut state.frontend,
             &state.platform.window,
-            &state.process_assets,
+            &state.strings,
             &state.renderer,
         ),
         page::poll_scroll_repeat(&mut state.frontend, &state.platform.window),
@@ -89,6 +89,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
                 &state.platform.window,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &state.persistence.options_profile,
             );
@@ -174,6 +175,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::page::PageEvent;
@@ -514,11 +516,8 @@ pub(crate) fn lobby_visits(wol: Option<&WolVisit>) -> bool {
 }
 
 /// A WOL box (`0x005E2CD0` style 0) with a CSF body.
-pub(crate) fn message_box(
-    process_assets: &ProcessAssets,
-    key: &str,
-) -> crate::ui::shell::modal::ShellBox {
-    service::message_box(process_assets, process_assets.csf_text(key), false)
+pub(crate) fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::modal::ShellBox {
+    service::message_box(strings, strings.text(key), false)
 }
 
 /// Start Game Now's abort (`0x00794D13..0x00794E64`): `0x130` closes,
@@ -599,6 +598,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
                 &mut state.frontend,
                 &mut state.match_state.session,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &state.persistence.options_profile,
             );
@@ -615,6 +615,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
             &state.platform.window,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &state.persistence.options_profile,
         ),
@@ -622,6 +623,7 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
             &mut state.frontend,
             &mut state.match_state.session,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &state.persistence.options_profile,
             lobby::Runner::Buddy,
@@ -740,7 +742,7 @@ impl App {
         let filled = persona::welcome_texts(
             &state.frontend,
             state.platform.game_config(),
-            &state.process_assets,
+            &state.strings,
         );
         Self::wol_welcome_sync(
             &mut state.frontend.shell_controller,
@@ -973,7 +975,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.platform,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &mut sounds,
                         pressed,
@@ -1076,6 +1078,7 @@ impl App {
                         state.platform.game_config(),
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
                         &state.persistence.options_profile,
                         &mut sounds,
@@ -1210,6 +1213,7 @@ impl App {
                     state.platform.game_config(),
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &state.persistence.options_profile,
                 );
@@ -1279,7 +1283,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.platform,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     code,
                     text,

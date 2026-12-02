@@ -72,7 +72,7 @@ pub(crate) fn mission_ended(
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
     persistence: &crate::app::persistence::PersistenceState,
     elapsed_ticks: i32,
@@ -92,7 +92,7 @@ pub(crate) fn mission_ended(
             name: crate::app::presentation::house_ui::house_ui_name(
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 row.owner,
             )
             .map(|name| crate::util::native_string::narrow_utf16_c_string(name.encode_utf16()))
@@ -122,7 +122,7 @@ pub(crate) fn mission_ended(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 sounds,
                 persistence,
                 saved,
@@ -188,7 +188,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
     let Some(model) = build_model(
         &state.frontend,
         &state.match_state,
-        &state.process_assets,
+        &state.strings,
         can_continue,
         elapsed,
     ) else {
@@ -219,7 +219,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
             build_campaign_end(
                 &state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 model.side,
             )
         })
@@ -281,16 +281,16 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
 fn build_model(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     can_continue: bool,
     elapsed: i32,
 ) -> Option<CoopScoreModel> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
-    let computer = process_assets.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
         frontend,
         match_state,
-        &process_assets.csf,
+        strings.table(),
         &computer,
     );
     let mut rows: Vec<_> = sim
@@ -300,7 +300,7 @@ fn build_model(
             name: crate::app::presentation::house_ui::house_ui_name(
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 row.owner,
             )
             .unwrap_or_default(),
@@ -317,10 +317,8 @@ fn build_model(
         elapsed_seconds: (elapsed / 60) as u32,
         ..Default::default()
     };
-    let time = crate::ui::score_shell::format_elapsed(
-        &time_model,
-        &process_assets.csf_text("TXT_TIME_FORMAT_HOURS"),
-    );
+    let time =
+        crate::ui::score_shell::format_elapsed(&time_model, &strings.text("TXT_TIME_FORMAT_HOURS"));
     let side = crate::app::input::commands::preferred_local_owner_name(match_state)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner))
@@ -352,14 +350,14 @@ fn build_model(
         .cooperative_setup_view()
         .description
         .map(|(campaign, stage)| {
-            process_assets.csf_text(&format!("NAME:COOPDESC{}{}", campaign + 1, stage + 1))
+            strings.text(&format!("NAME:COOPDESC{}{}", campaign + 1, stage + 1))
         })
         .unwrap_or_default();
     Some(CoopScoreModel {
         rows,
         time,
         next_mission: map_name.clone(),
-        mode_label: process_assets.csf_text(&mode_key),
+        mode_label: strings.text(&mode_key),
         map_label: map_name,
         description,
         side,
@@ -380,16 +378,16 @@ fn build_model(
 fn build_campaign_end(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     side: i32,
 ) -> Option<crate::ui::campaign_score_shell::CampaignEndModel> {
     use crate::assets::csf_file::{CsfArg, format_csf};
     let sim = &match_state.sim_runtime.runtime()?.simulation;
-    let computer = process_assets.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
         frontend,
         match_state,
-        &process_assets.csf,
+        strings.table(),
         &computer,
     );
     let houses: Vec<_> = sim
@@ -401,7 +399,7 @@ fn build_campaign_end(
                 crate::app::presentation::house_ui::house_ui_name(
                     frontend,
                     match_state,
-                    process_assets,
+                    strings,
                     row.owner,
                 )
                 .unwrap_or_default(),
@@ -446,11 +444,11 @@ fn build_campaign_end(
             elapsed_seconds: (time / 60) as u32,
             ..Default::default()
         },
-        &process_assets.csf_text("TXT_TIME_FORMAT_HOURS"),
+        &strings.text("TXT_TIME_FORMAT_HOURS"),
     );
     let difficulty = match runtime.cooperative_difficulty() {
         level @ 0..=2 => {
-            let level = process_assets.csf_text(
+            let level = strings.text(
                 [
                     "TXT_DIFFICULTY_EASY",
                     "TXT_DIFFICULTY_MEDIUM",
@@ -458,22 +456,22 @@ fn build_campaign_end(
                 ][level as usize],
             );
             format_csf(
-                &process_assets.csf_text("GUI:DifficultyString"),
+                &strings.text("GUI:DifficultyString"),
                 &[CsfArg::Str(&level)],
             )
         }
-        _ => process_assets.csf_text("GUI:Blank"),
+        _ => strings.text("GUI:Blank"),
     };
     let campaign_name = usize::try_from(campaign)
         .ok()
         .and_then(|campaign| runtime.cooperative_campaign_name(campaign))
-        .map(|key| process_assets.csf_label(key, key))
+        .map(|key| strings.label(key, key))
         .unwrap_or_default();
     Some(crate::ui::campaign_score_shell::CampaignEndModel {
         side,
         campaign_name,
         campaign_number: format_csf(
-            &process_assets.csf_text("GUI:CampaignLabel"),
+            &strings.text("GUI:CampaignLabel"),
             &[CsfArg::Int(i64::from(campaign) + 1)],
         ),
         difficulty,
@@ -509,7 +507,7 @@ pub(crate) struct CoopScoreView {
 pub(crate) fn view(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
 ) -> Option<CoopScoreView> {
     use crate::app::frontend::skirmish_shell_render::{
         flag_pcx_for_side_item_data, side_item_data_for_country,
@@ -531,7 +529,7 @@ pub(crate) fn view(
             (
                 crate::ui::multiplayer_setup::SetupChoice {
                     value: -2,
-                    text: process_assets.csf_text("GUI:Random"),
+                    text: strings.text("GUI:Random"),
                     swatch: None,
                     greyed: false,
                 },
@@ -542,7 +540,7 @@ pub(crate) fn view(
                 choice(
                     frontend,
                     match_state,
-                    process_assets,
+                    strings,
                     SkirmishComboItem::Country(SkirmishCountryChoice::Country(slot.country)),
                 ),
                 side_item_data_for_country(slot.country),
@@ -568,11 +566,11 @@ pub(crate) fn view(
             name: human.name.clone(),
             country,
             flag,
-            color: choice(frontend, match_state, process_assets, color_item),
+            color: choice(frontend, match_state, strings, color_item),
             start: choice(
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 SkirmishComboItem::Start(slot.start_position),
             ),
             ready: session.cooperative_round_slot_ready(index),
@@ -662,7 +660,7 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
         CooperativeRoundStep::PeerLeft { source } => {
             // 0x005E2700(-1, GUI:PlayerLeftCoop, name).
             let name = participant_name(&state.match_state.session, source);
-            let format = state.process_assets.csf_text("GUI:PlayerLeftCoop");
+            let format = state.strings.text("GUI:PlayerLeftCoop");
             let text = crate::assets::csf_file::format_csf(
                 &format,
                 &[crate::assets::csf_file::CsfArg::Str(&name)],
@@ -686,12 +684,13 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
         CooperativeRoundStep::Exit(false) => finish(state),
         CooperativeRoundStep::TimedOut => {
             finish(state);
-            let text = state.process_assets.csf_text("TXT_SYSTEM_NOT_RESPONDING");
+            let text = state.strings.text("TXT_SYSTEM_NOT_RESPONDING");
             crate::app::shell_lan::append_chat(
                 &state.renderer,
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 crate::ui::lan_shell::LanChatLine {
                     text: text.encode_utf16().collect(),
                     color: u32::MAX,
@@ -807,6 +806,7 @@ fn finish(state: &mut AppState) {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 model,
             );
         }

@@ -22,6 +22,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::house_ui::HouseUiSources;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
@@ -85,6 +86,7 @@ pub(crate) fn open(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     request: DiplomacyRequest,
@@ -106,6 +108,7 @@ pub(crate) fn open(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         )
@@ -121,6 +124,7 @@ pub(crate) fn open(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 InGameMenuState::Diplomacy,
@@ -132,6 +136,7 @@ pub(crate) fn open(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         ),
@@ -320,7 +325,7 @@ pub(crate) fn resolve_rows(
 pub(crate) fn view(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> DiplomacyView {
     let mut view = DiplomacyView::default();
     let mode = match_state.session_mode();
@@ -333,7 +338,7 @@ pub(crate) fn view(
     ) else {
         return view;
     };
-    let computer = process_assets.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     let listeners: Vec<_> = (0..sim.houses().order().len())
         .map(|index| match_state.match_presentation.chat.listens(index))
         .collect();
@@ -351,12 +356,12 @@ pub(crate) fn view(
         sim,
         rules,
         switches,
-        &HouseUiSources::from_state(frontend, match_state, &process_assets.csf, &computer),
+        &HouseUiSources::from_state(frontend, match_state, strings.table(), &computer),
         |country| {
             crate::app::presentation::house_ui::country_display_name(
                 frontend,
                 match_state,
-                &process_assets.csf,
+                strings.table(),
                 sim,
                 country,
             )
@@ -379,7 +384,7 @@ pub(crate) fn view(
             .and_then(|launch| {
                 crate::skirmish_modes::mode_by_id(&frontend.skirmish_modes, launch.mode.id)
             })
-            .map(|mode| process_assets.csf_text(&mode.ui_name_key));
+            .map(|mode| strings.text(&mode.ui_name_key));
     }
     // 0x006580E0..0x0065810C: TauntsOn shows in LAN/WOL with LANTaunts /
     // WOLTaunts; the 250 ms refresh never touches it.
@@ -436,11 +441,11 @@ pub(crate) fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Option<(DiplomacyLayout, DiplomacyView)> {
     let layout = layout(platform, renderer, frontend, match_state, persistence)?;
-    let view = view(frontend, match_state, process_assets);
+    let view = view(frontend, match_state, strings);
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
     DIALOG.sync(
@@ -460,6 +465,7 @@ pub(super) fn pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     down: Option<bool>,
@@ -467,7 +473,7 @@ pub(super) fn pointer(
     let Some(layout) = layout(platform, renderer, frontend, match_state, persistence) else {
         return;
     };
-    let view = view(frontend, match_state, process_assets);
+    let view = view(frontend, match_state, strings);
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
     let mut sounds = UiSounds::default();
@@ -503,6 +509,7 @@ pub(super) fn pointer(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                     InGameMenuState::Closed,

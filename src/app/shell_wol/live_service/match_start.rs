@@ -17,6 +17,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupEvent;
 use crate::app::shell_network_setup::campaign_room;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::app::{AppState, PlatformState};
 use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
 use crate::net::udp::{LanUdpTransport, UdpBindConfig};
@@ -197,6 +198,7 @@ pub(super) fn prepare_watch(
     game_config: Option<&GameConfig>,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     started: wire::WatchStarted,
 ) -> Result<WatchStart> {
@@ -238,7 +240,14 @@ pub(super) fn prepare_watch(
         match_state
             .session
             .accept_campaign_room(Some(room), speed)?;
-        campaign_room::report_local_files(renderer, frontend, match_state, process_assets, true)?;
+        campaign_room::report_local_files(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            true,
+        )?;
     }
     Ok(WatchStart {
         version: started.version,
@@ -343,12 +352,12 @@ pub(super) fn fail_watch(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     service: &mut LiveService,
     key: &str,
 ) {
     cancel_watch_start(frontend, window, match_state, service);
-    super::lobby::watch_failed(frontend, process_assets, key);
+    super::lobby::watch_failed(frontend, strings, key);
 }
 
 pub(super) fn cancel_watch_start(
@@ -590,6 +599,7 @@ pub(super) fn poll_spawned_exit(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     service: &mut LiveService,
@@ -625,6 +635,7 @@ pub(super) fn poll_spawned_exit(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
@@ -654,7 +665,7 @@ fn enter_restored_start(
                 &mut state.frontend,
                 &state.platform.window,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 service,
                 "VERA:WatchCouldNotStart",
             );

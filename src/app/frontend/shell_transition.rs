@@ -418,6 +418,7 @@ pub(crate) fn drive_shell_entry(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     now: Instant,
 ) -> Option<ShellSlideKind> {
@@ -471,6 +472,7 @@ pub(crate) fn drive_shell_entry(
         frontend,
         match_state,
         process_assets,
+        strings,
         sfx_player,
         kind,
         now,
@@ -485,6 +487,7 @@ fn show_completion(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     kind: ShellSlideKind,
     now: Instant,
@@ -499,13 +502,13 @@ fn show_completion(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
             );
         }
         ShellSlideKind::Skirmish => {
             let (title, game_type, map_label) =
                 crate::app::frontend::skirmish_shell_render::skirmish_right_panel_label_strings(
-                    frontend,
-                    process_assets,
+                    frontend, strings,
                 );
             let statics = &mut frontend.skirmish_shell_state.statics;
             return statics.show(&title, &game_type, &map_label, now);
@@ -513,7 +516,7 @@ fn show_completion(
         // Choose Map `0x6B`, whose statics outlive the random-map dialog, and
         // `0x105`, whose statics outlive the seed browser.
         ShellSlideKind::ChooseMap | ShellSlideKind::RandomMap => {
-            let title = active_page_title_text(frontend, process_assets, kind);
+            let title = active_page_title_text(frontend, strings, kind);
             let shell = &mut frontend.skirmish_shell_state;
             let statics = if kind == ShellSlideKind::ChooseMap {
                 shell
@@ -564,14 +567,13 @@ fn show_completion(
             }
             crate::app::frontend::score_shell_render::score_title_text(
                 &frontend.score_page,
-                process_assets,
+                strings,
             )
         }
         ShellSlideKind::MainMenu => {
-            crate::app::frontend::main_menu_shell_render::main_menu_title_text(process_assets)
-                .into_owned()
+            crate::app::frontend::main_menu_shell_render::main_menu_title_text(strings).into_owned()
         }
-        _ => active_page_title_text(frontend, process_assets, kind),
+        _ => active_page_title_text(frontend, strings, kind),
     };
     // The family pages' heading 0x694 and status line 0x695.
     frontend.shell_page_title.set_text(&heading, now);

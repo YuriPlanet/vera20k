@@ -41,6 +41,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::{NetworkSetupEvent, NetworkSetupRequest};
+use crate::app::strings::Strings;
 use crate::i18n::tr;
 use crate::net::udp::LanUdpTransport;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply, only_repeats, without_note};
@@ -950,8 +951,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                     let text = if let Some(MapTooSmall(capacity)) = error.downcast_ref() {
                         crate::assets::csf_file::format_csf(
                             &state
-                                .process_assets
-                                .csf_label("TXT_SCENARIO_TOO_SMALL", "TXT_SCENARIO_TOO_SMALL"),
+                                .strings
+                                .label("TXT_SCENARIO_TOO_SMALL", "TXT_SCENARIO_TOO_SMALL"),
                             &[crate::assets::csf_file::CsfArg::Int(i64::from(*capacity))],
                         )
                     } else {
@@ -966,6 +967,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                             &state.platform.window,
                             &state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &state.renderer,
                             &text,
                         );
@@ -980,6 +982,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &state.platform.window,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 &tr("VERA:ChoicesNotAcknowledged"),
             );
@@ -1001,7 +1004,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                     &mut state.frontend,
                     &state.platform.window,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &mut service,
                     "VERA:RelayConnectionFailed",
                 );
@@ -1016,6 +1019,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             &state.platform,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &mut service,
         );
@@ -1025,7 +1029,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &mut state.frontend,
                 &state.platform.window,
                 &mut state.match_state,
-                &state.process_assets,
+                &state.strings,
                 &mut service,
                 "VERA:WatchCouldNotStart",
             );
@@ -1041,6 +1045,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut service,
@@ -1051,6 +1056,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
         );
     }
@@ -1063,6 +1069,7 @@ fn notice(
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     text: &str,
 ) {
@@ -1071,6 +1078,7 @@ fn notice(
         frontend,
         match_state,
         process_assets,
+        strings,
         crate::ui::lan_shell::LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -1085,6 +1093,7 @@ fn poll_maps(
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,
 ) {
@@ -1094,6 +1103,7 @@ fn poll_maps(
             platform,
             match_state,
             process_assets,
+            strings,
             renderer,
             service,
         );
@@ -1123,6 +1133,7 @@ fn show_problem_line(
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) {
     let open = problem_chat_open(
@@ -1148,6 +1159,7 @@ fn show_problem_line(
             window,
             match_state,
             process_assets,
+            strings,
             renderer,
             &text,
         );
@@ -1175,6 +1187,7 @@ fn fail_start(state: &mut AppState, text: &str) {
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             text,
         );

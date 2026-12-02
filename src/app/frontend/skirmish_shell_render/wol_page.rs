@@ -8,8 +8,8 @@ use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_paint;
@@ -75,7 +75,7 @@ fn paint_widget_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     dialog: DialogResourceId,
     rect: RectPx,
     text_of: &dyn Fn(i32) -> Option<String>,
@@ -98,7 +98,7 @@ fn paint_widget_box(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             c.gui(),
             root,
             SCALE,
@@ -123,7 +123,7 @@ fn paint_surrender_box(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> WolLobbyPaint {
     use crate::app::input::surrender::{self, BODY, SurrenderButton};
     let layout = surrender::layout(renderer, &frontend.screen);
@@ -138,7 +138,7 @@ fn paint_surrender_box(
             2 => "TXT_CANCEL",
             _ => return None,
         };
-        Some(process_assets.csf_text(key))
+        Some(strings.text(key))
     };
     let pressed_of = |id: i32| match id {
         0x5AE => Some(surrender::pressed(
@@ -165,7 +165,7 @@ fn paint_surrender_box(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             gui,
             root,
             SCALE,
@@ -182,7 +182,7 @@ pub(crate) fn paint_wol_page_dialog(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     page: &WolPageDialog,
     layout: &WolPageLayout,
 ) -> WolLobbyPaint {
@@ -193,7 +193,7 @@ pub(crate) fn paint_wol_page_dialog(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         PAGE_DIALOG,
         layout.dialog,
         &text_of,
@@ -208,7 +208,7 @@ pub(crate) fn paint_wol_page_received(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     received: &WolPageReceived,
     layout: &WolPageReceivedLayout,
 ) -> WolLobbyPaint {
@@ -219,7 +219,7 @@ pub(crate) fn paint_wol_page_received(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         RECEIVED_DIALOG,
         layout.dialog,
         &text_of,
@@ -235,7 +235,7 @@ pub(crate) fn paint_wol_add_buddy(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     layout: &crate::ui::shell::modal::WolAddBuddyLayout,
 ) -> WolLobbyPaint {
     let dialog = crate::ui::wol_buddy::ADD_DIALOG;
@@ -244,7 +244,7 @@ pub(crate) fn paint_wol_add_buddy(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         dialog,
         layout.dialog,
         &|_| None,
@@ -261,7 +261,7 @@ pub(crate) fn paint_wol_verify(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     verify: &crate::ui::wol_verify::WolVerifyDialog,
     layout: &crate::ui::shell::modal::WolVerifyLayout,
 ) -> WolLobbyPaint {
@@ -285,7 +285,7 @@ pub(crate) fn paint_wol_verify(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             Some(atlas),
             tree,
             message,
@@ -307,7 +307,7 @@ pub(crate) fn paint_wol_verify(
     let text_of = |id: i32| -> Option<String> {
         let id = u16::try_from(id).ok()?;
         if id == crate::ui::wol_verify::TITLE {
-            return Some(process_assets.csf_text("GUI:ConnectingToPlayers"));
+            return Some(strings.text("GUI:ConnectingToPlayers"));
         }
         verify.names.get(verify.node_of(id)?).cloned()
     };
@@ -340,7 +340,7 @@ pub(crate) fn paint_wol_verify(
                         &renderer.bit_font,
                         frontend,
                         match_state,
-                        process_assets,
+                        strings,
                         gui,
                         node,
                         scale,
@@ -375,7 +375,7 @@ pub(crate) fn surrender_draw(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> (
     Option<SurrenderDraw>,
     crate::app::presentation::window_ui::SurrenderTexts,
@@ -393,7 +393,7 @@ pub(crate) fn surrender_draw(
     let frame_raster = renderer
         .bit_font
         .set_raster(raster.unwrap_or(crate::render::bit_font::TextRaster::NATIVE));
-    let paint = paint_surrender_box(ime, renderer, frontend, match_state, process_assets);
+    let paint = paint_surrender_box(ime, renderer, frontend, match_state, strings);
     renderer.bit_font.set_raster(frame_raster);
     let batch = &renderer.batch_renderer;
     let gpu = &renderer.gpu;

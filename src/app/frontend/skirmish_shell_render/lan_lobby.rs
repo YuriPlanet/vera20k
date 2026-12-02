@@ -11,10 +11,10 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_lan::LanShellRuntime;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text_reveal::PathAReveal;
@@ -38,7 +38,7 @@ fn paint_create_box(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
     overlay: &mut ShellFrameOverlay,
 ) {
@@ -68,7 +68,7 @@ fn paint_create_box(
         &renderer.bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         controller.gui(),
         root,
         ids,
@@ -84,13 +84,13 @@ fn paint_create_box(
 /// BB's message box as it shows, when one is up.
 fn lan_notice(
     lan: &Option<LanShellRuntime>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Option<crate::ui::shell::modal::ShellBox> {
     use crate::app::shell_lan::{MODAL, OK};
     let runtime = lan.as_ref()?;
     let key = runtime.modal?;
-    let body = (runtime.modal_body.clone()).unwrap_or_else(|| process_assets.csf_label(key, key));
-    let ok = process_assets.csf_label("TXT_OK", "OK");
+    let body = (runtime.modal_body.clone()).unwrap_or_else(|| strings.label(key, key));
+    let ok = strings.label("TXT_OK", "OK");
     Some(crate::ui::shell::modal::ShellBox::new(MODAL, body).button(OK, ok))
 }
 
@@ -99,14 +99,14 @@ pub(crate) fn render_lan_lobby(
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
     crate::app::shell_lan::sync_gui(renderer, frontend);
     // The message box on its widgets (built as it opened) before it paints.
-    let notice = lan_notice(&frontend.lan, process_assets);
+    let notice = lan_notice(&frontend.lan, strings);
     let size = (
         renderer.render_width(&frontend.screen) as i32,
         renderer.render_height(&frontend.screen) as i32,
@@ -158,10 +158,10 @@ pub(crate) fn render_lan_lobby(
             })
         };
         let help = if send_help {
-            process_assets.csf_text("STT:EmoteButton")
+            strings.text("STT:EmoteButton")
         } else {
             crate::ui::shell::page::hovered_key(gui)
-                .map(|key| process_assets.csf_label(key, ""))
+                .map(|key| strings.label(key, ""))
                 .unwrap_or_default()
         };
         crate::app::frontend::menu_page_render::paint_shell_status_line(
@@ -229,11 +229,10 @@ pub(crate) fn render_lan_lobby(
             Some(match u16::try_from(id).ok()? {
                 GAMES => (0..lobby.game_count())
                     .map(|index| match index.checked_sub(1) {
-                        None => yellow(process_assets.csf_label("TXT_LOBBY", "Lobby")),
+                        None => yellow(strings.label("TXT_LOBBY", "Lobby")),
                         Some(game) => {
                             let game = &lobby.games[game];
-                            let format =
-                                process_assets.csf_label(game.label_key(), game.label_key());
+                            let format = strings.label(game.label_key(), game.label_key());
                             yellow(format.replacen("%s", &game.name, 1))
                         }
                     })
@@ -261,13 +260,13 @@ pub(crate) fn render_lan_lobby(
             let id = u16::try_from(id).ok()?;
             let key = match id {
                 TITLE => {
-                    return title.map(|_| process_assets.csf_label(PAGE.title_key, "Lobby"));
+                    return title.map(|_| strings.label(PAGE.title_key, "Lobby"));
                 }
                 STATUS => return status.as_ref().map(|status| status.text.to_string()),
                 JOIN if observer => "GUI:Observe",
                 id => PAGE.button(id)?.csf_key,
             };
-            Some(process_assets.csf_label(key, key))
+            Some(strings.label(key, key))
         };
         let reveal_of = |id: i32| match u16::try_from(id).ok()? {
             TITLE => title.map(|reveal| PathAReveal {
@@ -309,7 +308,7 @@ pub(crate) fn render_lan_lobby(
                 &renderer.bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 gui,
                 root,
                 scale,
@@ -331,7 +330,7 @@ pub(crate) fn render_lan_lobby(
                 &renderer.bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 Some(atlas),
                 tree,
                 notice,
@@ -349,7 +348,7 @@ pub(crate) fn render_lan_lobby(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             atlas,
             &mut overlay,
         );

@@ -569,6 +569,7 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &tr("VERA:HostSettingsUnavailable"),
         );
@@ -800,6 +801,7 @@ pub(super) fn request_setup(
                     &state.platform.window,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
                     &tr("VERA:ConfirmingFinalSettings"),
                 );
@@ -843,6 +845,7 @@ pub(super) fn request_setup(
             &state.platform.window,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             &tr("VERA:SetupOperationUnavailable"),
         ),

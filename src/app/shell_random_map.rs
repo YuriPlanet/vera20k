@@ -8,6 +8,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::map::skirmish_scenarios::{RANDMAP_PREVIEW, RANDMAP_SED};
 use crate::sim::rng::MainRng;
@@ -1841,7 +1842,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
     ) {
         Self::random_map_pointer(
@@ -1852,7 +1853,7 @@ impl App {
             sounds,
             Pointer::Move,
         );
-        Self::update_random_map_status_help(window, frontend, process_assets);
+        Self::update_random_map_status_help(window, frontend, strings);
     }
 
     /// `0x105`'s proc runs the common handler first (`0x0059631A`): every move
@@ -1865,7 +1866,7 @@ impl App {
     fn update_random_map_status_help(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
     ) {
         use crate::ui::skirmish_shell::random_map_page;
         let controller = &frontend.shell_controller;
@@ -1881,7 +1882,7 @@ impl App {
             .flatten()
             // The preview static hovers with no help of its own.
             .filter(|key| !key.is_empty())
-            .map(|key| process_assets.csf_label(key, ""))
+            .map(|key| strings.label(key, ""))
             .unwrap_or_default();
         if let Some(setup) = random_map_dialog(&mut frontend.skirmish_shell_state)
             && setup
@@ -1901,6 +1902,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        strings: &Strings,
         sounds: &mut UiSounds,
     ) -> Vec<ClientStep> {
         use crate::ui::skirmish_shell::RandomMapSetupControl as Control;
@@ -1922,7 +1924,7 @@ impl App {
             Pointer::Up,
         );
         if held {
-            Self::update_random_map_status_help(&platform.window, frontend, process_assets);
+            Self::update_random_map_status_help(&platform.window, frontend, strings);
         }
         let Some(released) = released else {
             return Vec::new();
@@ -1934,7 +1936,7 @@ impl App {
             .map(crate::map::rmg::RmgSettings::load)
             .unwrap_or_default();
         let description =
-            process_assets.csf_label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
+            strings.label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
         // VERA: where the Extras view keeps the player's own presets.
         let preset_dir = Self::random_map_dir(platform.game_config());
         let Some(modal) = frontend
@@ -2092,7 +2094,7 @@ impl App {
                 platform.game_config(),
                 renderer,
                 frontend,
-                process_assets,
+                strings,
                 mode,
             );
             return Vec::new();
