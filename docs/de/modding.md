@@ -130,7 +130,7 @@ Needs=0.2.11
 
 Die Datei und ihre Abschnitte sind optional. Speichern Sie es als UTF-8, höchstens 64 KiB. Abschnitts- und Schlüsselnamen ignorieren die Groß-/Kleinschreibung. `;` beginnt mit einem Kommentar, also verwenden Sie ihn nicht in Ihrem Text. Anzeigewerte behalten ihre ersten 300 Zeichen; Stattdessen werden Ressourcennamen validiert.
 
-- `Name` und `Version` nennt das Spiel die Mod. Ohne sie wird der Name des Ordners verwendet.
+- `Name` und `Version` nennt das Spiel den Mod. Ohne sie wird der Name des Ordners verwendet.
 - `Author`, `About` und `Terms` werden im Mods-Menü angezeigt, wenn der Mod ausgewählt wird: Wer hat ihn erstellt, was ist in einer oder zwei Zeilen enthalten und was andere möglicherweise mit Ihrer Arbeit machen.
 - `Needs` ist die älteste VERA20k-Version, die den Mod abspielen kann. Ein älteres Spiel sagt das und spielt ohne den Mod, und sein Mods-Menü zeigt, was der Mod braucht. Lassen Sie es weg, es sei denn, der Mod verwendet etwas, das in einer neueren Version hinzugefügt wurde.
 
@@ -164,7 +164,7 @@ Das [complete filename table](ini-roots.md#a-mods-files) umfasst Ton-, EVA-, The
 
 #### Wähle einen Mod <a id="pick-a-mod"></a>
 
-Starten Sie das Spiel, öffnen Sie **Optionen** und drücken Sie **Mods**. Die Liste zeigt das Originalspiel als **Kein Mod**, dann jeden Ordner in `Mods`. Wählen Sie einen aus und klicken Sie auf **Diesen Mod verwenden**. Das Spiel startet mit der Mod neu und im Hauptmenü wird dann der Name der Mod angezeigt. Um zum ursprünglichen Spiel zurückzukehren, wählen Sie auf die gleiche Weise **Kein Mod** aus. **Mods-Ordner öffnen** öffnet `Mods`.
+Starten Sie das Spiel, öffnen Sie **Optionen** und drücken Sie **Mods**. Die Liste zeigt das Originalspiel als **Kein Mod**, dann jeden Ordner in `Mods`. Wählen Sie einen aus und klicken Sie auf **Diesen Mod verwenden**. Das Spiel startet mit dem Mod neu und im Hauptmenü wird dann der Name des Mods angezeigt. Um zum ursprünglichen Spiel zurückzukehren, wählen Sie auf die gleiche Weise **Kein Mod** aus. **Mods-Ordner öffnen** öffnet `Mods`.
 
 Ein Mod kann das Hauptmenü und seine anderen Filmseiten mit `ra2ts_l.bik` oder `ra2ts_s.bik` versehen. Legen Sie den Film direkt im Mod-Ordner oder in einem seiner geladenen MIX-Archive ab. Das Spiel probiert zuerst den Steckplatz für die aktuelle Fenstergröße aus und kann die andere Größe verwenden, wenn der Mod einen mitliefert. Der Film muss in den Bildbereich des Menüs passen, daher müssen Breite und Höhe innerhalb eines Faktors von zwei liegen. Bei der Suche nach Menügrafiken werden kurze, breite Launcher-Meldungen übersprungen.
 
@@ -215,7 +215,7 @@ Online-Spiele vertrauen niemals der Liste: Das Spiel vergleicht immer noch die D
 
 #### Wenn ein Mod nicht startet
 
-- Wenn der Ordner nicht vorhanden ist oder die Mod eine neuere VERA20k benötigt, startet das Spiel ohne die Mod und sagt im Hauptmenü, warum. Um die Meldung zu stoppen, öffnen Sie Optionen, drücken Sie Mods, wählen Sie **Kein Mod** und drücken Sie **Diesen Mod verwenden**.
+- Wenn der Ordner nicht vorhanden ist oder der Mod eine neuere VERA20k benötigt, startet das Spiel ohne den Mod und sagt im Hauptmenü, warum. Um die Meldung zu stoppen, öffnen Sie Optionen, drücken Sie Mods, wählen Sie **Kein Mod** und drücken Sie **Diesen Mod verwenden**.
 - Wenn die Ladedeklarationen des Manifests ungültig sind, korrigieren Sie den benannten Eintrag und starten Sie neu. Wenn der Mod Ares erfordert, während die Einstellung auf „Aus“ steht, wählen Sie „Auto“ oder „Ein“ in den Spieloptionen, starten Sie neu und wählen Sie den Mod erneut aus. Durch die Ablehnung bleibt die gespeicherte Ares-Präferenz bestehen.
 - Wenn das Spiel mit einem Mod nicht gestartet werden kann, erfolgt der nächste Start ohne, sodass Sie immer wieder zum Menü zurückkehren. Starten Sie das Spiel noch einmal, um den Mod erneut auszuprobieren.
 
