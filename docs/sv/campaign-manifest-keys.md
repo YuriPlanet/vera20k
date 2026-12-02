@@ -22,7 +22,7 @@ Byt ut `<id>` mot uppdragets ID. Booleska nycklar tar `Yes`, `No`, `True`, `Fals
 | `Map` | Relativ sökväg | Obligatoriskt | Rummet och kartladdaren öppnar filen i seriemappen. Exempel `Map=maps/opening.map`. Filen måste ligga kvar inom serien när sökvägen löses. |
 | `MapSha256` | 64 hexsiffror | — | Kartkontrollen jämför filens SHA-256 med värdet. Deltagarna jämför kartfiler också när nyckeln saknas. |
 | `MinPlayers` | 1–128 | `1` | Minst så många spelare måste vara med före start. Sätt `MinPlayers=2` om båda rollerna krävs. Åskådare räknas inte. |
-| `MaxPlayers` | 1–128 | Roll- och rumsgräns | Vid anslutning gäller det minsta av värdet, antalet roller och rumsgränsen. Ett uppdrag utan roller har en plats. |
+| `MaxPlayers` | 1–128 | Roll- och rumsgräns | Vid anslutning gäller det minsta av värdet, antalet roller och rumsgränsen. Ett uppdrag utan roller har en plats. Använd `MaxPlayers=2` för två platser. |
 | `Title` | Text | `ID` | Uppdragsväljaren och resultatskärmen visar titeln. Exempel `Title=Genombrott`. |
 | `Title.<locale>` | Text | `Title` | Uppdragsväljaren och resultatet använder titeln för gränssnittets språk. Exempel `Title.sv=Genombrott`. Reservordningen är densamma som för `[Campaign] Title.<locale>`. |
 
@@ -48,7 +48,7 @@ Byt ut `<id>` mot uppdragets ID. Booleska nycklar tar `Yes`, `No`, `True`, `Fals
 
 | Nyckel | Värden | Standard | När och hur nyckeln används |
 | --- | --- | --- | --- |
-| `Globals` | `Yes` / `No` | `No` | Vid fortsatt spel sparas globala triggervariabler och återställs före nästa kartas första bildruta. |
+| `Globals` | `Yes` / `No` | `No` | Vid fortsatt spel sparas globala triggervariabler; `Globals=Yes` skickar deras aktuella värden till nästa karta före dess första bildruta. |
 | `Countdown` | `Yes` / `No` | `No` | Vid uppdragets slut sparas nedräkningen. Sätt `Countdown=Yes` och ange `[Basic] TimerInherit=Yes` på målkartan. |
 | `MapStage` | `Yes` / `No` | `No` | Vid uppdragets slut sparas kartans numeriska kampanjvärde. `MapStage=Yes` för det till nästa karta. Målets ID väljs via vägen. |
 | `House.<id>` | `Credits` / `Difficulty` / `Credits,Difficulty` | — | Vid uppdragets slut hämtas pengar, svårighet eller båda för den namngivna fraktionen. `House.Americans=Credits,Difficulty` kräver `Americans` i båda kartorna. Målkartans `CarryOverMoney` och `CarryOverCap` styr beloppet. |
@@ -79,8 +79,8 @@ Byt ut `<id>` mot uppdragets ID. Booleska nycklar tar `Yes`, `No`, `True`, `Fals
 | `UsesDirectedHunterSeekerTargeting` | `Yes` / `No` | `No` | Vid en Ares-sökares start får AI:n använda sin utpekade fiende. Spelarfraktioner kan föredra aktiva mål när `RandomOnly` tillåter det. |
 | `UsesMatchCrates` | `Yes` / `No` | `No` | Under uppdraget används flerspelarlådornas tidsluckor och kontroller när någon tar en låda. Automatisk placering kräver lådalternativet. |
 | `UsesEliminationResults` | `Yes` / `No` | `No` | Vid resultatet avgörs utfallet genom att fraktioner slås ut och städas bort. Med standardvärdet kan kartans trigger bestämma seger eller förlust. |
-| `UsesRoomOptions` | `Yes` / `No` | `No` | Vid konstruktion används rummets startflaggor för skördarimmunitet samt malmtillväxt och spridning. |
-| `UsesCampaignDiplomacy` | `Yes` / `No` | `Yes` | Diplomatiknappen öppnar kampanjbriefingen. Nyckeln väljer också kampanjens diplomatiförlopp för passiva eller civila fraktioner. |
+| `UsesRoomOptions` | `Yes` / `No` | `No` | Vid konstruktion används rummets startflaggor för skördarimmunitet samt malmtillväxt och spridning, i stället för kartans `SpecialFlags`-val för de fälten. |
+| `UsesCampaignDiplomacy` | `Yes` / `No` | `Yes` | Diplomatiknappen öppnar kampanjbriefingen. Nyckeln väljer också kampanjens diplomatiförlopp för passiva eller civila fraktioner. Se `NetworkDiplomacyBriefing` för författarens rollpanel. |
 | `AllowsManualAlliances` | `Yes` / `No` | `No` | Vid en alliansorder tas ordern emot när alliansreglerna och spelarens befogenhet tillåter den. |
 | `ModMapAdditions` | `Yes` / `No` | `No` | Före grafisk kartladdning kan den aktiva moddens karttillägg användas. Dela samma modfiler. Lägg värden som behövs vid lokal kontroll i kartan. |
 | `SharedAlliedVictory` | `Yes` / `No` | `No` | När resultatet avgörs genom utslagning i lockstep kan behöriga allierade överlevare dela segern. |

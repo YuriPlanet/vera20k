@@ -22,7 +22,7 @@ lang: tr
 | `Map` | Göreli yol | Zorunlu | Oda doğrulaması ve harita yükleyici bu dosyayı seri klasöründen açar. Örnek `Map=maps/opening.map`. Çözümlenen yol seri klasöründe kalmalı. |
 | `MapSha256` | 64 onaltılık rakam | — | Harita kontrolünde dosyanın SHA-256 özeti bu değerle karşılaştırılır. Anahtar atlandığında da oyuncular kendi dosyalarını karşılaştırır. |
 | `MinPlayers` | 1–128 | `1` | Başlatmadan önce en az bu kadar oyuncu gerekir. İki rol de şartsa `MinPlayers=2` kullanın. İzleyiciler sayılmaz. |
-| `MaxPlayers` | 1–128 | Rol ve oda sınırı | Odaya girişte bu değer, mevcut rol sayısı ve oda kapasitesinden en küçüğü uygulanır. Rolü olmayan görev tek oyuncu alır. |
+| `MaxPlayers` | 1–128 | Rol ve oda sınırı | Odaya girişte bu değer, mevcut rol sayısı ve oda kapasitesinden en küçüğü uygulanır. Rolü olmayan görev tek oyuncu alır. İki koltuk için `MaxPlayers=2` kullanın. |
 | `Title` | Metin | `ID` | Görev seçici ve sonuç ekranı bu adı gösterir. Örnek `Title=Yarma`. |
 | `Title.<locale>` | Metin | `Title` | Görev seçimi ve sonuçlar, arayüz diline uygun başlığı kullanır. Örnek `Title.tr=Yarma`. Yedek sırası `[Campaign] Title.<locale>` ile aynıdır. |
 
@@ -48,7 +48,7 @@ lang: tr
 
 | Anahtar | Değerler | Varsayılan | Kullanıldığı yer ve etkisi |
 | --- | --- | --- | --- |
-| `Globals` | `Yes` / `No` | `No` | Devam sırasında genel tetikleyici değişkenlerini saklar ve sonraki haritanın ilk karesinden önce geri yükler. |
+| `Globals` | `Yes` / `No` | `No` | Devam sırasında genel tetikleyici değişkenlerini saklar; `Globals=Yes` geçerli değerlerini ilk kareden önce sonraki haritaya aktarır. |
 | `Countdown` | `Yes` / `No` | `No` | Görev sonunda kalan süreyi saklar. Burada `Countdown=Yes`, hedef haritada `[Basic] TimerInherit=Yes` yazın. |
 | `MapStage` | `Yes` / `No` | `No` | Görev sonunda haritanın sayısal harekât aşamasını saklar. `MapStage=Yes` bunu sonraki haritaya taşır. Görev kimliği güzergâhtan alınır. |
 | `House.<id>` | `Credits` / `Difficulty` / `Credits,Difficulty` | — | Görev sonunda belirtilen tarafın parasını, zorluğunu veya ikisini aktarır. `House.Americans=Credits,Difficulty` iki haritada da `Americans` gerektirir. Hedef haritanın `CarryOverMoney` ve `CarryOverCap` değerleri tutarı belirler. |
@@ -79,8 +79,8 @@ lang: tr
 | `UsesDirectedHunterSeekerTargeting` | `Yes` / `No` | `No` | Ares Hunter Seeker ateşlendiğinde yapay zekâ atanan düşmanı kullanabilir. `RandomOnly` elverirse oyuncu tarafı pasif olmayan hedeflere öncelik verebilir. |
 | `UsesMatchCrates` | `Yes` / `No` | `No` | Oyun sırasında çok oyunculu sandık zamanlayıcılarını ve toplama denetimlerini kullanır. Otomatik sandık çıkması için maçtaki sandık seçeneği açılmalı. |
 | `UsesEliminationResults` | `Yes` / `No` | `No` | Sonuç kontrolünde tarafların elenmesine göre karar verir ve temizliği uygular. Varsayılan değer kazanma ve kaybetme tetikleyicilerini kullanmaya izin verir. |
-| `UsesRoomOptions` | `Yes` / `No` | `No` | Görev kurulurken hasatçı dokunulmazlığı ile maden büyümesi ve yayılması için oda başlangıç yolunu kullanır. |
-| `UsesCampaignDiplomacy` | `Yes` / `No` | `Yes` | Diplomasi düğmesi harekât brifingini açar. Pasif veya sivil tarafların diplomasi işlemlerinde de harekât kuralları uygulanır. |
+| `UsesRoomOptions` | `Yes` / `No` | `No` | Görev kurulurken hasatçı dokunulmazlığı ile maden büyümesi ve yayılması için oda başlangıç yolunu kullanır; bu alanlar için haritanın `SpecialFlags` seçimleri yerine. |
+| `UsesCampaignDiplomacy` | `Yes` / `No` | `Yes` | Diplomasi düğmesi harekât brifingini açar. Pasif veya sivil tarafların diplomasi işlemlerinde de harekât kuralları uygulanır. Yazar rol paneli için `NetworkDiplomacyBriefing` sayfasına bakın. |
 | `AllowsManualAlliances` | `Yes` / `No` | `No` | İttifak komutu gelince, ittifak kuralları ve oyuncu yetkisi uygunsa işleme alınmasına izin verir. |
 | `ModMapAdditions` | `Yes` / `No` | `No` | Grafik istemci haritayı yüklerken etkin modun harita eklerini kullanabilir. Oyuncular aynı mod dosyalarını kullanmalı. Yerel denetim için gerekli değerleri haritaya koyun. |
 | `SharedAlliedVictory` | `Yes` / `No` | `No` | Lockstep sonucu elemeyle belirlenirken koşulları sağlayan hayatta kalan müttefikler zaferi paylaşabilir. |
