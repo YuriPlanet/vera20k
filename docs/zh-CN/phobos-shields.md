@@ -16,46 +16,46 @@ lang: zh-CN
 
 [SOMESHIELDTYPE]                    ; ShieldType
 Strength=0                          ; integer
-InitialStrength=0                   ; integer, defaults to Strength
+InitialStrength=0                   整数，默认取 Strength
 Armor=none                          ; ArmorType
 InheritArmorFromTechno=false        ; boolean
 InheritArmor.Allowed=               ; List of TechnoTypes
 InheritArmor.Disallowed=            ; List of TechnoTypes
-ApplyArmorMult=                     ; boolean, defaults to [CombatDamage] ShieldApplyArmorMult
+ApplyArmorMult=                     布尔，默认取 [CombatDamage] ShieldApplyArmorMult
 Powered=false                       ; boolean
 AbsorbPercent=1.0                   ; floating point value
 PassPercent=0.0                     ; floating point value
 AbsorbOverDamage=false              ; boolean
-Respawn=0.0                         ; floating point value, percents or absolute
-Respawn.Rate=0.0                    ; floating point value, ingame minutes
+Respawn=0.0                         浮点值，百分比或绝对值
+Respawn.Rate=0.0                    浮点值，游戏内分钟
 Respawn.RestartInCombat=true        ; boolean
 Respawn.RestartInCombatDelay=0      ; integer, game frames
-SelfHealing=0.0                     ; floating point value, percents or absolute
-SelfHealing.Rate=0.0                ; floating point value, ingame minutes
+SelfHealing=0.0                     浮点值，百分比或绝对值
+SelfHealing.Rate=0.0                浮点值，游戏内分钟
 SelfHealing.RestartInCombat=true    ; boolean
 SelfHealing.RestartInCombatDelay=0  ; integer, game frames
 ReceivedDamage.Minimum=-2147483648  ; integer
 ReceivedDamage.Maximum=2147483647   ; integer
 ImmuneToBerserk=false               ; boolean
-Pips=-1,-1,-1                       ; integer, PIPS.SHP frames Green,Yellow,Red
-Pips.Building=-1,-1,-1              ; integer, PIPS.SHP frames Green,Yellow,Red
+Pips=-1,-1,-1                       整数，PIPS.SHP 帧 绿、黄、红
+Pips.Building=-1,-1,-1              整数，PIPS.SHP 帧 绿、黄、红
 Pips.Background=                    ; filename
-Pips.Building.Empty=0               ; integer, PIPS.SHP frame
+Pips.Building.Empty=0               整数，PIPS.SHP 帧
 Pips.HideIfNoStrength=false         ; boolean
 
 [SOMETECHNO]                        ; TechnoType
-ShieldType=SOMESHIELDTYPE           ; ShieldType; none by default
+ShieldType=SOMESHIELDTYPE           ShieldType；默认 none
 
 [CombatDamage]
 ShieldApplyArmorMult=false          ; boolean
 
 [AudioVisual]
-Shield.ConditionYellow=             ; floating point value, percents or absolute
-Shield.ConditionRed=                ; floating point value, percents or absolute
-Pips.Shield=-1,-1,-1                ; integer, PIPS.SHP frames Green,Yellow,Red
-Pips.Shield.Building=-1,-1,-1       ; integer, PIPS.SHP frames Green,Yellow,Red
+Shield.ConditionYellow=             浮点值，百分比或绝对值
+Shield.ConditionRed=                浮点值，百分比或绝对值
+Pips.Shield=-1,-1,-1                整数，PIPS.SHP 帧 绿、黄、红
+Pips.Shield.Building=-1,-1,-1       整数，PIPS.SHP 帧 绿、黄、红
 Pips.Shield.Background=PIPBRD.SHP   ; filename
-Pips.Shield.Building.Empty=0        ; integer, PIPS.SHP frame
+Pips.Shield.Building.Empty=0        整数，PIPS.SHP 帧
 
 [SOMEWARHEAD]                       ; WarheadType
 Shield.Penetrate=false              ; boolean

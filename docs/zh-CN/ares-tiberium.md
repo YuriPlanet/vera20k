@@ -12,46 +12,46 @@ lang: zh-CN
 
 ```ini
 [General]
-TiberiumDamageEnabled=yes      ; Foot objects take damage on tiberium (no)
-TiberiumHealEnabled=yes        ; TiberiumHeal= types heal in tiberium (no)
-OverlayExplodeThreshold=50     ; Explodes= overlays need this damage (0)
-RepairStopOnInsufficientFunds=no ; a broke human repair stays on (yes)
-SmallVisceroid=VISC_SML        ; stock key: what a tiberium death becomes
-LargeVisceroid=VISC_LRG        ; stock key: what two small ones merge into
-TiberiumTransmogrify=40        ; stock key: its percent chance
+TiberiumDamageEnabled=yes      Foot 对象在矿石上受伤（no）
+TiberiumHealEnabled=yes        `TiberiumHeal=` 类型在矿石中治疗（no）
+OverlayExplodeThreshold=50     `Explodes=` 覆盖层需要这么多伤害（0）
+RepairStopOnInsufficientFunds=no 缺钱的人类修理继续进行（yes）
+SmallVisceroid=VISC_SML        原版键：矿石死亡变成什么
+LargeVisceroid=VISC_LRG        原版键：两个小的合并成什么
+TiberiumTransmogrify=40        原版键：其百分比概率
 [CombatDamage]
-TiberiumExplosive=yes          ; stock key, now a harvester blast (needs Explosion=)
-TiberiumExplosiveWarhead=HE    ; the blast's warhead (none)
+TiberiumExplosive=yes          原版键，现在是矿车爆炸（需要 `Explosion=`）
+TiberiumExplosiveWarhead=HE    爆炸的弹头（none）
 [AudioVisual]
-TiberiumExplosiveAnim=TWLT070  ; played at the blast (none)
+TiberiumExplosiveAnim=TWLT070  在爆炸处播放（none）
 [CrateRules]
-RandomCrateMoney=900           ; Money crate top-up range
-[TIB01]                        ; any tiberium [OverlayTypes] entry
-ChainReaction=yes              ; stock key, now a chain-reacting cell
-; map [Basic] TiberiumDeathToVisceroid=no turns the visceroid off (yes)
+RandomCrateMoney=900           金钱箱补充范围
+[TIB01]                        任意矿石 [OverlayTypes] 条目
+ChainReaction=yes              原版键，现在是链式反应格子
+地图 [Basic] `TiberiumDeathToVisceroid=no` 关闭 visceroid（yes）
 
 [Cruentus]                     ; any [Tiberiums] type
 Damage=7                       ; else max(Power / 10, 1)
 Warhead=TIBWH                  ; else C4Warhead
-Heal.Step=5                    ; also Heal.IStep (infantry), Heal.UStep
-Heal.Delay=0.02                ;   (units); else repair step, TiberiumHeal
-ExplosionDamage=40             ; mineral anim blast, else
+Heal.Step=5                    还有 Heal.IStep（步兵）、Heal.UStep
+Heal.Delay=0.02                （单位）；否则用修理步长、TiberiumHeal
+ExplosionDamage=40             矿物动画爆炸，否则
 ExplosionWarhead=HE            ;   TiberiumExplosionDamage / C4Warhead
-Debris.Chance=33               ; percent chance of a Debris anim (33)
+Debris.Chance=33               产生 Debris 动画的百分比概率（33）
 
 [HARV]                         ; any TechnoType
-TiberiumProof=no               ; default: all but infantry are proof
-TiberiumRemains=yes            ; default: TiberiumHeal= with HealEnabled
-TiberiumSpill=yes              ; a dying non-building spills its load
+TiberiumProof=no               默认：除步兵外都免疫
+TiberiumRemains=yes            默认：HealEnabled 时的 `TiberiumHeal=`
+TiberiumSpill=yes              死亡的非建筑会溢出其载荷
 TiberiumTransmogrify=40        ; else [General]TiberiumTransmogrify
-Harvester.LongScan=20          ; cells; also ShortScan, ScanCorrection
+Harvester.LongScan=20          格；还有 ShortScan、ScanCorrection
 Harvester.TooFarDistance=8     ; cells
-Harvester.KickDelay=200        ; frames; negative never kicks
-[GAREFN]                       ; any refinery (or slave miner)
-Refinery.UseStorage=yes        ; raw ore goes into the House's silos (no)
-TiberiumSpill=yes              ; its destruction spills the store too
+Harvester.KickDelay=200        帧；负数永不踢出
+[GAREFN]                       任意精炼厂（或奴隶矿车）
+Refinery.UseStorage=yes        原矿进入该阵营的筒仓（no）
+TiberiumSpill=yes              其毁灭也会溢出库存
 [General]
-Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
+Message.SilosNeeded=MSG:Silos  已读取；其打印是客户端残留
 ```
 
 ## VERA20K 拥有它的地方

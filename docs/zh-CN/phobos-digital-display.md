@@ -13,7 +13,7 @@ lang: zh-CN
 默认版本保留原版健康栏并且不注册该部分。 `phobos` 构建仍然需要打开客户端：
 
 ```ini
-; RA2MD.INI [Phobos], imported once into VERA.INI by the profile loader
+; RA2MD.INI [Phobos]，由配置加载器一次导入 VERA.INI
 [Phobos]
 DigitalDisplay.Enable=yes
 ```
@@ -45,27 +45,27 @@ Anchor.Horizontal=right         ; left|center/centre|right
 Anchor.Vertical=top             ; top|center/centre|bottom
 Anchor.Building=top             ; top|lefttop|leftbottom|bottom|rightbottom|righttop
 Percentage=false                ; boolean
-HideMaxValue=                   ; boolean; unset means yes for Infantry
+HideMaxValue=                   布尔；未设置时步兵为 yes
 VisibleToHouses=all             ; none|owner/self|allies/ally|team|enemies/enemy|
                                 ; neutral|all
 VisibleToHouses.Observer=true   ; boolean
 VisibleInSpecialState=true      ; boolean
-ValueScaleDivisor=              ; integer; unset means 1, or 15 with ValueAsTimer
+ValueScaleDivisor=              整数；未设置时为 1，ValueAsTimer 时为 15
 ValueAsTimer=false              ; boolean
 ShowType=cursorhover,selected   ; cursorhover|selected|idle|all
 Text.Color=0,255,0              ; r,g,b
 Text.Color.ConditionYellow=255,255,0
 Text.Color.ConditionRed=255,0,0
 Text.Background=false           ; boolean
-Shape=                          ; .shp filename; unset draws game-font text
-Palette=palette.pal             ; .pal filename for Shape
-Shape.Spacing=                  ; x,y; unset means 4,-2 for buildings, 4,0 otherwise
+Shape=                          .shp 文件名；未设置则绘制游戏字体文本
+Palette=palette.pal             Shape 的 .pal 文件名
+Shape.Spacing=                  x,y；未设置时建筑为 4,-2，其他为 4,0
 Shape.PercentageFrame=false     ; boolean
 
 [SOMETECHNO]
 DigitalDisplay.Disable=false    ; boolean
 DigitalDisplayTypes=            ; List of DigitalDisplayTypes
-DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (true)
+DigitalDisplay.Health.FakeAtDisguise= 布尔；未设置继承 [AudioVisual]（true）
 ```
 
 ## 价值来源

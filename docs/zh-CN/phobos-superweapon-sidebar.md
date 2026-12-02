@@ -14,11 +14,11 @@ lang: zh-CN
 [Sidebar]
 SuperWeaponSidebar=false            ; boolean, default no
 SuperWeaponSidebar.Pyramid=true     ; boolean, default yes
-SuperWeaponSidebar.Interval=0       ; pixels between columns, default 0
-SuperWeaponSidebar.LeftOffset=0     ; cameo offset from the column's left edge
-SuperWeaponSidebar.CameoHeight=48   ; cameo pitch, clamped to at least 48
-SuperWeaponSidebar.Max=0            ; first-column cap, 0 derives it from resolution
-SuperWeaponSidebar.MaxColumns=      ; column cap, default unlimited
+SuperWeaponSidebar.Interval=0       列之间的像素，默认 0
+SuperWeaponSidebar.LeftOffset=0     图标相对列左缘的偏移
+SuperWeaponSidebar.CameoHeight=48   图标间距，至少钳制为 48
+SuperWeaponSidebar.Max=0            首列上限，0 表示由分辨率推导
+SuperWeaponSidebar.MaxColumns=      列上限，默认不限
 ```
 
 `Interval` 添加到固定的 60 像素图标宽度以形成列背景宽度。 `CameoHeight - 48`是图标之间的差距。 `Max` 被固定到 `(screen height - 96) / CameoHeight`，源的 96 像素垂直保留。
@@ -34,22 +34,22 @@ SuperWeaponSidebarKeysEnabled=false     ; boolean, default no
 SuperWeaponSidebar.AllowByDefault=false ; boolean, default no
 
 [SOMESIDE]                              ; Side
-SuperWeaponSidebar.OnPCX=               ; expanded-state collapse button
-SuperWeaponSidebar.OffPCX=              ; collapsed-state expand button
+SuperWeaponSidebar.OnPCX=               展开状态的折叠按钮
+SuperWeaponSidebar.OffPCX=              折叠状态的展开按钮
 SuperWeaponSidebar.TopPCX=              ; column top frame
-SuperWeaponSidebar.CenterPCX=           ; per-cameo background and side frames
+SuperWeaponSidebar.CenterPCX=           每个图标的背景与侧框
 SuperWeaponSidebar.BottomPCX=           ; column bottom frame
 
 [SOMESW]                                ; SuperWeaponType
-SuperWeaponSidebar.Allow=               ; unset falls back to AllowByDefault
-SuperWeaponSidebar.PriorityHouses=      ; owners in the list sort first
-SuperWeaponSidebar.RequiredHouses=      ; empty means every owner
+SuperWeaponSidebar.Allow=               未设置时回退到 AllowByDefault
+SuperWeaponSidebar.PriorityHouses=      列表中的所有者优先排序
+SuperWeaponSidebar.RequiredHouses=      空表示每个所有者
 SuperWeaponSidebar.Significance=0       ; integer, default 0
-SW.ShowCameo=true                       ; boolean, left-sidebar membership gate
-SW.UseAITargeting=false                 ; boolean, Ares constraint gate
-SidebarPCX=                             ; Ares PCX cameo, wins over the SHP
-SW.AITargeting=                         ; Ares mode, default from the Type's handler
-SW.AITargeting.Constraints=             ; overrides the mode's default gate
+SW.ShowCameo=true                       布尔，左侧边栏成员资格门
+SW.UseAITargeting=false                 布尔，Ares 约束门
+SidebarPCX=                             Ares PCX 图标，优先于 SHP
+SW.AITargeting=                         Ares 模式，默认取自 Type 的处理程序
+SW.AITargeting.Constraints=             覆盖该模式的默认门
 ```
 
 在`RA2MD.INI`（VERA通过其导入的客户端设置读取它）：

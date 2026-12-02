@@ -15,21 +15,21 @@ lang: zh-CN
 1=EXAMPLEBUFF
 
 [EXAMPLEBUFF]                       ; AttachEffectType
-Duration=0                          ; game frames; negative = indefinite
-Duration.ApplyFirepowerMult=no      ; fold FirepowerMultiplier into Duration
-Cumulative=no                       ; same-type instances stack
+Duration=0                          游戏帧；负数为无限
+Duration.ApplyFirepowerMult=no      把 FirepowerMultiplier 折算进 Duration
+Cumulative=no                       同类型实例叠加
 Cumulative.MaxCount=0               ; 0 = uncapped
-Powered=no                          ; an unpowered carrier pauses the effect
-Cloakable=no                        ; the effect hides while the carrier is cloaked
-ForceDecloak=no                     ; attach decloaks the carrier
-Unkillable=no                       ; clamps lethal damage; the carrier survives
+Powered=no                          未通电的载体暂停该效果
+Cloakable=no                        载体隐形时效果隐藏
+ForceDecloak=no                     附着时解除载体隐形
+Unkillable=no                       钳制致命伤害；载体存活
 PenetratesIronCurtain=no
-AllowTransfer=                      ; move to a passenger/convert recipient
-AllowTransfer.Convert=              ; move across a type conversion
-Animation=                          ; AnimType shown on the carrier
+AllowTransfer=                      转移到乘客/转换接收者
+AllowTransfer.Convert=              跨类型转换移动
+Animation=                          在载体上显示的 AnimType
 Animation.ResetOnReapply=no
 Animation.UseInvokerAsOwner=no
-Animation.HideIfAttachedWith=       ; hide while these AttachEffectTypes are held
+Animation.HideIfAttachedWith=       持有这些 AttachEffectType 时隐藏
 Tint.Color=255,0,0                  ; 0..255 per channel
 Tint.Intensity=0.0
 Tint.Cumulative=no
@@ -37,47 +37,47 @@ FirepowerMultiplier=1.0
 ArmorMultiplier=1.0                 ; conditional block below
 ArmorMultiplier.Chance=0.0
 ArmorMultiplier.Delay=0
-ArmorMultiplier.AffectsHouse=       ; owner/allies/enemies/neutral flags
-ArmorMultiplier.HitAnim=            ; one plays when the multiplier applies
+ArmorMultiplier.AffectsHouse=       所有者/盟友/敌人/中立标志
+ArmorMultiplier.HitAnim=            倍率生效时播放其中一个
 SpeedMultiplier=1.0
 ROFMultiplier=1.0
 WeaponRange.Multiplier=1.0
 WeaponRange.ExtraRange=0.0          ; cells
-WeaponRange.AllowWeapons=           ; empty list = every weapon
+WeaponRange.AllowWeapons=           空列表 = 所有武器
 WeaponRange.DisallowWeapons=
-Crit.Multiplier=1.0                 ; critical-hit block, see the crit page
+Crit.Multiplier=1.0                 暴击块，见暴击页
 Crit.ExtraChance=0.0
 Crit.AllowWarheads=
 Crit.DisallowWarheads=
 DisableWeapons=no
-AffectsTarget=All                   ; None/Land/Water/NoContent/Infantry/Unit/
-                                    ; Building/Aircraft/All/AllCells/AllTechnos
-AffectTypes=                        ; only these TechnoTypes carry the effect
+AffectsTarget=All                   None/Land/Water/NoContent/Infantry/Unit/
+                                    Building/Aircraft/All/AllCells/AllTechnos
+AffectTypes=                        只有这些 TechnoType 携带该效果
 IgnoreTypes=                        ; never these TechnoTypes
-Groups=                             ; ownership groups for Count gates
-DiscardOn=                          ; comma-separated discard conditions
+Groups=                             用于 Count 门控的归属组
+DiscardOn=                          逗号分隔的丢弃条件
 DiscardOn.Health.BelowPercent=0.0
 DiscardOn.Health.AbovePercent=0.0
 DiscardOn.Ammo.MinimumAmount=0
 DiscardOn.Ammo.MaximumAmount=0
 DiscardOn.Firing.Count=0
-DiscardOn.Missions=                 ; carrier enters one of these Missions
+DiscardOn.Missions=                 载体进入这些 Mission 之一
 DiscardOn.AIMissions=
 DiscardOn.LandTypes=
 DiscardOn.Sequences=
-LaserTrail.Type=                    ; reserved; no LaserTrail owner yet
-ExpireWeapon=                       ; WeaponType fired when the effect ends;
-                                    ; ExpireWeapon.TriggerOn=expire/remove/
-                                    ; death/discard (comma-separated flags)
-RevengeWeapon=                      ; WeaponType fired back at a damaging firer
-ReflectDamage=yes/no                ; reflect a hit back at its firer
+LaserTrail.Type=                    保留；尚无 LaserTrail 所有者
+ExpireWeapon=                       效果结束时发射的 WeaponType；
+                                    ExpireWeapon.TriggerOn=expire/remove/
+                                    death/discard（逗号分隔标志）
+RevengeWeapon=                      对造成伤害的开火者反击的 WeaponType
+ReflectDamage=yes/no                yes/no：把命中反射回开火者
 ReflectDamage.Warhead=              ; the reflected warhead
-ReflectDamage.Override=             ; fixed damage instead of the mirror
+ReflectDamage.Override=             固定伤害，而不是镜像
 ReflectDamage.Multiplier=1.0
 ReflectDamage.Chance=1.0            ; 0..1 probability
 ReflectDamage.Delay=0
-ReflectDamage.AffectsHouse=         ; owner/allies/enemies/neutral flags
-                                    ; (the .AffectsHouses spelling is honoured)
+ReflectDamage.AffectsHouse=         所有者/盟友/敌人/中立标志
+                                    （也承认 .AffectsHouses 拼写）
 ```
 
 TechnoType 在创建时会为其自身附加效果：
@@ -85,10 +85,10 @@ TechnoType 在创建时会为其自身附加效果：
 ```ini
 [TANK]
 AttachEffect.AttachTypes=EXAMPLEBUFF
-AttachEffect.Delays=                ; per-list-position attach delay, frames
-AttachEffect.InitialDelays=         ; per-list-position initial delay, frames
-AttachEffect.DurationOverrides=     ; per-list-position Duration override
-AttachEffect.RecreationDelays=      ; per-list-position re-create delay, frames
+AttachEffect.Delays=                按列表位置的附着延迟，帧
+AttachEffect.InitialDelays=         按列表位置的初始延迟，帧
+AttachEffect.DurationOverrides=     按列表位置的 Duration 覆盖
+AttachEffect.RecreationDelays=      按列表位置的重建延迟，帧
 ```
 
 弹头对爆炸附加效果：
@@ -112,21 +112,21 @@ AttachEffect.CumulativeRemoveMaxCounts=
 
 ```ini
 [SOMEWEAPON]
-AttachEffect.RequiredTypes=               ; carrier must hold these
+AttachEffect.RequiredTypes=               载体必须持有这些
 AttachEffect.RequiredGroups=
 AttachEffect.RequiredMinCounts=           ; per list position
 AttachEffect.RequiredMaxCounts=
-AttachEffect.Required.Any=no              ; any one suffices instead of all
-AttachEffect.Required.Houses=             ; carrier's owner among these
+AttachEffect.Required.Any=no              任意一个即可，而不是全部
+AttachEffect.Required.Houses=             载体的所有者属于这些
 AttachEffect.DisallowedTypes=
 AttachEffect.DisallowedGroups=
 AttachEffect.DisallowedMinCounts=
 AttachEffect.DisallowedMaxCounts=
 AttachEffect.Disallowed.Any=no
 AttachEffect.Disallowed.Houses=
-AttachEffect.CheckOnFirer=no              ; test the firer instead of the target
+AttachEffect.CheckOnFirer=no              测试开火者而不是目标
 AttachEffect.IgnoreFromSameSource=no
-AttachEffect.SameSourceOnly=no            ; match only same-source instances
+AttachEffect.SameSourceOnly=no            只匹配同源实例
 ```
 
 ## VERA20K 拥有它的地方

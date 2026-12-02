@@ -58,28 +58,28 @@ IceBreakingWeight=4.0
 模组可以提供自己的雪冰图形。 Theatre INI 为三个冰组各分配了 64 个方块，冰岸组至少分配了一个方块。原版 `SNOWMD.INI` 用零块命名所有四组。因此，原版地图不运行冰计时器或额外的随机抽取，并且保存时会带有空的冰原。
 
 ```ini
-; SNOWMD.INI (the theater), numbered as Tiberian Sun's SNOW.INI
+; SNOWMD.INI（场景），编号同 Tiberian Sun 的 SNOW.INI
 [General]
-Ice1Set=31        ; three tilesets of 64 ice tiles each (Ice01, Ice02, Ice03):
-Ice2Set=32        ; 0 solid ice, 1-15 smoothed edges, 16 cracked,
-Ice3Set=33        ; 17-62 ice/water edges, 63 open water
-IceShoreSet=34    ; must hold tiles (Ishore, 48), or ice stays off
-ShorePieces=12    ; ice beside these tiles takes an edge piece
-WaterSet=21       ; open water, which a break may take in
+Ice1Set=31        三套各 64 块冰瓦（Ice01、Ice02、Ice03）：
+Ice2Set=32        0 实心冰，1-15 平滑边缘，16 裂开，
+Ice3Set=33        17-62 冰/水边缘，63 开阔水面
+IceShoreSet=34    必须容纳瓦片（Ishore，48），否则冰不启用
+ShorePieces=12    这些瓦片旁的冰会取边缘块
+WaterSet=21       开阔水面，裂口可能并入
 
-; RULESMD.INI (or a map), with Tiberian Sun's values
+; RULESMD.INI（或地图），采用 Tiberian Sun 的值
 [General]
-IceCrackingWeight=2.0   ; a unit at least this Weight= cracks the ice it drives onto
-IceBreakingWeight=4.0   ; at least this heavy, it breaks it (retail YR: 50.0 for both)
+IceCrackingWeight=2.0   Weight= 至少这么重的单位会压裂它驶上的冰
+IceBreakingWeight=4.0   至少这么重就会压破（原版 YR：两者均为 50.0）
 
 [AudioVisual]
-IceGrowthRate=1.5           ; minutes between growth passes; 0 turns growth off
-IceSolidifyFrameTime=1000   ; frames before a crack freezes over
-IceCrackSounds=ICECRAK1,ICECRAK2,ICECRAK3   ; one plays at random per crack (not in YR)
+IceGrowthRate=1.5           两次生长之间的分钟；0 关闭生长
+IceSolidifyFrameTime=1000   裂缝冻结前的帧数
+IceCrackSounds=ICECRAK1,ICECRAK2,ICECRAK3   每次开裂随机播放一个（YR 中没有）
 
 ; the map
 [Basic]
-IceGrowthEnabled=yes    ; growth and freezing over (default yes)
+IceGrowthEnabled=yes    生长与冻结（默认 yes）
 ```
 
 - 一辆载着`Weight=`到达冰上的车辆至少`IceBreakingWeight=`打破了那里的冰；至少有一个`IceCrackingWeight=`能够破解它，如果它已经破解了，就可以破解它。步兵和飞机永远不会裂冰。泰伯利亚之日的冰系 TMP 都将其陆地标记为冰系；地形在装载时会将每个家庭的 17 至 63 块图块变成水，因此只有坚固、光滑和破裂的冰才能承载地面单位。
