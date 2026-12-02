@@ -99,7 +99,12 @@ oracles, scripts) until steps 1 and 2 are clean.
      behind. `python <this skill>/scripts/integration_slot.py claim pr<N>` prints
      the slot's path (`<main checkout>-wt/integration-<n>`, created on first
      use). When every slot is held it exits 1 and names the holders; rerun it with
-     `--wait 3600` in the background rather than creating a worktree.
+     `--wait 3600` in the background rather than creating a worktree. A claim
+     older than 12 hours is taken over only on a clean slot whose commit a
+     branch, remote-tracking branch or tag holds; otherwise `claim` names the
+     commit and skips the slot. Leave that slot alone and show the user the
+     commit. Release the old claim (`integration_slot.py release <its owner>`)
+     only once they have saved the commit or called it abandoned.
    - In the slot, `git fetch origin main pull/<N>/head`,
      `git checkout --detach <PR head SHA>`, then merge `origin/main`.
    - Push a slot merge to the contributor's branch, and confirm the PR head
