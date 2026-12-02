@@ -14,7 +14,7 @@ Das Originalspiel verfügt über eine Primärfabrik jeder Art, aus der jede Einh
 
 Wählen Sie zwei oder mehr Fabriken einer Art aus und drücken Sie die Taste **Primär drehen** (standardmäßig I). In einer Zeile steht, wie viele Fabriken sich jetzt abwechseln. Drücken Sie die Taste erneut, während dieselben Fabriken in beliebiger Befehl ausgewählt sind, um zu stoppen.
 
-- **Runden.** Jedes Mal, wenn Sie ein Objekt dieser Art fertigstellen, wird die nächste Fabrik der Gruppe in der Befehl, in der Sie sie ausgewählt haben, zur primären Fabrik. Die Einheit kommt danach heraus. Die Runden sind ruhig: Das Spiel sagt für sie nicht „Primärgebäude ausgewählt“.
+- **Runden.** Jedes Mal, wenn Sie ein Objekt dieser Art fertigstellen, wird die nächste Fabrik der Gruppe in der Reihenfolge, in der Sie sie ausgewählt haben, zur primären Fabrik. Die Einheit kommt danach heraus. Die Runden sind ruhig: Das Spiel sagt für sie nicht „Primärgebäude ausgewählt“.
 - **Arten.** Kasernen, Kriegsfabriken, Marinewerften und Flugplätze haben jeweils eine eigene Gruppe. Durch die gleichzeitige Auswahl von Fabriken mehrerer Arten wird für jede eine Gruppe erstellt. Kriegsfabriken und Marinewerften zählen jeweils nur ihre eigenen Einheiten, obwohl das Spiel für beide eine Zählung beibehält. Bauhöfe werden in Ruhe gelassen: Ihr Vorgesetzter entscheidet, wo Gebäude platziert werden, nicht darüber, wo etwas herauskommt.
 - **Sammelpunkte.** Jede Fabrik behält ihre eigene, sodass eine Gruppe jede zweite Einheit woanders hinschicken kann.
 - **Verluste.** Eine Fabrik, die zerstört, verkauft oder erobert wird, verlässt ihre Gruppe. Eine Gruppe mit weniger als zwei Fabriken endet.

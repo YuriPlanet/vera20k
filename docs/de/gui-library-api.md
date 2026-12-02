@@ -508,7 +508,7 @@ pub enum MsgKind { Info, Warning, Error, Question }
 ```
 
 - `message_box` Zurückgegeben `DialogSpec`: `kind = Modal`, `backdrop = Dim(160)`, `anchor = Center`, `auto_close = true`, `escape = Cancel`.
-- Die lokalen Namen der Schaltflächen sind `"btn0"`, `"btn1"`…, in der Befehl `buttons`. Die Schaltflächen, die für `default` und `cancel` gelten, werden zu `default_button` bzw. `cancel_button`.
+- Die lokalen Namen der Schaltflächen sind `"btn0"`, `"btn1"`…, in der Reihenfolge `buttons`. Die Schaltflächen, die für `default` und `cancel` gelten, werden zu `default_button` bzw. `cancel_button`.
 - Meldungsfeld ohne `cancel`: Esc entspricht dem Schließen und Zurückgeben von `Cancel` (`ModalResult::Cancel`), unabhängig von der Schaltfläche.
 - `MsgKind` Bestimmen Sie die Symbol- und Titelfarben (`Theme.text_warn`, `Theme.text_error`).
 - Das Literal ist ein Lokalisierungsschlüssel oder Literal. Der zu buchstabierende Text, z. B. der Seed-Name, wird vom Host zunächst in Literalwerte buchstabiert.
@@ -749,7 +749,7 @@ pub struct RetailWave { pub tick_ms: u32, pub tail_ticks: u32, pub ramp_steps: u
 
 ## 10. Lesen von Ereignissen
 
-- Der Host ruft `drain_events()` einmal pro Frame auf und erhält `Vec<UiEvent>` in der Befehl des Auftretens.
+- Der Host ruft `drain_events()` einmal pro Frame auf und erhält `Vec<UiEvent>` in der Reihenfolge des Auftretens.
 - Ereignisse innerhalb desselben Frames können auf gelöschte Knoten verweisen. Der Host verwendet die Algebra von `find`, `get` oder `NodeId`, um zu bestimmen, ob sie noch gültig ist.
 
 ## 11. Layout und Bearbeitung

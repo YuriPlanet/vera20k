@@ -84,7 +84,7 @@ Ein Layout ist ein Baum aus Teilen. Jeder Teil hat einen Abschnitt, der nach dem
 | Schlüssel | Bedeutung |
 | --- | --- |
 | `Type` | Die Art von Teil. Es entscheidet, welche anderen Schlüssel das Teil hat |
-| `Parts` | Die darin enthaltenen Teile in der Befehl, in der sie gezeichnet werden |
+| `Parts` | Die darin enthaltenen Teile in der Reihenfolge, in der sie gezeichnet werden |
 | `X`, `Y` | Wo es in dem Teil sitzt, in dem es sich befindet |
 | `Art`, `Frames`, `Palette`, `Color` | Seine Bilder und Farben. Siehe [Pictures and colours](#pictures-and-colours) |
 
@@ -197,9 +197,9 @@ Der Bildschirm besteht aus drei großen Teilen:
 | --- | --- |
 | `Field` | Das Schlachtfeld |
 | `Side` | Die Seitenleiste |
-| `Bar` | Der Befehlsleiste: die Reihe von Schaltflächen am unteren Rand des Originalbildschirms |
+| `Bar` | Die Befehlsleiste: die Reihe von Schaltflächen am unteren Rand des Originalbildschirms |
 
-Die Seitenleiste nimmt zuerst ihren Bildschirmrand ein. Der Befehlsleiste übernimmt den oberen bzw. unteren Teil des Rests und das Schlachtfeld übernimmt den Rest.
+Die Seitenleiste nimmt zuerst ihren Bildschirmrand ein. Die Befehlsleiste übernimmt den oberen bzw. unteren Teil des Rests und das Schlachtfeld übernimmt den Rest.
 
 | Teil | Schlüssel | Bedeutung | Original |
 | --- | --- | --- | --- |
@@ -497,7 +497,7 @@ Dadurch werden drei Knöpfe nebeneinander in der Mitte des unteren Randes des Sc
 | Schlüssel | Bedeutung |
 | --- | --- |
 | `Type` | `Row` platziert seine Teile von links nach rechts, `Column` von oben nach unten |
-| `Parts` | Die enthaltenen Schaltflächen und Texte in der Befehl |
+| `Parts` | Die enthaltenen Schaltflächen und Texte in der Reihenfolge |
 | `Gap` | Die Pixel zwischen einem Teil und dem nächsten. 0, wenn Sie es weglassen |
 | `Hold`, `X`, `Y` | Wo sich die Zeile oder Spalte in `Side` oder `Field` befindet, wie bei einer Schaltfläche |
 | `Width` in einer Zeile, `Height` in einer Spalte | Beginnt eine neue Zeile, wenn der nächste Teil sie passieren würde |
@@ -593,7 +593,7 @@ Die integrierte Datei schreibt diese Schlüssel für jedes Originalteil, diese V
 | `Frames`, `Palette`, `Color` auf einem hinzugefügten Teil | Das Bild einer hinzugefügten Schaltfläche nimmt immer die Frames 0 und 1 in der Palette der Seitenleiste; die Farben der hinzugefügten Teile werden wie in [Bilder und Farben](#pictures-and-colours) gesetzt |
 | `Tab` auf einer Originalregisterkarte | Ein weiterer Streifen für eine Tabulatortaste |
 
-Die drei großen Teile halten an ihren Rändern fest: Sie haben kein `X` oder `Y`. Der Befehlsleiste kann weder links noch rechts stehen und ihre Schaltflächen können hier noch nicht geändert werden. Ein Layout kann [buttons, text, rows, columns and grids of build pictures](#adding-buttons-and-text) hinzufügen, aber noch keinen anderen Teiltyp, und ein Abschnitt, der weder ein Originalteil noch einer dieser Teile ist, wird übersprungen.
+Die drei großen Teile halten an ihren Rändern fest: Sie haben kein `X` oder `Y`. Die Befehlsleiste kann weder links noch rechts stehen und ihre Schaltflächen können hier noch nicht geändert werden. Ein Layout kann [buttons, text, rows, columns and grids of build pictures](#adding-buttons-and-text) hinzufügen, aber noch keinen anderen Teiltyp, und ein Abschnitt, der weder ein Originalteil noch einer dieser Teile ist, wird übersprungen.
 
 ## Wenn Sie einen Fehler machen
 

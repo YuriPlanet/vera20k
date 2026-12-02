@@ -77,7 +77,7 @@ Kunst, Sounds und Dateien wie `rulesmd.ini` haben direkt in diesem Ordner keine 
 
 Öffnen Sie im Desktop-Spiel **Optionen → Mods → Mod hinzufügen**, um einen Download zu importieren. Wählen Sie alle ZIPs oder extrahierten Ordner für einen Mod aus, einschließlich aller Patches. Halten Sie unter macOS der Befehlstaste gedrückt, während Sie klicken, um mehrere Elemente auszuwählen. Verwenden Sie **Mehr hinzufügen**, um ein anderes Teil auszuwählen, oder legen Sie Teile auf dem Fenster auf Desktops ab, die dies unterstützen. Die Linux-Auswahl verwendet Zenity oder KDialog. Wählen Sie für einen extrahierten Mod den Ordner aus, der die Spieldateien des Mods enthält.
 
-Die Vorschau beginnt in der Befehl der Dateinamen, wobei die Groß-/Kleinschreibung und die ZIP-Erweiterung ignoriert werden. Wählen Sie eine Zeile aus und verwenden Sie **Nach oben** oder **Nach unten**, um der Installationsreihenfolge des Mods zu folgen. Spätere Teile ersetzen Dateien im gleichen Pfad.
+Die Vorschau beginnt in der Reihenfolge der Dateinamen, wobei die Groß-/Kleinschreibung und die ZIP-Erweiterung ignoriert werden. Wählen Sie eine Zeile aus und verwenden Sie **Nach oben** oder **Nach unten**, um der Installationsreihenfolge des Mods zu folgen. Spätere Teile ersetzen Dateien im gleichen Pfad.
 
 **Install & Play** erstellt einen gebrauchsfertigen Ordner in `Mods` und startet ihn neu. **Nur installieren** fügt den Mod für später zur Liste hinzu. Beide behalten die Original-Downloads bei.
 
@@ -268,7 +268,7 @@ Einige Dateien sind dafür gedacht, einer Karte hinzugefügt zu werden, beispiel
 Dies funktioniert nur, solange der Ordner nichts anderes enthält, was das Spiel liest. Neben INI-Dateien mit Namen, die das Spiel nicht verwendet, können darin Notizen und Bilder (z. B. `.txt`, `.md`, `.pdf` und `.png` oder `LICENSE`), Unterordner, `mod.ini`, `veraui.ini` und `mod-files.txt` enthalten sein. Namen, die auf `md.ini` enden, wie z. B. `rulesmd.ini` oder das `all04dmd.ini` einer Mission, gehören zum Spiel, ebenso wie die mit `[Files]` ausgewählten Dateien. Ein Ordner mit einer solchen Datei oder einer anderen, beispielsweise einem Archiv, ist ein gewöhnlicher Mod und fügt den Karten nichts hinzu. Im Protokoll des Spiels steht, welche Dateien hinzugefügt werden.
 
 - Wenn die Karte und die Datei denselben Schlüssel festlegen, gewinnt der Wert der Datei, da Trägerraketen solche Dateien zusammenführen. Alles andere in der Datei wird hinzugefügt, Abschnitte und Schlüssel.
-- Bei mehr als einer solchen Datei werden sie in der Befehl ihres Namens hinzugefügt, sodass der Wert einer späteren Datei Vorrang hat.
+- Bei mehr als einer solchen Datei werden sie in der Reihenfolge ihres Namens hinzugefügt, sodass der Wert einer späteren Datei Vorrang hat.
 - Eine Liste wie `[TeamTypes]` übernimmt die Einträge der Datei unter ihren eigenen Schlüsseln. Ein Eintrag unter einem Schlüssel, den die Karte bereits verwendet, ersetzt den der Karte, daher geben die zum Hinzufügen erstellten Dateien jedem Eintrag einen eigenen Schlüssel.
 - Schlüssel, die nur Ares liest, funktionieren nur in einem [Ares](ares.md) Spiel.
 - Das Spiel liest die Dateien einmal, wenn es startet: Starten Sie es neu, nachdem Sie eine geändert haben. Jeder in einem Online-Match benötigt die gleichen Dateien, wie bei jedem Mod.

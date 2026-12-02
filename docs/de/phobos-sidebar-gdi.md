@@ -25,7 +25,7 @@ Quelle: `SideExt::Sidebar_GDIPositions` und `SideExt::Initialize` (`src/Ext/Side
 
 ## Wo VERA20K es besitzt
 
-- `rules/ruleset.rs` – `side_gdi_positions`, lesen Sie aus dem Abschnitt jeder Seite in der Befehl `[Sides]`, mit dem Standard- und Konfigurations-Hash der ersten Seite.
+- `rules/ruleset.rs` – `side_gdi_positions`, lesen Sie aus dem Abschnitt jeder Seite in der Reihenfolge `[Sides]`, mit dem Standard- und Konfigurations-Hash der ersten Seite.
 - `ui/sidebar/layout_spec.rs` – `for_theme_and_positions`, wodurch das Kunstthema von der GDI/NOD-Koordinatenauswahl getrennt bleibt.
 - `app/presentation/sidebar_render.rs` – löst die aktive Seite über den vorhandenen Theme-/Seitenbesitzer auf und installiert das gewählte Layout.
 

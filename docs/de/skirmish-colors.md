@@ -20,7 +20,7 @@ Dies ist eine VERA20k-Funktion. gamemd hat keine solche Liste, daher hat nur die
 
 ## Die Liste
 
-Die Farben nach der Acht sind eine Liste in der Regel-INI, in der Befehl, in der sie in der Lobby angezeigt werden:
+Die Farben nach der Acht sind eine Liste in der Regel-INI, in der Reihenfolge, in der sie in der Lobby angezeigt werden:
 
 ```ini
 [SkirmishColors]
@@ -44,7 +44,7 @@ Fügen Sie den Abschnitt in `rulesmd.ini` eines Mods ein. In einem Netzwerkspiel
 
 ## VERA20ks eigene Farben
 
-Dies sind die Standardlisten in der Befehl. Ihre Werte leben in [`src/rules/skirmish_colors.ini`](../../src/rules/skirmish_colors.ini).
+Dies sind die Standardlisten in der Reihenfolge. Ihre Werte leben in [`src/rules/skirmish_colors.ini`](../../src/rules/skirmish_colors.ini).
 
 | Name | H,S,V | Name | H,S,V |
 | --- | --- | --- | --- |
@@ -71,7 +71,7 @@ Ein aufgelisteter Name, den die Regeln `[Colors]` weglassen, wird nach den eigen
 
 ## Wie eine Farbe nummeriert wird
 
-Die Farbe eines Spielers ist eine Zahl in gespeicherten Einstellungen, Wiedergabeen und Netzwerkspielen: 0 bis 7 für die ursprünglichen acht, 8 für einen Beobachter und 9 bis 30 für die obige Liste in der Befehl. gamemd übergibt eine Zahl von 9 aufwärts als Farbschemaindex; VERA20k liest stattdessen 9 bis 30 als Liste und belässt jede höhere Zahl so, wie es gamemd angegeben hat.
+Die Farbe eines Spielers ist eine Zahl in gespeicherten Einstellungen, Wiedergabeen und Netzwerkspielen: 0 bis 7 für die ursprünglichen acht, 8 für einen Beobachter und 9 bis 30 für die obige Liste in der Reihenfolge. gamemd übergibt eine Zahl von 9 aufwärts als Farbschemaindex; VERA20k liest stattdessen 9 bis 30 als Liste und belässt jede höhere Zahl so, wie es gamemd angegeben hat.
 
 ## Teamfarben
 

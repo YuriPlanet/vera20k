@@ -34,7 +34,7 @@ IonCannonDamage=751
 IonCannonWarhead=IonCannonWH
 ```
 
-- Die Schlüssel eines Typs werden nur aus der Datei gelesen, die ihn auflistet, und aus den danach gelesenen Dateien, in der Befehl RULESMD, dem Modus INI, der Map. Die RULESMD.INI eines Mods, die `IonCannonSpecial` auflistet, erhält die Verkaufsschlüssel. Eine Karte, die es auflistet, muss `Type=IonCannon`, `Action=IonCannon` und den Rest selbst enthalten; ohne sie hat der Typ kein `Type=` und sein Cameo macht nichts.
+- Die Schlüssel eines Typs werden nur aus der Datei gelesen, die ihn auflistet, und aus den danach gelesenen Dateien, in der Reihenfolge RULESMD, dem Modus INI, der Map. Die RULESMD.INI eines Mods, die `IonCannonSpecial` auflistet, erhält die Verkaufsschlüssel. Eine Karte, die es auflistet, muss `Type=IonCannon`, `Action=IonCannon` und den Rest selbst enthalten; ohne sie hat der Typ kein `Type=` und sein Cameo macht nichts.
 - Der Spieler klickt auf das Cameo und dann auf eine Zelle. Die Explosion landet in der Mitte dieser Zelle, auf der Höhe ihres Niveaus; ein Hang erhöht es nicht. Es ist die gleiche Explosion wie bei der Auslöseaktion: der Ring und der Strahl, `IonCannonDamage=` mit `IonCannonWarhead=` (zuerst auf einem Brückendeck, dann auf dem Boden), ein Blitz und die Welle, die in der Nähe befindliche Einheiten 79 Frames lang erschüttert.
 - Verwenden Sie `Action=IonCannon`. Ohne Ares feuert ein Klick die erste Superwaffe ab, deren `Action=` übereinstimmt, sodass eine Aktion, die eine andere Superwaffe verwendet (z. B. `Nuke`), stattdessen diese abfeuert; ein Ares-Spiel feuert den bewaffneten Typ ab. Ohne eine Zielaktion wird der Cameo sofort bei Zelle 0,0 ausgelöst.
 - Beim Abfeuern gibt es keinen Ton und keine EVA-Zeile ab, wie in Firestorm.

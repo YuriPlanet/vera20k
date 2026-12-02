@@ -114,7 +114,7 @@ Der Name und die Signatur jedes Handlers sind festgelegt; Schreiben nicht implem
 Timing-Regeln (im Einklang mit dem Wasm-Modul, um zukünftige Konflikte zwischen den beiden Semantiksätzen zu vermeiden):
 
 - `decide` Der Klassenhandler wird nur synchron am Engine-Übermittlungspunkt aufgerufen, ohne Warteschlange oder erneuten Eintritt, und der Befehl ist der Befehl der Objekterstellung seriell.
-- Gewöhnliche Ereignisse werden am Übermittlungspunkt in die Skriptwarteschlange geschrieben und in der Befehl ihres Eintritts in die Warteschlange zu Beginn der Modulphase des nächsten Frames übermittelt; es gibt keine Rückrufe im selben Frame, um eine Abhängigkeit von der Wiedereintrittsreihenfolge zu vermeiden.
+- Gewöhnliche Ereignisse werden am Übermittlungspunkt in die Skriptwarteschlange geschrieben und in der Reihenfolge ihres Eintritts in die Warteschlange zu Beginn der Modulphase des nächsten Frames übermittelt; es gibt keine Rückrufe im selben Frame, um eine Abhängigkeit von der Wiedereintrittsreihenfolge zu vermeiden.
 - Modulphasenposition: Ende des Trigger-Schritts von `advance_master_frame` (nach der Kartentrigger-Abfrage, vor Shroud/Teams/Objektdrehungen/Fabriken/Häusern), gleicher Slot wie RFC 0001 §5.
 
 Nachfolgende Versionen werden `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked` usw. hinzufügen; jedes Mal, wenn ein Punkt hinzugefügt wird, müssen der Clearing-Aufrufpunkt und mögliche Aktionen in die Tabelle geschrieben werden.

@@ -20,7 +20,7 @@ Die Kreise liegen auf dem Boden: Auf ihnen stehende Gebäude, Einheiten und Bäu
 
 ## Wegpunkte
 
-Halten Sie nach der Fähre-Taste die **Planungsmodus**-Taste (standardmäßig Z) gedrückt und klicken Sie mit der linken Maustaste, um einen Wegpunkt hinzuzufügen. bis zu 8. Lassen Sie es los und klicken Sie, um den Abwurfpunkt festzulegen. Der Transporter passiert die Wegpunkte der Reihe nach auf dem Hinweg und in umgekehrter Befehl auf dem Rückweg, sodass ein Umweg um einen Feind beide Richtungen abdeckt.
+Halten Sie nach der Fähre-Taste die **Planungsmodus**-Taste (standardmäßig Z) gedrückt und klicken Sie mit der linken Maustaste, um bis zu 8 Wegpunkte hinzuzufügen. Lassen Sie es los und klicken Sie, um den Abwurfpunkt festzulegen. Der Transporter passiert die Wegpunkte der Reihe nach auf dem Hinweg und in umgekehrter Befehl auf dem Rückweg, sodass ein Umweg um einen Feind beide Richtungen abdeckt.
 
 Die Wegpunkte sehen genauso aus wie im Planungsmodus: jeweils eine quadratische Markierung, verbunden durch die sich bewegende gestrichelte Linie in Ihrer Farbe, vom Abholpunkt über die Wegpunkte bis zum Abgabepunkt. Während Sie noch darauf klicken, werden sie in der helleren Farbe der noch nicht festgelegten Wegpunkte gezeichnet. Wenn Sie die Taste gedrückt halten, ertönen die Start- und Endtöne des Planungsmodus sowie der Cursor zum Bewegen; über einer Zelle kann keiner der ausgewählten Transporte anfahren, der Cursor zeigt die Ablehnung an und der Klick wird nicht ausgeführt. Eine Route ohne Wegpunkte hat keine Linie, sondern nur zwei Kreise.
 

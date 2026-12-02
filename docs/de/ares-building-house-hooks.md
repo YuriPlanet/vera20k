@@ -44,7 +44,7 @@ Ein Super, der nach Fire_SW (ClickFire abgelehnt) noch aufgeladen ist, alarmiert
 
 ## Bereits gleichwertig
 
-Benutzerdefinierte Fundamente nutzen bereits ihre gesamten Zellenlisten, die exakte Deduplizierung abgedeckter Zellen, ihre eigene Breite und Radarform sowie unbegrenzte Platzierungsvorschauen. Das Ländermenü hat keine Obergrenze von 0,9 und die Zufallsauswahl verwendet die Ares-Gewichte. eine fehlende Werft oder Basiseinheit wird behandelt; FindBuildable ist der bestehende Kandidatentest; die zweite SuperWeapon-Animation ist erfolgreich und das Super-Update des Zerstörers stimmt überein. Kampagne GameOptions hält SuperWeapons an. Der Code zitiert jeden Hook.
+Benutzerdefinierte Fundamente nutzen bereits ihre gesamten Zellenlisten, die exakte Deduplizierung abgedeckter Zellen, ihre eigene Breite und Radarform sowie unbegrenzte Platzierungsvorschauen. Das Ländermenü hat keine Obergrenze von 0,9 und die Zufallsauswahl verwendet die Ares-Gewichte. Eine fehlende Werft oder Basiseinheit wird behandelt; FindBuildable ist der bestehende Kandidatentest; die zweite SuperWeapon-Animation ist erfolgreich und das Super-Update des Zerstörers stimmt überein. Kampagne GameOptions hält SuperWeapons an. Der Code zitiert jeden Hook.
 
 ## Reste
 

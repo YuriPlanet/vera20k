@@ -33,10 +33,10 @@ Theater-INIs-Gate, an dem eine Einheit mit `[TileSetNNNN] AllowBurrowing=` aufta
 Ein Bewegungsbefehl durchläuft den Einheitensetzer. Eine Fahrt mit weniger als 12 Zellen, deren Bodenroute günstig ist, ein Ziel auf einer Brücke oder eine Zelle, die das Eingraben verweigert (ein Gebäude, ein Geländeobjekt, ein Hang, eine Brücke oder `AllowBurrowing=no`), fährt auf der Oberfläche: Ein Antrieb übernimmt bis zum Stoppen. Jede andere Reise gräbt:
 
 1. Das Gerät dreht sich in Richtung des Ziels, sucht dann nach `64 / ROT / TunnelSpeed`-Frames und spielt `DigSound` und `Dig` ab;
-2. es sinkt auf 256 Leptonen unter Null und verlässt seine Zelle;
-3. es bewegt sich in einer geraden Linie, 19 Leptonen pro Frame, unter jeder Zelle;
+2. Es sinkt auf 256 Leptonen unter Null und verlässt seine Zelle;
+3. Es bewegt sich in einer geraden Linie, 19 Leptonen pro Frame, unter jeder Zelle;
 4. In der Nähe des Ziels taucht es auf oder, wenn seine eigene Zelle blockiert ist, zielt es erneut auf eine nahegelegene passierbare Zelle (keine Zelle zerstört sie mit `C4Warhead`);
-5. es erhebt sich zum Boden, gibt den Blick um ihn herum frei und gräbt nach `64 / ROT` Frames, dann bleibt es stehen.
+5. Es erhebt sich zum Boden, gibt den Blick um ihn herum frei und gräbt nach `64 / ROT` Frames, dann bleibt es stehen.
 
 Im Untergrund befindet es sich in keiner Zellliste, daher wird es von nichts gescannt, zerstört, beschädigt, chronologisch verschoben oder mit EMPs versehen. Seine Schicht ist die Untergrundschicht, sodass Waffen nicht auf sie schießen können, und sie zeichnet eine Welle, die eine Sensorabfrage als verborgen ansieht. Während des Grabens kann nicht abgefeuert werden. Eine Oberflächenbearbeitungseinheit, die einen neuen Auftrag erhält, stellt den Auftrag in die Warteschlange und beendet die Oberflächenbearbeitung zuerst. Eine Kriegsfabrik treibt ein Tunnelprodukt auf einem Drive aus ihrer Bucht, genau wie ein Chrono Miner.
 
