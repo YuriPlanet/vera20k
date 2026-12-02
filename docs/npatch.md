@@ -268,6 +268,11 @@ The sections follow the behavior chains of #3024.
   (`0x0044B357..0x0044B4BD`) refuses a tower in body state 0
   (Building+534), so unfinished towers no longer contribute beams during
   base build-up. A tower being sold is in the same state and is refused too.
+- #2960 (NPExt changelog item 71): an industrial plant does not discount an
+  organic VehicleType (dolphin, squid). Native
+  `TechnoTypeClass::Cost_Of` (0x00711F00) picks the UnitsCostBonus slot by
+  RTTI and has no organic arm, so `FactoryPlant` multiplied them too; NPatch
+  keeps the country's `Cost*Mult` and drops the plant factor.
 
 ### Movement, crash, ejection, garrison and lifecycle
 
