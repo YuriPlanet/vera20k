@@ -403,7 +403,8 @@ pub(crate) fn collect_area(
         // BEFORE4896BF captures this cell's residents. Concrete Restore4D8F80
         // runs its destination setter synchronously with all world authorities.
         if let Some((rx, ry)) = detached_cell {
-            let _receipt = world.stop_all_targeting_cell(rx, ry, rules, effects);
+            let _receipt =
+                world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects);
             #[cfg(any(test, feature = "test-support"))]
             collector
                 .result
@@ -3239,8 +3240,11 @@ fn continue_area_damage(
             .overlay_explodes(context.damage);
     if let (Some(cell), Some(registry)) = (cell, overlay_registry)
         && threshold_met
-        && world.remove_exploding_overlay(cell, rules, registry, run.effects())
+        && let Some((rx, ry)) = world.remove_exploding_overlay(cell, rules, registry)
     {
+        //AreaDamage48A2C4..48A319 ends with the cleared cell's detach sweep
+        //(70D4A0), after remove_exploding_overlay's Recalc and AssignOrphaned.
+        world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, run.effects());
         //48A34D: loop1/600h/z0/delay0 at the unchanged impact. The shared
         //nullable constructor preserves identity and constructor RNG order.
         if let Err(error) = emit_debris_anim(

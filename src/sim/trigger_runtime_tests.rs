@@ -394,10 +394,12 @@ fn action128_skips_only_passengers_with_a_transporter() {
     );
     // Full reinforcements load through CargoClass::AddPassenger 0x4733A0,
     // which leaves +0x11C NULL.
-    assert!(sim.add_cargo_passenger_chain(
+    let _ =
+        sim.techno_limbo_with_context(reinforcement, crate::sim::world::UninitContext::new(&rules));
+    assert!(crate::sim::passenger::add_cargo_passenger_chain(
+        &mut sim.substrate.entities,
         transport,
         &[(reinforcement, 1.0)],
-        crate::sim::world::UninitContext::new(&rules),
     ));
     sim.substrate
         .entities

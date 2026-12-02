@@ -12,6 +12,7 @@ use crate::map::overlay_mark::{
 };
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::{overlay_types::OverlayTypeRegistry, ruleset::RuleSet};
+use crate::sim::combat::TargetKind;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::{ground_pose, infantry_entry::InfantryEntryArgs};
 use crate::sim::occupancy::CellObjectMember;
@@ -538,7 +539,7 @@ impl Simulation {
             });
             if owned {
                 //44065C/440720 ignore House4FCE80's answer; only the cue is suppressed.
-                self.sell_wall_at_cell(
+                if let Some(wall) = self.begin_wall_sale(
                     owner.into(),
                     None,
                     x as i16,
@@ -546,8 +547,16 @@ impl Simulation {
                     true,
                     rules,
                     registry,
-                    effects,
-                );
+                ) {
+                    // House4FD018 calls 70D4A0, then the sale's tail
+                    // (`sell_wall_at_cell` is the tests' composite).
+                    self.stop_all_targeting_target(
+                        TargetKind::Cell(wall.rx, wall.ry),
+                        rules,
+                        effects,
+                    );
+                    wall.finish(self.playfield_bounds(), &mut self.map);
+                }
             }
         }
     }

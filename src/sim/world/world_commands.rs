@@ -1469,7 +1469,7 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 };
                 // Event 0x4C6FC4 passes 0; ordinary SELL remains audible.
-                CommandRefusal::Other.unless(self.sell_wall_at_cell(
+                let sale = self.begin_wall_sale(
                     command_owner,
                     granted_source,
                     *x,
@@ -1477,8 +1477,19 @@ impl Simulation {
                     false,
                     rules,
                     overlays,
-                    frame_effects,
-                ))
+                );
+                let went = sale.is_some();
+                if let Some(wall) = sale {
+                    // House4FD018 calls 70D4A0, then the sale's tail
+                    // (`sell_wall_at_cell` is the tests' composite).
+                    self.stop_all_targeting_target(
+                        combat::TargetKind::Cell(wall.rx, wall.ry),
+                        rules,
+                        frame_effects,
+                    );
+                    wall.finish(self.playfield_bounds(), &mut self.map);
+                }
+                CommandRefusal::Other.unless(went)
             }
             // Event1/Event2 (0x004C6CB0 branches 0x004C6CF0/0x004C6D4D) drive the
             // BuildingClass+0x660 power latch through GoOnline 0x00452260 /

@@ -16,6 +16,7 @@ use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
+use crate::sim::ares_firestorm::ares_immolation;
 use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
@@ -770,8 +771,9 @@ pub(crate) enum CallFollowUp {
         registry: bool,
         recheck: bool,
     },
-    /// Ares ImmolateVictim (destroy true,
-    /// [`Simulation::ares_immolate_victim`]) of `victim` by `owner`'s wall,
+    /// Ares ImmolateVictim (destroy true: [`ares_immolation`], the burn's
+    /// [`Simulation::commit_direct_damage_receiver`], then
+    /// [`Simulation::ares_immolation_anim`]) of `victim` by `owner`'s wall,
     /// the last act of FootClass_Update's firestorm arm (`10014BA0`, hook
     /// `0x4DA53E`).
     ImmolateVictim {
@@ -883,7 +885,9 @@ pub(crate) enum Teardown {
     /// to `0x0046B5C0`, [`Simulation::finalize_and_remove_common`]).
     DestroyBullet { id: u64 },
     /// The retirement of a done and empty particle system at the end of its
-    /// AI (`0x0062FDC7..0x0062FDE7`, [`Simulation::retire_particle_system`]).
+    /// AI (`0x0062FDC7..0x0062FDE7`:
+    /// [`Simulation::begin_particle_system_retirement`], the expiry it asks
+    /// for, then [`Simulation::finish_particle_system_retirement`]).
     RetireParticleSystem { id: u64 },
     /// The deletion of a Building's natural particle system at UpdateCloak's
     /// fade-out end (`0x00454E7F..0x00454E9E`, vtable `+0x20`,
@@ -1934,8 +1938,24 @@ impl Simulation {
                     registry,
                 } => {
                     let registry = registry.then(|| rules.overlay_registry());
-                    let _ =
-                        self.ares_immolate_victim(owner, victim, rules, registry, frame_effects);
+                    if let Some(immolation) = ares_immolation(
+                        &self.substrate.entities,
+                        &mut self.interner,
+                        self.map.resolved_terrain.as_ref(),
+                        owner,
+                        victim,
+                        rules,
+                    ) {
+                        if let Some(event) = immolation.event {
+                            self.commit_direct_damage_receiver(
+                                rules,
+                                registry,
+                                event,
+                                frame_effects,
+                            );
+                        }
+                        self.ares_immolation_anim(immolation, rules);
+                    }
                 }
                 CallFollowUp::KillDrivers {
                     live,
@@ -2134,10 +2154,20 @@ impl Simulation {
                 super::UninitContext::new(rules).with_effects(frame_effects),
                 1,
             ),
-            Teardown::RetireParticleSystem { id } => self.retire_particle_system(
-                id,
-                super::UninitContext::new(rules).with_effects(frame_effects),
-            ),
+            Teardown::RetireParticleSystem { id } => {
+                // SystemAI62FDC7..62FDE7: ObjectLimbo5F4D30's control1
+                // dispatch for a system not yet in limbo. The tests run this
+                // as `Simulation::retire_particle_system`.
+                if let Some(expire) = self.begin_particle_system_retirement(id) {
+                    if expire {
+                        self.notify_pointer_expired(
+                            id,
+                            super::UninitContext::new(rules).with_effects(frame_effects),
+                        );
+                    }
+                    self.finish_particle_system_retirement(id, expire);
+                }
+            }
             Teardown::DeleteParticleSystem { id } => self.delete_particle_system_now(
                 id,
                 super::UninitContext::new(rules).with_effects(frame_effects),

@@ -1404,30 +1404,36 @@ fn launch(
             );
         }
         SuperWeaponKind::GenericWarhead => {
-            let activated = super::generic_warhead::launch(
+            // GenericWarhead.cpp::Activate: the aim, its DamageArea, then the
+            // detonation; a refused aim reports no Ares activation.
+            let Some(blast) = super::generic_warhead::aim(sim, rules, owner, sw, (rx, ry)) else {
+                return None;
+            };
+            let receipt = crate::sim::combat::world_receiver::apply_area_damage(
                 sim,
                 rules,
-                owner,
-                sw,
-                (rx, ry),
                 overlay_registry,
+                blast.impact,
+                blast.damage,
+                blast.warhead,
+                true,
+                (blast.source, Some(owner), blast.warhead_ref),
                 frame_effects,
             );
-            if activated {
-                super::finish_ares_launch(
-                    &sim.interner,
-                    &mut sim.sound_events,
-                    &mut sim.houses,
-                    sim.map.resolved_terrain.as_ref(),
-                    &mut sim.super_weapons,
-                    sim.session.binary_frame(),
-                    rules,
-                    owner,
-                    sw_type_id,
-                    (rx, ry),
-                );
-            }
-            return activated.then_some(LaunchRoute::Ares);
+            super::generic_warhead::detonate(sim, rules, &blast, receipt.crit_active);
+            super::finish_ares_launch(
+                &sim.interner,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.super_weapons,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+                sw_type_id,
+                (rx, ry),
+            );
+            return Some(LaunchRoute::Ares);
         }
         SuperWeaponKind::Protect => {
             super::protect::launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects);

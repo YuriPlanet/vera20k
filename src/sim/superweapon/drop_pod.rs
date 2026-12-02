@@ -715,6 +715,9 @@ impl Simulation {
     /// otherwise `DropPodPuff=` and `DropPod=` item 0 (item 1 when OutOfMap)
     /// play at the Location, and the Foot runs Mark(DOWN), SetHeight(0),
     /// Enter_Idle_Mode(0, 1), Commence and Scatter(NULL, 0, 0).
+    ///
+    /// Either arm's blast, the strafe's or the refused landing's
+    /// ([`DropPodBlast`]), is the Process's last act, made here.
     pub(crate) fn process_drop_pod_locomotor(
         &mut self,
         id: u64,
@@ -731,13 +734,49 @@ impl Simulation {
         let terrain = self.map.resolved_terrain.as_ref();
         let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
         let height = crate::sim::movement::air_movement::current_fly_height(entity, terrain);
+        let blast = if height <= 0 {
+            self.land_drop_pod(id, pod, rules, registry, effects)
+        } else {
+            self.fly_drop_pod(id, pod, location, height, rules, registry)
+        };
+        let Some(blast) = blast else {
+            return;
+        };
+        // Apply_area_damage(coord, damage, Foot, warhead, 1, NULL), then the
+        // warhead's explosion there.
+        let warhead_ref = self.interner.intern(&blast.warhead.id);
+        let receipt = crate::sim::combat::world_receiver::apply_area_damage(
+            self,
+            rules,
+            registry,
+            blast.coord,
+            blast.damage,
+            blast.warhead,
+            true,
+            (id, None, warhead_ref),
+            effects,
+        );
+        self.drop_pod_explosion(blast, receipt.crit_active, rules);
+    }
+
+    /// The flight arm of [`Simulation::process_drop_pod_locomotor`] for the
+    /// pod carrying `id` at `location`, `height` above the ground: the move,
+    /// the trailer every sixth frame and, with a `DropPodWeapon=`, the strafe
+    /// every third. Answers the strafe's blast ([`drop_pod_strafe`]), which
+    /// that caller makes.
+    #[must_use = "blast it: apply_area_damage, then drop_pod_explosion"]
+    fn fly_drop_pod<'r>(
+        &mut self,
+        id: u64,
+        pod: DropPodFlight,
+        location: DriveCoord,
+        height: i32,
+        rules: &'r RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) -> Option<DropPodBlast<'r>> {
         let locomotor = &rules.ares_drop_pod().locomotor;
-        if height <= 0 {
-            self.land_drop_pod(id, pod, rules, registry, effects);
-            return;
-        }
         let Ok(angle) = X::load_f64(locomotor.angle) else {
-            return;
+            return None;
         };
         let speed = X::load_i32((height / 10 + 2).max(locomotor.speed));
         let trig = crate::util::retail_trig::TrigTable::embedded();
@@ -811,30 +850,42 @@ impl Simulation {
         }
         let (Some(weapon), Some(destination)) = (locomotor.weapon.as_deref(), pod.destination())
         else {
-            return;
+            return None;
         };
-        if frame % 3 == 0
-            && let Some((hit, damage, warhead)) = drop_pod_strafe(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.entities,
-                &self.interner,
-                &mut self.scenario_rng,
-                &mut self.main_rng,
-                &self.house_alliances,
-                &mut self.sound_events,
-                &self.map,
-                id,
-                weapon,
-                destination,
-                moved,
-                rules,
-            )
-        {
-            self.drop_pod_blast(id, hit, damage, warhead, rules, registry, effects);
+        if frame % 3 != 0 {
+            return None;
         }
+        drop_pod_strafe(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.scenario_rng,
+            &mut self.main_rng,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.map,
+            id,
+            weapon,
+            destination,
+            moved,
+            rules,
+        )
     }
+}
+
+/// A blast the pod owes: `Apply_area_damage(coord, damage, Foot, warhead,
+/// 1, NULL)`, then the warhead's explosion for that damage on Clear at the
+/// coordinate ([`Simulation::drop_pod_explosion`]). The strafe's
+/// ([`drop_pod_strafe`]) or a refused landing's, 100 `C4Warhead=`
+/// ([`Simulation::land_drop_pod`]); [`Simulation::process_drop_pod_locomotor`]
+/// makes both.
+#[derive(Clone, Copy)]
+struct DropPodBlast<'r> {
+    coord: ProjectileCoord,
+    damage: i32,
+    warhead: &'r crate::rules::warhead_type::WarheadType,
 }
 
 /// `0x004B5F29..0x004B602D`: the pod's `DropPodWeapon=` strafe. A
@@ -844,10 +895,10 @@ impl Simulation {
 /// none without sounds) played at the pod's new Location;
 /// `Apply_area_damage @ 0x00489280` deals twice the weapon's Damage with
 /// its Warhead from the Foot, and the Warhead's explosion for that damage
-/// on Clear plays there (`0x0048A4F0`, `0x2600`). Answers the hit, the
-/// damage and the Warhead, which the caller blasts
-/// ([`Simulation::drop_pod_blast`]).
-#[must_use = "blast the hit (drop_pod_blast)"]
+/// on Clear plays there (`0x0048A4F0`, `0x2600`). Answers that blast at
+/// the hit ([`DropPodBlast`]), which
+/// [`Simulation::process_drop_pod_locomotor`] makes.
+#[must_use = "blast it: apply_area_damage, then drop_pod_explosion"]
 fn drop_pod_strafe<'r>(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -864,11 +915,7 @@ fn drop_pod_strafe<'r>(
     destination: DriveCoord,
     location: DriveCoord,
     rules: &'r RuleSet,
-) -> Option<(
-    ProjectileCoord,
-    i32,
-    &'r crate::rules::warhead_type::WarheadType,
-)> {
+) -> Option<DropPodBlast<'r>> {
     let owner = entities.get(id).map(|entity| entity.owner())?;
     let nearest_owner =
         Simulation::map_coord_cell(&map.resolved_terrain, destination.x, destination.y)
@@ -927,36 +974,19 @@ fn drop_pod_strafe<'r>(
     let warhead = weapon
         .and_then(|weapon| weapon.warhead.as_deref())
         .and_then(|name| rules.warhead(name))?;
-    Some((hit, damage, warhead))
+    Some(DropPodBlast {
+        coord: hit,
+        damage,
+        warhead,
+    })
 }
 
 impl Simulation {
-    /// `Apply_area_damage(coord, damage, Foot, warhead, 1, NULL)` and the
-    /// warhead's explosion for that damage on Clear at the coordinate
-    /// (`0x0048A4F0`, flags `0x2600`, the `0x0048ACE0` Z adjust): the strafe
-    /// and a refused landing (100 `C4Warhead=`).
-    fn drop_pod_blast(
-        &mut self,
-        id: u64,
-        coord: ProjectileCoord,
-        damage: i32,
-        warhead: &crate::rules::warhead_type::WarheadType,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let warhead_ref = self.interner.intern(&warhead.id);
-        let receipt = crate::sim::combat::world_receiver::apply_area_damage(
-            self,
-            rules,
-            registry,
-            coord,
-            damage,
-            warhead,
-            true,
-            (id, None, warhead_ref),
-            effects,
-        );
+    /// A blast's second half, after its `Apply_area_damage`, whose
+    /// `crit_active` it reads: the warhead's explosion for the blast's damage
+    /// on Clear at its coordinate (`0x0048A4F0`, flags `0x2600`, the
+    /// `0x0048ACE0` Z adjust).
+    fn drop_pod_explosion(&mut self, blast: DropPodBlast<'_>, crit_active: bool, rules: &RuleSet) {
         if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
             &mut self.interner,
             &mut self.scenario_rng,
@@ -964,12 +994,12 @@ impl Simulation {
             &self.map.shared_cell_dummy,
             &self.lightning_storm,
             rules,
-            warhead,
-            damage,
+            blast.warhead,
+            blast.damage,
             0,
-            coord,
-            coord,
-            receipt.crit_active,
+            blast.coord,
+            blast.coord,
+            crit_active,
         ) {
             crate::sim::world::damage_consequences::admit_explosion_effect(
                 self.object_placement_scope_depth(),
@@ -999,15 +1029,18 @@ impl Simulation {
         }
     }
 
-    /// The landing arm of [`Self::process_drop_pod_locomotor`].
-    fn land_drop_pod(
+    /// The landing arm of [`Simulation::process_drop_pod_locomotor`]. A
+    /// refused Unlimbo answers its 100 `C4Warhead=` blast at the Location,
+    /// which that caller makes.
+    #[must_use = "blast it: apply_area_damage, then drop_pod_explosion"]
+    fn land_drop_pod<'r>(
         &mut self,
         id: u64,
         pod: DropPodFlight,
-        rules: &RuleSet,
+        rules: &'r RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> Option<DropPodBlast<'r>> {
         set_object_height(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
@@ -1034,7 +1067,7 @@ impl Simulation {
             effects,
         );
         let Some(entity) = self.substrate.entities.get(id) else {
-            return;
+            return None;
         };
         let location = crate::sim::movement::ground_pose::object_location(
             entity,
@@ -1057,11 +1090,13 @@ impl Simulation {
             .is_some();
         let at = [location.x, location.y, location.z];
         if !placed {
-            if let Some(c4) = rules.warhead(&rules.bridge_warheads.c4_name) {
-                let coord = ProjectileCoord::new(at[0], at[1], at[2]);
-                self.drop_pod_blast(id, coord, 100, c4, rules, registry, effects);
-            }
-            return;
+            return rules
+                .warhead(&rules.bridge_warheads.c4_name)
+                .map(|c4| DropPodBlast {
+                    coord: ProjectileCoord::new(at[0], at[1], at[2]),
+                    damage: 100,
+                    warhead: c4,
+                });
         }
         let locomotor = &rules.ares_drop_pod().locomotor;
         if let Some(puff) = locomotor.puff.as_deref() {
@@ -1175,5 +1210,6 @@ impl Simulation {
         ) {
             log::debug!("landed drop pod {id} Scatter failed: {error}");
         }
+        None
     }
 }

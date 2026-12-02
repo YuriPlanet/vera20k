@@ -18,6 +18,7 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::submit_anim_display;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
@@ -27,6 +28,7 @@ use crate::sim::world::DeferredDeleteQueue;
 use crate::sim::world::LogicVector;
 use crate::sim::world::alpha_shape::AlphaShapes;
 use crate::sim::world::alpha_shape::unlimbo_alpha_shape;
+use crate::sim::world::client_world;
 use crate::sim::world::display_layers::DisplayLayers;
 use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(any(test, feature = "test-support"))]
@@ -898,26 +900,54 @@ pub(crate) fn unregister_non_entity_object(
     )
 }
 
+/// What TerrainLimbo71C930 read before ObjectLimbo's expiry callback
+/// ([`begin_terrain_limbo`]), for the rest of it
+/// ([`Simulation::finish_terrain_limbo`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TerrainLimbo {
+    /// The retained cell the navigation suffix recalculates.
+    cell: (u16, u16),
+    /// Whether the object was live, so ObjectLimbo5F4D30 runs its body: the
+    /// expiry callback (`0x005F4D61`), which the caller makes, and the rest.
+    pub(super) was_live: bool,
+}
+
+/// The start of TerrainLimbo71C930: the object's retained cell and whether
+/// it was live, and for a live object TerrainLimbo71C937..71C9F8, which
+/// precedes ObjectLimbo's expiry callback and Mark(UP); `None` when no
+/// Terrain holds `stable_id`. The caller announces a live object's expiry
+/// (ObjectLimbo5F4D61, [`Simulation::notify_pointer_expired`]), then
+/// finishes the Limbo ([`Simulation::finish_terrain_limbo`]).
+#[must_use = "a live one owes notify_pointer_expired; then finish_terrain_limbo"]
+pub(super) fn begin_terrain_limbo(
+    terrain_objects: &TerrainObjectStore,
+    raw_cell_occupation: &mut RawCellOccupationGrid,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    stable_id: u64,
+) -> Option<TerrainLimbo> {
+    let terrain = terrain_objects.get(stable_id)?;
+    let cell = terrain.cell();
+    let was_live = terrain.is_live();
+    if was_live {
+        terrain.limbo_prefix(raw_cell_occupation, resolved_terrain);
+    }
+    Some(TerrainLimbo { cell, was_live })
+}
+
 impl Simulation {
-    /// TerrainLimbo71C930 -> ObjectLimbo5F4D30: Mark(UP), Display removal,
-    /// ambient hard-stop5F4D81, custom detach5F4D89, Logic removal5F4DD3,
-    /// then Limbo flags. The Terrain-specific navigation suffix follows.
-    pub(super) fn limbo_terrain_with_context(
+    /// TerrainLimbo71C930 -> ObjectLimbo5F4D30 after [`begin_terrain_limbo`]
+    /// and, for a live object, the expiry callback its caller made: Mark(UP),
+    /// Display removal, ambient hard-stop5F4D81, custom detach5F4D89, Logic
+    /// removal5F4DD3, then Limbo flags. The Terrain-specific navigation
+    /// suffix follows, live or not.
+    pub(super) fn finish_terrain_limbo(
         &mut self,
         stable_id: u64,
+        limbo: TerrainLimbo,
         mut context: UninitContext<'_>,
-    ) -> bool {
-        let Some(terrain) = self.terrain_objects.get(stable_id) else {
-            return false;
-        };
-        let cell = terrain.cell();
-        let was_live = terrain.is_live();
+    ) {
+        let TerrainLimbo { cell, was_live } = limbo;
         if was_live {
-            terrain.limbo_prefix(
-                &mut self.substrate.raw_cell_occupation,
-                self.map.resolved_terrain.as_ref(),
-            );
-            self.notify_pointer_expired(stable_id, context.reborrow());
             let occupied_offsets = terrain_occupied_offsets(
                 &self.interner,
                 &self.terrain_objects,
@@ -960,7 +990,22 @@ impl Simulation {
                 context.rules(),
             );
             let rules = context.rules();
-            context.effects().flush_sound(|| self.client_world(), rules);
+            context.effects().flush_sound(
+                || {
+                    client_world(
+                        &self.session,
+                        &self.interner,
+                        &self.houses,
+                        &self.house_alliances,
+                        &self.fog,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.substrate.entities,
+                        &self.sound_events,
+                        &self.super_weapons,
+                    )
+                },
+                rules,
+            );
             unregister_logic_object(
                 &mut self.substrate,
                 &mut self.terrain_objects,
@@ -986,7 +1031,6 @@ impl Simulation {
             context.rules(),
             &[cell],
         );
-        was_live
     }
 
     /// Terminal Terrain/Bullet/Wave objects leave Logic immediately but retain
@@ -1027,7 +1071,17 @@ impl Simulation {
             // instance is retained. TerrainLimbo71C930 unlinks only its ID;
             // a successor keeps its own Logic/Display, Stage and cell query.
             self.notify_pointer_expired(stable_id, context.reborrow());
-            self.limbo_terrain_with_context(stable_id, context.reborrow());
+            if let Some(limbo) = begin_terrain_limbo(
+                &self.terrain_objects,
+                &mut self.substrate.raw_cell_occupation,
+                self.map.resolved_terrain.as_ref(),
+                stable_id,
+            ) {
+                if limbo.was_live {
+                    self.notify_pointer_expired(stable_id, context.reborrow());
+                }
+                self.finish_terrain_limbo(stable_id, limbo, context.reborrow());
+            }
             self.terrain_objects.finish_uninit(stable_id);
         }
         if classify_object(

@@ -771,8 +771,25 @@ impl Simulation {
             // (`sim::ares_tiberium`). It sits inside this block: with no
             // `Explosion=` entry, JLE `0x00738695` goes straight to
             // `0x00738801` and the hook never runs.
-            if rules.ares() {
-                self.ares_unit_tiberium_explosive(unit_id, rules, registry, effects);
+            if rules.ares()
+                && let Some(blast) = self.ares_unit_tiberium_explosive(unit_id, rules)
+            {
+                if let Some((warhead, warhead_ref)) = blast.warhead {
+                    // 1004BE4D..1004BE59: DamageArea(coord, sum, unit, warhead, 0, NULL).
+                    let coord = blast.coord;
+                    super::world_receiver::apply_area_damage(
+                        self,
+                        rules,
+                        registry,
+                        crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
+                        blast.damage,
+                        warhead,
+                        false,
+                        (unit_id, None, warhead_ref),
+                        effects,
+                    );
+                }
+                self.ares_tiberium_explosive_anim(blast.coord, rules);
             }
         }
         if !object.destroy_anims.is_empty() {

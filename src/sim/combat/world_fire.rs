@@ -3359,8 +3359,14 @@ fn fireat_tail(
     bullet: Option<u64>,
     effects: &mut FrameEffects<'_>,
 ) {
-    if weapon.limbo_launch {
-        world.parasite_limbo_launch(snap.stable_id, snap.target, weapon, bullet, rules, effects);
+    if weapon.limbo_launch
+        && let Some(launch) = world.prepare_limbo_launch(snap.stable_id, snap.target, rules)
+    {
+        world.techno_limbo_with_context(
+            snap.stable_id,
+            crate::sim::world::UninitContext::new(rules).with_effects(effects),
+        );
+        world.finish_limbo_launch(snap.stable_id, launch, weapon, bullet, rules);
     }
     // FireAt6FF872..6FF8EB uses its explicit argument, on both successful
     // and failed-launch tails. Unit mission Attack(1) bypasses this arm;

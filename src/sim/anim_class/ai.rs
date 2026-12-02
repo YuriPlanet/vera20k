@@ -1330,24 +1330,44 @@ pub(super) fn anim_start(
         .push_follow_up(AnimFollowUp::ChainReaction { coord, location });
 }
 
+/// What [`Simulation::begin_chain_reaction`] leaves its world caller once
+/// the mineral was reduced: the strike at the stored Location, then
+/// [`Simulation::finish_chain_reaction`] for the reduced cell.
+#[derive(Clone, Copy)]
+pub(super) struct ChainReaction<'r> {
+    /// The reduced cell.
+    pub(super) cell: (u16, u16),
+    /// The strike's centre, the raw stored Location.
+    pub(super) coord: crate::sim::projectile::ProjectileCoord,
+    pub(super) damage: i32,
+    /// The strike's warhead and its id, when the name resolves; without
+    /// one there is no strike.
+    pub(super) warhead: Option<(&'r crate::rules::warhead_type::WarheadType, InternedId)>,
+}
+
 impl Simulation {
     /// `AnimClass::Start @ 0x00424D5F..0x00424EF3`'s mineral tail, which
-    /// Start leaves for the world ([`AnimFollowUp::ChainReaction`]): the
-    /// mineral in the cell under `coord` (GetCoords as Start read it) is
-    /// reduced, may throw a Debris anim, and a warhead strikes `location`
-    /// (the stored Location). A mod's invalid Tiberium Image stops it.
-    pub(super) fn apply_chain_reaction(
+    /// Start leaves for the world ([`AnimFollowUp::ChainReaction`]), up to
+    /// its strike: the mineral in the cell under `coord` (GetCoords as Start
+    /// read it) is reduced and may throw a Debris anim. A mod's invalid
+    /// Tiberium Image stops it.
+    ///
+    /// Answers the strike at `location` (the stored Location) once the
+    /// mineral was reduced. The world caller
+    /// ([`Simulation::apply_anim_follow_up`]) makes it (`apply_area_damage`,
+    /// affects-tiberium false, when the warhead resolves), then
+    /// [`Simulation::finish_chain_reaction`].
+    pub(super) fn begin_chain_reaction<'r>(
         &mut self,
         coord: AnimWorldCoord,
         location: AnimWorldCoord,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), AnimSpawnError> {
+        rules: &'r RuleSet,
+    ) -> Result<Option<ChainReaction<'r>>, AnimSpawnError> {
         let ares = rules.ares_form();
         let registry = rules.overlay_registry();
         let cell = {
             let Some(terrain) = self.map.resolved_terrain.as_ref() else {
-                return Ok(());
+                return Ok(None);
             };
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             match crate::sim::movement::ground_pose::query_object_cell(
@@ -1370,7 +1390,7 @@ impl Simulation {
                             "Anim.Start mineral-bearing shared Dummy mutation is unsupported"
                         );
                     }
-                    return Ok(());
+                    return Ok(None);
                 }
             }
         };
@@ -1390,7 +1410,7 @@ impl Simulation {
             .transpose()?
             .flatten();
         let Some(resource) = resource else {
-            return Ok(());
+            return Ok(None);
         };
         // Retain the selected class across removal; the cleared overlay no
         // longer identifies its Debris or Color (424DAA..424DC0).
@@ -1415,7 +1435,19 @@ impl Simulation {
         )?;
         // Reduce480A80 publishes Recalc's caches before the child constructor.
         // No zone repair belongs to that first Recalc.
-        self.publish_recalculated_cells(rules, &[cell]);
+        crate::sim::world::publish_recalculated_cells(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            self.map.resolved_terrain.as_ref(),
+            self.map.bridge_state.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            rules,
+            &[cell],
+        );
         let debris = mineral.debris();
         let throw_debris = if ares {
             // Ares 3.0 10050D50 (hook 0x424DD3), after the Debris count test:
@@ -1486,9 +1518,6 @@ impl Simulation {
         }
         // The damage centre is raw Object.Location, whereas the retained Cell
         // and child above use GetCoords. Zero damage still leaves the suffix.
-        // RESIDUAL: Start returns nothing, so the bridge-change flag is dropped
-        // and a bridge hit here skips that frame's bridge art refresh; only a
-        // TiberiumExplosionDamage above retail's 0 reaches it.
         // Ares 3.0 10050DA0 (hook 0x424EC5): the mineral's ExplosionWarhead
         // and ExplosionDamage, else C4Warhead and TiberiumExplosionDamage.
         let (warhead_name, damage) = if ares {
@@ -1507,32 +1536,45 @@ impl Simulation {
             )
         };
         let raw = location;
-        if let Some(warhead_name) = warhead_name
+        let warhead = if let Some(warhead_name) = warhead_name
             && let Some(warhead) = rules.warhead(warhead_name)
         {
-            let warhead_ref = self.interner.intern(warhead_name);
-            crate::sim::combat::world_receiver::apply_area_damage(
-                self,
-                rules,
-                Some(registry),
-                crate::sim::projectile::ProjectileCoord::new(raw.x, raw.y, raw.z),
-                damage,
-                warhead,
-                false,
-                (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
-                frame_effects,
-            );
-        }
-        // Start424EDA/424EE8/424EF3 is a distinct, unconditional second
-        // Recalc -> AssignOrphaned -> hierarchy update, never a second Reduce.
+            Some((warhead, self.interner.intern(warhead_name)))
+        } else {
+            None
+        };
+        Ok(Some(ChainReaction {
+            cell,
+            coord: crate::sim::projectile::ProjectileCoord::new(raw.x, raw.y, raw.z),
+            damage,
+            warhead,
+        }))
+    }
+
+    /// The mineral tail's end after its strike (Start424EDA/424EE8/424EF3):
+    /// a distinct, unconditional second Recalc -> AssignOrphaned ->
+    /// hierarchy update of the reduced `cell`, never a second Reduce.
+    pub(super) fn finish_chain_reaction(&mut self, cell: (u16, u16), rules: &RuleSet) {
         if let (Some(grid), Some(terrain)) = (
             self.map.overlay_grid.as_mut(),
             self.map.resolved_terrain.as_mut(),
         ) {
-            grid.recalculate_runtime_cell(terrain, registry, cell);
+            grid.recalculate_runtime_cell(terrain, rules.overlay_registry(), cell);
         }
-        self.publish_cell_and_assign_orphaned_zone(rules, cell, None);
-        Ok(())
+        crate::sim::world::publish_cell_and_assign_orphaned_zone(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            self.map.resolved_terrain.as_ref(),
+            self.map.bridge_state.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            rules,
+            cell,
+            None,
+        );
     }
 }
 

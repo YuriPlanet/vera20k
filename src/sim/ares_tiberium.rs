@@ -45,6 +45,7 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::miner::CargoBale;
@@ -837,6 +838,17 @@ pub(crate) fn finish_ares_tiberium_batch(
     }
 }
 
+/// The TiberiumExplosive blast of a dying unit
+/// ([`Simulation::ares_unit_tiberium_explosive`]): `damage`, the stored
+/// tiberium's sum, at the unit's GetCoords `coord`.
+#[derive(Clone, Copy)]
+pub(crate) struct TiberiumExplosive<'r> {
+    pub(crate) coord: DriveCoord,
+    pub(crate) damage: i32,
+    /// `[CombatDamage] TiberiumExplosiveWarhead` and its id, when set.
+    pub(crate) warhead: Option<(&'r crate::rules::warhead_type::WarheadType, InternedId)>,
+}
+
 impl Simulation {
     /// Ares 3.0 1004BD90 (hook 0x738749), in place of stock's dead sum
     /// (`0x00738749..0x007387C4`): with `[CombatDamage] TiberiumExplosive`
@@ -846,19 +858,20 @@ impl Simulation {
     /// `[CombatDamage] TiberiumExplosiveWarhead`, then plays `[AudioVisual]
     /// TiberiumExplosiveAnim` there (flags 0x2600, zAdjust -15), each only
     /// when set and the sum is positive.
-    pub(crate) fn ares_unit_tiberium_explosive(
+    ///
+    /// Answers that blast when the sum is positive. Its world caller
+    /// ([`Simulation::unit_death_explosion`]) makes the Apply_area_damage
+    /// when the warhead is set, then [`Simulation::ares_tiberium_explosive_anim`].
+    #[must_use = "apply_area_damage the warhead's blast, then ares_tiberium_explosive_anim"]
+    pub(crate) fn ares_unit_tiberium_explosive<'r>(
         &mut self,
         id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
+        rules: &'r RuleSet,
+    ) -> Option<TiberiumExplosive<'r>> {
         if !rules.combat_damage.tiberium_explosive || self.session.harvester_immune() {
-            return;
+            return None;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
+        let entity = self.substrate.entities.get(id)?;
         let mut amounts = vec![0i32; rules.tiberium_types.len()];
         for bale in stored_bales(entity) {
             if let Some(amount) = amounts.get_mut(usize::from(bale.tiberium_type.0)) {
@@ -866,7 +879,7 @@ impl Simulation {
             }
         }
         if amounts.iter().all(|&amount| amount <= 0) {
-            return;
+            return None;
         }
         let damage = rules
             .tiberium_types
@@ -877,32 +890,29 @@ impl Simulation {
                 sum.wrapping_add(amount.wrapping_mul(tiberium.power))
             });
         if damage <= 0 {
-            return;
+            return None;
         }
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             entity,
             self.map.resolved_terrain.as_ref(),
         );
-        let globals = rules.ares_tiberium_globals();
-        if let Some(warhead) = globals
+        let warhead = rules
+            .ares_tiberium_globals()
             .explosive_warhead()
             .and_then(|name| rules.warhead(name))
-        {
-            let warhead_ref = self.interner.intern(&warhead.id);
-            // 1004BE4D..1004BE59: DamageArea(coord, sum, unit, warhead, 0, NULL).
-            crate::sim::combat::world_receiver::apply_area_damage(
-                self,
-                rules,
-                registry,
-                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
-                damage,
-                warhead,
-                false,
-                (id, None, warhead_ref),
-                effects,
-            );
-        }
-        if let Some(anim) = globals.explosive_anim() {
+            .map(|warhead| (warhead, self.interner.intern(&warhead.id)));
+        Some(TiberiumExplosive {
+            coord,
+            damage,
+            warhead,
+        })
+    }
+
+    /// 1004BD90's anim after its blast's Apply_area_damage: `[AudioVisual]
+    /// TiberiumExplosiveAnim`, when set, at the blast's `coord` (flags
+    /// 0x2600, zAdjust -15).
+    pub(crate) fn ares_tiberium_explosive_anim(&mut self, coord: DriveCoord, rules: &RuleSet) {
+        if let Some(anim) = rules.ares_tiberium_globals().explosive_anim() {
             spawn_named_anim(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,

@@ -1,5 +1,6 @@
-//! Selling a wall overlay at a cell (`sell_wall_at_cell`) and the transaction-local
-//! zone and path-grid repair that follows the wall's removal.
+//! Selling a wall overlay at a cell ([`Simulation::begin_wall_sale`], the
+//! caller's detach sweep of the cell, then [`SoldWall::finish`]) and the
+//! transaction-local zone and path-grid repair that follows the wall's removal.
 
 #[cfg(any(test, feature = "test-support"))]
 use super::trace_wall_sell_zone_repair_step;
@@ -15,10 +16,12 @@ use crate::sim::overlay_grid::{
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+#[cfg(test)]
+use crate::sim::world::FrameEffects;
 use crate::sim::world::sim_map_services::cell_grid;
 use crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full;
 use crate::sim::world::sim_state_access::control_scope_for_source;
-use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, SimulationWallRuntimeHost};
+use crate::sim::world::{SimSoundEvent, Simulation, SimulationWallRuntimeHost, WorldMap};
 
 impl Simulation {
     /// Publish one wall-sale RecalcAttributes result to the transaction-local
@@ -113,15 +116,30 @@ pub(super) fn wall_sale_cell(
     Some((rx, ry, *grid.cell(rx, ry)))
 }
 
+/// A wall [`Simulation::begin_wall_sale`] sold: the cell, whose detach sweep
+/// the caller makes next, and the transaction's path view, which
+/// [`Self::finish`] publishes after that sweep, so the sweep's setters read
+/// the world's path grid from before the sale.
+pub(crate) struct SoldWall {
+    pub(crate) rx: u16,
+    pub(crate) ry: u16,
+    tail_grid: Option<PathGrid>,
+}
+
 impl Simulation {
     /// `HouseClass::Sell_Building_At_Cell @ 0x004FCE80` for house
-    /// `command_owner` at cell `(x, y)`: the player's wall sale and the
-    /// computer's in `AI_Manage_Build_Queue` (`sim::ai_build_need`). It sells
-    /// only a wall whose owner a human controls, and refunds nothing.
-    /// `suppress_local_cue` is the original second explicit argument:
-    /// 0x4FCF78..0x4FCF98 skips only SellSound; removal and target cleanup still run.
-    /// Returns whether a wall went.
-    pub(crate) fn sell_wall_at_cell(
+    /// `command_owner` at cell `(x, y)`, up to its detach sweep: the player's
+    /// wall sale and the computer's in `AI_Manage_Build_Queue`
+    /// (`sim::ai_build_need`). It sells only a wall whose owner a human
+    /// controls, and refunds nothing. `suppress_local_cue` is the original
+    /// second explicit argument: 0x4FCF78..0x4FCF98 skips only SellSound;
+    /// removal and target cleanup still run. Answers the sold wall, or `None`
+    /// when no wall went. The caller then makes the sold cell's detach sweep
+    /// (`House4FD018` calls `0x0070D4A0`,
+    /// [`Simulation::stop_all_targeting_target`]) and finishes the sale
+    /// ([`SoldWall::finish`]).
+    #[must_use = "a sold wall owes stop_all_targeting_target on its cell, then SoldWall::finish"]
+    pub(crate) fn begin_wall_sale(
         &mut self,
         command_owner: InternKey<'_>,
         granted_source: Option<(i8, InternedId)>,
@@ -130,24 +148,19 @@ impl Simulation {
         suppress_local_cue: bool,
         rules: &RuleSet,
         overlays: &crate::rules::overlay_types::OverlayTypeRegistry,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some((rx, ry, cell)) = wall_sale_cell(
+    ) -> Option<SoldWall> {
+        let (rx, ry, cell) = wall_sale_cell(
             self.playfield_bounds(),
             self.playfield_size_height(),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             x,
             y,
-        ) else {
-            return false;
-        };
+        )?;
         let (Some(overlay_id), Some(wall_owner)) = (cell.overlay_id, cell.wall_owner) else {
-            return false;
+            return None;
         };
-        let Some(owner_house) = self.houses.get(&wall_owner) else {
-            return false;
-        };
+        let owner_house = self.houses.get(&wall_owner)?;
         let native_owner_admitted = owner_house.is_human()
             || (self.session.rule_policy().counts_player_control_as_human()
                 && owner_house.player_control());
@@ -158,13 +171,11 @@ impl Simulation {
                         .permits(CommandCapability::FullControl)
             });
         if !owner_admitted || !overlays.flags(overlay_id).is_some_and(|flags| flags.wall) {
-            return false;
+            return None;
         }
-        let Some(wall_type) = rules.first_building_type_for_overlay(overlay_id, overlays) else {
-            return false;
-        };
+        let wall_type = rules.first_building_type_for_overlay(overlay_id, overlays)?;
         if wall_type.unsellable {
-            return false;
+            return None;
         }
 
         // Native emits the global cue before the discarded actual-cost call
@@ -300,20 +311,66 @@ impl Simulation {
             }
         }
         self.dirty_cells.mark_radar([(rx, ry)]);
+        Some(SoldWall { rx, ry, tail_grid })
+    }
 
-        // House4FD018 calls70D4A0, not7258D0 pointer expiry: Restore runs
-        // before the conditional target clear, then Team targets detach.
-        self.stop_all_targeting_cell(rx, ry, rules, effects);
+    /// The whole sale in one call: [`Self::begin_wall_sale`], the sold
+    /// cell's detach sweep and [`SoldWall::finish`], as its production
+    /// callers run them (the SellWallAtCell arm of
+    /// `apply_command_with_overlays`, `ai_build_need`'s `sell_node` and
+    /// `sell_owned_walls_before_building_unlimbo`). Returns whether a wall
+    /// went.
+    #[cfg(test)]
+    pub(crate) fn sell_wall_at_cell(
+        &mut self,
+        command_owner: InternKey<'_>,
+        granted_source: Option<(i8, InternedId)>,
+        x: i16,
+        y: i16,
+        suppress_local_cue: bool,
+        rules: &RuleSet,
+        overlays: &crate::rules::overlay_types::OverlayTypeRegistry,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let Some(wall) = self.begin_wall_sale(
+            command_owner,
+            granted_source,
+            x,
+            y,
+            suppress_local_cue,
+            rules,
+            overlays,
+        ) else {
+            return false;
+        };
+        self.stop_all_targeting_target(
+            crate::sim::combat::TargetKind::Cell(wall.rx, wall.ry),
+            rules,
+            effects,
+        );
+        wall.finish(self.playfield_bounds(), &mut self.map);
+        true
+    }
+}
 
+impl SoldWall {
+    /// The sale's tail, after the sold cell's detach sweep: House4FD018
+    /// calls 70D4A0, not 7258D0 pointer expiry, so Restore runs before the
+    /// conditional target clear and Team targets detach, all before this.
+    /// The sold cell's AssignOrphaned/graph repair runs (or, before zones
+    /// exist, a full rebuild), and the transaction's path view becomes the
+    /// world's.
+    pub(crate) fn finish(self, playfield_bounds: Option<PlayfieldBounds>, map: &mut WorldMap) {
+        let Self { rx, ry, tail_grid } = self;
         if let Some(tail_grid) = tail_grid.map(std::sync::Arc::new) {
-            if self.map.zone_grid.is_some() {
+            if map.zone_grid.is_some() {
                 // HouseClass performs the sold-cell AssignOrphaned/graph tail
                 // after PostDestructionWallCleanup has completed every visit.
                 repair_wall_sale_zone_prefix(
-                    self.playfield_bounds(),
-                    &mut self.map.zone_grid,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.bridge_state.as_ref(),
+                    playfield_bounds,
+                    &mut map.zone_grid,
+                    map.resolved_terrain.as_ref(),
+                    map.bridge_state.as_ref(),
                     &tail_grid,
                     (rx, ry),
                     (rx, ry),
@@ -321,17 +378,16 @@ impl Simulation {
                 );
             } else {
                 rebuild_zone_grid_full(
-                    self.playfield_bounds(),
-                    &mut self.map.zone_grid,
-                    &mut self.map.path_grid,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.bridge_state.as_ref(),
-                    self.map.overlay_grid.as_ref(),
+                    playfield_bounds,
+                    &mut map.zone_grid,
+                    &mut map.path_grid,
+                    map.resolved_terrain.as_ref(),
+                    map.bridge_state.as_ref(),
+                    map.overlay_grid.as_ref(),
                     std::sync::Arc::clone(&tail_grid),
                 );
             }
-            *self.map.path_grid = Some(tail_grid);
+            *map.path_grid = Some(tail_grid);
         }
-        true
     }
 }

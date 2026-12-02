@@ -22,16 +22,20 @@ use crate::sim::world::sim_navigation_rebuild::publish_cell_and_assign_orphaned_
 
 impl Simulation {
     /// AreaDamage48A2C4..48A319 (original gamemd.exe): redraw, clear only
-    /// Overlay identity, Recalc, AssignOrphaned/hierarchy, then70D4A0. The
-    /// Cell pointer was looked up at489EA4, before bridge callbacks; a Dummy
-    /// reads its current fields here and is never looked up a second time.
+    /// Overlay identity, Recalc and AssignOrphaned/hierarchy. The Cell
+    /// pointer was looked up at489EA4, before bridge callbacks; a Dummy reads
+    /// its current fields here and is never looked up a second time. Answers
+    /// the cleared cell, whose detach sweep (70D4A0,
+    /// [`Simulation::stop_all_targeting_target`]) the caller,
+    /// `continue_area_damage`, makes next; `None` when no Explodes overlay
+    /// went.
+    #[must_use = "a removed overlay's cell owes stop_all_targeting_target"]
     pub(crate) fn remove_exploding_overlay(
         &mut self,
         cell: NativeCellIdentity,
         rules: &crate::rules::ruleset::RuleSet,
         registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-        effects: &mut super::FrameEffects<'_>,
-    ) -> bool {
+    ) -> Option<(u16, u16)> {
         if !cell_overlay(
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -41,11 +45,9 @@ impl Simulation {
         .and_then(|id| registry.flags(id))
         .is_some_and(|flags| flags.explodes)
         {
-            return false;
+            return None;
         }
-        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
-            return false;
-        };
+        let terrain = self.map.resolved_terrain.as_ref()?;
         let (x, y) = terrain.native_cell_coord(cell);
         let coord = (x as u16, y as u16);
         // CellRedraw486E70 unions the tactical rectangles and marks radar.
@@ -57,7 +59,7 @@ impl Simulation {
                     self.map.overlay_grid.as_mut(),
                     self.map.resolved_terrain.as_mut(),
                 ) else {
-                    return false;
+                    return None;
                 };
                 grid.clear_literal_overlay_identity(coord.0, coord.1);
                 grid.recalculate_runtime_cell(terrain, registry, coord);
@@ -81,8 +83,7 @@ impl Simulation {
             coord,
             None,
         );
-        self.stop_all_targeting_cell(coord.0, coord.1, rules, effects);
-        true
+        Some(coord)
     }
 }
 

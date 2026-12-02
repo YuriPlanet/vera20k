@@ -65,6 +65,7 @@ use crate::sim::world::disk_laser::destroy_disk_laser;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::PhobosLimboControl;
 use crate::sim::world::lifecycle::detach::run_represented_uninit_pre_hook;
+use crate::sim::world::lifecycle::logic_objects::begin_terrain_limbo;
 use crate::sim::world::lifecycle::logic_objects::classify_object;
 use crate::sim::world::lifecycle::logic_objects::conceal_anim;
 use crate::sim::world::lifecycle::logic_objects::conceal_particle_system;
@@ -76,8 +77,10 @@ use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::object_sound::drop_object_custom_sound;
 use crate::sim::world::planning::destroy_planning_token;
 use crate::sim::world::spotlight::SpotlightStore;
+use crate::sim::world::spotlight::finish_spotlight_destruction;
 use crate::sim::world::spotlight::finish_spotlight_retirement;
 use crate::sim::world::spotlight::spotlight_alive;
+use crate::sim::world::spotlight::spotlight_parent;
 use crate::sim::world::world_spawn::entity_object_type;
 
 impl Simulation {
@@ -381,13 +384,34 @@ impl Simulation {
         self.uninit(stable_id);
     }
 
-    /// Particle systems stay resolvable until the ordinary common late drain.
-    /// Their owned particles have already emptied before this transition.
-    /// SystemAI62FDC7..62FDE7 calls ObjectLimbo5F4D30 while Alive is still
-    /// set, then clears Alive and queues deletion. Limbo's literal control1
-    /// dispatch clears Techno+308/+310 synchronously, before the late destructor.
-    /// A presentation system, which nothing lists, leaves its store at once.
+    /// The tests' composite of the production retirement, the
+    /// [`Teardown::RetireParticleSystem`](crate::sim::world::Teardown::RetireParticleSystem)
+    /// arm of `apply_teardown` (`world/follow_ups.rs`):
+    /// [`Self::begin_particle_system_retirement`], the expiry announcement
+    /// it asks for, then [`Self::finish_particle_system_retirement`].
+    #[cfg(test)]
     pub(crate) fn retire_particle_system(&mut self, stable_id: u64, context: UninitContext<'_>) {
+        if let Some(expire) = self.begin_particle_system_retirement(stable_id) {
+            if expire {
+                self.notify_pointer_expired(stable_id, context);
+            }
+            self.finish_particle_system_retirement(stable_id, expire);
+        }
+    }
+
+    /// The start of a done, empty particle system's retirement at the end of
+    /// its AI (SystemAI62FDC7..62FDE7). Particle systems stay resolvable
+    /// until the ordinary common late drain; their owned particles have
+    /// already emptied before this transition. It answers whether the system
+    /// is not yet in limbo, so the ObjectLimbo5F4D30 the AI calls while Alive
+    /// is still set runs its body: its literal control1 dispatch, which the
+    /// caller makes ([`Self::notify_pointer_expired`]), clears
+    /// Techno+308/+310 synchronously, before the late destructor. The caller
+    /// then finishes ([`Self::finish_particle_system_retirement`]). `None`
+    /// for a system that is not ready, and for a presentation system, which
+    /// nothing lists: it leaves its store at once.
+    #[must_use = "Some(true) owes notify_pointer_expired; then finish_particle_system_retirement"]
+    pub(crate) fn begin_particle_system_retirement(&mut self, stable_id: u64) -> Option<bool> {
         let ready = self
             .substrate
             .particle_systems
@@ -396,21 +420,24 @@ impl Simulation {
                 system.alive() && system.done_spawning() && system.particles().is_empty()
             });
         if !ready {
-            return;
+            return None;
         }
         if crate::sim::particles::is_presented_particle_id(stable_id) {
             self.substrate.particle_systems.retire_presented(stable_id);
-            return;
+            return None;
         }
-
-        if !self
-            .substrate
+        self.substrate
             .particle_systems
             .get(stable_id)
-            .unwrap()
-            .in_limbo()
-        {
-            self.notify_pointer_expired(stable_id, context);
+            .map(|system| !system.in_limbo())
+    }
+
+    /// The rest of SystemAI62FDC7..62FDE7's retirement after
+    /// [`Self::begin_particle_system_retirement`]: when the caller announced
+    /// the expiry (`expired`), the rest of ObjectLimbo5F4D30, which leaves
+    /// Display and Logic; then Alive is cleared and the deletion queued.
+    pub(crate) fn finish_particle_system_retirement(&mut self, stable_id: u64, expired: bool) {
+        if expired {
             conceal_particle_system(
                 &mut self.substrate,
                 &mut self.terrain_objects,
@@ -568,7 +595,20 @@ impl Simulation {
             stable_id,
         );
         if kind == Some(ObjectKind::Spotlight) {
-            self.destroy_spotlight(stable_id, context);
+            // The drain deletes a dead queued light (0x00725D7A):
+            // BuildingLightClass::ScalarDeletingDestructor @ 0x004370C0.
+            if let Some(parent) = spotlight_parent(&self.substrate.spotlights, stable_id) {
+                self.notify_pointer_expired(stable_id, context);
+                finish_spotlight_destruction(
+                    &mut self.substrate,
+                    &mut self.terrain_objects,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    self.map.smudge_grid.as_ref(),
+                    stable_id,
+                    parent,
+                );
+            }
             return;
         }
         let (foot, infantry) =
@@ -792,8 +832,18 @@ impl Simulation {
             // even for a never-placed or previously UnInit'd object. Its
             // suffix still queries/recalculates the retained cell; the
             // already-InLimbo prefix performs no unmark or extra expiry.
-            if (game_state as u8) != 0 {
-                self.limbo_terrain_with_context(stable_id, context.reborrow());
+            if (game_state as u8) != 0
+                && let Some(limbo) = begin_terrain_limbo(
+                    &self.terrain_objects,
+                    &mut self.substrate.raw_cell_occupation,
+                    self.map.resolved_terrain.as_ref(),
+                    stable_id,
+                )
+            {
+                if limbo.was_live {
+                    self.notify_pointer_expired(stable_id, context.reborrow());
+                }
+                self.finish_terrain_limbo(stable_id, limbo, context.reborrow());
             }
         }
         if kind == Some(ObjectKind::Projectile) {
@@ -893,7 +943,18 @@ impl Simulation {
         infantry: bool,
     ) {
         unregister_techno_tracking(&mut self.substrate, &mut self.houses, stable_id, game_state);
-        self.run_infantry_aircraft_destructor_limbo(stable_id, context, game_state, infantry);
+        // Infantry517E33..517E6C resets movement animation/water/prone/Doing,
+        // then calls FootLimbo4DB260 even when already hidden in Cargo. The
+        // canonical class+Foot owner preserves that repeated-Limbo suffix.
+        // Aircraft414110..414112 calls FootLimbo4DB260 at the same point.
+        if infantry_aircraft_destructor_limbo_due(
+            &self.substrate.entities,
+            stable_id,
+            game_state,
+            infantry,
+        ) {
+            self.techno_limbo_with_context(stable_id, context.reborrow());
+        }
         Self::delete_building_factory_at_destruction(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
@@ -903,7 +964,15 @@ impl Simulation {
         );
         self.apply_call_follow_ups(context.rules(), context.effects());
         self.run_unit_destructor_class_teardown(stable_id, context, game_state);
-        self.finish_foot_destructor_expiry(stable_id, context, foot, infantry);
+        if foot {
+            // Class scalar destructors dispatch removed=true independently of
+            // the active-state gate, after class tracking/Limbo and before the
+            // delegated Foot cached-cell/sound tail: Unit735892,
+            // Infantry517E75 and Aircraft414125 -> original7258D0. This also
+            // repairs observers of a rejected constructor that never UnInits.
+            self.notify_pointer_expired(stable_id, context.reborrow());
+        }
+        finish_foot_destructor_expiry(&mut self.substrate.entities, stable_id, infantry);
     }
 }
 
@@ -922,28 +991,24 @@ fn unregister_techno_tracking(
     }
 }
 
-impl Simulation {
-    fn run_infantry_aircraft_destructor_limbo(
-        &mut self,
-        stable_id: u64,
-        context: &mut UninitContext<'_>,
-        game_state: i32,
-        infantry: bool,
-    ) {
-        // Infantry517E33..517E6C resets movement animation/water/prone/Doing,
-        // then calls FootLimbo4DB260 even when already hidden in Cargo. The
-        // canonical class+Foot owner preserves that repeated-Limbo suffix.
-        // Aircraft414110..414112 calls FootLimbo4DB260 at the same point.
-        let aircraft = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
-        if (infantry || aircraft) && (game_state as u8) != 0 {
-            self.techno_limbo_with_context(stable_id, context.reborrow());
-        }
-    }
+/// Whether the Infantry (Infantry517E33..517E6C) or Aircraft
+/// (Aircraft414110..414112) destructor Limbos `stable_id` at this point: an
+/// infantry (`infantry`) or aircraft object, under GameState's low byte. Its
+/// caller makes that FootLimbo4DB260 ([`Simulation::techno_limbo_with_context`]).
+#[must_use = "true owes techno_limbo_with_context"]
+fn infantry_aircraft_destructor_limbo_due(
+    entities: &EntityStore,
+    stable_id: u64,
+    game_state: i32,
+    infantry: bool,
+) -> bool {
+    let aircraft = entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
+    (infantry || aircraft) && (game_state as u8) != 0
+}
 
+impl Simulation {
     fn delete_building_factory_at_destruction(
         entities: &EntityStore,
         call_follow_ups: &mut CallFollowUps,
@@ -1009,29 +1074,20 @@ impl Simulation {
             self.techno_limbo_with_context(stable_id, context.reborrow());
         }
     }
+}
 
-    fn finish_foot_destructor_expiry(
-        &mut self,
-        stable_id: u64,
-        context: &mut UninitContext<'_>,
-        foot: bool,
-        infantry: bool,
-    ) {
-        if foot {
-            // Class scalar destructors dispatch removed=true independently of
-            // the active-state gate, after class tracking/Limbo and before the
-            // delegated Foot cached-cell/sound tail: Unit735892,
-            // Infantry517E75 and Aircraft414125 -> original7258D0. This also
-            // repairs observers of a rejected constructor that never UnInits.
-            self.notify_pointer_expired(stable_id, context.reborrow());
-        }
-        // Infantry517E75 announces expiry while still Alive;517F83 clears it
-        // only afterward, before delegated Foot517F89. HP/kill state survive.
-        if infantry && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.lifecycle.object_alive = false;
-        }
+/// The class destructors' tail after a Foot's expiry announcement, which the
+/// caller makes first ([`Simulation::notify_pointer_expired`]): an infantry
+/// object (`infantry`) stops being Alive.
+fn finish_foot_destructor_expiry(entities: &mut EntityStore, stable_id: u64, infantry: bool) {
+    // Infantry517E75 announces expiry while still Alive;517F83 clears it
+    // only afterward, before delegated Foot517F89. HP/kill state survive.
+    if infantry && let Some(entity) = entities.get_mut(stable_id) {
+        entity.lifecycle.object_alive = false;
     }
+}
 
+impl Simulation {
     fn run_common_destructor_shared_teardown(
         &mut self,
         stable_id: u64,

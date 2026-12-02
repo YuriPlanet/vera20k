@@ -66,9 +66,31 @@ impl Simulation {
                 self.uninit_with_context(id, UninitContext::new(rules))
             }
             AnimFollowUp::ChainReaction { coord, location } => {
-                if let Err(error) = self.apply_chain_reaction(coord, location, rules, frame_effects)
-                {
-                    log::warn!("Anim.Start mineral chain reaction stopped: {error}");
+                match self.begin_chain_reaction(coord, location, rules) {
+                    Ok(Some(reaction)) => {
+                        // RESIDUAL: Start returns nothing, so the bridge-change
+                        // flag is dropped and a bridge hit here skips that
+                        // frame's bridge art refresh; only a
+                        // TiberiumExplosionDamage above retail's 0 reaches it.
+                        if let Some((warhead, warhead_ref)) = reaction.warhead {
+                            crate::sim::combat::world_receiver::apply_area_damage(
+                                self,
+                                rules,
+                                Some(rules.overlay_registry()),
+                                reaction.coord,
+                                reaction.damage,
+                                warhead,
+                                false,
+                                (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
+                                frame_effects,
+                            );
+                        }
+                        self.finish_chain_reaction(reaction.cell, rules);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("Anim.Start mineral chain reaction stopped: {error}");
+                    }
                 }
             }
         }

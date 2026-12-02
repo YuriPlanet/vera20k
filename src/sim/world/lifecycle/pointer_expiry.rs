@@ -277,8 +277,11 @@ fn removal_listener_order(
 }
 
 impl Simulation {
-    /// The detach-time targeting sweep: release every object currently shooting
-    /// at `detach_id`, which is leaving play *while still alive*.
+    /// The detach-time targeting sweep (`0x0070D4A0`): release every object
+    /// currently shooting at `target`, an object leaving play *while still
+    /// alive* (`TargetKind::Entity`) or a cell (`TargetKind::Cell`, the
+    /// CellClass pointer the area-damage, cliff, bridge, foundation and
+    /// wall-sale callers pass).
     ///
     /// This is not the pointer-expiry broadcast. The detaching object survives —
     /// it is being sold, changing owner, teleporting, or being detached by area
@@ -310,29 +313,9 @@ impl Simulation {
     ///
     /// After the Restore an aircraft now on Patrol restarts it
     /// (`0x0070D513..0x0070D532`, [`crate::sim::aircraft::restart_patrol_after_restore`]).
-    pub(crate) fn stop_all_targeting_on_detach(
-        &mut self,
-        detach_id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        self.stop_all_targeting_target(TargetKind::Entity(detach_id), rules, effects);
-    }
-
-    /// AreaDamage, cliff, bridge, foundation and wall-sale callers share the
-    /// 0x0070D4A0 sweep with a CellClass pointer. This is not PointerExpired:
-    /// Restore precedes the conditional target clear, in descending Techno order.
-    pub(crate) fn stop_all_targeting_cell(
-        &mut self,
-        rx: u16,
-        ry: u16,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> TargetingSweepReceipt {
-        self.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects)
-    }
-
-    fn stop_all_targeting_target(
+    ///
+    /// The receipt holds only the test log of a cell's detaches.
+    pub(crate) fn stop_all_targeting_target(
         &mut self,
         target: TargetKind,
         rules: &RuleSet,
@@ -413,6 +396,33 @@ impl Simulation {
             #[cfg(any(test, feature = "test-support"))]
             cell_detaches,
         }
+    }
+
+    /// The sweep ([`Self::stop_all_targeting_target`]) for the object
+    /// `detach_id`, its receipt dropped, as the owner-change, teleport and
+    /// Chronosphere callers make it.
+    #[cfg(test)]
+    pub(crate) fn stop_all_targeting_on_detach(
+        &mut self,
+        detach_id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        self.stop_all_targeting_target(TargetKind::Entity(detach_id), rules, effects);
+    }
+
+    /// The sweep ([`Self::stop_all_targeting_target`]) for the cell
+    /// `(rx, ry)`, as the area-damage, cliff, bridge, foundation and
+    /// wall-sale callers make it.
+    #[cfg(test)]
+    pub(crate) fn stop_all_targeting_cell(
+        &mut self,
+        rx: u16,
+        ry: u16,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> TargetingSweepReceipt {
+        self.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects)
     }
 }
 
