@@ -613,6 +613,11 @@ pub(super) fn resolve_receive_damage_with_input(
             current_tick as u32,
         )
     });
+    let type_immunity = warhead
+        .zip(target_type)
+        .map_or_else(damage::TypeImmunity::default, |(warhead, target)| {
+            damage::warhead_type_immunity(warhead, target)
+        });
     let gates = damage::ImmunityInputs {
         ignore_defenses: receiver_flags.ignore_defenses,
         attacker_present: event.attacker_id != RAD_NO_ATTACKER,
@@ -628,20 +633,11 @@ pub(super) fn resolve_receive_damage_with_input(
         bunker_blocked,
         // A module's `ImmunityFlags` replaces each gate's native immunity.
         radiation_immune: warhead.is_some_and(|warhead| warhead.radiation)
-            && target.module_immune(
-                Immunity::Radiation,
-                rank_rad || target_type.is_some_and(|object| object.immune_to_radiation),
-            ),
+            && target.module_immune(Immunity::Radiation, rank_rad || type_immunity.radiation),
         psychic_immune: warhead.is_some_and(|warhead| warhead.psychic_damage)
-            && target.module_immune(
-                Immunity::Psychic,
-                rank_psychic || target_type.is_some_and(|object| object.immune_to_psionic_weapons),
-            ),
+            && target.module_immune(Immunity::Psychic, rank_psychic || type_immunity.psychic),
         poison_immune: warhead.is_some_and(|warhead| warhead.poison)
-            && target.module_immune(
-                Immunity::Poison,
-                rank_poison || target_type.is_some_and(|object| object.immune_to_poison),
-            ),
+            && target.module_immune(Immunity::Poison, rank_poison || type_immunity.poison),
         affects_allies: warhead.is_none_or(|warhead| warhead.affects_allies),
         attacker_is_allied,
         ares_house_damage_allowed,

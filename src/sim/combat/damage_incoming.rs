@@ -63,17 +63,15 @@ pub(super) fn damage_incoming_ask<'r>(
         house_alliances.is_allied(interner, attacker.owner(), target.owner())
     });
     // The receiver's gates, with a module's `ImmunityFlags` over the type's.
-    let type_flag =
-        |flag: fn(&crate::rules::object_type::ObjectType) -> bool| target_type.is_some_and(flag);
+    let type_immunity = target_type
+        .map_or_else(super::damage::TypeImmunity::default, |target_type| {
+            super::damage::warhead_type_immunity(warhead, target_type)
+        });
     let immune = (warhead.radiation
-        && target.module_immune(Immunity::Radiation, type_flag(|o| o.immune_to_radiation)))
+        && target.module_immune(Immunity::Radiation, type_immunity.radiation))
         || (warhead.psychic_damage
-            && target.module_immune(
-                Immunity::Psychic,
-                type_flag(|o| o.immune_to_psionic_weapons),
-            ))
-        || (warhead.poison
-            && target.module_immune(Immunity::Poison, type_flag(|o| o.immune_to_poison)));
+            && target.module_immune(Immunity::Psychic, type_immunity.psychic))
+        || (warhead.poison && target.module_immune(Immunity::Poison, type_immunity.poison));
     let curtained = incoming > 0
         && crate::sim::superweapon::invulnerability::is_invulnerable(
             target.invulnerability.as_ref(),

@@ -211,6 +211,16 @@ The sections follow the behavior chains of #3024.
   0 (`0x0070202E`), so a soldier dying to an `InfDeath=1/2` warhead inside a
   radiation field ran the death ladder a second time. Under NPatch the
   radiation step returns before its cell read.
+- #2952 (NPExt changelog item 92): an unforced attack click on a target the
+  selected warhead cannot affect gets no Attack action. GetFireError tests
+  Verses and mind control, not ReceiveDamage's `Radiation=`/
+  `ImmuneToRadiation=` (`0x701BFE`), `PsychicDamage=`/
+  `ImmuneToPsionicWeapons=` (`0x701C31`) or `Poison=`/`ImmuneToPoison=`
+  (`0x701C64`) gates, so `shot_is_illegal` asks the receiver's type immunity
+  through the shared `warhead_type_immunity` owner. The Psychedelic/
+  ImmuneToPsionics pair stays out (the T26 check already refuses it), a
+  forced order stays the override, and the Infiltrate/C4 arm keeps its
+  building order. Stock is unchanged.
 
 ### Weapon, wave and projectile source, path and range
 

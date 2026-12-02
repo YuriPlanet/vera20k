@@ -593,8 +593,9 @@ pub(super) fn shot_is_illegal(
             }
         });
     !infiltrate_arm
-        && sim
-            .effective_shared_cell_dummy()
-            .detached(|| sim.selected_weapon_fire_error(rules, actor_id, *target, true))
-            == crate::sim::combat::fire_error::FireError::Illegal
+        && sim.effective_shared_cell_dummy().detached(|| {
+            sim.selected_warhead_type_immune(rules, actor_id, target_id)
+                || sim.selected_weapon_fire_error(rules, actor_id, *target, true)
+                    == crate::sim::combat::fire_error::FireError::Illegal
+        })
 }
