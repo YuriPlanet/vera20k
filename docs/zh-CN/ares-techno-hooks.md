@@ -46,8 +46,8 @@ ReceiveDamage 的报复会打开骑乘攻击者的敞篷运输载具（1004AD10�
 
 ## 残留
 
-- 停用的光标与点击动作（`Hooks.Deactivated.cpp`）：单元格 What_Action 在其唯一入口返回 0（`Simulation::cell_move_action`），ClickedAction 的拒绝逻辑会把停用对象从点击的接收者中移除（`Simulation::click_order_receivers`），GetDeactivatedAction 10044AD0 决定拥有它的对象的悬停光标（`capability_cursor_for_hover`）。点击路径不需要每个接收者的档位：松开时询问每个选中对象自己的 What_Action 并交给它的 ClickedAction（`0x4AE83A`、`0x4AE844`），其停用拒绝只放行 Detonate（0x37），而 GetDeactivatedAction 只对位于自身上方的单个选中对象回答 Detonate，这正是自点击生产者发送的情形。因此丢弃停用接收者是等效的。当光标所有者被停用时，它的回答决定整个松开，所以没有对象收到命令（`ares_head_hook_selection_click`），按住 Shift 也一样：类钩子在 Techno 的 ToggleSelect（0x700107）之前，它们的 Select 或 0 会在选择之前清除选择（BandBox_LeftUp 0x4ABE4A）。SelectBestObjectForAction 把被 EMP 的对象排为 1。
-- 治疗分支：单位的分支（1004E5A0、钩子 0x73FDBD）替换 `Simulation::unit_repair_action` 中的原版分支，步兵分支（1004E2E0、钩子 0x51E710）在 `Simulation::infantry_heal_action` 的盟友测试之后替换原版行。启用 Ares 时，两者都能治疗所选武器 Verses 能触及的任何受损盟友（除非按住 ForceMove），并设置 InfantryHeal/UnitRepair；原版步兵只能治疗受损步兵（0x51E73C），位于 SetCursorFromAction 的 0x3C 行之下。点击会发送同样的 Attack（`healer_object_action`，它先询问步兵行再进入分支）。对非盟友阵营的物体（包括地形物体），治疗步兵回答 AttackSupport（0x51E797）：箭头；Foot 的 case 0x3B（0x4D74E0）会让它进入自身的区域守卫。对任何其他盟友则选择（0x51E78B），但运输载具会继续走后面的行，Alt 的 Move 与 Ctrl+Alt 的 GuardArea 仍然有效。对自身时走 0x51E748 的自分支 GuardArea，除非其类型设置 `NoSelfGuardArea=yes`（10049710；`Simulation::infantry_healer_guards_itself`），或者它是多个选中对象中的工程师——后者会先拒绝 Ctrl 的 Attack（0x51E6B4）。Foot 的 case 0x3B 根据武器 0 的伤害选择任务（0x4D7C93）：武器 0 不能治疗的治疗单位会进入自身 Guard（`attack_support_command`）。在地形物体上，分支的 AttackSupport 取代 Alt 的 Move 与 Ctrl+Alt 的 GuardArea，但不取代 Shift 的 ToggleSelect（`healer_supports_over_terrain`、`healer_terrain_key_order`）。战役中尾部保留 Move Foot 在受掩护盟友上方生成的掩护级（0x51E77F、`heal_arm_keys`）。只有模组才能触达这些，因为没有原版步兵能治疗。在每个构建中，分支都跟随游戏的 Ares 开关（`RuleSet::ares`），其光标也跟随 Ares 光标所有者（`app::input::ares_cursor`）。
+- 停用的光标与点击动作（`Hooks.Deactivated.cpp`）：单元格 What_Action 在其唯一入口返回 0（`Simulation::cell_move_action`），ClickedAction 的拒绝逻辑会把停用对象从点击的接收者中移除（`Simulation::click_order_receivers`），GetDeactivatedAction 10044AD0 在该对象拥有光标时决定悬停光标（`capability_cursor_for_hover`）。点击路径不需要每个接收者的档位：松开时询问每个选中对象自己的 What_Action 并交给它的 ClickedAction（`0x4AE83A`、`0x4AE844`），其停用拒绝只放行 Detonate（0x37），而 GetDeactivatedAction 只对位于自身上方的单个选中对象回答 Detonate，这正是自点击生产者发送的情形。因此丢弃停用接收者是等效的。当光标所有者被停用时，它的回答决定整个松开，所以没有对象收到命令（`ares_head_hook_selection_click`），按住 Shift 也一样：类钩子在 Techno 的 ToggleSelect（0x700107）之前，它们的 Select 或 0 会在选择之前清除选择（BandBox_LeftUp 0x4ABE4A）。SelectBestObjectForAction 把被 EMP 的对象排为 1。
+- 治疗分支：单位的分支（1004E5A0、钩子 0x73FDBD）替换 `Simulation::unit_repair_action` 中的原版分支，步兵分支（1004E2E0、钩子 0x51E710）在 `Simulation::infantry_heal_action` 的盟友测试之后替换原版行。启用 Ares 时，只要所选武器的 Verses 够得到，两者都能治疗任何受损盟友（除非按住 ForceMove），并设置 InfantryHeal/UnitRepair；原版步兵只能治疗受损步兵（0x51E73C），位于 SetCursorFromAction 的 0x3C 行之下。点击会发送同样的 Attack（`healer_object_action`，它先询问步兵行再进入分支）。对非盟友阵营的物体（包括地形物体），治疗步兵回答 AttackSupport（0x51E797）：箭头；Foot 的 case 0x3B（0x4D74E0）会让它进入自身的区域守卫。对任何其他盟友则选择（0x51E78B），但运输载具会继续走后面的行，Alt 的 Move 与 Ctrl+Alt 的 GuardArea 仍然有效。对自身时走 0x51E748 的自分支 GuardArea，除非其类型设置 `NoSelfGuardArea=yes`（10049710；`Simulation::infantry_healer_guards_itself`），或者它是多个选中对象中的工程师——后者会先拒绝 Ctrl 的 Attack（0x51E6B4）。Foot 的 case 0x3B 根据武器 0 的伤害选择任务（0x4D7C93）：武器 0 不能治疗的治疗单位会进入自身 Guard（`attack_support_command`）。在地形物体上，分支的 AttackSupport 取代 Alt 的 Move 与 Ctrl+Alt 的 GuardArea，但不取代 Shift 的 ToggleSelect（`healer_supports_over_terrain`、`healer_terrain_key_order`）。战役中尾部保留 Move Foot 在受掩护盟友上方生成的掩护级（0x51E77F、`heal_arm_keys`）。只有模组才能触达这些，因为没有原版步兵能治疗。在每个构建中，分支都跟随游戏的 Ares 开关（`RuleSet::ares`），其光标也跟随 Ares 光标所有者（`app::input::ares_cursor`）。
 - Init_1 的任何武器槽的捕获管理器和寄生虫以及寄生虫槽钩子（0x629804、0x62A020、0x62A7B1）；炮手时间交换（0x74642C、0x74653C）；悬停部署到陆地（0x513EAA、0x514A21、0x514DFE）；Occupier+VehicleThief 过期（0x4D9A83）。
 - 原版业休眠：飞行运营商（0x414338、0x6B783B）。
 - 演示和音频：损坏火花和烟雾粒子系统列表（0x6FAD49、0x702894）、移动声音（0x4DAA68、0x7101CF）。空袭声音（0x41D5AE、0x41D940）移植到`sim/airstrike.rs`。
@@ -56,7 +56,7 @@ ReceiveDamage 的报复会打开骑乘攻击者的敞篷运输载具（1004AD10�
 <a id="rulesext-general-keys"></a>
 ## RulesExt 通用键
 
-在玩 Ares 的游戏中，下面的 RulesExt `[General]` 和 `[AudioVisual]` 键由 LoadBeforeTypeData (`1002AB60`) 或 LoadAfterTypeData (`1002A800`) 中的 `AresGeneralRules` (`rules/native_processing.rs`) 读取，并使用构造函数的 (`1002A360`) 默认值。没有Ares的游戏不会使用它们。
+在玩 Ares 的游戏中，下面的 RulesExt `[General]` 和 `[AudioVisual]` 键由 LoadBeforeTypeData (`1002AB60`) 或 LoadAfterTypeData (`1002A800`) 中的 `AresGeneralRules` (`rules/native_processing.rs`) 读取，默认值取自构造函数（`1002A360`）。没有 Ares 的游戏不会使用它们。
 
 ```ini
 [General]
@@ -71,11 +71,11 @@ InfantryElectrocuted=         ; 仅 Find；未设置：ELECTRO，否则 AnimType
 
 ### VERA20K 拥有它们的地方
 
-- `rules/ruleset.rs`：InfDeath=5 动画（InfantryClass_ReceiveDamage_ ElectricDeath `1002C930`，钩子`0x518744`），根据最终的 AnimType 注册表进行解析。
+- `rules/ruleset.rs`：InfDeath=5 动画（InfantryClass_ReceiveDamage_ ElectricDeath `1002C930`，钩子`0x518744`），按最终的 AnimType 注册表解析。
 - `sim/team_script_vm/actions.rs`：脚本操作 54 重新组合其参数加上来自基础单位的`AIFriendlyDistance`（否则`AISafeDistance`）单元格（`1003A2A0`，钩子`0x6EFB69`）；动作 53 收集其参数以及来自敌方基地的`AISafeDistance`（`1003A270`，钩子`0x6EF8A1`）。
 - `sim/scenario_bootstrap.rs`：一组`StartInMultiplayerUnitCost`每个起始单位的价格（`1001EE10`，钩`0x5D6D9A`）。
 - `sim/world/disk_laser.rs`：盘状激光器的命中使其弹头闪烁，并与`DiskLaserAnimEnabled`一起播放其伤害动画（`1004CFF0`，钩`0x4A76ED`）。
-- `app/presentation/ui_overlays.rs`：`EnemyWrench`，扭曲测试，修理扳手的帧和偏移，以及所有者将其关闭的建筑物上的断电标记，供该玩家和观战者使用（`10049FE0`，钩`0x6F526C`；它仅覆盖建筑物，不包括停用的单位）。乘客点（`1004A280`，钩`0x709D38`）采用TechnoExt::GetPassengerPips（`10044C90`）：只有`PipScale=Passengers`类型，最后一位乘客在前，每个人都夹在左边的点上，在枪手的第一个点之后一个间隔步，`Passengers.BySize`，以及隧道网络；另一个 PipScale 则绘制自己的比例。
+- `app/presentation/ui_overlays.rs`：`EnemyWrench`，扭曲测试，修理扳手的帧和偏移，以及所有者关闭该建筑时显示的断电标记，供该玩家与观战者查看（`10049FE0`，钩`0x6F526C`；它仅覆盖建筑物，不包括停用的单位）。乘客点（`1004A280`，钩`0x709D38`）采用TechnoExt::GetPassengerPips（`10044C90`）：只有`PipScale=Passengers`类型，最后一位乘客在前，每个人都夹在左边的点上，在枪手的第一个点之后一个间隔步，`Passengers.BySize`，以及隧道网络；另一个 PipScale 则绘制自己的比例。
 
 ### 未涵盖
 
@@ -247,7 +247,7 @@ InfantryElectrocuted=         ; 仅 Find；未设置：ELECTRO，否则 AnimType
 
 | 钩子 | 名称 | Ares.dll |状态 |
 |---|---|---|---|
-| `44E2B0` | BuildingClass_Mi_Unload_LargeGap | `1004D1B0` | 移植：int 半径 (`toggle_gap_supercharge`)。 Ares 仅在电量发生变化时才起作用，因此它会跳过原版移除和对不运行的未充电发电机进行空重新添加 (`0x44E30E..0x44E326`)：等效：运行边缘 (`0x454B91..0x454BEB`、Ares `0x454BDC`) 会删除正在运行的客户端在更新结束时所持有的裂缝，无论哪种方式，原版的添加在不运行时不会存入任何内容 |
+| `44E2B0` | BuildingClass_Mi_Unload_LargeGap | `1004D1B0` | 移植：int 半径 (`toggle_gap_supercharge`)。 Ares 只在电量发生变化时才生效，因此它会跳过原版的移除，也跳过对未运行的未充电发电机做空重加 (`0x44E30E..0x44E326`)：等效：运行边缘 (`0x454B91..0x454BEB`、Ares `0x454BDC`) 会删除正在运行的客户端在更新结束时所持有的裂缝，无论哪种方式，原版的添加在不运行时不会存入任何内容 |
 | `454BDC` | BuildingClass_UpdatePowered_LargeGap | `1004D250` | 移植：int GapRadiusInCells |
 | `4566D5` | BuildingClass_GetRangeOfRadial_LargeGap | `1004D170` | 移植：GetSensorRange 中的 int radius |
 | `65731F` | RadarClass_UpdateMinimap_Lock | `1004D2C0` | 不适用：雷达表面锁定（DirectDraw 性能） |
