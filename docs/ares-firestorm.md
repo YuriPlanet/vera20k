@@ -120,9 +120,9 @@ House is short of power). Every change updates each of the House's sections:
   toggle; the path grid blocks it either way. Frequency: building a
   section during a firestorm.
 - Trench lines (`IsTrench`, the other half of `IsLinkable`) link through
-  the same line building and placement shadow, and trench traversal
-  moves occupants between neighbouring trenches
-  ([ares-building-hooks.md](ares-building-hooks.md)).
+  the same line building and placement shadow, the GetCurrentFrame hook
+  draws a trench at frame 0, and trench traversal moves occupants between
+  neighbouring trenches ([ares-building-hooks.md](ares-building-hooks.md)).
 - The `FirewallToggle` network event (`0x61`): Ares 3.0 handles it
   (Networking_RespondToEvent `1006A540`, a SetFirestormState toggle) but
   never raises it (the DLL holds no raiser; the restored

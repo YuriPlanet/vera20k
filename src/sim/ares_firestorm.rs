@@ -135,7 +135,7 @@ impl FirestormHouses {
 /// firestorm wall section: its four connections (bit `direction / 2` for a
 /// same-House section north, east, south or west) plus 32 while powered.
 /// Only [`Simulation::ares_update_firewall`] writes it; the body draw reads
-/// it ([`firewall_body_frame`]).
+/// it ([`ares_static_image_frame`]).
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -175,14 +175,20 @@ fn is_firewall_type(object: &ObjectType) -> bool {
 /// Ares BuildingClass_GetStaticImageFrame (`100149E0`, hook `0x43EFB3`),
 /// replacing the stock `FirestormWall=` test of
 /// `BuildingClass::GetCurrentFrame @ 0x0043EF90` (after its LaserFence one):
-/// a `Firestorm.Wall` section not on Construction (Get_Mission, vt+0x184)
-/// draws its [`FirestormWallFrame`]; anything else takes the ordinary
-/// frames (`0x0043EFC6`).
-pub(crate) fn firewall_body_frame(entity: &GameEntity, object: &ObjectType) -> Option<i32> {
-    (is_firewall_type(object)
-        && entity.mission.effective().known()
-            != Some(crate::sim::mission::MissionType::Construction))
-    .then_some(entity.seldom.ares.ares_firestorm_wall.frame() as i32)
+/// a building not on Construction (Get_Mission, vt+0x184) draws the frame
+/// `BuildingExt::GetImageFrameIndex @ 10011DB0` answers, a `Firestorm.Wall`
+/// section its [`FirestormWallFrame`] and an `IsTrench` trench 0 whatever
+/// its health or occupants; anything else (-1) takes the ordinary frames
+/// (`0x0043EFC6`).
+pub(crate) fn ares_static_image_frame(entity: &GameEntity, object: &ObjectType) -> Option<i32> {
+    if entity.mission.effective().known() == Some(crate::sim::mission::MissionType::Construction) {
+        return None;
+    }
+    if is_firewall_type(object) {
+        Some(entity.seldom.ares.ares_firestorm_wall.frame() as i32)
+    } else {
+        object.building_type_ext().is_trench.is_some().then_some(0)
+    }
 }
 
 /// Every [`FirestormWallFrame`] a section of `object` can show: its four

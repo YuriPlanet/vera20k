@@ -53,6 +53,11 @@ SizeLimit=15              ; the largest Size= that may enter
   the placement cursor marks those cells (buildLines `100113D0`,
   IsLinkable `1000D770`; `sim::ares_firestorm`,
   [ares-firestorm.md](ares-firestorm.md)).
+- **Trench frame.** A trench off Construction draws body frame 0 at any
+  health and with any occupants: the firestorm wall's GetCurrentFrame hook
+  (`100149E0`, hook `0x43EFB3`) takes GetImageFrameIndex (`10011DB0`),
+  which answers 0 for an `IsTrench=` type
+  (`sim::ares_firestorm::ares_static_image_frame`).
 - **Trench traversal.** With a trench selected whose occupants could
   fit, the cursor over another building that is `CanBeOccupied=` with
   room, of the same trench kind, and whose Location lies within 256
