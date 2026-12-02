@@ -8,12 +8,12 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-Ares 3.0 (`Misc/RMG.cpp`) 扩大了随机地图对话框，将城市区域添加到生成的地图中并修复了三个生成器错误。每个构建都会在加载 Ares.dll 时执行此操作：游戏以 Ares 方式读取，作为附带 `ares.mix` 或 [Ares setting](ares.md#the-ares-setting) On 的选定 mod。其他游戏会忽略下面的按键并保留常用对话框和生成器。
+Ares 3.0（`Misc/RMG.cpp`）加宽了随机地图对话框，给生成的地图加上城区，并修掉三个生成器缺陷。凡是会加载 Ares.dll 的情形，每个构建都会执行这套改动：游戏按 Ares 方式读取，即选中的 mod 随附 `ares.mix`，或把 [Ares 设置](ares.md#the-ares-setting) 打开。其他游戏忽略下面的键，保留原版对话框与生成器。
 
 ```ini
 ; RMGMD.INI，仅在进程第一次读取 RMGMD.INI 时读取
 [General]
-GenerateUrbanAreas=no   ; Urban Areas 框的第一个值
+GenerateUrbanAreas=no   ; “Urban Areas”勾选框的初始值
 
 [Urban]
 Structures=CABUNK01,CABUNK02,CAARMY01,CAARMY02,CAARMY03,CAARMY04,CACHIG03,CANEWY01,CANEWY14,CANWY09,CANWY26,CANWY25,CATEXS07
@@ -21,62 +21,62 @@ Infantry=CIV1,CIV2,CIV3,CIVA,CIVB,CIVC
 Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 ```
 
-列表仅以逗号分隔 (`VectorNames::Tokenize`)：空条目消失，空格保留在名称中。 Retail `RMGMD.INI` 不设置这些键，因此应用上面的默认值。
+列表只按逗号切分（`VectorNames::Tokenize`）：空项会被丢掉，空格则留在名称里。原版 `RMGMD.INI` 不设置这些键，因此采用上面的默认值。
 
-## 它的作用
+## 它做什么
 
-- 地形列表以 Archipelago 开始，theater 列表在 Snow 之后增加 Desert；VERA 的 Urban 跟在它们后面。
-- “城市区域”选项框打开城市区域。Surprise Me 从列出的条目中先选 landform、再选 theater，用一次原始 Main 抽签的低位设置该选项框，然后像原版一样抽出其余部分。
-- 设置该框后，生成的地图会在区域重置之后紧接着对城市区域最多尝试十次。每个区域都有一个由 100 到 2000 个格子组成的铺面区域，铺设东西向道路，然后是带有十字路口和中央隔离带的南北向道路，在铺砌地面上放置中立 `[Urban] Structures`，一到五个中立 `[Urban]` 步兵或车辆，以及铺砌广场。
-- 以下修复按 Ares 的方式读取，除最后一项外只在启用 Ares 的游戏中生效，最后一项所有游戏都会采用：
-  - 长于宽度的低桥面板未放置`ValidateLowBridgeDeckArea`。
-  - 桥梁和城市道路末端始终占据路端块；可以交换直线路段的抛硬币永远不会被抽到。
-  - 没有 `[General] Medians=` (SNOWMD.INI) 的地形读取图块集 71，即其铺好的道路位。这也改变了每个雪图（无论是否生成）的铺路 LAT 豁免。
+- 地形列表以 Archipelago 开头，theater 列表在 Snow 之后加上 Desert；VERA 的 Urban 排在它们之后。
+- “Urban Areas”勾选框用于开启城区。Surprise Me 先从列出的条目里选地形、再选 theater，用一次原始 Main 随机数的低位设置该勾选框，其余照原版抽取。
+- 勾选之后，生成的地图会在区域重置完成后紧接着最多尝试十次城区。每次会长出一片 100 到 2000 格的铺装街区，先铺东西向道路，再铺南北向道路（带十字路口与中央隔离带），在铺装地面上放置中立 `[Urban] Structures`、一到五个中立 `[Urban]` 步兵或车辆，以及铺装广场。
+- 修复项：除最后一项外，只在按 Ares 方式读取的游戏中生效；最后一项所有游戏都会采用。
+  - 长大于宽的低架桥面在放置时不再经过 `ValidateLowBridgeDeckArea`。
+  - 桥梁与城区道路的末端始终取路端块；那个可能换成直路段的抛硬币不再抽。
+  - 没有 `[General] Medians=` 的 theater（SNOWMD.INI）读图块集 71，即它自己的铺装道路位。这也会改变每张雪地地图（无论是否生成）的 Pave LAT 豁免。
 
 ## 钩子
 
-| 钩子 | Ares.dll | 名称 |状态 |
+| 钩子 | Ares.dll | 名称 | 处置 |
 |---|---|---|---|
-| `0x545904` | `1006A920` | IsometricTileTypeClass_CreateFromINIList_MediansFix | IsometricTileTypeClass_CreateFromINIList_MediansFix移植：`map/theater.rs` `medians_ordinal` |
-| `0x58FA51` | `1006ADB0` | RMG_PlaceWEBridge | 移植：`rmg/phases/bridge_deck.rs` `unvalidated_axis` |
-| `0x58FE7B` | `1006AD90` | RMG_PlaceNSBridge | 移植：相同 |
-| `0x58FBDD` | `1006AD50` | RMG_FixPavedRoadEnd_Bridges_East | RMG_FixPavedRoadEnd_Bridges_East移植：`bridge_deck.rs` `stamp_end` |
-| `0x58FCC6` | `1006AD80` | RMG_FixPavedRoadEnd_Bridges_West | 移植：相同 |
-| `0x59000E` | `1006AD60` | RMG_FixPavedRoadEnd_Bridges_North | 移植：相同 |
-| `0x5900F7` | `1006AD70` | RMG_FixPavedRoadEnd_Bridges_South | 移植：相同 |
-| `0x596786` | `1006A9C0` | MapSeedClass_DialogFunc_SurpriseMe | 移植：`rmg/randomize.rs` `randomize_from_combos` |
-| `0x596C81` | `1006A940` | MapSeedClass_DialogFunc_GetData | Ported: the box is `RmgOptions::urban_areas` itself (`toggle_urban_areas`) |
-| `0x5971EA` | `1006A980` | MapSeedClass_DialogFunc_SetData | 移植：相同；对话框绘制字段 |
-| `0x596FFE` | `1006ACF0` | RMG_EnableArchipelago | 移植：`ui/skirmish_shell/state/random_map_setup.rs` 列表 |
-| `0x5970EA` | `1006AD10` | RMG_EnableDesert | 移植：相同 |
-| `0x5982D5` | `1006ABF0` | MapSeedClass_LoadFromINI | MapSeedClass_LoadFromINI移植：`rmg/settings.rs`，锁存于`app/frontend/skirmish_session.rs` |
-| `0x598FB8` | `1006ABD0` | MapSeedClass_Generate_UrbanAreas | MapSeedClass_Generate_UrbanAreas移植：`rmg/pipeline.rs` 阶段`UrbanAreas`、`rmg/phases/urban_areas.rs` `run` |
-| `0x5A5C6A` | `1006AA90` | MapSeedClass_Generate_PlacePavedRoads_RoadEndNE | 移植：`urban_areas.rs` `place_paved_roads` |
-| `0x5A5D6F` | `1006AAC0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndSW | 移植：相同 |
-| `0x5A5F6A` | `1006AAA0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndNW | 移植：`urban_areas.rs` `place_north_south_road` |
-| `0x5A6464` | `1006AAB0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndSE | 移植：相同 |
-| `0x5A65CA` | `1006ABA0` | MapSeedClass_Generate_PlaceUrbanStructures_Start | 移植：`urban_areas.rs` `place_structures` |
-| `0x5A6619` | `1006AB70` | MapSeedClass_Generate_PlaceUrbanStructures_Loop | 移植：相同 |
-| `0x5A66B0` | `1006AB90` | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck | 移植：相同 |
-| `0x5A6998` | `1006AAD0` | MapSeedClass_Generate_PlaceUrbanFoots | MapSeedClass_Generate_PlaceUrbanFoots移植：`urban_areas.rs` `place_foots` |
+| `0x545904` | `1006A920` | IsometricTileTypeClass_CreateFromINIList_MediansFix | 已移植：`map/theater.rs` `medians_ordinal` |
+| `0x58FA51` | `1006ADB0` | RMG_PlaceWEBridge | 已移植：`rmg/phases/bridge_deck.rs` `unvalidated_axis` |
+| `0x58FE7B` | `1006AD90` | RMG_PlaceNSBridge | 已移植：同上 |
+| `0x58FBDD` | `1006AD50` | RMG_FixPavedRoadEnd_Bridges_East | 已移植：`bridge_deck.rs` `stamp_end` |
+| `0x58FCC6` | `1006AD80` | RMG_FixPavedRoadEnd_Bridges_West | 已移植：同上 |
+| `0x59000E` | `1006AD60` | RMG_FixPavedRoadEnd_Bridges_North | 已移植：同上 |
+| `0x5900F7` | `1006AD70` | RMG_FixPavedRoadEnd_Bridges_South | 已移植：同上 |
+| `0x596786` | `1006A9C0` | MapSeedClass_DialogFunc_SurpriseMe | 已移植：`rmg/randomize.rs` `randomize_from_combos` |
+| `0x596C81` | `1006A940` | MapSeedClass_DialogFunc_GetData | 已移植：该勾选框就是 `RmgOptions::urban_areas` 本身（`toggle_urban_areas`） |
+| `0x5971EA` | `1006A980` | MapSeedClass_DialogFunc_SetData | 已移植：同上；由对话框绘制该字段 |
+| `0x596FFE` | `1006ACF0` | RMG_EnableArchipelago | 已移植：`ui/skirmish_shell/state/random_map_setup.rs` 的列表 |
+| `0x5970EA` | `1006AD10` | RMG_EnableDesert | 已移植：同上 |
+| `0x5982D5` | `1006ABF0` | MapSeedClass_LoadFromINI | 已移植：`rmg/settings.rs`，锁存在 `app/frontend/skirmish_session.rs` |
+| `0x598FB8` | `1006ABD0` | MapSeedClass_Generate_UrbanAreas | 已移植：`rmg/pipeline.rs` 的 `UrbanAreas` 阶段、`rmg/phases/urban_areas.rs` 的 `run` |
+| `0x5A5C6A` | `1006AA90` | MapSeedClass_Generate_PlacePavedRoads_RoadEndNE | 已移植：`urban_areas.rs` `place_paved_roads` |
+| `0x5A5D6F` | `1006AAC0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndSW | 已移植：同上 |
+| `0x5A5F6A` | `1006AAA0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndNW | 已移植：`urban_areas.rs` `place_north_south_road` |
+| `0x5A6464` | `1006AAB0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndSE | 已移植：同上 |
+| `0x5A65CA` | `1006ABA0` | MapSeedClass_Generate_PlaceUrbanStructures_Start | 已移植：`urban_areas.rs` `place_structures` |
+| `0x5A6619` | `1006AB70` | MapSeedClass_Generate_PlaceUrbanStructures_Loop | 已移植：同上 |
+| `0x5A66B0` | `1006AB90` | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck | 已移植：同上 |
+| `0x5A6998` | `1006AAD0` | MapSeedClass_Generate_PlaceUrbanFoots | 已移植：`urban_areas.rs` `place_foots` |
 
-`0x5FED00` (OverlayTypeClass_GetRadarColor, `1006ACC0`) 不是该链的一部分；参见[remaining work](ares-remaining.md)。
+`0x5FED00`（OverlayTypeClass_GetRadarColor，`1006ACC0`）不属于这条链路；见[待办列表](ares-remaining.md)。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
-- `map/rmg/phases/urban_areas.rs` 端口 gamemd 的城市遍历，原版生成从不调用：`0x005A5020`（驱动程序）、`0x005A5360`（区域增长）、`0x005A7640`（边界）、`0x005A5B50`（道路，包括 `0x005A6D80`、`0x005A7070`、`0x005A76E0` 和 `Tile_Is_Median @ 0x00486730`）、`0x005A6510`（结构）、 `0x005A6920`（Foot），`0x005A78D0` 和`0x005A7B40`（广场）。 `AreaIsPavedClear @ 0x005A7250` 的覆盖字节位于`phases/area.rs` 中。
-- 城市交换机是`RmgOptions::urban_areas`，写入种子为`UrbanAreas=`（VERA键），因此启动再生和每个网络对等点都会生成相同的地图。没有键的种子需要`GenerateUrbanAreas=`。
-- 城市建筑、步兵和车辆在桥梁小屋和科技建筑之后作为中立实体被排放；每个构造函数都是一个 `RmgConstructionPhase::UrbanAreas` 跟踪行，作为一个场景单词回放。他们遵循 VERA 自己的城镇（`phases/urban.rs`、`VeraUrban=`），这是一个可能在同一张地图上运行的单独扩展。
-- `rules/native_processing.rs` `registers_urban_type` 回答类型查找； `rmg/tech_catalog.rs` `resolve_ares_urban` 解析了这些列表，其中有来自艺术 `Foundation=` 的足迹，如科技大楼。
-- 该对话框的城市区域框是位于 Ares 资源矩形的`RandomMapSetupControl::UrbanAreas5000`，以及`GUI:UrbanAreas` 和`STT:RMGUrbanAreas`。 VERA 的高级视图将其第七个滑块放在那里，因此该框仅显示在基本视图中。
+- `map/rmg/phases/urban_areas.rs` 移植的是 gamemd 的城区流程，原版生成器从不调用它：`0x005A5020`（驱动）、`0x005A5360`（区域生长）、`0x005A7640`（边界）、`0x005A5B50`（道路，含 `0x005A6D80`、`0x005A7070`、`0x005A76E0` 与 `Tile_Is_Median @ 0x00486730`）、`0x005A6510`（建筑）、`0x005A6920`（步兵）、`0x005A78D0` 与 `0x005A7B40`（广场）。`AreaIsPavedClear @ 0x005A7250` 的覆写字节位于 `phases/area.rs`。
+- 城区开关是 `RmgOptions::urban_areas`，以 `UrbanAreas=`（VERA 自己的键）写进种子，因此启动时的重新生成与每个网络对端都会产出同一张地图。种子里没有该键时，则取 `GenerateUrbanAreas=`。
+- 城区建筑、步兵与车辆作为中立实体，在桥梁小屋和科技建筑之后生成；每个构造都在 `RmgConstructionPhase::UrbanAreas` 下留一条轨迹，重放时各占一个 Scenario 字。它们与 VERA 自己的城镇（`phases/urban.rs`、`VeraUrban=`）是两套独立扩展，可能同时出现在一张地图上。
+- `rules/native_processing.rs` 的 `registers_urban_type` 负责类型查找；`rmg/tech_catalog.rs` 的 `resolve_ares_urban` 负责解析这些列表，足迹取自美术的 `Foundation=`，与科技建筑相同。
+- 对话框的城区勾选框是 `RandomMapSetupControl::UrbanAreas5000`，位于 Ares 的资源矩形上，文本键为 `GUI:UrbanAreas` 与 `STT:RMGUrbanAreas`。VERA 的高级视图把第七个滑块放在那里，所以这个勾选框只在基本视图里出现。
 
 ## 残留
 
-- Ares 将`0x005A5020` 与ESI 称为`this`。 `0x598FB8` ESI 是刚刚删除的自由循环区域 (`operator new(0x50)`)，因此城市计数`+0x60` 是从该块之后的堆内存中读取的。 VERA 读取`MapSeed+0x60` (UrbanPresence)，即接收者 Ares 的源名称。使用该接收器，土路分支（`0x005A89D0`、`0x005A82E0`、`0x005A8720`）是无法到达的：存在 0 给出的目标为 0，任何其他存在都采用城市分支。因此，山区地图（按其范围划分为“城市存在”0）和任何其他滚动存在为 0 的地图都不会出现城市区域。频率：每个城市地图；在本机Ares中，计数未定义。
-- Ares的 Foot 抽取引出了整个过程的主流。对话框的预览也是如此。启动再生会抽出一个以比赛种子为种子的主流，就像 VERA 的启动为 Main 种子一样，但比赛自己的主流不会继续超过这些抽签。效果：发布后主要抽签（演示）与原版的 Foot 数量有所偏移。
-- 一个没有类型的 `[Urban]` Foot 名称会给原生 Ares 留下一个 null 对象，在面向绘制（崩溃）后在第一个符合条件的单元格取消引用；VERA 花费同样的抽签并跳过那个 Foot。
-- 至于科技建筑（Generate 持有 ScenarioInit），建筑和 Foot 的 `Put` 会在本地大门之后成功。Foot 在单位中心 `Put` 使用的子单位 0 处发射。
-- 结构门读取开始前最后一次完全重新计算的岩石地类型；后来的邮票不会刷新它，就像原生的那样。
-- 该复选框被绘制为 shell 的所有者绘制复选框； Ares 的对话框资源需要一个平面 Win32 框 (`BS_AUTOCHECKBOX | BS_FLAT`)。与本机一样，切换它既不会重新滚动也不会使预览无效，因此切换后使用地图会保留之前的预览，同时启动会使用新值重新生成。
-- Native Ares 保持切换进程是全局的，因此它的网络对等体可以不同意； VERA 的种子键使它们保持同步，有效的网络摘要 (`map::source::effective_network_map_digest`) 覆盖了它。
-- 就建筑物而言，城市 Foot 建造者每人收取一个场景词（TechnoClass `0x006F3254`）。步兵（`0x00517A50`、`0x00517CC0`）、单位（`0x007353C0` 及其直接被调用者）和步兵（`0x004D31E0`）构造函数不绘制任何其他内容；未跟踪的 Foot `Put` 路径（`0x0051DFF0`、`0x004D7170`）未针对抽签进行跟踪。
+- Ares 调用 `0x005A5020` 时把 ESI 当作 `this`。而在 `0x598FB8` 处，ESI 指向自由循环刚刚删除的区域（`operator new(0x50)`），于是城区计数 `+0x60` 是从该块之后的堆内存里读出来的。VERA 读的是 `MapSeed+0x60`（UrbanPresence），也就是 Ares 源码点名的那个接收者。换成这个接收者后，土路分支（`0x005A89D0`、`0x005A82E0`、`0x005A8720`）就不可达了：presence 为 0 时目标数为 0，其他任何 presence 都走城区分支。因此山地地图（按取值范围 presence 为 0）以及其他任何摇出 presence 0 的地图都不会有城区。频率：每张城区地图；原生 Ares 里这个计数本身是未定义的。
+- Ares 抽取步兵用的是进程的 Main 随机流，对话框预览也是如此。启动时的重新生成会抽取一条以对局种子播种的 Main 流（VERA 的启动也这样给 Main 播种），但对局自己的 Main 流不会在这些抽取之后接着走。影响：启动之后（表现层）的 Main 抽取会比原生偏掉步兵数那么多。
+- `[Urban]` 里若有某个步兵名不对应任何类型，原生 Ares 会留下空对象，并在朝向抽取之后的第一个合格格子上解引用它（崩溃）；VERA 消耗同样的抽取，然后跳过这个步兵。
+- 建筑与步兵的 `Put` 在通过原生门控后即视为成功，与科技建筑相同（Generate 期间持有 ScenarioInit）。步兵生成在子格 0，也就是 `Put` 使用的格中心。
+- 建筑的门控读的是起点生成之前最后一次完整重算得到的 Rock 地形类型；之后的盖印不会刷新它，与原生一致。
+- 勾选框按外壳的自绘复选框绘制；Ares 的对话框资源要的是扁平的 Win32 框（`BS_AUTOCHECKBOX | BS_FLAT`）。切换它既不会重新摇图也不会让预览失效，与原生一致，所以切换后点“Use Map”仍沿用旧预览，而启动时才用新值重新生成。
+- 原生 Ares 把这个开关保存在进程全局，因此它的网络对端可能彼此不一致；VERA 把它写进种子键让各方同步，实际生效的网络摘要（`map::source::effective_network_map_digest`）也覆盖了它。
+- 城区步兵的构造各计一个 Scenario 字（TechnoClass `0x006F3254`），与建筑相同。Infantry（`0x00517A50`、`0x00517CC0`）、Unit（`0x007353C0` 及其直接调用者）与 Foot（`0x004D31E0`）的构造函数不再抽取别的东西；步兵的 `Put` 路径（`0x0051DFF0`、`0x004D7170`）未就抽取行为做过追踪。

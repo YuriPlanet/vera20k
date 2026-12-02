@@ -1,39 +1,39 @@
 ---
 layout: default
-title: "可选的 Phobos 定时器闪烁颜色"
+title: "可选的 Phobos 计时器闪烁颜色"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 定时器闪烁颜色
+# 可选的 Phobos 计时器闪烁颜色
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-使用 `--features phobos` 进行构建，以选择超级武器计时器倒计时结束后闪烁的颜色。
+用 `--features phobos` 构建后，就能选择超级武器计时器倒计时结束后闪烁所用的颜色。
 
 ```ini
 [AudioVisual]                  ; rulesmd.ini
-TimerBlinkColorScheme=LightGrey ; a name from [Colors]
+TimerBlinkColorScheme=LightGrey ; [Colors] 中的某个名称
 ```
 
-该值是`[Colors]`条目名称，与`ColorScheme::FindIndex`一样不区分大小写地匹配。默认为运行时方案 5，`[Colors]` 中列出的第三个条目：运行时方案`R` 地址`[Colors]` 条目`R / 2`。
+取值是 `[Colors]` 里的条目名，匹配时不区分大小写，与 `ColorScheme::FindIndex` 一致。默认是运行时方案 5，即 `[Colors]` 中列出的第三条：运行时方案 `R` 对应 `[Colors]` 的第 `R / 2` 条。
 
-|价值|效果|
+| 取值 | 效果 |
 | --- | --- |
-| `[Colors]` 中的一个名字 | 闪烁时间以该条目的颜色打印 |
-| 不存在、为空或没有条目包含的名称 | 前一层的选择，否则第三个条目 |
-| `none` or `<none>` | 方案-1（参见残留） |
+| `[Colors]` 中的某个名称 | 闪烁的时间用该条目的颜色显示 |
+| 缺失、为空，或没有任何条目叫这个名字 | 沿用更早一层的选择，否则用第三条 |
+| `none` 或 `<none>` | 方案 -1（见残留） |
 
-每个规则层在读取时都会根据迄今为止加载的 `[Colors]` 条目（包括该层自己的条目）解析名称。后面的层没有命名任何条目，会保留之前的选择。
+每一层规则在读取该名称时就地解析，对照的是当时已加载的 `[Colors]` 条目（含本层自己的）。后面的层若点不到任何条目，就保留先前的选择。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
-- `rules/native_processing.rs`：每个规则传递通过共享 `ValueableIdx<ColorScheme>` 读取器（`IniSection::read_ares_color_scheme_index`，2048 字节缓冲区）和传递的 `[Colors]` 查找来读取 Phobos 的 `RulesExt::ExtData::LoadBeforeTypeData` 执行的键（在 `RulesClass::Process` 读取该传递的 `[Colors]` 之后钩子 `0x679A15`）。
-- `rules/ruleset.rs`：`GeneralRules::timer_blink_color_scheme`，运行时方案索引这些通道离开。
-- `app/presentation/super_timers.rs`：`blink_rgb` 打印条目`R / 2` 而不是本机`BLINK_SCHEME`（`PrintTimerOnTactical_BlinkColor`、`0x6D4CD9`）。
+- `rules/native_processing.rs`：每一趟规则读取都在 Phobos `RulesExt::ExtData::LoadBeforeTypeData` 所处的时机读该键（钩子 `0x679A15`，即在 `RulesClass::Process` 读完该趟 `[Colors]` 之后），走共用的 `ValueableIdx<ColorScheme>` 读取器（`IniSection::read_ares_color_scheme_index`，2048 字节缓冲区）以及该趟自己的 `[Colors]` 查表。
+- `rules/ruleset.rs`：`GeneralRules::timer_blink_color_scheme`，即这些读取趟次留下的运行时方案索引。
+- `app/presentation/super_timers.rs`：`blink_rgb` 改为显示第 `R / 2` 条，而不是原生的 `BLINK_SCHEME`（`PrintTimerOnTactical_BlinkColor`、`0x6D4CD9`）。
 
 ## 残留
 
-- 在 VERA20K 中，只有超级武器计时器线会闪烁，因此场景计时器和停电线永远不会采用这种颜色。 Phobos 将按键描述为涵盖“超级武器、任务等”计时器，但未硬编码的钩子取代了游戏已经闪烁的颜色。
-- `none` 存储方案 -1，然后 Phobos 将其读取为 `ColorScheme::Array[-1]`，即数组之前的内存。 VERA20K 打印本机第三个条目，就像打印第 256 个之后的条目一样。
-- 不具备此功能的构建将无条件保留本机第三个条目。
-- 颜色是条目的基本 H、S、V 到 `HSV_To_RGB`，与 `Fancy_Text_Print_Wide` 打印阵营的文本完全相同。双倍运行时间方案对共享一个 H、S、V，因此条目的任一半都会打印相同的颜色。
+- VERA20K 里只有超级武器计时器那一行会闪烁，所以场景计时器与停电倒计时永远用不到这个颜色。Phobos 把这个键描述为覆盖“超级武器、任务等”计时器，但它那个“去硬编码”的钩子只替换了游戏本来就会闪烁的颜色。
+- `none` 会存成方案 -1，Phobos 随后把它读作 `ColorScheme::Array[-1]`，即数组之前的内存。VERA20K 改为显示原生的第三条，与遇到第 256 条之后的条目时相同。
+- 不具备该能力的构建，无条件保留原生的第三条。
+- 颜色取该条目的基准 H、S、V 经 `HSV_To_RGB` 换算，与 `Fancy_Text_Print_Wide` 打印阵营文字时完全一致。成对出现的运行时方案共享同一组 H、S、V，所以一对中的任一半显示的颜色都相同。

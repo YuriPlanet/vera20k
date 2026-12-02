@@ -1,16 +1,16 @@
 ---
 layout: default
-title: "可选的Ares超级武器建筑大门"
+title: "可选的 Ares 超级武器建筑门控"
 lang: zh-CN
 ---
 
-# 可选的Ares超级武器建筑大门
+# 可选的 Ares 超级武器建筑门控
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-搭载 `ares.mix` 的游戏会在每个版本中读取并播放这些键 ([Ares](ares.md))；其他游戏保留原来的超级武器。
+随游戏提供 `ares.mix` 时，每个构建都会读取并执行下面这些键（[Ares](ares.md)）；其他游戏保留原来的超级武器。
 
-最初由 **baixiong443** 实现，他将可用性逻辑和回归场景归因于他们早期的 ra2-mono 工作，并在 VERA 的 GPLv3 下贡献了这一更改。该捐助者储存库在审查期间不可用；它的来源和历史尚未得到独立证实。这些大门由现有的超级武器类型组成，包括通用弹头。
+原始实现由 **baixiong443** 完成。他把可用性逻辑与回归场景归功于自己早前的 ra2-mono 工作，并按 VERA 的 GPLv3 贡献了这次改动。审查期间该来源仓库已不可访问，其源码与历史未经独立核实。这些门控与既有的超级武器类型组合使用，GenericWarhead 也包括在内。
 
 ```ini
 [BlackWidowSpecial]
@@ -23,27 +23,27 @@ Type=SpyPlane
 SW.AuxBuildings=GAMERC
 ```
 
-普通武器需要 GASCEA 或 GASCPF，并且当其拥有者拥有 GAMERC 时不可用。替代方案需要GAMERC。两者都仍然需要一座建筑物来提供 `SuperWeapon=` / `SuperWeapon2=` 授予。本机 `AuxBuilding=` 仍然是一个单独的 AND 要求。省略的扩展列表保留其先前的规则层值； `none` 清除它。每个非空创作列表都会替换先前的列表，并仅绑定在该读取点注册的 BuildingType。未知名称将被跳过，并且永远不会创建类型。较晚的类型注册不会追溯解决较早的未命中问题。
+常规那一件需要 GASCEA 或 GASCPF，且拥有者一旦拥有 GAMERC 就不可用；替代的那件需要 GAMERC。两者仍都需要一座提供 `SuperWeapon=` / `SuperWeapon2=` 授予的建筑。原生的 `AuxBuilding=` 依旧是一条独立的“与”条件。扩展列表若省略，保留更早规则层的值；`none` 则清除它。每次写入的非空列表都会替换先前的列表，并且只绑定在该读取点已注册的 BuildingType。未知名称会被跳过，永远不会凭空创建类型。更晚注册的类型也不会回头补上早前的落空。
 
-## 端口起源和适应
+## 移植来源与改动
 
-贡献者报告的源文件（不可用于独立检查）：
+贡献者报告的源文件（无法独立查验）：
 
-- `src/Ra2.Logic/GameLogicManager.SuperweaponAvailability.cs`：`IsSuperweaponBlockedByMissingAuxBuildings` 和`IsSuperweaponBlockedByNegativeBuildings`。
-- `src/Ra2.Tests/GameLogicManagerTriggerSuperweaponTests.cs`：`UnitDeliverySuperweapon_AuxBuildings_BlockUseBeforeCostAndCharge` 和`BlackWidowStructureBoundSuperweapons_FilterMutualExclusiveUpgradeState`。
+- `src/Ra2.Logic/GameLogicManager.SuperweaponAvailability.cs`：`IsSuperweaponBlockedByMissingAuxBuildings` 与 `IsSuperweaponBlockedByNegativeBuildings`。
+- `src/Ra2.Tests/GameLogicManagerTriggerSuperweaponTests.cs`：`UnitDeliverySuperweapon_AuxBuildings_BlockUseBeforeCostAndCharge` 与 `BlackWidowStructureBoundSuperweapons_FilterMutualExclusiveUpgradeState`。
 
-测试的原始 UnitDelivery 负载和扩展构建 `SuperWeapons` 列表未移植到此处：合成的 PsychicReveal 类型和两个现有的提供者插槽执行相同的可用性/费用交易和互斥机制，而无需那些未实现的依赖项。
+测试里原有的 UnitDelivery 载荷与扩展建筑 `SuperWeapons` 列表未移植过来：用合成的 PsychicReveal 类型和两个现成的提供者槽位，同样能验证可用性/充能这套事务与互斥机制，而不必依赖那些尚未实现的功能。
 
-贡献者将 C# 源描述为枚举现成/实时拥有的结构。此改编使用 VERA 现有的权威 `HouseTracking::active_count`（与原生 `AuxBuilding` 相同的所有者），匹配 Ares 的owned-and-present 查询。没有引入新的建筑索引、定期世界扫描、持久可用性缓存或电源/在线要求。建造的 Limbo 物体不算在内；地图上的普通建筑物都可以，包括那些没有电源的建筑物。建筑升级不是独立的先决建筑。
+贡献者把 C# 源码描述为枚举“已就绪、仍在场”的自有建筑。本次改动改用 VERA 既有的权威 `HouseTracking::active_count`（与原生 `AuxBuilding` 是同一个所有者），对应 Ares 的“owned and present”查询。没有引入新的建筑索引、周期性世界扫描、持久可用性缓存，也不要求电力或在线状态。处于 Limbo 的已建造对象不计入；地图上的普通建筑则计入，包括没电的。建筑升级不算独立的先决建筑。
 
-兼容性参考：[Ares availability documentation](https://ares-developers.github.io/Ares-docs/new/superweapons/availability.html) 和[`SWTypeExt::ExtData::IsAvailable`](https://github.com/Ares-Developers/Ares/blob/master/src/Ext/SWType/Body.cpp) 中的辅助/否定谓词。这些确定了标签的含义。 Ares 指针向量读取器使用`Find`，而不是`FindOrAllocate`（Ares commit `4f1d929920aca31924c6cd4d3dfa849daa65252a` 处的`Utilities/TemplateDef.h` 和`Utilities/Parser.h`）。没有导入 C++ 实现。
+兼容性参考：[Ares 可用性文档](https://ares-developers.github.io/Ares-docs/new/superweapons/availability.html)，以及 [`SWTypeExt::ExtData::IsAvailable`](https://github.com/Ares-Developers/Ares/blob/master/src/Ext/SWType/Body.cpp) 中的辅助/否定判断。这两处确立了标签含义。Ares 的指针向量读取器用的是 `Find` 而非 `FindOrAllocate`（Ares commit `4f1d929920aca31924c6cd4d3dfa849daa65252a` 中的 `Utilities/TemplateDef.h` 与 `Utilities/Parser.h`）。没有引入任何 C++ 实现。
 
-## 整合与边界
+## 集成与边界
 
-共享构建谓词提供现有提供商授予/撤销/保留遍历和检测 EVA 资格。建筑物安置、过渡/拆除和所有权变更将通过其现有的 House dirty-tail 所有者继续进行。该扩展还拒绝配对超级突变、充能消耗、发射效果或防御警报之前的最终射击命令，并拒绝任何目标搜索 RNG 之前的 AI 目标搜索。此命令预检是一个明确的 ra2-mono 安全调整，包括针对授予触发的实例；这并不是强制/脚本启动的可执行Ares奇偶校验。触发授权保留 VERA 现有的不可丢失/一次性标志和侧边栏生命周期。
+共用的建筑判断供既有的提供者授予/撤销/保留流程与侦测 EVA 资格使用。建筑放置、Limbo/移除与所有权变更仍走各自既有的 House dirty-tail 所有者。该扩展还会在成对超级武器状态变更、充能消耗、发射效果或防御警报之前拦下最终的发射命令，并在任何索敌随机数之前拦下 AI 索敌。这套命令前置检查是显式的 ra2-mono 安全改动，对触发器授予的实例同样生效；它并不声称对强制/脚本发起的发射具有可执行 Ares 一致性。触发器授予仍保留 VERA 既有的不可丢失/一次性标志与侧边栏生命周期。
 
-当扩展不存在时，将跳过这些新命令/AI 检查，并且不添加扩展哈希输入。原生原版的发射、充电、电力和供应商行为在其他方面没有变化。解析的扩展列表参与模拟配置哈希并持久化处理规则；可用性本身是根据恢复的阵营数量重新计算的。快照格式从 438 进步到 439，因为持久化处理类型记录有一个新的可选字段；旧的二进制记录必须被拒绝，而不是用新的位置布局默默地解码。
+扩展不存在时，这些新增的命令/AI 检查会被跳过，也不加入任何扩展哈希输入。原版的发射、充能、电力与提供者行为其余不变。解析出的扩展列表参与模拟配置哈希，并随处理后的规则一起持久化；可用性本身则根据恢复后的阵营计数重新计算。快照格式由 438 升到 439，因为持久化的处理后类型记录多了一个可选字段；旧的二进制记录必须被拒绝，而不能按新的位置布局默默解码。
 
-不包括：`SW.RequiredHouses`、`SW.ForbiddenHouses`、`SW.AllowPlayer`、`SW.AllowAI`、`SW.AlwaysGranted`、射击上限、提供商升级、UnitDelivery 或对现有有效负载实现和构建动画的更改。
+未包含：`SW.RequiredHouses`、`SW.ForbiddenHouses`、`SW.AllowPlayer`、`SW.AllowAI`、`SW.AlwaysGranted`、发射次数上限、提供者升级、UnitDelivery，以及对现有载荷实现与建筑动画的改动。
 
-重点回归位于`sim::superweapon::building_requirements_tests`。它们不需要原版资产并执行生产规则处理、阵营授予/撤销、所有权/过渡、指挥调度、人工智能预检和保存/加载。他们没有在 Ares mod 中建立本机可执行奇偶校验、全套遍历或实时游戏测试。
+针对性回归测试在 `sim::superweapon::building_requirements_tests`。它们不需要原版资源，覆盖生产规则处理、阵营授予/撤销、所有权/Limbo、命令派发、AI 前置检查与存档/读档。它们并不等于原生可执行一致性、全量测试通过，或在 Ares mod 中的实机试玩。
