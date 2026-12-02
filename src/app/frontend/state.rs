@@ -6,7 +6,6 @@
 //! audio objects live in `RendererState` / `AppAudioRuntime`.
 
 use crate::app::shell_random_map::{RandomMapGenerationJob, RandomMapGenerationRetention};
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::ui::game_screen::GameScreen;
 
 pub(crate) struct FrontendState {
@@ -174,15 +173,7 @@ pub(crate) struct FrontendState {
     /// VERA's enlarged map preview, while it shows.
     pub(crate) preview_zoom: Option<crate::app::frontend::preview_zoom::PreviewZoom>,
     pub(crate) loading_progress: crate::app::loading::pump::LoadingProgressState,
-    /// Game data from rules.ini — needed by combat system for weapon/warhead lookups.
-    /// Startup-shell rules loaded at boot for menu presentation; match paths
-    /// read the runtime-bound copy via `rules()`.
-    pub(crate) frontend_rules: Option<crate::rules::ruleset::RuleSet>,
-    /// Shell-retained overlay registry for the random-map preview: keeps the
-    /// last-loaded match registry across scenario exit, matching the pre-F07
-    /// persistence of the old app field. Match paths read the runtime-bound
-    /// copy via `overlay_registry()`.
-    pub(crate) shell_preview_overlay_registry: Option<std::sync::Arc<OverlayTypeRegistry>>,
+
     /// The online login page's lobby counts.
     pub(crate) login_info: crate::app::shell_wol::login_info::LoginInfo,
     /// The mod this run reads on top of the game folder (`app::mods`).

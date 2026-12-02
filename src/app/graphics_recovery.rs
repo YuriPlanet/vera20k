@@ -298,6 +298,11 @@ impl App {
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,
@@ -398,8 +403,15 @@ impl App {
             ));
         state.match_state.match_presentation.beacon_art = built_with::build_beacon_art(
             &state.renderer,
-            &state.frontend,
             &state.match_state,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
             &state.process_assets,
         );
         state.match_state.match_presentation.shroud_buffer = built_with::build_shroud_buffer(

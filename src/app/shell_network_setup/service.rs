@@ -172,6 +172,14 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
         NetworkSetupEvent::ParticipantJoined(human) if dialog.wol() => {
             let name = human.name.clone();
             state.match_state.session.add_network_participant(human)?;
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             tell_joined(
                 &state.renderer,
                 &mut state.frontend,
@@ -179,6 +187,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 dialog,
@@ -192,9 +201,15 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // Sink vt+0x28 plays [AudioVisual] PlayerJoined (0x750920) for a
             // remote game-channel join.
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 UiSound::PlayerJoined.into(),
             );
@@ -217,6 +232,10 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             if dialog.host {
                 // 0x7A6E5A: 0x5E2FA0, the mode's +94 (Cooperative's C0)
                 // before the observer row, names and options.
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 super::cooperative::guest_joined(
                     &state.renderer,
                     &mut state.frontend,
@@ -224,6 +243,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                 )?;
@@ -260,10 +281,26 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.match_state.session,
                     &mut human.slot,
                 );
-                super::bans::admit_slot(&state.frontend, &state.match_state, &mut human.slot);
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                super::bans::admit_slot(&state.match_state, rules, &mut human.slot);
             }
             let name = human.name.clone();
             state.match_state.session.add_network_participant(human)?;
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             tell_joined(
                 &state.renderer,
                 &mut state.frontend,
@@ -271,6 +308,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 dialog,
@@ -280,9 +318,15 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // This adapter is the admitted setup (membership>=2); repeated
             // discovery packets never manufacture another participant/cue.
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 UiSound::PlayerJoined.into(),
             );
@@ -297,6 +341,10 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     .as_mut()
                     .expect("setup owns protocol");
                 protocol.republish_setup();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 super::cooperative::guest_joined(
                     &state.renderer,
                     &mut state.frontend,
@@ -304,6 +352,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                 )?;
@@ -325,6 +375,14 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             if !dialog.wol()
                 && let Some(name) = name
             {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 tell_room(
                     &state.renderer,
                     &mut state.frontend,
@@ -332,6 +390,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     dialog,
@@ -367,9 +426,15 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // Host disappearance has already cleared native membership and
             // uses the separate silent HostLeft return below.
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 UiSound::PlayerLeft.into(),
             );
@@ -392,10 +457,16 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     .match_state
                     .session
                     .admit_network_team(index, &mut choices, &mut observer);
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             let mut change = accept_peer_choices(
                 &state.frontend,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 index,
                 choices,
                 observer,
@@ -413,10 +484,16 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             let mut change = PeerChoicesChange::default();
             let mut result = Ok(());
             for (index, team) in moves {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 match move_team(
                     &state.frontend,
                     &state.shell_layout,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     index,
                     team,
                 ) {
@@ -483,6 +560,14 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 let map = super::map_display_name(state.maps.catalog(), &state.match_state.session)
                     .unwrap_or_default()
                     .to_owned();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 super::chat_notice(
                     &state.renderer,
                     &mut state.frontend,
@@ -490,6 +575,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     key,
@@ -536,6 +622,10 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             if let Err(error) = &verified {
                 log::info!("Online campaign files refused: {error:#}");
             }
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             campaign_room::report_local_files(
                 &state.renderer,
                 &mut state.frontend,
@@ -543,6 +633,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 verified.is_ok(),
@@ -663,6 +755,14 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 map_changed,
             )?;
             if !dialog.host {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 tell_moved(
                     &state.renderer,
                     &mut state.frontend,
@@ -670,6 +770,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     mode_changed,
@@ -686,6 +787,10 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 )?;
             }
             if let Some(admission) = map_admission {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 apply_local_map_admission(
                     &state.renderer,
                     &mut state.frontend,
@@ -693,6 +798,8 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     admission,
@@ -791,6 +898,14 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 let text = state
                     .strings
                     .label("GUI:HostGameStartJoiner", "GUI:HostGameStartJoiner");
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 crate::app::shell_lan::append_room_chat(
                     &state.renderer,
                     &mut state.frontend,
@@ -798,6 +913,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     LanChatLine {
@@ -937,6 +1053,14 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                     // VERA's notice belongs to the lobby opened after setup is retired.
                     if notice {
                         let mut sounds = UiSounds::default();
+                        let rules = crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         crate::app::shell_lan::report_error(
                             &state.renderer,
                             &mut state.frontend,
@@ -944,15 +1068,22 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                             &state.shell_layout,
                             &state.maps,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &mut sounds,
                             HOST_LEFT_LABEL,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -962,6 +1093,14 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
         }
         NetworkSetupEvent::Kicked => {
             let mut sounds = UiSounds::default();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             crate::app::shell_lan::report_error(
                 &state.renderer,
                 &mut state.frontend,
@@ -969,15 +1108,22 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 &mut sounds,
                 "TXT_REQUEST_DENIED",
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -1018,11 +1164,17 @@ fn accept_peer_choices(
     frontend: &FrontendState,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     index: usize,
     mut choices: SkirmishLocalSlot,
     observer: bool,
 ) -> anyhow::Result<PeerChoicesChange> {
-    super::bans::admit_slot(frontend, match_state, &mut choices);
+    super::bans::admit_slot(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        &mut choices,
+    );
     if !super::dialog(frontend, shell_layout, match_state).wol() {
         return match_state
             .session
@@ -1045,6 +1197,8 @@ fn move_team(
     frontend: &FrontendState,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     index: usize,
     team: u8,
 ) -> anyhow::Result<PeerChoicesChange> {
@@ -1052,6 +1206,8 @@ fn move_team(
         frontend,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         index,
         LaunchTeam::Team(team),
         false,
@@ -1067,6 +1223,8 @@ pub(super) fn move_player(
     frontend: &FrontendState,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     index: usize,
     team: LaunchTeam,
     observer: bool,
@@ -1085,6 +1243,8 @@ pub(super) fn move_player(
         frontend,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         index,
         choices,
         observer,
@@ -1098,6 +1258,8 @@ pub(super) fn place_player(
     frontend: &FrontendState,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     index: usize,
     choices: SkirmishLocalSlot,
     observer: bool,
@@ -1115,6 +1277,8 @@ pub(super) fn place_player(
             frontend,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             index,
             choices,
             observer,
@@ -1171,6 +1335,7 @@ fn tell_moved(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     mode_changed: bool,
@@ -1217,10 +1382,7 @@ fn tell_moved(
             "VERA:HostMovedYouToTeam",
             &[
                 ("name", name),
-                (
-                    "letter",
-                    &super::view::team_letter(frontend, match_state, strings, team),
-                ),
+                ("letter", &super::view::team_letter(rules, strings, team)),
             ],
         ),
         (Some(HostMove::OffTeam), _) => {
@@ -1241,6 +1403,7 @@ fn tell_moved(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         LanChatLine {
@@ -1260,6 +1423,7 @@ pub(super) fn tell_room(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     dialog: SetupDialog,
@@ -1277,6 +1441,7 @@ pub(super) fn tell_room(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         LanChatLine {
@@ -1294,6 +1459,7 @@ fn tell_joined(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     dialog: SetupDialog,
@@ -1312,6 +1478,7 @@ fn tell_joined(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             dialog,
@@ -1513,6 +1680,8 @@ fn apply_local_map_admission(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     admission: crate::app::match_runtime::session::NetworkMapAdmission,
@@ -1552,6 +1721,11 @@ fn apply_local_map_admission(
             shell_layout,
             maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
             strings,
             LanChatLine {
@@ -1585,6 +1759,8 @@ pub(crate) fn accept_network_map_source(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     source: crate::map::source::LoadedMapSource,
@@ -1605,6 +1781,8 @@ pub(crate) fn accept_network_map_source(
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         crate::app::match_runtime::session::NetworkMapAdmission::Present,
@@ -1747,6 +1925,8 @@ pub(crate) fn poll(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> Option<Instant> {
@@ -1757,10 +1937,18 @@ pub(crate) fn poll(
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
     );
-    seat_queue(frontend, shell_layout, match_state);
+    seat_queue(
+        frontend,
+        shell_layout,
+        match_state,
+        rules_source,
+        shell_rules,
+    );
     point_out_briefing(
         config,
         renderer,
@@ -1769,6 +1957,7 @@ pub(crate) fn poll(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
     );
@@ -1792,6 +1981,8 @@ fn auto_accept(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
@@ -1815,6 +2006,8 @@ fn auto_accept(
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
     ) {
@@ -1832,6 +2025,8 @@ fn seat_queue(
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
     if super::start_phase(frontend.network_setup_protocol.as_ref()).in_progress()
         || frontend
@@ -1853,6 +2048,8 @@ fn seat_queue(
             frontend,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             index,
             LaunchTeam::None,
             false,
@@ -1888,6 +2085,7 @@ fn point_out_briefing(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
@@ -1920,6 +2118,7 @@ fn point_out_briefing(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         LanChatLine {

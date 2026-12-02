@@ -138,12 +138,13 @@ pub(crate) fn plan(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     owner: InternedId,
     views: &[SuperWeaponView],
 ) -> (SwSidebarLayout, Vec<SwSidebarRuntimeEntry>) {
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) = rules else {
         return (SwSidebarLayout::default(), Vec::new());
     };
     let Some(sim) = match_state

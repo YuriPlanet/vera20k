@@ -103,6 +103,7 @@ pub(crate) fn instances(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> (
     Vec<SpriteInstance>,
@@ -170,7 +171,7 @@ pub(crate) fn instances(
         let Some(clipped) = intersect(rect, bounds) else {
             continue;
         };
-        let rgb = crate::app::input::messages::player_line_rgb(frontend, match_state, owner)
+        let rgb = crate::app::input::messages::player_line_rgb(match_state, rules, owner)
             .map(|channel| (channel * 255.0).round() as u8);
         let tint = rgb565
             .unpack_rgb8(rgb565.pack_rgb8(rgb))

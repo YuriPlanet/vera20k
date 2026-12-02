@@ -150,6 +150,14 @@ impl SetupComboInput {
         value: i32,
     ) -> Result<bool> {
         if let Some((control, index, expected)) = self.popup.take() {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             let view = setup::view(
                 &state.renderer,
                 &state.frontend,
@@ -157,6 +165,7 @@ impl SetupComboInput {
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
             )
@@ -228,6 +237,14 @@ impl SetupComboInput {
             return Ok(true);
         }
         let control = setup_control_at_row(state, column, row)?.context("visible setup raw row")?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup::view(
             &state.renderer,
             &state.frontend,
@@ -235,6 +252,7 @@ impl SetupComboInput {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )
@@ -249,6 +267,14 @@ impl SetupComboInput {
             .iter()
             .position(|choice| choice.value == value)
             .context("legal setup item")?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let layout = setup_input::layout(
             &state.renderer,
             &state.frontend,
@@ -256,6 +282,7 @@ impl SetupComboInput {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         );

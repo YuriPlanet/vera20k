@@ -812,11 +812,19 @@ fn quick_match_members() -> Vec<WolMember> {
 /// (Great Britain) in colour 3, both on automatic starts.
 fn match_requested(state: &mut AppState) {
     let local = nickname(&state.frontend.wol_account);
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let options = match matchbot_options(
         &state.frontend,
         &state.maps,
         state.config.game_config(),
-        &state.match_state,
+        rules,
         &state.process_assets,
         &local,
         GUEST,
@@ -855,7 +863,7 @@ pub(crate) fn matchbot_options(
     frontend: &FrontendState,
     maps: &Maps,
     game_config: Option<&GameConfig>,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     host: &str,
     guest: &str,
@@ -884,7 +892,7 @@ pub(crate) fn matchbot_options(
         frontend,
         maps,
         game_config,
-        match_state,
+        rules,
         process_assets,
         &pairing,
         map,

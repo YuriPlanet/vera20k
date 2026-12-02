@@ -141,6 +141,7 @@ impl App {
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
         exit: &ProcessExit,
@@ -154,6 +155,7 @@ impl App {
                 movie_player,
                 movies,
                 match_state,
+                rules,
                 settings,
                 saved_games,
                 exit,
@@ -179,6 +181,14 @@ impl App {
     /// GUI input the desktop key reaches.
     #[cfg(target_os = "android")]
     pub(crate) fn choose_map_search_backspace(state: &mut AppState) -> bool {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         Self::choose_map_search_input(
             &state.platform,
             &state.renderer,
@@ -188,6 +198,7 @@ impl App {
             &state.movie_player,
             &state.movies,
             &state.match_state,
+            rules,
             &state.settings,
             &state.saved_games,
             &state.exit,
@@ -206,6 +217,7 @@ impl App {
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
         exit: &ProcessExit,
@@ -221,6 +233,7 @@ impl App {
             movie_player,
             movies,
             match_state,
+            rules,
             settings,
             saved_games,
             exit,
@@ -240,6 +253,7 @@ impl App {
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
         exit: &ProcessExit,
@@ -252,6 +266,7 @@ impl App {
             movie_player,
             movies,
             match_state,
+            rules,
             settings,
             saved_games,
             exit,
@@ -504,6 +519,7 @@ impl App {
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         maps: &mut Maps,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
         action: SkirmishShellAction,
@@ -514,6 +530,7 @@ impl App {
                 frontend,
                 dialogs,
                 maps,
+                shell_rules,
                 strings,
                 options_profile,
             ),
@@ -735,6 +752,7 @@ impl App {
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         maps: &Maps,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) -> Option<ClientStep> {
@@ -745,7 +763,7 @@ impl App {
             maps.modes(),
             crate::ui::skirmish_shell::start_skips_side_gates(
                 options_profile.solo_skirmish(),
-                frontend.frontend_rules.as_ref(),
+                shell_rules.rules(),
             ),
         ) {
             Ok(raw_session) => {
@@ -1259,6 +1277,7 @@ impl App {
         movies: &MoviesPage,
         dialogs: &mut DialogController,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
         exit: &ProcessExit,
@@ -1271,6 +1290,7 @@ impl App {
             movie_player,
             movies,
             match_state,
+            rules,
             settings,
             saved_games,
             exit,
@@ -1531,9 +1551,15 @@ impl App {
             down,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -1646,6 +1672,7 @@ impl App {
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
         exit: &ProcessExit,
@@ -1665,6 +1692,7 @@ impl App {
                 movie_player,
                 movies,
                 match_state,
+                rules,
                 settings,
                 saved_games,
                 exit,
@@ -1682,6 +1710,7 @@ impl App {
                 movie_player,
                 movies,
                 match_state,
+                rules,
                 settings,
                 saved_games,
                 exit,
@@ -2061,15 +2090,12 @@ impl App {
         frontend: &FrontendState,
         dialogs: &mut DialogController,
         maps: &Maps,
-        match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         strings: &Strings,
     ) -> Option<vera20k_gui::NodeId> {
         let layout = skirmish_layout(renderer, frontend, maps);
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
-            frontend,
-            maps,
-            match_state,
-            strings,
+            frontend, maps, rules, strings,
         );
         crate::ui::skirmish_shell::page::sync_page(
             dialogs,
@@ -2092,6 +2118,8 @@ impl App {
         dialogs: &mut DialogController,
         maps: &mut Maps,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
         sounds: &mut UiSounds,
@@ -2100,10 +2128,7 @@ impl App {
     ) -> Option<ClientStep> {
         let layout = skirmish_layout(renderer, frontend, maps);
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
-            frontend,
-            maps,
-            match_state,
-            strings,
+            frontend, maps, rules, strings,
         );
         let (x, y) = match_state.input.cursor_px();
         let (cues, action) = crate::ui::skirmish_shell::page::pointer(
@@ -2118,14 +2143,7 @@ impl App {
         );
         sounds.extend(cues.into_iter().map(UiSound::from));
         // A pick from Quick Team Setup or Bulk Seat Actions acts on the rows.
-        Self::run_skirmish_menu_pick(
-            platform,
-            config,
-            frontend,
-            maps,
-            match_state,
-            process_assets,
-        );
+        Self::run_skirmish_menu_pick(platform, config, frontend, maps, rules, process_assets);
         platform.window.request_redraw();
         let action = action?;
         Self::handle_skirmish_shell_action(
@@ -2134,6 +2152,7 @@ impl App {
             frontend,
             dialogs,
             maps,
+            shell_rules,
             strings,
             options_profile,
             action,
@@ -2175,9 +2194,15 @@ impl App {
                     at,
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -2199,9 +2224,15 @@ impl App {
                         Some(down),
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2221,9 +2252,15 @@ impl App {
                         true,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2243,9 +2280,15 @@ impl App {
                         Some(down),
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2262,9 +2305,15 @@ impl App {
                             false,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -2283,9 +2332,15 @@ impl App {
                         true,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2303,9 +2358,15 @@ impl App {
                         &mut sounds,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2326,9 +2387,15 @@ impl App {
                         &mut sounds,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2348,9 +2415,15 @@ impl App {
                         &mut sounds,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2371,9 +2444,15 @@ impl App {
                         &mut sounds,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2395,9 +2474,15 @@ impl App {
                         &mut sounds,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2420,9 +2505,15 @@ impl App {
                         Pointer::Move,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2457,9 +2548,15 @@ impl App {
             true,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -2475,6 +2572,14 @@ impl App {
             // closes without its cue; the press selects the name.
             Self::close_skirmish_list(&mut state.dialogs);
             let mut sounds = UiSounds::default();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             let step = Self::skirmish_page_pointer(
                 &state.platform,
                 &state.config,
@@ -2483,6 +2588,8 @@ impl App {
                 &mut state.dialogs,
                 &mut state.maps,
                 &state.match_state,
+                rules,
+                &state.shell_rules,
                 &mut state.process_assets,
                 &state.strings,
                 &mut sounds,
@@ -2490,9 +2597,15 @@ impl App {
                 Pointer::Down,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -2514,6 +2627,14 @@ impl App {
         // The widgets take the press (the name box loses the focus to it);
         // on the preview it takes nothing and enlarges the picture.
         let mut sounds = UiSounds::default();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let step = Self::skirmish_page_pointer(
             &state.platform,
             &state.config,
@@ -2522,6 +2643,8 @@ impl App {
             &mut state.dialogs,
             &mut state.maps,
             &state.match_state,
+            rules,
+            &state.shell_rules,
             &mut state.process_assets,
             &state.strings,
             &mut sounds,
@@ -2529,9 +2652,15 @@ impl App {
             Pointer::Down,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -2560,9 +2689,15 @@ impl App {
             false,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -2577,6 +2712,14 @@ impl App {
         // again.
         let held = crate::ui::skirmish_shell::page::pointer_held(state.dialogs.gui());
         let mut sounds = UiSounds::default();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let step = Self::skirmish_page_pointer(
             &state.platform,
             &state.config,
@@ -2585,6 +2728,8 @@ impl App {
             &mut state.dialogs,
             &mut state.maps,
             &state.match_state,
+            rules,
+            &state.shell_rules,
             &mut state.process_assets,
             &state.strings,
             &mut sounds,
@@ -2592,9 +2737,15 @@ impl App {
             Pointer::Up,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -2630,6 +2781,14 @@ impl App {
             .is_none()
         {
             let mut sounds = UiSounds::default();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             let step = Self::skirmish_page_pointer(
                 &state.platform,
                 &state.config,
@@ -2638,6 +2797,8 @@ impl App {
                 &mut state.dialogs,
                 &mut state.maps,
                 &state.match_state,
+                rules,
+                &state.shell_rules,
                 &mut state.process_assets,
                 &state.strings,
                 &mut sounds,
@@ -2645,9 +2806,15 @@ impl App {
                 Pointer::Move,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -2672,7 +2839,7 @@ impl App {
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         maps: &Maps,
-        match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         strings: &Strings,
         lines: f32,
     ) -> bool {
@@ -2688,10 +2855,7 @@ impl App {
         }
         let layout = skirmish_layout(renderer, frontend, maps);
         let labels = crate::app::frontend::skirmish_shell_render::skirmish_labels(
-            frontend,
-            maps,
-            match_state,
-            strings,
+            frontend, maps, rules, strings,
         );
         crate::ui::skirmish_shell::page::wheel(
             dialogs,

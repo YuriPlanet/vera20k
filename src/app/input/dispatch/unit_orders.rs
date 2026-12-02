@@ -26,6 +26,8 @@ pub(super) fn queue_stop_for_selected(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -33,11 +35,14 @@ pub(super) fn queue_stop_for_selected(
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
     let selected_ids = selected_stable_ids_in_order(
         sim,
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
-    let qualifies = match (sim, crate::app::state::active_rules(frontend, match_state)) {
+    let qualifies = match (
+        sim,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    ) {
         (Some(sim), Some(rules)) => {
             let control = sim.control_projection();
             selected_ids
@@ -53,6 +58,8 @@ pub(super) fn queue_stop_for_selected(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             crate::app::input::planning_mode::PlanningRefusal::Stop,
@@ -66,6 +73,8 @@ pub(super) fn queue_stop_for_selected(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -156,6 +165,8 @@ pub(super) fn queue_guard_for_selected(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -167,6 +178,8 @@ pub(super) fn queue_guard_for_selected(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             crate::app::input::planning_mode::PlanningRefusal::Guard,
@@ -181,7 +194,7 @@ pub(super) fn queue_guard_for_selected(
     }
     let selected = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -191,6 +204,8 @@ pub(super) fn queue_guard_for_selected(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -222,13 +237,15 @@ pub(super) fn queue_scatter_for_selected(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
     let selected = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -251,6 +268,8 @@ pub(super) fn queue_scatter_for_selected(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 settings,
                 crate::app::input::planning_mode::PlanningRefusal::Scatter,
@@ -265,6 +284,8 @@ pub(super) fn queue_scatter_for_selected(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -378,13 +399,15 @@ pub(super) fn queue_deploy_undeploy_for_selected(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
     let selected_ids = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -394,6 +417,8 @@ pub(super) fn queue_deploy_undeploy_for_selected(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -414,7 +439,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
     let local_owner = sim.interner().get(&owner);
     let commands = deploy_key_commands(
         sim,
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &selected_ids,
         local_owner,
     );
@@ -428,6 +453,8 @@ pub(super) fn queue_deploy_undeploy_for_selected(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             crate::app::input::planning_mode::PlanningRefusal::Deploy,
@@ -460,6 +487,8 @@ pub(super) fn queue_deploy_undeploy_for_selected(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,

@@ -30,14 +30,24 @@ pub(crate) fn render_restate_shell<R>(
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
-    crate::app::input::restate::sync(platform, renderer, frontend, match_state, settings)
-        .expect("active 0x10C geometry");
+    crate::app::input::restate::sync(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+    )
+    .expect("active 0x10C geometry");
     let frame = super::in_game_shell::paint_dialog(
         platform,
         renderer,
@@ -45,6 +55,7 @@ pub(crate) fn render_restate_shell<R>(
         dialogs,
         shell_layout,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         settings,
         &DIALOG,
@@ -58,7 +69,11 @@ pub(crate) fn render_restate_shell<R>(
                 bit_font,
                 frontend,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 ui,
                 &[content],
@@ -74,6 +89,8 @@ pub(crate) fn render_restate_shell<R>(
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

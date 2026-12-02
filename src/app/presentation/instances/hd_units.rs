@@ -30,7 +30,14 @@ pub(crate) fn load_hd_voxels(state: &mut AppState, camera_zoom: f32, hd_art_on: 
         return;
     };
     let gpu = &state.renderer.gpu;
-    let rules = crate::app::state::active_rules(&state.frontend, &state.match_state);
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let assets = state.process_assets.manager();
     atlas.bind_hd_voxels(
         gpu.device(),

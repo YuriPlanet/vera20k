@@ -52,7 +52,7 @@ pub(crate) fn paint_page(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     dialog: &OptionsDialogState,
     scale: ShellScale,
@@ -79,17 +79,7 @@ pub(crate) fn paint_page(
     };
     if frontend.skirmish_shell_chrome.is_some() {
         return paint_gui_styled(
-            ime,
-            bit_font,
-            frontend,
-            dialogs,
-            match_state,
-            strings,
-            gui,
-            panel,
-            scale,
-            covered,
-            style,
+            ime, bit_font, frontend, dialogs, rules, strings, gui, panel, scale, covered, style,
         );
     }
     // Without the control art only the side's column paints: its art is
@@ -108,19 +98,8 @@ pub(crate) fn paint_page(
                 .is_some_and(|art| art == ButtonArt::Side)
         }) {
             super::gui_paint::paint_gui_into(
-                &mut paint,
-                ime,
-                bit_font,
-                frontend,
-                dialogs,
-                match_state,
-                strings,
-                None,
-                gui,
-                node,
-                scale,
-                covered,
-                style,
+                &mut paint, ime, bit_font, frontend, dialogs, rules, strings, None, gui, node,
+                scale, covered, style,
             );
         }
     }
@@ -135,7 +114,7 @@ pub(crate) fn paint_options_settings(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     layout: &LauncherOptionsLayout,
     settings: &OptionsDialogState,
@@ -146,7 +125,7 @@ pub(crate) fn paint_options_settings(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         settings,
         layout.scale,
@@ -236,6 +215,8 @@ pub(crate) fn render_launcher_options<R>(
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -352,7 +333,7 @@ pub(crate) fn render_launcher_options<R>(
         &renderer.bit_font,
         frontend,
         dialogs,
-        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         [heading, status],
         scale,
@@ -370,7 +351,11 @@ pub(crate) fn render_launcher_options<R>(
             &renderer.bit_font,
             frontend,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             dialog,
             scale,
@@ -391,6 +376,8 @@ pub(crate) fn render_launcher_options<R>(
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

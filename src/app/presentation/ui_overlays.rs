@@ -1097,6 +1097,7 @@ pub(crate) fn build_control_group_status_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     local_owner: Option<&str>,
     hovered_entity_id: Option<u64>,
@@ -1109,7 +1110,7 @@ pub(crate) fn build_control_group_status_instances(
             .presentation()
             .map(|runtime| &runtime.simulation),
         match_state.sim_runtime.frame(),
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
     ) else {
         return BTreeMap::new();
     };
@@ -1478,13 +1479,14 @@ pub(crate) fn build_building_status_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     body_opportunities: &BTreeSet<u64>,
 ) -> BuildingStatusTextInstances {
     let (Some(runtime), Some(rules), Some(csf)) = (
         match_state.sim_runtime.presentation(),
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
         strings.table(),
     ) else {
         return BuildingStatusTextInstances::default();
@@ -3236,6 +3238,8 @@ fn active_cursor_id(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorId> {
@@ -3246,6 +3250,8 @@ fn active_cursor_id(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
         settings,
         targets,
     );
@@ -3272,15 +3278,23 @@ pub(crate) fn shown_cursor_id(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Option<CursorId> {
-    let targets = CursorTargets::read(config, frontend, match_state);
+    let targets = CursorTargets::read(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     active_cursor_id(
         platform,
         config,
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         &targets,
     )
@@ -3294,19 +3308,33 @@ pub(crate) fn static_default_cursor(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    if !crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, settings)
-    {
+    if !crate::app::state::use_software_cursor(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) {
         return false;
     }
-    let targets = CursorTargets::read(config, frontend, match_state);
+    let targets = CursorTargets::read(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     active_cursor_id(
         platform,
         config,
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         &targets,
     )
@@ -3332,11 +3360,19 @@ pub(crate) fn build_software_cursor_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> (Vec<SpriteInstance>, Option<SoftwareCursorDraw>) {
-    if !crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, settings)
-        || !match_state.input.cursor_visibility.is_visible()
+    if !crate::app::state::use_software_cursor(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) || !match_state.input.cursor_visibility.is_visible()
     {
         return (Vec::new(), None);
     }
@@ -3346,6 +3382,8 @@ pub(crate) fn build_software_cursor_instances(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         targets,
     ) else {
@@ -3365,6 +3403,11 @@ pub(crate) fn build_software_cursor_instances(
             renderer,
             frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             settings,
         )
         .is_some()

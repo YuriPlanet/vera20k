@@ -50,6 +50,7 @@ impl App {
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         launcher_audio_available: bool,
@@ -78,6 +79,7 @@ impl App {
                 maps,
                 saved_games,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 screen,
@@ -123,6 +125,7 @@ impl App {
         maps: &Maps,
         saved_games: &SavedGamesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         screen: ScreenPage,
@@ -145,6 +148,7 @@ impl App {
                     shell_layout,
                     maps,
                     match_state,
+                    rules,
                     process_assets,
                     strings,
                 )
@@ -204,6 +208,8 @@ impl App {
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
@@ -233,6 +239,8 @@ impl App {
             frontend,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -249,6 +257,8 @@ impl App {
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
@@ -266,6 +276,8 @@ impl App {
             frontend,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -292,6 +304,8 @@ impl App {
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &mut ProcessAssets,
         strings: &mut Strings,
         audio: &mut AppAudioRuntime,
@@ -308,6 +322,8 @@ impl App {
             frontend,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -395,6 +411,10 @@ impl App {
             },
             2 => {
                 Self::prepare_shell_terminal_exit(state);
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 Self::confirm_quit(
                     &state.platform,
                     &state.config,
@@ -403,6 +423,8 @@ impl App {
                     &mut state.frontend,
                     &mut state.dialogs,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
@@ -425,6 +447,10 @@ impl App {
         {
             crate::app::input::keyboard::prepare_terminal_exit(state);
         }
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         Self::close_launcher_options_terminal(
             &mut state.platform,
             &state.config,
@@ -433,6 +459,8 @@ impl App {
             &mut state.dialogs,
             &state.shell_layout,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,

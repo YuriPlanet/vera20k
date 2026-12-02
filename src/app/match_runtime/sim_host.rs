@@ -109,9 +109,10 @@ pub(crate) struct SimHost {
     /// instead of copying the world whole.
     spare: Option<crate::sim::world::Simulation>,
     /// Time spent capturing frames and bringing the world copy up to date,
-    /// and how many of each, since the last report. A diagnostic counter in a
-    /// `Cell`: the draws that capture frames hold the host through `&`.
-    snapshot_costs: std::cell::Cell<SnapshotCosts>,
+    /// and how many of each, since the last report. A frame's capture is
+    /// counted when the frame is dropped or the costs are reported
+    /// ([`CapturedFrame::capture`]).
+    snapshot_costs: SnapshotCosts,
     /// What the last lent job cost this thread: copying the frame when the
     /// job left ([`Self::lend`]), kept in `copy_cost` meanwhile, then the
     /// wait for the job and the frame's drop when it came back. `None`
@@ -121,10 +122,11 @@ pub(crate) struct SimHost {
     /// Called by the simulation thread when a job ends, so the frame loop
     /// finishes it without waiting for its next redraw.
     wake: Option<SimWake>,
-    /// What drawing reads (`presentation::frame`): captured from the home
-    /// world on its first read after a write, and at [`Self::lend`] for the
-    /// world the lent tick starts from. Every write route empties it.
-    frame: std::cell::OnceCell<Box<PresentationFrame>>,
+    /// What drawing reads (`presentation::frame`), with what capturing it
+    /// cost: captured from the home world on its first read after a write,
+    /// and at [`Self::lend`] for the world the lent tick starts from. Every
+    /// write route empties it.
+    frame: std::cell::OnceCell<CapturedFrame>,
     /// Every object type the local sidebar has asked of this scenario's
     /// frames ([`Self::ask_sidebar_types`]), which each frame answers.
     sidebar_types: SidebarTypes,
@@ -338,7 +340,10 @@ impl SimHost {
     /// did not overlap; common ones are worth finding.
     fn report_early_returns(&mut self) {
         if self.lent_jobs > 0 {
-            let costs = self.snapshot_costs.take();
+            if let Some(captured) = self.frame.get_mut() {
+                self.snapshot_costs.count_capture(captured.capture.take());
+            }
+            let costs = std::mem::take(&mut self.snapshot_costs);
             log::info!(
                 "Simulation thread: {} of the last {} ticks were taken back early; \
                  frame capture {:.3} ms mean over {}, world copy {:.3} ms mean over {}",
@@ -459,8 +464,9 @@ impl SimHost {
     /// world is kept for the next copy to bring up to date
     /// (`Simulation::presentation_copy`).
     fn forget_frame(&mut self) {
-        if let Some(frame) = self.frame.take() {
-            frame.retire();
+        if let Some(captured) = self.frame.take() {
+            self.snapshot_costs.count_capture(captured.capture);
+            captured.frame.retire();
         }
         if let Some(copy) = self.presentation.take() {
             self.spare = Some(copy.simulation);
@@ -482,20 +488,18 @@ impl SimHost {
         let _ = self.frame();
         if world
             && self.presentation.is_none()
-            && let (Some(frame), Some(runtime)) = (self.frame.get(), self.runtime.as_mut())
+            && let (Some(captured), Some(runtime)) = (self.frame.get(), self.runtime.as_mut())
         {
             // The cursor's pick and every draw read the Display members. Filed
             // now, while the pool is idle, no draw beside the lent tick files
             // them on the pool the tick works on.
-            frame.display_members(&runtime.simulation);
+            captured.frame.display_members(&runtime.simulation);
             let viewer = runtime.simulation.session().current_house();
             let reuse = self.spare.take();
             let started = Instant::now();
             self.presentation = Some(Box::new(runtime.presentation_copy(viewer, reuse)));
-            let mut costs = self.snapshot_costs.get();
-            costs.copy += started.elapsed();
-            costs.copies += 1;
-            self.snapshot_costs.set(costs);
+            self.snapshot_costs.copy += started.elapsed();
+            self.snapshot_costs.copies += 1;
         }
     }
 
@@ -504,10 +508,10 @@ impl SimHost {
     /// last write.
     pub(crate) fn frame(&self) -> Option<&PresentationFrame> {
         if self.lent {
-            return self.frame.get().map(Box::as_ref);
+            return self.frame.get().map(|captured| captured.frame.as_ref());
         }
         let runtime = self.runtime.as_ref()?;
-        Some(self.frame.get_or_init(|| {
+        let captured = self.frame.get_or_init(|| {
             let started = Instant::now();
             let frame = Box::new(PresentationFrame::capture_with_looks(
                 runtime,
@@ -517,12 +521,12 @@ impl SimHost {
                 self.status_amounts,
                 self.high_terrain_lift,
             ));
-            let mut costs = self.snapshot_costs.get();
-            costs.capture += started.elapsed();
-            costs.captures += 1;
-            self.snapshot_costs.set(costs);
-            frame
-        }))
+            CapturedFrame {
+                frame,
+                capture: Some(started.elapsed()),
+            }
+        });
+        Some(captured.frame.as_ref())
     }
 
     /// Have every frame of this scenario answer the local sidebar's `types`
@@ -674,6 +678,16 @@ pub(crate) fn home_answer<T: Clone>(
     answer
 }
 
+/// A captured presentation frame and what capturing it cost this thread.
+struct CapturedFrame {
+    frame: Box<PresentationFrame>,
+    /// The capture's time; `None` once [`SimHost::snapshot_costs`] counts
+    /// it, when the frame is dropped ([`SimHost::forget_frame`]) or the
+    /// costs are reported ([`SimHost::report_early_returns`]), whichever
+    /// comes first.
+    capture: Option<Duration>,
+}
+
 /// What the presentation snapshots cost this thread since the last report
 /// ([`SimHost::report_early_returns`]).
 #[derive(Clone, Copy, Debug, Default)]
@@ -685,6 +699,15 @@ struct SnapshotCosts {
 }
 
 impl SnapshotCosts {
+    /// Counts a frame's capture that took `took`; `None` for one counted
+    /// already.
+    fn count_capture(&mut self, took: Option<Duration>) {
+        if let Some(took) = took {
+            self.capture += took;
+            self.captures += 1;
+        }
+    }
+
     fn capture_ms(self) -> f64 {
         self.capture.as_secs_f64() * 1000.0 / f64::from(self.captures.max(1))
     }

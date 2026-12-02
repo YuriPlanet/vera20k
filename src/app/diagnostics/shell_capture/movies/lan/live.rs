@@ -17,6 +17,14 @@ fn setup_control_at_row(
     use crate::ui::multiplayer_setup::{NEXT_ROWS, PREVIOUS_ROWS, VISIBLE_SETUP_ROWS};
     let pages = crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT / VISIBLE_SETUP_ROWS + 1;
     for _ in 0..pages {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         if setup::view(
             &state.renderer,
             &state.frontend,
@@ -24,6 +32,7 @@ fn setup_control_at_row(
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )
@@ -36,6 +45,14 @@ fn setup_control_at_row(
         setup_button(state, PREVIOUS_ROWS)?;
     }
     for _ in 0..pages {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup::view(
             &state.renderer,
             &state.frontend,
@@ -43,6 +60,7 @@ fn setup_control_at_row(
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )
@@ -577,6 +595,14 @@ impl LiveLanCapture {
         let control = setup_control_at_row(state, SetupColumn::Country, usize::from(row))?
             .context("visible local country row")?;
         if self.isolation_start().is_some() {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             let view = setup::view(
                 &state.renderer,
                 &state.frontend,
@@ -584,6 +610,7 @@ impl LiveLanCapture {
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
             )
@@ -593,7 +620,7 @@ impl LiveLanCapture {
                 "countries":choices.iter().filter(|choice| choice.value >= 0)
                     .map(|choice| json!({"value":choice.value,"text":choice.text}))
                     .collect::<Vec<_>>(),
-                "colors":crate::app::state::lobby_colors(&state.frontend, &state.match_state),
+                "colors":crate::app::shell_rules::lobby_colors(crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, &state.match_state.sim_runtime)),
             }));
         }
         setup::apply_action(
@@ -696,6 +723,14 @@ impl LiveLanCapture {
         }
         let control = setup_control_at_row(state, SetupColumn::Country, usize::from(row))?
             .context("visible local Side list")?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup::view(
             &state.renderer,
             &state.frontend,
@@ -703,6 +738,7 @@ impl LiveLanCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )
@@ -797,6 +833,14 @@ impl LiveLanCapture {
             .context("local start-choice row")?;
         let control = setup_control_at_row(state, SetupColumn::Start, usize::from(row))?
             .context("visible local Start combo")?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup::view(
             &state.renderer,
             &state.frontend,
@@ -804,6 +848,7 @@ impl LiveLanCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )
@@ -981,6 +1026,14 @@ impl LiveLanCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
                             &state.settings,
                         ),
                         self.latency.is_some(),
@@ -1348,6 +1401,14 @@ impl LiveLanCapture {
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
                 &state.process_assets,
                 &state.strings,
             )
@@ -1661,7 +1722,15 @@ impl LiveLanCapture {
                 &mut state.match_state.input,
             );
             if let Some(failure) = self.failure.as_mut() {
-                failure.arm(&state.frontend, &state.match_state, &state.strings)?;
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                failure.arm(&state.match_state, rules, &state.strings)?;
                 self.event(
                     frame,
                     if self.target.desync_failure() {
@@ -1832,6 +1901,7 @@ impl LiveLanCapture {
         &self,
         frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Result<Value> {
         if let Some(run) = &self.cooperative {
             if let Some(online) = &self.rounds {
@@ -1850,18 +1920,22 @@ impl LiveLanCapture {
         if let Some(online) = &self.rounds {
             return online.receipt(&match_state.live_network);
         }
-        self.round_receipt(frontend, match_state)
+        self.round_receipt(match_state, rules)
     }
 
-    fn round_receipt(&self, frontend: &FrontendState, match_state: &MatchState) -> Result<Value> {
+    fn round_receipt(
+        &self,
+        match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+    ) -> Result<Value> {
         ensure!(self.ready(), "live LAN capture has not finished");
-        self.observed_receipt(frontend, match_state)
+        self.observed_receipt(match_state, rules)
     }
 
     fn observed_receipt(
         &self,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Result<Value> {
         ensure!(
             !self.simulation_hashes.is_empty(),
@@ -1887,7 +1961,7 @@ impl LiveLanCapture {
             "participant_count":self.startup.as_ref().and_then(|startup|startup["sources"].as_array()).map_or(self.expected_players,Vec::len),
             "configured_participant_count":self.expected_players,"active_participant_count":live.map(|live|live.peers().len()+1),"cpu_count":usize::from(self.ai.is_some()),
             "active_mobile_count":sim.entities().values_sorted().filter(|entity|entity.is_alive() && !entity.in_limbo() && matches!(entity.category(),crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).count(),
-            "required_frames":self.required_frames(),"battle":self.battle.as_ref().map(|battle| battle.receipt(frontend, match_state)).transpose()?,
+            "required_frames":self.required_frames(),"battle":self.battle.as_ref().map(|battle| battle.receipt(match_state, rules)).transpose()?,
             "failure":self.failure.as_ref().map(|failure| failure.receipt()),"mass_input":self.mass.as_ref().map(mass::MassInput::receipt),
             "ai_activity":self.ai.as_ref().map(AiActivity::receipt).transpose()?,
             "solo_ai_input_bound_native_frames":self.ai.as_ref().map(|_| SOLO_AI_INPUT_BOUND_FRAMES),

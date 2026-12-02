@@ -13,6 +13,7 @@ use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::shell_lan::{self as lobby, LanJoinAcceptance, LanServiceEvent, LanServiceRequest};
 use crate::app::shell_network_setup::{self as setup, NetworkSetupEvent, NetworkSetupRequest};
 use crate::app::shell_route::ShellRoute;
+use crate::app::shell_rules::{RulesSource, active_rules};
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::skirmish_launch::*;
@@ -832,6 +833,7 @@ impl LanCapture {
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         maps: &Maps,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         frame: u32,
@@ -867,6 +869,7 @@ impl LanCapture {
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
         )
@@ -932,6 +935,11 @@ impl LanCapture {
             encode_name(self.human(false)?.name.as_bytes())
         );
         setup::service_event(state, NetworkSetupEvent::CooperativeCampaign(text.clone()))?;
+        let rules = active_rules(
+            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup::view(
             &state.renderer,
             &state.frontend,
@@ -939,6 +947,7 @@ impl LanCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )
@@ -1054,6 +1063,11 @@ impl LanCapture {
                 .after_present(state, rendered, frame);
         }
         if frame % 120 == 0 {
+            let rules = active_rules(
+                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             log::debug!(
                 "LAN capture {:?} frame {frame}: phase={:?} rendered={rendered:?} route={:?} slide={:?} wave={} title_terminal={} main={:?}",
                 self.target,
@@ -1067,7 +1081,8 @@ impl LanCapture {
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
-                    &state.settings
+                    rules,
+                    &state.settings,
                 ),
             );
         }
@@ -1152,6 +1167,11 @@ impl LanCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
+                            active_rules(
+                                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
                             &state.settings,
                         )
                         .scaled_as_reference(),
@@ -1250,6 +1270,11 @@ impl LanCapture {
                         let incoming = "[ControlledPeer] Hello back"
                             .encode_utf16()
                             .collect::<Vec<_>>();
+                        let rules = active_rules(
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         lobby::append_chat(
                             &state.renderer,
                             &mut state.frontend,
@@ -1257,6 +1282,7 @@ impl LanCapture {
                             &state.shell_layout,
                             &state.maps,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             LanChatLine {
@@ -1281,6 +1307,8 @@ impl LanCapture {
                     }
                     target if target.guest() || target == LanTarget::Discovery => {
                         let mut sounds = UiSounds::default();
+                        let rules_source =
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen);
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
@@ -1288,6 +1316,8 @@ impl LanCapture {
                             &state.shell_layout,
                             &state.maps,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &mut sounds,
@@ -1298,9 +1328,12 @@ impl LanCapture {
                             }]),
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            active_rules(
+                                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -1310,6 +1343,8 @@ impl LanCapture {
                         let down = (26.0 * layout.page.scale.factor()).round() as i32;
                         lobby_click(state, RectPx::new(rect.x + 8, rect.y + down, 4, 4));
                         let mut sounds = UiSounds::default();
+                        let rules_source =
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen);
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
@@ -1317,6 +1352,8 @@ impl LanCapture {
                             &state.shell_layout,
                             &state.maps,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &mut sounds,
@@ -1332,9 +1369,12 @@ impl LanCapture {
                             },
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            active_rules(
+                                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -1397,6 +1437,8 @@ impl LanCapture {
                     LanTarget::JoinDenied | LanTarget::JoinDeniedReturn
                 ) {
                     let mut sounds = UiSounds::default();
+                    let rules_source =
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen);
                     lobby::service_event(
                         &state.renderer,
                         &mut state.frontend,
@@ -1404,6 +1446,8 @@ impl LanCapture {
                         &state.shell_layout,
                         &state.maps,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut sounds,
@@ -1413,9 +1457,12 @@ impl LanCapture {
                         },
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        active_rules(
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -1569,6 +1616,11 @@ impl LanCapture {
                             .context("BC")?
                             .options
                             .short_game;
+                        let rules = active_rules(
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         let layout = setup_input::layout(
                             &state.renderer,
                             &state.frontend,
@@ -1576,6 +1628,7 @@ impl LanCapture {
                             &state.shell_layout,
                             &state.maps,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                         );
@@ -1779,6 +1832,14 @@ impl LanCapture {
                                 &state.shell_layout,
                                 &state.maps,
                                 &state.match_state,
+                                active_rules(
+                                    RulesSource::of(
+                                        state.frontend.shell_route,
+                                        &state.frontend.screen,
+                                    ),
+                                    &state.shell_rules,
+                                    &state.match_state.sim_runtime,
+                                ),
                                 &state.process_assets,
                                 &state.strings,
                             )
@@ -1812,7 +1873,7 @@ impl LanCapture {
                             );
                             self.route.push(json!({"frame":frame,"action":"nonhost participant left",
                                 "removed_source":1,"survivor_source":1,"survivor_raw_row":2,
-                                "player_left_sound":crate::app::state::active_rules(&state.frontend, &state.match_state).and_then(|rules|rules.general.player_left_sound())}));
+                                "player_left_sound":active_rules(RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, &state.match_state.sim_runtime).and_then(|rules|rules.general.player_left_sound())}));
                             self.settle(state);
                             return Ok(());
                         }
@@ -1917,6 +1978,11 @@ impl LanCapture {
                     && setup_settled(&state.frontend, &state.shell_layout, true) =>
             {
                 use crate::ui::multiplayer_setup::{CREDITS, SPEED, SetupColumn, UNITS};
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
@@ -1924,10 +1990,16 @@ impl LanCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 )
                 .context("BC settings view")?;
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let layout = setup_input::layout(
                     &state.renderer,
                     &state.frontend,
@@ -1935,6 +2007,7 @@ impl LanCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 );
@@ -2140,6 +2213,11 @@ impl LanCapture {
                 value,
             } if rendered == PresentedShell::NetworkSetup => {
                 use crate::ui::multiplayer_setup::SetupColumn;
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
@@ -2147,6 +2225,7 @@ impl LanCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 )
@@ -2289,6 +2368,11 @@ impl LanCapture {
                         requests.contains(&NetworkSetupRequest::MapStatus(status)),
                         "production map availability did not publish K{status}"
                     );
+                    let rules = active_rules(
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     ensure!(
                         setup::view(
                             &state.renderer,
@@ -2297,8 +2381,9 @@ impl LanCapture {
                             &state.shell_layout,
                             &state.maps,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
-                            &state.strings
+                            &state.strings,
                         )
                         .context("configured guest view")?
                         .accept_enabled
@@ -2320,6 +2405,11 @@ impl LanCapture {
                 LanTarget::StartPrompt | LanTarget::StartPromptAccepted => {
                     self.drain_requests(&mut state.frontend.network_setup_protocol);
                     setup::service_event(state, NetworkSetupEvent::StartPrompt)?;
+                    let rules = active_rules(
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let view = setup::view(
                         &state.renderer,
                         &state.frontend,
@@ -2327,6 +2417,7 @@ impl LanCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                     )
@@ -2399,6 +2490,11 @@ impl LanCapture {
             {
                 // Let the production renderer advance its own one-second
                 // native Accept flash timer; never set its private phase.
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
@@ -2406,6 +2502,7 @@ impl LanCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 )
@@ -2424,6 +2521,11 @@ impl LanCapture {
                         requests == vec![NetworkSetupRequest::Ready(true)],
                         "prompted real Accept must emit exactly one A1"
                     );
+                    let rules = active_rules(
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let view = setup::view(
                         &state.renderer,
                         &state.frontend,
@@ -2431,6 +2533,7 @@ impl LanCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                     )
@@ -2608,9 +2711,12 @@ impl LanCapture {
                         &mut sounds,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        active_rules(
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2631,9 +2737,12 @@ impl LanCapture {
                         &mut sounds,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        active_rules(
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -2661,6 +2770,11 @@ impl LanCapture {
                     "LAN Choose Map Cancel wrote the offline Skirmish selection"
                 );
                 if self.target.cooperative_host() {
+                    let rules = active_rules(
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     self.assert_cooperative_campaign_used(
                         &state.renderer,
                         &mut state.frontend,
@@ -2668,6 +2782,7 @@ impl LanCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                         frame,
@@ -2716,6 +2831,11 @@ impl LanCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        active_rules(
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.settings,
                     ))? =>
             {
@@ -2966,6 +3086,11 @@ impl LanCapture {
                         &state.frontend,
                         &state.maps,
                         &state.match_state,
+                        active_rules(
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.strings,
                     );
                     let names: Vec<String> = view
@@ -3012,11 +3137,17 @@ impl LanCapture {
                     self.phase = match self.target {
                         LanTarget::HostObserve => LanPhase::Observing,
                         LanTarget::HostObserveOffered => {
+                            let rules = active_rules(
+                                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            );
                             let layout = crate::app::input::abort::current_abort_layout(
                                 &state.platform,
                                 &state.renderer,
                                 &state.frontend,
                                 &state.match_state,
+                                rules,
                                 &state.settings,
                             )
                             .context("B6 geometry")?;
@@ -3094,11 +3225,17 @@ impl LanCapture {
                     .context("LAN observed abort input")?
                     .after_present(state, &mut self.route, frame)?
                 {
+                    let rules = active_rules(
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let layout = crate::app::input::abort::current_abort_layout(
                         &state.platform,
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        rules,
                         &state.settings,
                     )
                     .context("B6 geometry after defeat")?;
@@ -3161,10 +3298,16 @@ impl LanCapture {
                 );
                 let ticked = sim.session().tick();
                 super::super::skirmish::press_diplomacy_tab(state)?;
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = crate::app::input::diplomacy::view(
                     &state.frontend,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.strings,
                 );
                 let peer_row = view
@@ -3263,19 +3406,28 @@ impl LanCapture {
                             rect,
                         );
                         let mut sounds = UiSounds::default();
+                        let rules = active_rules(
+                            RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         crate::app::input::coop_score::cursor_moved(
                             &state.renderer,
                             &state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
                             &state.match_state,
+                            rules,
                             &state.strings,
                             &mut sounds,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            active_rules(
+                                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -3515,10 +3667,16 @@ impl LanCapture {
             ))
         };
         let row = |state: &AppState| {
+            let rules = active_rules(
+                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             diplomacy::view(
                 &state.frontend,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.strings,
             )
             .rows[1]
@@ -3531,11 +3689,17 @@ impl LanCapture {
                 self.phase = LanPhase::Ally(1);
             }
             1 => {
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let layout = diplomacy::layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("0x73 has no hit geometry")?;
@@ -3583,9 +3747,14 @@ impl LanCapture {
                     .simulation;
                 let order = sim.houses().order().to_vec();
                 let name = |index: usize| {
+                    let rules = active_rules(
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     crate::app::presentation::house_ui::house_ui_name(
-                        &state.frontend,
                         &state.match_state,
+                        rules,
                         &state.strings,
                         order[index],
                     )
@@ -3665,12 +3834,16 @@ impl LanCapture {
                     .map(|human| i32::from(human.slot.color_index))
                     .context("the peer's colour")?;
                 let mut sounds = UiSounds::default();
+                let rules_source =
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen);
                 crate::app::input::chat::receive_packet(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.strings,
                     &mut sounds,
                     &state.settings,
@@ -3679,9 +3852,12 @@ impl LanCapture {
                     "gg",
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    active_rules(
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -3697,19 +3873,31 @@ impl LanCapture {
                 self.phase = LanPhase::Chat(1);
             }
             1 => {
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let layout = diplomacy::layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("0x73 has no hit geometry")?;
                 let checked = |state: &AppState| {
+                    let rules = active_rules(
+                        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     diplomacy::view(
                         &state.frontend,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.strings,
                     )
                     .rows[1]
@@ -3901,33 +4089,51 @@ impl LanCapture {
                 self.phase = LanPhase::Taunt(2);
             }
             2 => {
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     diplomacy::view(
                         &state.frontend,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.strings
                     )
                     .taunts
                         == Some(true),
                     "TauntsOn is not shown checked"
                 );
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let layout = diplomacy::layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("0x73 has no hit geometry")?;
                 // A press on the caption is outside the 18x18 icon.
                 let rect = layout.control_rect(DiplomacyControl::Taunts);
                 click_in_game(state, RectPx::new(rect.x + 40, rect.y, rect.w - 40, rect.h));
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     diplomacy::view(
                         &state.frontend,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.strings
                     )
                     .taunts
@@ -3941,11 +4147,17 @@ impl LanCapture {
                         crate::ui::shell::geom::RETAIL_SCALE,
                     ),
                 );
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     diplomacy::view(
                         &state.frontend,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.strings
                     )
                     .taunts
@@ -4068,9 +4280,10 @@ impl LanCapture {
         &self,
         frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Result<Value> {
         if let Some(live) = &self.live {
-            return live.receipt(frontend, match_state);
+            return live.receipt(frontend, match_state, rules);
         }
         let presentation = crate::app::loading::pump::network_loading_presentation(frontend);
         if self.target == LanTarget::HostObserverGo {
@@ -4379,9 +4592,12 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut sounds,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            active_rules(
+                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -4401,9 +4617,12 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut sounds,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            active_rules(
+                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -4434,9 +4653,12 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut sounds,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            active_rules(
+                RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -4501,6 +4723,11 @@ fn lobby_button(state: &mut AppState, id: u16) -> Result<()> {
     Ok(())
 }
 fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
+    let rules = active_rules(
+        RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let rect = setup_input::layout(
         &state.renderer,
         &state.frontend,
@@ -4508,6 +4735,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
     )

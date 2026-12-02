@@ -272,6 +272,7 @@ pub(crate) fn commit_close(
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -302,6 +303,7 @@ pub(crate) fn commit_close(
             maps,
             window,
             match_state,
+            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -335,6 +337,7 @@ fn join_selected(
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -342,6 +345,8 @@ fn join_selected(
     audio: &mut AppAudioRuntime,
 ) -> Option<ClientStep> {
     dialog_ended(frontend, dialogs);
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
     let buddies = &frontend.wol_buddies;
     let name = buddies.selected.clone();
     let status = buddies.status(&name);
@@ -389,6 +394,8 @@ fn join_selected(
             maps,
             window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -424,6 +431,8 @@ pub(super) fn game_listed(
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -443,6 +452,8 @@ pub(super) fn game_listed(
             maps,
             window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -635,6 +646,7 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
                         &state.maps,
                         &state.platform.window,
                         &mut state.match_state,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
@@ -786,9 +798,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
             at,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -820,9 +838,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         at,
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );
@@ -833,9 +857,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         let (action, doubled) = match event {
             PageEvent::Cue(cue) => {
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     UiSound::from(cue).into(),
                 );
@@ -849,9 +879,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         };
         if doubled {
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 UiSound::GenericClick.into(),
             );

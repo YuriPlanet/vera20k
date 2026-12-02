@@ -9,7 +9,6 @@ use super::gui_paint::{ButtonArt, CellRow, GuiStyle, Picture, paint_gui_styled};
 use super::wol_lobby::{WolLobbyPaint, row_rgb};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
@@ -23,7 +22,7 @@ pub(crate) fn paint_wol_buddy_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     ui: &WolBuddyPage,
     layout: &WolBuddyLayout,
@@ -75,7 +74,7 @@ pub(crate) fn paint_wol_buddy_children(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             gui,
             *child,
@@ -118,7 +117,7 @@ pub(crate) fn paint_wol_buddy_children(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         gui,
         list,

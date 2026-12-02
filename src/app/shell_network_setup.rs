@@ -703,6 +703,7 @@ fn chat_notice(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     key: &str,
@@ -716,6 +717,7 @@ fn chat_notice(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         &text,
@@ -729,6 +731,7 @@ fn room_notice(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     text: &str,
@@ -740,6 +743,7 @@ fn room_notice(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         crate::ui::lan_shell::LanChatLine {
@@ -796,6 +800,10 @@ fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
     if dialog.wol() {
         crate::app::shell_wol::open_lobby(state, false);
     } else {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         App::open_lan_lobby(
             &state.platform,
             &state.renderer,
@@ -804,6 +812,8 @@ fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
             &state.shell_layout,
             &state.maps,
             &mut state.match_state,
+            rules_source,
+            &mut state.shell_rules,
             &mut state.process_assets,
             &state.strings,
             &mut state.audio.sfx_player,
@@ -1160,6 +1170,7 @@ pub(crate) fn show_statics(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
@@ -1170,6 +1181,7 @@ pub(crate) fn show_statics(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
     ) else {
@@ -1320,11 +1332,18 @@ pub(crate) fn show_room(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
     let dialog = dialog(frontend, shell_layout, match_state);
     show_dialog(window, frontend, dialogs, dialog);
+    // Read on the page just shown.
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+        shell_rules,
+        &match_state.sim_runtime,
+    );
     crate::app::input::multiplayer_setup::unpark_chat(
         renderer,
         frontend,
@@ -1332,6 +1351,7 @@ pub(crate) fn show_room(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
     );

@@ -446,6 +446,8 @@ pub(crate) fn update_super_timers(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
@@ -467,7 +469,7 @@ pub(crate) fn update_super_timers(
     }
     let (Some(runtime), Some(rules)) = (
         match_state.sim_runtime.presentation(),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
     ) else {
         return;
     };

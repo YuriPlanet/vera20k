@@ -67,6 +67,10 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                     let name = name.clone();
                     lobby.step = Step::Ready;
                     close_wait(&mut state.frontend, &mut state.dialogs);
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     let step = super::buddy::game_listed(
                         &mut state.frontend,
                         &mut state.dialogs,
@@ -74,6 +78,8 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                         &state.maps,
                         &state.platform.window,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
@@ -138,6 +144,7 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &state.renderer,
@@ -210,12 +217,18 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
             visit_room_left(state)
         }
         WolServiceEvent::ChannelLeft if awaiting_room(&state.match_state.session) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             room_not_returned(
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
@@ -263,12 +276,21 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
             lobby_mut(state.frontend.wol.as_mut())
                 .expect("checked")
                 .matches = matches;
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             check_next_room(
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
@@ -379,6 +401,7 @@ pub(in crate::app::shell_wol) fn message_received(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -414,6 +437,7 @@ pub(in crate::app::shell_wol) fn message_received(
             maps,
             game_config,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -448,6 +472,7 @@ pub(in crate::app::shell_wol) fn message_received(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             line,
@@ -461,6 +486,7 @@ pub(in crate::app::shell_wol) fn message_received(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             line,
@@ -496,6 +522,8 @@ pub(in crate::app::shell_wol) fn located(
     maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -559,6 +587,8 @@ pub(in crate::app::shell_wol) fn located(
         maps,
         platform,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         renderer,
@@ -586,6 +616,8 @@ pub(in crate::app::shell_wol) fn page_result(
     maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -614,6 +646,8 @@ pub(in crate::app::shell_wol) fn page_result(
             maps,
             platform,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -656,20 +690,32 @@ pub(in crate::app::shell_wol) fn net_status(state: &mut AppState, status: u32) {
             lobby.members.clear();
         }
         let mut sounds = UiSounds::default();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::input::messages::post_wol_connection_lost(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.strings,
             &mut sounds,
             &state.settings,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -795,12 +841,18 @@ pub(in crate::app::shell_wol) fn kicked(
                     .text(setup::kicked_key(&state.match_state.session)),
                 &[CsfArg::Str(&channel.name), CsfArg::Str(&by.name)],
             );
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             visit_settles(
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
@@ -819,6 +871,14 @@ pub(in crate::app::shell_wol) fn kicked(
                 &state.strings.text(key),
                 &[CsfArg::Str(&channel.name), CsfArg::Str(&by.name)],
             );
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             crate::app::shell_lan::append_wol_lobby_chat(
                 &state.renderer,
                 &mut state.frontend,
@@ -826,6 +886,7 @@ pub(in crate::app::shell_wol) fn kicked(
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 LanChatLine {
@@ -874,12 +935,21 @@ pub(in crate::app::shell_wol) fn kicked(
                 CsfArg::Str(&by.name),
             ],
         );
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         message_line(
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             &state.renderer,
@@ -900,6 +970,7 @@ pub(in crate::app::shell_wol) fn channel_ban(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -924,6 +995,7 @@ pub(in crate::app::shell_wol) fn channel_ban(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -948,6 +1020,8 @@ pub(in crate::app::shell_wol) fn page_received(
     maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -987,6 +1061,8 @@ pub(in crate::app::shell_wol) fn page_received(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1009,6 +1085,11 @@ pub(in crate::app::shell_wol) fn page_received(
                 shell_layout,
                 maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
                 strings,
                 line,

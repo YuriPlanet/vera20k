@@ -11,7 +11,6 @@ use super::gui_paint::{ButtonArt, CellRow, ComboArt, GuiStyle, HostRows, Picture
 use super::{SHELL_CONTROL_DEPTH, SHELL_LABEL_TEXT_RGB};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
@@ -100,7 +99,7 @@ pub(crate) fn paint_wol_lobby_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     ui: &WolLobbyState,
     layout: &WolLobbyLayout,
@@ -216,7 +215,7 @@ pub(crate) fn paint_wol_lobby_children(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             ui.gui(),
             node,
@@ -382,7 +381,7 @@ pub(crate) fn paint_wol_lobby_popup(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     ui: &WolLobbyState,
     width: i32,
@@ -478,7 +477,7 @@ pub(crate) fn paint_wol_lobby_popup(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             ui.gui(),
             popup.root,
@@ -503,7 +502,7 @@ pub(crate) fn paint_wol_player_card(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     view: &crate::app::shell_wol::player_card::PlayerCardView,
     scale: ShellScale,
@@ -538,7 +537,7 @@ pub(crate) fn paint_wol_player_card(
                     bit_font,
                     frontend,
                     dialogs,
-                    match_state,
+                    rules,
                     strings,
                     Some(atlas),
                     gui,
@@ -572,7 +571,7 @@ pub(crate) fn paint_wol_player_card(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             lobby.ui.gui(),
             node,
@@ -595,7 +594,7 @@ pub(crate) fn paint_wol_card_countries(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     scale: ShellScale,
 ) -> WolLobbyPaint {
@@ -614,7 +613,7 @@ pub(crate) fn paint_wol_card_countries(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         ui.gui(),
         node,

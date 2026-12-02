@@ -379,6 +379,8 @@ pub(crate) fn place_beacon(
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -420,6 +422,8 @@ pub(crate) fn place_beacon(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -431,6 +435,8 @@ pub(crate) fn place_beacon(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -440,10 +446,12 @@ pub(crate) fn place_beacon(
                 &mut match_state.match_audio,
                 EVA_BEACON_PLACED,
             );
-            if let Some(sound_id) =
-                crate::app::state::active_rules(frontend, match_state).and_then(|rules| {
-                    Some(rules.sound_name(rules.general.place_beacon_sound.as_deref()?))
-                })
+            if let Some(sound_id) = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )
+            .and_then(|rules| Some(rules.sound_name(rules.general.place_beacon_sound.as_deref()?)))
             {
                 match_state
                     .match_audio
@@ -615,6 +623,8 @@ pub(crate) fn local_player_defeated(
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -628,6 +638,8 @@ pub(crate) fn local_player_defeated(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -644,6 +656,8 @@ pub(crate) fn receive(
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -661,6 +675,8 @@ pub(crate) fn receive(
                     diag,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     strings,
                     sounds,
                     settings,

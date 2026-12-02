@@ -272,6 +272,7 @@ pub(crate) fn placed(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<Placed> {
@@ -296,9 +297,8 @@ pub(crate) fn placed(
         settings,
     );
     let field = [x as i32, y as i32, width as i32, height as i32];
-    let art =
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
-            .map(|atlas| &atlas.layout_art);
+    let art = crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules)
+        .map(|atlas| &atlas.layout_art);
     // Each part's own content and size first, at no place yet.
     let mut placed: Vec<Placed> = parts
         .iter()
@@ -516,25 +516,33 @@ pub(crate) fn clicked(state: &mut AppState, index: usize, right: bool) {
 /// button's, or a built-in button's the layout gives another command.
 pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
     match command {
-        ButtonCommand::Bar(id) => crate::app::input::dispatch::dispatch_command_bar(
-            &mut state.platform,
-            &state.config,
-            &mut state.renderer,
-            &state.diag,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &mut state.maps,
-            &mut state.match_state,
-            &state.process_assets,
-            &mut state.strings,
-            &mut state.audio,
-            &state.persistence,
-            &mut state.settings,
-            &state.startup,
-            id,
-            right,
-        ),
+        ButtonCommand::Bar(id) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            crate::app::input::dispatch::dispatch_command_bar(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &state.diag,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &state.persistence,
+                &mut state.settings,
+                &state.startup,
+                id,
+                right,
+            )
+        }
         ButtonCommand::Hotkey(command) => crate::app::input::dispatch::handle_hotkey_pressed(
             state,
             crate::app::input::hotkeys::HotkeyResolution::Command(command),

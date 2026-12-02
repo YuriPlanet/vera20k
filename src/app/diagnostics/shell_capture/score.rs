@@ -238,6 +238,14 @@ impl CampaignScoreCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.settings,
                     )
                     .scaled_as_reference(),
@@ -343,12 +351,21 @@ impl CampaignScoreCapture {
             .expect("animation sequence dispatch checks its state");
         match animation.phase {
             CampaignAnimationPhase::MainMenu => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 if rendered == PresentedShell::MainMenu
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        rules,
                         &state.settings,
                     ))?
                 {
@@ -885,12 +902,10 @@ fn changed_bgra_pixel_count(before: &[u8], after: &[u8]) -> Result<usize> {
 
 /// The retail comparison game's page: a loss on DC Uprising, 800x600.
 fn comparison_model(
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> Result<ScoreScreenModel> {
-    let rules = crate::app::state::active_rules(frontend, match_state)
-        .context("score capture needs the rules")?;
+    let rules = rules.context("score capture needs the rules")?;
     let color = |name: &str| -> Result<[u8; 3]> {
         let entry = crate::rules::color_scheme::scheme_entry_by_name(&rules.color_schemes, name)
             .with_context(|| format!("[Colors] has no {name}"))?;
@@ -978,13 +993,28 @@ impl ScoreCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.settings,
                     )
                     .scaled_as_reference(),
                 )?
             {
-                let mut model =
-                    comparison_model(&state.frontend, &state.match_state, &state.strings)?;
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                let mut model = comparison_model(rules, &state.strings)?;
                 model.side = self.fixture.side;
                 if let Some(count) = self.fixture.rows {
                     let rows = model.rows.clone();

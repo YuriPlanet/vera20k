@@ -1632,6 +1632,7 @@ fn setup_view(
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> Result<crate::ui::multiplayer_setup::SetupView> {
@@ -1642,6 +1643,7 @@ fn setup_view(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
     )
@@ -1716,6 +1718,14 @@ fn press_header(
     state: &mut AppState,
     group: crate::ui::multiplayer_setup::SetupGroup,
 ) -> Result<()> {
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let view = setup_view(
         &state.renderer,
         &state.frontend,
@@ -1723,6 +1733,7 @@ fn press_header(
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
     )?;
@@ -1731,6 +1742,14 @@ fn press_header(
         .iter()
         .position(|header| header.as_ref().is_some_and(|header| header.group == group))
         .with_context(|| format!("{group:?}'s header"))?;
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
         &state.frontend,
@@ -1738,6 +1757,7 @@ fn press_header(
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
     )
@@ -1748,6 +1768,14 @@ fn press_header(
 }
 
 fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
         &state.frontend,
@@ -1755,6 +1783,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
     )

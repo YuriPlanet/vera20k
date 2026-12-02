@@ -135,6 +135,8 @@ pub(crate) fn toggle(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -148,6 +150,8 @@ pub(crate) fn toggle(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -162,14 +166,19 @@ pub(crate) fn toggle(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &mut sounds,
             settings,
         );
         play_ui_sounds(
-            frontend,
-            match_state,
-            process_assets,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
             &mut audio.sfx_player,
             sounds,
         );
@@ -184,6 +193,8 @@ pub(crate) fn start(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -212,6 +223,8 @@ pub(crate) fn start(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -227,6 +240,8 @@ pub(crate) fn cancel(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -239,6 +254,8 @@ pub(crate) fn cancel(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -256,6 +273,8 @@ fn finish(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -282,6 +301,8 @@ fn finish(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -295,6 +316,8 @@ fn finish(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         &mut sounds,
         settings,
@@ -305,9 +328,8 @@ fn finish(
         },
     );
     play_ui_sounds(
-        frontend,
-        match_state,
-        process_assets,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
     );
@@ -321,13 +343,18 @@ fn reset(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
 ) {
-    let Some(side) = sidebar_render::local_side_name(frontend, match_state).map(str::to_owned)
-    else {
+    let Some(side) = sidebar_render::local_side_name(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .map(str::to_owned) else {
         return;
     };
     let presentation = &mut match_state.match_presentation;
@@ -344,6 +371,8 @@ fn reset(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -359,6 +388,8 @@ fn relayout(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -366,8 +397,9 @@ fn relayout(
 ) {
     crate::app::presentation::player_layout::rebuild(
         platform,
-        frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         false,
     );
@@ -377,6 +409,8 @@ fn relayout(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -404,6 +438,7 @@ pub(crate) fn targets(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<Target> {
@@ -431,7 +466,7 @@ pub(crate) fn targets(
         &match_state.match_presentation,
         settings,
     );
-    let atlas = sidebar_render::current_sidebar_chrome(frontend, match_state);
+    let atlas = sidebar_render::current_sidebar_chrome(match_state, rules);
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
     let size = |part, key| {
         atlas
@@ -513,7 +548,15 @@ pub(crate) fn targets(
 
     // What the layout added: buttons, texts, rows and columns as a whole,
     // and grids of build pictures.
-    let placed = layout_parts::placed(platform, renderer, frontend, match_state, strings, settings);
+    let placed = layout_parts::placed(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules,
+        strings,
+        settings,
+    );
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
     for (index, part) in presentation.added_parts.iter().enumerate() {
         let part_scale = match part.holder {
@@ -606,10 +649,20 @@ fn sync_nodes(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<Target> {
-    let targets = targets(platform, renderer, frontend, match_state, strings, settings);
+    let targets = targets(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        settings,
+    );
     let buttons = buttons(
         platform,
         renderer,
@@ -674,6 +727,8 @@ pub(crate) fn mouse(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -686,7 +741,16 @@ pub(crate) fn mouse(
     }
     let cursor = match_state.input.cursor_px();
     if pressed {
-        let targets = sync_nodes(platform, renderer, frontend, match_state, strings, settings);
+        let targets = sync_nodes(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            settings,
+        );
         let ui = &mut match_state.match_presentation.dialog_ui;
         ui.on_pointer_move(cursor.0, cursor.1);
         ui.on_pointer_down(cursor.0, cursor.1);
@@ -729,6 +793,8 @@ pub(crate) fn mouse(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -741,6 +807,8 @@ pub(crate) fn mouse(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -757,6 +825,8 @@ pub(crate) fn cursor_moved(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -779,8 +849,11 @@ pub(crate) fn cursor_moved(
     }
     grab.at = at;
     let name = grab.name.clone();
-    let Some(side) = sidebar_render::local_side_name(frontend, match_state).map(str::to_owned)
-    else {
+    let Some(side) = sidebar_render::local_side_name(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .map(str::to_owned) else {
         return;
     };
     let presentation = &mut match_state.match_presentation;
@@ -797,6 +870,8 @@ pub(crate) fn cursor_moved(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
@@ -843,6 +918,7 @@ pub(crate) fn instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     hud: &mut TextHud,
@@ -852,7 +928,15 @@ pub(crate) fn instances(
     Vec<SpriteInstance>,
 ) {
     let camera = [match_state.input.camera_x, match_state.input.camera_y];
-    let pieces = pieces(platform, renderer, frontend, match_state, strings, settings);
+    let pieces = pieces(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules,
+        strings,
+        settings,
+    );
     draw_pieces(&renderer.bit_font, &pieces, camera, hud)
 }
 
@@ -873,6 +957,7 @@ fn pieces(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<EditPiece> {
@@ -899,7 +984,15 @@ fn pieces(
     // their names one under the other.
     let mut named: Vec<[f32; 2]> = Vec::new();
     let line = font.cell_height() + 2.0;
-    for target in targets(platform, renderer, frontend, match_state, strings, settings) {
+    for target in targets(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules,
+        strings,
+        settings,
+    ) {
         let rect = target.rect.map(|v| v as f32);
         let colour = if grabbed == Some(target.name.as_str()) {
             [1.0; 3]

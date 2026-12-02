@@ -10,7 +10,6 @@ use super::text::button_label_color_for_disabled;
 use super::wol_lobby::POPUP_DEPTHS;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
@@ -30,7 +29,7 @@ pub(super) fn push_game_options_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &mut DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
     layout: &GameOptionsLayout,
@@ -72,7 +71,7 @@ pub(super) fn push_game_options_box(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             atlas,
             gui,
@@ -89,7 +88,7 @@ pub(super) fn push_game_options_box(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         atlas,
         gui,

@@ -471,7 +471,7 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/input/state.rs", 3, KEPT_ANSWER),
     ("app/input/tooltips.rs", 2, KEPT_ANSWER),
     ("app/match_diagnostics.rs", 1, SHARED_DRAW),
-    ("app/match_runtime/sim_host.rs", 3, SIM_HOST),
+    ("app/match_runtime/sim_host.rs", 2, SIM_HOST),
     ("app/mobile_hud.rs", 5, OWNERLESS),
     ("app/presentation/instances/fogged.rs", 1, LENT_CELL),
     ("app/presentation/instances/model_art.rs", 5, LENT_CELL),
@@ -481,7 +481,6 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/presentation/state.rs", 7, SHARED_DRAW),
     ("app/presentation/unit_motion.rs", 2, SHARED_DRAW),
     ("app/renderer_state.rs", 4, VISITOR_FRAME),
-    ("app/ui_modules/tree.rs", 3, PAINT_STATE),
     ("render/batch.rs", 2, SHARED_CAMERA),
     ("render/bit_font.rs", 11, SHARED_FONT),
     ("render/screenshot.rs", 2, SHELL_COMPOSITION),
@@ -571,9 +570,8 @@ const OWNERLESS: Why = Why(
 );
 const SIM_HOST: Why = Why(
     "SIM_HOST",
-    "the answers `home_answer` keeps and the snapshot costs are cells because draws hold the \
-     host through `&`; the presentation frame's `OnceCell`, captured on its first read after a \
-     write, stays",
+    "`home_answer` takes the answers it keeps as a `RefCell` because draws hold the host through \
+     `&`; the presentation frame's `OnceCell`, captured on its first read after a write, stays",
 );
 
 /// The kinds a client `static` is pinned by, besides `static mut` and
@@ -794,6 +792,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/renderer_state.rs", "RendererState"),
     ("app/saved_games_page.rs", "SavedGamesPage"),
     ("app/scenario_catalog.rs", "ScenarioCatalog"),
+    ("app/shell_rules.rs", "ShellRules"),
     ("app/startup.rs", "Startup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
@@ -891,7 +890,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "campaign_score_page"),
     ("FrontendState", "choose_map_last_mode_row"),
     ("FrontendState", "coop_score_page"),
-    ("FrontendState", "frontend_rules"),
     ("FrontendState", "keyboard_dialog"),
     ("FrontendState", "lan"),
     ("FrontendState", "main_menu_shell_chrome"),

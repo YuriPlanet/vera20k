@@ -7,7 +7,6 @@
 //! words), whose nodes are the pieces in drawing order. Screen-fixed
 //! coordinates, so callers draw these in the full-window pass.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::picture_hud::{PictureHud, covering};
 use crate::app::presentation::sidebar_build::{
@@ -59,8 +58,8 @@ const DEPTH_TEXT: f32 = 0.00041;
 /// (no sidebar). The labels' text draws at the font's raster of now.
 pub(crate) fn build(
     renderer: &RendererState,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     huds: &mut SwSidebarHuds,
     shown: bool,
     labels: CameoStatusLabels<'_>,
@@ -72,7 +71,7 @@ pub(crate) fn build(
     huds.hover.begin();
     huds.labels.begin();
     if shown {
-        draw(renderer, frontend, match_state, huds, labels, ready_tint);
+        draw(renderer, match_state, rules, huds, labels, ready_tint);
     }
     let font = &renderer.bit_font;
     huds.hover.finish(font);
@@ -111,8 +110,8 @@ fn outline(hud: &mut TextHud, rect: Rect, tint: [f32; 3]) {
 
 fn draw(
     renderer: &RendererState,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     huds: &mut SwSidebarHuds,
     labels: CameoStatusLabels<'_>,
     ready_tint: [f32; 3],
@@ -213,12 +212,11 @@ fn draw(
 
     let atlas = match_state.match_presentation.sidebar_cameo_atlas.as_ref();
     let chrome =
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state);
+        crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules);
     let gclock_frames: &[SidebarChromeEntry] = chrome
         .map(|atlas| atlas.gclock_frames.as_slice())
         .unwrap_or(&[]);
-    let keys_enabled = crate::app::state::active_rules(frontend, match_state)
-        .is_some_and(|rules| rules.sw_sidebar.keys_enabled);
+    let keys_enabled = rules.is_some_and(|rules| rules.sw_sidebar.keys_enabled);
     for entry in &sw.entries {
         let slot = entry.rect;
         // The shared atlas holds Ares `SidebarPCX` ahead of the SHP cameo,

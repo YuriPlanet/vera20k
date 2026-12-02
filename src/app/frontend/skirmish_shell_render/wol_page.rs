@@ -27,22 +27,29 @@ const SCALE: ShellScale = crate::ui::shell::geom::RETAIL_SCALE;
 fn side(
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<crate::ui::sidebar::SidebarTheme> {
     (frontend.screen == crate::app::GameScreen::InGame).then(|| {
-        crate::app::presentation::sidebar_render::current_sidebar_theme(frontend, match_state)
+        crate::app::presentation::sidebar_render::current_sidebar_theme(match_state, rules)
     })
 }
 
 /// The box, for its children to draw over it. The mode-2 paint
 /// (`0x006221D1`) picks the neutral background in the shell and the
 /// scenario side's in a match.
-fn paint_box(frontend: &FrontendState, match_state: &MatchState, dialog: RectPx) -> WolLobbyPaint {
-    paint_box_on(frontend, match_state, dialog, SCALE)
+fn paint_box(
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    dialog: RectPx,
+) -> WolLobbyPaint {
+    paint_box_on(frontend, match_state, rules, dialog, SCALE)
 }
 
 fn paint_box_on(
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     dialog: RectPx,
     scale: ShellScale,
 ) -> WolLobbyPaint {
@@ -51,7 +58,7 @@ fn paint_box_on(
         return paint;
     };
     paint.controls = shell_paint::paint_modal_sprites(
-        atlas.mode_two_dialog_background(side(frontend, match_state)),
+        atlas.mode_two_dialog_background(side(frontend, match_state, rules)),
         super::type3_button_frames(atlas),
         dialog,
         &[],
@@ -77,13 +84,14 @@ fn paint_widget_box(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     dialog: DialogResourceId,
     rect: RectPx,
     text_of: &dyn Fn(i32) -> Option<String>,
     rows_of: &dyn Fn(i32) -> Option<HostRows>,
 ) -> WolLobbyPaint {
-    let mut paint = paint_box(frontend, match_state, rect);
+    let mut paint = paint_box(frontend, match_state, rules, rect);
     let c = dialogs;
     let Some(root) = c.root_in(dialog) else {
         return paint;
@@ -100,7 +108,7 @@ fn paint_widget_box(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             c.gui(),
             root,
@@ -127,11 +135,12 @@ fn paint_surrender_box(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> WolLobbyPaint {
     use crate::app::input::surrender::{self, BODY, SurrenderButton};
     let layout = surrender::layout(renderer, &frontend.screen);
-    let mut paint = paint_box(frontend, match_state, layout.dialog);
+    let mut paint = paint_box(frontend, match_state, rules, layout.dialog);
     let Some(root) = surrender::root(&match_state.match_presentation) else {
         return paint;
     };
@@ -169,7 +178,7 @@ fn paint_surrender_box(
             &renderer.bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             gui,
             root,
@@ -188,6 +197,7 @@ pub(crate) fn paint_wol_page_dialog(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     page: &WolPageDialog,
     layout: &WolPageLayout,
@@ -200,6 +210,7 @@ pub(crate) fn paint_wol_page_dialog(
         frontend,
         dialogs,
         match_state,
+        rules,
         strings,
         PAGE_DIALOG,
         layout.dialog,
@@ -216,6 +227,7 @@ pub(crate) fn paint_wol_page_received(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     received: &WolPageReceived,
     layout: &WolPageReceivedLayout,
@@ -228,6 +240,7 @@ pub(crate) fn paint_wol_page_received(
         frontend,
         dialogs,
         match_state,
+        rules,
         strings,
         RECEIVED_DIALOG,
         layout.dialog,
@@ -245,6 +258,7 @@ pub(crate) fn paint_wol_add_buddy(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     layout: &crate::ui::shell::modal::WolAddBuddyLayout,
 ) -> WolLobbyPaint {
@@ -255,6 +269,7 @@ pub(crate) fn paint_wol_add_buddy(
         frontend,
         dialogs,
         match_state,
+        rules,
         strings,
         dialog,
         layout.dialog,
@@ -273,6 +288,7 @@ pub(crate) fn paint_wol_verify(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     verify: &crate::ui::wol_verify::WolVerifyDialog,
     layout: &crate::ui::shell::modal::WolVerifyLayout,
@@ -285,7 +301,7 @@ pub(crate) fn paint_wol_verify(
         let parts = crate::app::shell_network_setup::verify_mismatch_parts(&renderer.gpu, message);
         let pressed = verify.ok_pressed();
         let look = super::BoxLook::new(
-            atlas.mode_two_dialog_background(side(frontend, match_state)),
+            atlas.mode_two_dialog_background(side(frontend, match_state, rules)),
             POPUP_DEPTHS,
         );
         let ok = |id| pressed && id == crate::ui::wol_shell::BOX_OK;
@@ -297,7 +313,7 @@ pub(crate) fn paint_wol_verify(
             &renderer.bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             Some(atlas),
             tree,
@@ -311,7 +327,7 @@ pub(crate) fn paint_wol_verify(
         return paint;
     }
     let scale = layout.scale;
-    let mut paint = paint_box_on(frontend, match_state, layout.dialog, scale);
+    let mut paint = paint_box_on(frontend, match_state, rules, layout.dialog, scale);
     let Some((gui, root)) = verify.widgets() else {
         return paint;
     };
@@ -353,7 +369,7 @@ pub(crate) fn paint_wol_verify(
                         &renderer.bit_font,
                         frontend,
                         dialogs,
-                        match_state,
+                        rules,
                         strings,
                         gui,
                         node,
@@ -390,6 +406,7 @@ pub(crate) fn surrender_draw(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> (
     Option<SurrenderDraw>,
@@ -408,7 +425,15 @@ pub(crate) fn surrender_draw(
     let frame_raster = renderer
         .bit_font
         .set_raster(raster.unwrap_or(crate::render::bit_font::TextRaster::NATIVE));
-    let paint = paint_surrender_box(ime, renderer, frontend, dialogs, match_state, strings);
+    let paint = paint_surrender_box(
+        ime,
+        renderer,
+        frontend,
+        dialogs,
+        match_state,
+        rules,
+        strings,
+    );
     renderer.bit_font.set_raster(frame_raster);
     let batch = &renderer.batch_renderer;
     let gpu = &renderer.gpu;

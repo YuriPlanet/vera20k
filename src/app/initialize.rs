@@ -1420,6 +1420,7 @@ impl App {
                         debug_pause: false,
                         ui_modules: None,
                     },
+
                     frontend: crate::app::frontend::state::FrontendState {
                         shell_dialog_background: None,
                         screen: GameScreen::default(),
@@ -1430,8 +1431,7 @@ impl App {
                         preview_zoom: None,
                         loading_progress:
                             crate::app::loading::pump::LoadingProgressState::standard_skirmish(),
-                        frontend_rules: startup_rules,
-                        shell_preview_overlay_registry: None,
+
                         login_info: Default::default(),
                         mods,
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -1513,6 +1513,7 @@ impl App {
                     ),
                     process_assets,
                     strings,
+                    shell_rules: crate::app::shell_rules::ShellRules::new(startup_rules),
                     audio: startup_audio_runtime,
                     persistence: crate::app::persistence::PersistenceState::new(
                         options_profile.save_compression(),

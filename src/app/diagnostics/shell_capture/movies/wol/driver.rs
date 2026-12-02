@@ -30,6 +30,14 @@ impl WolCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
                             &state.settings,
                         )
                         .scaled_as_reference(),
@@ -602,6 +610,14 @@ impl WolCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
                             &state.settings,
                         )
                         .scaled_as_reference(),
@@ -1630,6 +1646,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?
@@ -1649,6 +1673,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     );
@@ -1667,6 +1699,14 @@ impl WolCapture {
                             &state.shell_layout,
                             &state.maps,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime
+                            ),
                             &state.process_assets,
                             &state.strings,
                         )?
@@ -1709,16 +1749,30 @@ impl WolCapture {
                             &state.shell_layout,
                             &state.maps,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime
+                            ),
                             &state.process_assets,
                             &state.strings,
                         )?
                         .room_checks[no_france],
                         "No France did not toggle in Game Options"
                     );
-                    let french =
-                        crate::app::state::active_rules(&state.frontend, &state.match_state)
-                            .and_then(|rules| rules.trigger_house_type_index("French"))
-                            .map(|index| i32::from(index.0));
+                    let french = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    )
+                    .and_then(|rules| rules.trigger_house_type_index("French"))
+                    .map(|index| i32::from(index.0));
                     let view = setup_view(
                         &state.renderer,
                         &state.frontend,
@@ -1726,6 +1780,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;
@@ -1816,6 +1878,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;
@@ -1890,6 +1960,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;
@@ -1933,6 +2011,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;
@@ -1943,6 +2029,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     );
@@ -2039,6 +2133,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;
@@ -2058,6 +2160,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     );
@@ -2109,6 +2219,14 @@ impl WolCapture {
                                 &state.shell_layout,
                                 &state.maps,
                                 &state.match_state,
+                                crate::app::shell_rules::active_rules(
+                                    crate::app::shell_rules::RulesSource::of(
+                                        state.frontend.shell_route,
+                                        &state.frontend.screen
+                                    ),
+                                    &state.shell_rules,
+                                    &state.match_state.sim_runtime
+                                ),
                                 &state.process_assets,
                                 &state.strings,
                             )?
@@ -2137,6 +2255,14 @@ impl WolCapture {
                             &state.shell_layout,
                             &state.maps,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime
+                            ),
                             &state.process_assets,
                             &state.strings,
                         )?
@@ -2156,6 +2282,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;
@@ -2322,6 +2456,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;
@@ -2351,6 +2493,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;
@@ -2427,6 +2577,14 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.process_assets,
                         &state.strings,
                     )?;

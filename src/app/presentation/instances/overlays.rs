@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
 use crate::render::batch::SpriteInstance;
@@ -1273,8 +1272,9 @@ fn terrain_object_window(
 /// Low bridges (LOBRDG*) are ordinary bodies on the regular overlay atlas.
 pub(crate) fn build_overlay_instances(
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     sw: f32,
     sh: f32,
     bodies: &mut Vec<super::CellBody>,
@@ -1329,14 +1329,13 @@ pub(crate) fn build_overlay_instances(
             .sim_runtime
             .presentation()
             .and_then(|runtime| runtime.simulation.overlay_grid()),
-        registry: crate::app::state::active_overlay_registry(frontend, match_state),
-        rules: crate::app::state::active_rules(frontend, match_state),
+        registry: overlay_registry,
+        rules,
         interner: match_state
             .sim_runtime
             .presentation()
             .map(|runtime| runtime.simulation.interner()),
-        tiberium_types: crate::app::state::active_rules(frontend, match_state)
-            .map(|rules| &rules.tiberium_types),
+        tiberium_types: rules.map(|rules| &rules.tiberium_types),
         terrain,
         lighting: match_state.match_presentation.lighting.grid(),
         camera: [cam_x, cam_y],
@@ -1429,8 +1428,8 @@ pub(crate) fn build_overlay_instances(
         let type_ref = obj.type_ref();
         let name = sim.interner().resolve(type_ref);
         let (is_animated, spawns_tiberium) = *type_flags.entry(type_ref).or_insert_with(|| {
-            let terrain_type = crate::app::state::active_rules(frontend, match_state)
-                .and_then(|rules| rules.terrain_object_type_case_insensitive(name));
+            let terrain_type =
+                rules.and_then(|rules| rules.terrain_object_type_case_insensitive(name));
             (
                 terrain_type.is_some_and(|terrain_type| terrain_type.is_animated),
                 terrain_type.is_some_and(|terrain_type| terrain_type.spawns_tiberium),

@@ -245,6 +245,8 @@ impl App {
         shell_layout: &ShellLayout,
         maps: &Maps,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &mut crate::app::shell_rules::ShellRules,
         process_assets: &mut ProcessAssets,
         strings: &Strings,
         sfx_player: &mut Option<SfxPlayer>,
@@ -258,6 +260,7 @@ impl App {
         if !Self::prepare_multiplayer_settings(
             frontend,
             match_state,
+            shell_rules,
             process_assets,
             random,
             crate::app::match_runtime::session::SessionMode::Lan,
@@ -294,11 +297,22 @@ impl App {
             shell_layout,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             &mut sounds,
         );
-        play_ui_sounds(frontend, match_state, process_assets, sfx_player, sounds);
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
+            sfx_player,
+            sounds,
+        );
         App::destroy_current_shell_dialog(frontend, dialogs);
         let route = ShellRoute::LanLobby;
         App::show_shell_page(frontend, dialogs, route, PAGE.dialog);
@@ -327,6 +341,10 @@ impl App {
     /// join it.
     pub(crate) fn reopen_lan_room(state: &mut AppState) {
         let rematch = state.match_state.session.take_network_room_return();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         Self::open_lan_lobby(
             &state.platform,
             &state.renderer,
@@ -335,6 +353,8 @@ impl App {
             &state.shell_layout,
             &state.maps,
             &mut state.match_state,
+            rules_source,
+            &mut state.shell_rules,
             &mut state.process_assets,
             &state.strings,
             &mut state.audio.sfx_player,
@@ -360,6 +380,14 @@ impl App {
                     .match_state
                     .session
                     .wait_for_lan_room(host, game_id, Instant::now());
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 append_chat(
                     &state.renderer,
                     &mut state.frontend,
@@ -367,6 +395,7 @@ impl App {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     LanChatLine {
@@ -544,6 +573,7 @@ pub(crate) fn append_chat(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     line: LanChatLine,
@@ -555,6 +585,7 @@ pub(crate) fn append_chat(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         line,
@@ -571,6 +602,7 @@ pub(crate) fn append_chat_sent_at(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     line: LanChatLine,
@@ -592,6 +624,7 @@ pub(crate) fn append_chat_sent_at(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         setup,
@@ -611,6 +644,7 @@ pub(crate) fn append_room_chat(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     line: LanChatLine,
@@ -622,6 +656,7 @@ pub(crate) fn append_room_chat(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         line,
@@ -637,6 +672,7 @@ pub(crate) fn append_room_chat_sent_at(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     line: LanChatLine,
@@ -650,6 +686,7 @@ pub(crate) fn append_room_chat_sent_at(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             true,
@@ -665,6 +702,7 @@ pub(crate) fn append_room_chat_sent_at(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             line,
@@ -683,6 +721,7 @@ pub(crate) fn append_wol_lobby_chat(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     line: LanChatLine,
@@ -695,6 +734,7 @@ pub(crate) fn append_wol_lobby_chat(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         false,
@@ -711,6 +751,7 @@ fn append_chat_to(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     setup: bool,
@@ -735,6 +776,7 @@ fn append_chat_to(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
         );
@@ -807,6 +849,7 @@ pub(crate) fn report_error(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -821,6 +864,7 @@ pub(crate) fn report_error(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         LanChatLine {
@@ -842,6 +886,8 @@ pub(crate) fn dispatch(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -863,6 +909,8 @@ pub(crate) fn dispatch(
             shell_layout,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             sounds,
@@ -927,6 +975,11 @@ pub(crate) fn dispatch(
                     shell_layout,
                     maps,
                     match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     process_assets,
                     strings,
                     sounds,
@@ -991,6 +1044,11 @@ pub(crate) fn dispatch(
                 shell_layout,
                 maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
                 strings,
                 LanChatLine {
@@ -1028,6 +1086,8 @@ pub(crate) fn service_event(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1051,6 +1111,11 @@ pub(crate) fn service_event(
                     shell_layout,
                     maps,
                     match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     process_assets,
                     strings,
                     sounds,
@@ -1076,6 +1141,8 @@ pub(crate) fn service_event(
                 shell_layout,
                 maps,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 sounds,
@@ -1103,6 +1170,11 @@ pub(crate) fn service_event(
                 shell_layout,
                 maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
                 strings,
                 sounds,
@@ -1179,6 +1251,8 @@ fn rejoin_host(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1206,6 +1280,11 @@ fn rejoin_host(
                 shell_layout,
                 maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
                 strings,
                 sounds,
@@ -1221,6 +1300,7 @@ fn rejoin_host(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
         LanChatLine {
@@ -1250,6 +1330,7 @@ fn discovery_notice(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1283,6 +1364,7 @@ fn discovery_notice(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         LanChatLine {
@@ -1441,6 +1523,10 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     let actions = crate::ui::lan_shell::key(controller, &mut runtime.lobby, code, text);
     for action in actions {
         let mut sounds = UiSounds::default();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         let step = dispatch(
             &state.platform,
             &state.renderer,
@@ -1449,15 +1535,23 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
             &state.shell_layout,
             &state.maps,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut sounds,
             action,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -1644,6 +1738,8 @@ fn lobby_command(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     sounds: &mut UiSounds,
@@ -1662,6 +1758,8 @@ fn lobby_command(
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         sounds,
@@ -1676,9 +1774,15 @@ fn handle_events(state: &mut AppState) {
     let mut sounds = UiSounds::default();
     let events = App::shell_page_events(&mut state.dialogs, &mut sounds, false);
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );
@@ -1709,6 +1813,10 @@ fn handle_events(state: &mut AppState) {
             PageEvent::Activated(id)
             | PageEvent::Toggled(id @ (OBSERVER_TOGGLE | OBSERVER_IMAGE), _) => {
                 let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 let step = lobby_command(
                     &state.platform,
                     &state.renderer,
@@ -1717,15 +1825,23 @@ fn handle_events(state: &mut AppState) {
                     &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut sounds,
                     id,
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -1745,6 +1861,10 @@ fn handle_events(state: &mut AppState) {
                     .flatten();
                 for action in selection.into_iter().chain(join) {
                     let mut sounds = UiSounds::default();
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     let step = dispatch(
                         &state.platform,
                         &state.renderer,
@@ -1753,15 +1873,23 @@ fn handle_events(state: &mut AppState) {
                         &state.shell_layout,
                         &state.maps,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut sounds,
                         action,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -1770,9 +1898,15 @@ fn handle_events(state: &mut AppState) {
                     }
                 }
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     UiSound::GenericClick.into(),
                 );
@@ -1790,9 +1924,15 @@ fn handle_events(state: &mut AppState) {
                     .is_some_and(|runtime| runtime.lobby.select_player(row as usize))
                 {
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         UiSound::GenericClick.into(),
                     );
@@ -1828,6 +1968,14 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             "VERA:LanJoinNoAnswer"
         };
         let mut sounds = UiSounds::default();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         report_error(
             &state.renderer,
             &mut state.frontend,
@@ -1835,15 +1983,22 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             &mut sounds,
             key,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );

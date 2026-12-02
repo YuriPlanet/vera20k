@@ -26,7 +26,6 @@
 //! it, and it ends when its transport is lost, is stopped (the Stop key),
 //! gets a new ferry order, is found away from its route, or another match starts.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
     ordinary_cell_move_goal_with, preferred_local_owner_name, try_schedule_command,
 };
@@ -910,8 +909,9 @@ pub(crate) fn hotkey_pressed(match_state: &mut MatchState) {
 /// sounds (`StartPlanningModeSound`, `EndPlanningModeSound`), as the key does
 /// there.
 pub(crate) fn via_key_edge(
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     physical: winit::keyboard::KeyCode,
     down: bool,
 ) {
@@ -924,14 +924,16 @@ pub(crate) fn via_key_edge(
     if !changed {
         return;
     }
-    let sound = crate::app::state::active_rules(frontend, match_state).and_then(|rules| {
-        if down {
-            rules.general.start_planning_mode_sound.as_deref()
-        } else {
-            rules.general.end_planning_mode_sound.as_deref()
-        }
-        .map(|name| rules.sound_name(name))
-    });
+    let sound =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| {
+                if down {
+                    rules.general.start_planning_mode_sound.as_deref()
+                } else {
+                    rules.general.end_planning_mode_sound.as_deref()
+                }
+                .map(|name| rules.sound_name(name))
+            });
     if let Some(sound_id) = sound {
         match_state
             .match_audio

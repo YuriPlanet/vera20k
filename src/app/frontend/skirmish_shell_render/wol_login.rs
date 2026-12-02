@@ -10,7 +10,6 @@ use super::gui_paint::{self, EditFace, GuiStyle, HostRows};
 use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -33,7 +32,7 @@ pub(crate) fn paint_wol_login_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     login: &WolLoginState,
     layout: &WolLoginLayout,
@@ -90,7 +89,7 @@ pub(crate) fn paint_wol_login_children(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             gui,
             root,
@@ -110,7 +109,7 @@ pub(crate) fn paint_wol_login_children(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             gui,
             *panel,
@@ -134,7 +133,7 @@ pub(crate) fn paint_wol_login_children(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             Some(atlas),
             gui,
@@ -154,7 +153,7 @@ pub(crate) fn paint_wol_account_form(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     form: &WolAccountForm,
     layout: &WolAccountFormLayout,
@@ -205,7 +204,7 @@ pub(crate) fn paint_wol_account_form(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         ui.gui(),
         root,
