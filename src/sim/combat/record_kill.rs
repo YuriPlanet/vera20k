@@ -3,6 +3,8 @@
 //! concrete-class and base Tag prefixes before the arithmetic/accounting continuation.
 
 use super::*;
+use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::CallFollowUps;
 
 /// Pay one kill's veterancy award ([`record_kill_and_award`]'s `points`); the
@@ -525,6 +527,36 @@ fn record_kill_and_award(
     promote_now
 }
 
+/// The Wasm module `FatalDamage` of [`Simulation::record_the_kill`], which
+/// raises it: one flag check without a listener; nothing for a victim whose
+/// Strength a damage commit already zeroed (that commit raised it).
+#[must_use = "raise it (Simulation::raise_module_event)"]
+fn module_fatal_without_damage(
+    trigger_runtime: &TriggerRuntime,
+    entities: &EntityStore,
+    victim_id: u64,
+    source: KillSource,
+) -> Option<ModuleEvent> {
+    use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
+    if !trigger_runtime.module_listens(EVENT_FATAL_DAMAGE) {
+        return None;
+    }
+    let health = entities
+        .get(victim_id)
+        .map(|victim| victim.health.current())
+        .filter(|&health| health > 0)?;
+    let killer = match source {
+        KillSource::Techno(Some(killer)) => killer,
+        _ => 0,
+    };
+    Some(ModuleEvent {
+        other: killer,
+        value: i64::from(health),
+        at_subject: true,
+        ..ModuleEvent::new(EVENT_FATAL_DAMAGE, victim_id)
+    })
+}
+
 impl crate::sim::world::Simulation {
     /// Original virtual E0/E4 world entry, including Unit744720's E0 prefix.
     /// Base702D40/703230 captures CostOf after the Unit callbacks and before
@@ -548,49 +580,17 @@ impl crate::sim::world::Simulation {
         callback: KillCallback,
         mut context: crate::sim::world::UninitContext<'_>,
     ) {
-        if matches!(callback, KillCallback::Terminal) {
-            self.raise_module_fatal_without_damage(victim_id, source, &mut context);
+        if matches!(callback, KillCallback::Terminal)
+            && let Some(event) = module_fatal_without_damage(
+                &self.trigger_runtime,
+                &self.substrate.entities,
+                victim_id,
+                source,
+            )
+        {
+            self.raise_module_event(context.rules(), context.effects(), event);
         }
         self.record_the_kill_by_warhead(victim_id, source, callback, -1, context);
-    }
-
-    /// The Wasm module `FatalDamage` of [`Self::record_the_kill`]: one flag
-    /// check without a listener; nothing for a victim whose Strength a
-    /// damage commit already zeroed (that commit raised it).
-    fn raise_module_fatal_without_damage(
-        &mut self,
-        victim_id: u64,
-        source: KillSource,
-        context: &mut crate::sim::world::UninitContext<'_>,
-    ) {
-        use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
-        if !self.trigger_runtime.module_listens(EVENT_FATAL_DAMAGE) {
-            return;
-        }
-        let Some(health) = self
-            .substrate
-            .entities
-            .get(victim_id)
-            .map(|victim| victim.health.current())
-            .filter(|&health| health > 0)
-        else {
-            return;
-        };
-        let killer = match source {
-            KillSource::Techno(Some(killer)) => killer,
-            _ => 0,
-        };
-        let rules = context.rules();
-        self.raise_module_event(
-            rules,
-            context.effects(),
-            crate::sim::ext_modules::ModuleEvent {
-                other: killer,
-                value: i64::from(health),
-                at_subject: true,
-                ..crate::sim::ext_modules::ModuleEvent::new(EVENT_FATAL_DAMAGE, victim_id)
-            },
-        );
     }
 
     /// [`Self::record_the_kill`] from a kill path that knows the lethal

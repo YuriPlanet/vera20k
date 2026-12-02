@@ -73,6 +73,7 @@ use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -550,7 +551,14 @@ impl Simulation {
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
-            self.raise_module_target_changed(rules, effects, owner, before);
+            if let Some(event) = ModuleEvent::target_changed(
+                &self.trigger_runtime,
+                &self.substrate.entities,
+                owner,
+                before,
+            ) {
+                self.raise_module_event(rules, effects, event);
+            }
             assign_null_destination(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -1740,8 +1748,15 @@ impl Simulation {
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
-            if let Some(source) = source {
-                self.raise_module_target_changed(rules, effects, source, before);
+            if let Some(source) = source
+                && let Some(event) = ModuleEvent::target_changed(
+                    &self.trigger_runtime,
+                    &self.substrate.entities,
+                    source,
+                    before,
+                )
+            {
+                self.raise_module_event(rules, effects, event);
             }
             return;
         }

@@ -9,6 +9,7 @@ use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandRefusal;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::FrameEffects;
@@ -894,7 +895,7 @@ pub(crate) fn place_production_with_overlays<'k>(
         object,
     );
     // Wasm module `Birth` (RFC 0001 appendix 4.3), the yard as producer.
-    sim.raise_module_birth(rules, effects, new_sid, Some(yard));
+    sim.raise_module_event(rules, effects, ModuleEvent::birth(new_sid, Some(yard)));
     Ok(())
 }
 

@@ -66,6 +66,7 @@ use crate::sim::combat::{
 };
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -1140,7 +1141,7 @@ impl Simulation {
                 );
             }
             // Wasm module `Crushed` on the victim, before its kill.
-            self.raise_module_crushed(rules, effects, victim, id);
+            self.raise_module_event(rules, effects, ModuleEvent::crushed(victim, id));
             let mut context = UninitContext::new(rules).with_effects(effects);
             if !self.record_manipulated_kill(victim, id, context.reborrow()) {
                 self.record_the_kill(

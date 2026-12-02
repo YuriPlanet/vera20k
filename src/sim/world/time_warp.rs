@@ -17,6 +17,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
 use crate::sim::components::DriveCoord;
 use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
@@ -285,7 +286,9 @@ impl Simulation {
             match placed {
                 // Wasm module `Birth` (RFC 0001 appendix 4.3) for the
                 // recreated object.
-                Some(placed) => self.raise_module_birth(rules, frame_effects, placed, None),
+                Some(placed) => {
+                    self.raise_module_event(rules, frame_effects, ModuleEvent::birth(placed, None))
+                }
                 //50D421/50D507 call F8 even after the placement method
                 // has already uninitialized a failed new object. Preserve
                 // the shared owner's repeated lifecycle/queue semantics.

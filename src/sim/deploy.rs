@@ -785,7 +785,7 @@ pub(crate) fn infantry_request_deploy(
 /// Original controls: tools/spatial_oracle/infantry_deploy_action.json.
 /// Answers whether the infantry deployed (27) rather than undeployed (31),
 /// for the caller's Wasm module `Deployed` event
-/// ([`Simulation::raise_module_deployed`]).
+/// ([`ModuleEvent::deployed`](crate::sim::ext_modules::ModuleEvent::deployed)).
 pub(crate) fn infantry_deploy_completion(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,

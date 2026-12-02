@@ -109,6 +109,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::FactoryType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -605,7 +606,7 @@ impl Simulation {
         // Wasm module `Birth`, the building as `other`, once out of the
         // placement bracket.
         if placed {
-            self.raise_module_birth(rules, effects, id, Some(building_id));
+            self.raise_module_event(rules, effects, ModuleEvent::birth(id, Some(building_id)));
         }
         placed
     }
@@ -922,7 +923,7 @@ impl Simulation {
         //738364..73837A, after Unlimbo, health, Scatter, mission and Select.
         self.trigger_runtime.transfer_object_tag(unit_id, id);
         // Wasm module `Birth`, the vehicle as `other`, after the Tag moved.
-        self.raise_module_birth(rules, effects, id, Some(unit_id));
+        self.raise_module_event(rules, effects, ModuleEvent::birth(id, Some(unit_id)));
     }
 
     /// The passenger block of `UnitClass::ReceiveDamage`
@@ -1525,7 +1526,7 @@ impl Simulation {
                 self.substrate.queue_crew_mission(id, MissionType::Move);
                 self.object_placement_scope.close(bracket);
                 // Wasm module `Birth`, the sold building as `other`.
-                self.raise_module_birth(rules, effects, id, Some(building_id));
+                self.raise_module_event(rules, effects, ModuleEvent::birth(id, Some(building_id)));
                 spawned = true;
             }
         }

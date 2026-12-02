@@ -17,6 +17,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
 use crate::sim::control_authority::{CommandCapability, ControlScope};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -452,13 +453,9 @@ impl Simulation {
                 }
                 // Wasm module `ThievedBy` (stock 3) on the stolen vehicle,
                 // the thief as `other`, before the thief leaves.
-                self.raise_module_infiltration_event(
-                    rules,
-                    context.effects(),
-                    3,
-                    target_id,
-                    actor_id,
-                );
+                if let Some(event) = ModuleEvent::infiltration(3, target_id, actor_id) {
+                    self.raise_module_event(rules, context.effects(), event);
+                }
                 self.uninit_with_context(actor_id, context);
                 return Ok(VehicleCaptureOutcome {
                     consumed: true,
@@ -3492,13 +3489,9 @@ impl Simulation {
                 );
                 // Wasm module `SpiedBy` (stock 2) on the building, the spy
                 // as `other`, before the spy leaves (`ext_modules::events`).
-                self.raise_module_infiltration_event(
-                    rules,
-                    frame_effects,
-                    2,
-                    building_id,
-                    infantry_id,
-                );
+                if let Some(event) = ModuleEvent::infiltration(2, building_id, infantry_id) {
+                    self.raise_module_event(rules, frame_effects, event);
+                }
             }
             true
         } else {

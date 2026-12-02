@@ -13,6 +13,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -535,12 +536,14 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 Some(self.rules.overlay_registry()),
             );
             // Wasm module `TargetChanged` after the store (`0x006FCF3E`).
-            sim.raise_module_target_changed(
-                self.rules,
-                &mut self.frame_effects,
+            if let Some(event) = ModuleEvent::target_changed(
+                &sim.trigger_runtime,
+                &sim.substrate.entities,
                 prepared.receiver,
                 before,
-            );
+            ) {
+                sim.raise_module_event(self.rules, &mut self.frame_effects, event);
+            }
         }
         //51B2B1..51B33F: an Infiltrate= infantryman with no NavCom heads for
         // a building target it may enter (vt+0x480(target, 1)).

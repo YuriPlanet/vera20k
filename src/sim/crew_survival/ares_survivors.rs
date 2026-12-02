@@ -11,6 +11,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::scatter_cell_objects;
 use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head};
@@ -450,7 +451,8 @@ impl Simulation {
                         ) {
                             self.trigger_runtime.transfer_object_tag(unit_id, id);
                             // Wasm module `Birth`, the vehicle as `other`.
-                            self.raise_module_birth(rules, effects, id, Some(unit_id));
+                            let birth = ModuleEvent::birth(id, Some(unit_id));
+                            self.raise_module_event(rules, effects, birth);
                         } else {
                             self.discard_ares_pilot(id, dying, rules, effects);
                         }

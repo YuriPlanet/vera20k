@@ -68,6 +68,7 @@ use super::factory_lifecycle::{
 use super::production_queue::exit_produced_object;
 use super::production_tech::production_category_for_object;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -215,7 +216,7 @@ fn exit_finished_object(
             );
             // Wasm module `Birth` (RFC 0001 appendix 4.3), the factory as
             // producer.
-            sim.raise_module_birth(rules, effects, product, Some(building));
+            sim.raise_module_event(rules, effects, ModuleEvent::birth(product, Some(building)));
             // CompletedProduction lets the placed object go; the delete
             // finds none to abandon.
             sim.production

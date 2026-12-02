@@ -11,6 +11,7 @@
 use super::CarrierLink;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::passenger::remove_gunner;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
@@ -115,13 +116,9 @@ pub fn depart_cargo_head(
     // Wasm module `TransportExited` and `PassengerRemoved` (RFC 0001
     // appendix 4.3), once the route placed the passenger.
     if result.is_ok() {
-        sim.raise_module_passenger_removed(
-            rules,
-            effects,
-            transport_id,
-            passenger_id,
-            passenger_size,
-        );
+        for event in ModuleEvent::passenger_removed(transport_id, passenger_id, passenger_size) {
+            sim.raise_module_event(rules, effects, event);
+        }
     }
     if let Err(failure) = result.as_ref()
         && route != DepartureRoute::Hospital

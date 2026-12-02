@@ -13,6 +13,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{AnimClassSpawnDescriptor, NavTargetRef};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -116,7 +117,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.is_fully_deployed() != deployed)
         {
-            self.raise_module_deployed(rules, effects, id, None, !deployed);
+            self.raise_module_event(rules, effects, ModuleEvent::deployed(id, None, !deployed));
         }
         // Ares 3.0 UnitClass_Mi_Unload_SimpleDeployer (1004C070, hook
         // 0x73DE90), past the updater: a deployed (6E0) unit whose type has

@@ -29,6 +29,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_at_per_cell;
 use crate::sim::houses::Houses;
@@ -802,7 +803,7 @@ impl Simulation {
             }
             self.free_all_captures(victim, rules, registry, effects);
             // Wasm module `Crushed` on the victim, before its kill.
-            self.raise_module_crushed(rules, effects, victim, id);
+            self.raise_module_event(rules, effects, ModuleEvent::crushed(victim, id));
             // `UnitClass::Crush_Or_Prescatter_Cell @ 0x007416A0`: the
             // victim records its kill by the crusher (vtable `+0xE0`,
             // `0x007418F0`) and is UnInit (vtable `+0xF8`, `0x00741910`),

@@ -780,9 +780,10 @@ pub(crate) enum CallFollowUp {
         registry: bool,
     },
     /// The FootClass passes of Ares trigger action 147
-    /// ([`Simulation::ares_kill_tagged_drivers`]) for the live trigger
-    /// `live`, giving each driver-killed Foot to `owner`: the action's last
-    /// act, which it answered at once.
+    /// ([`crate::sim::trigger_runtime::KillDriverPasses`]) for the live
+    /// trigger `live`, giving each driver-killed Foot to `owner`
+    /// ([`Simulation::ares_replace_driver`]): the action's last act, which it
+    /// answered at once.
     KillDrivers {
         live: usize,
         owner: InternedId,
@@ -1942,7 +1943,29 @@ impl Simulation {
                     registry,
                 } => {
                     let registry = registry.then(|| rules.overlay_registry());
-                    self.ares_kill_tagged_drivers(live, owner, rules, registry, frame_effects);
+                    // TActionExt::Execute (`100396C0`): each Foot the passes
+                    // answer goes through KillDriver (`100456D0`).
+                    let mut passes = crate::sim::trigger_runtime::KillDriverPasses::new(live);
+                    while let Some(foot) = passes.next(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
+                        &self.interner,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.trigger_runtime,
+                        self.session.binary_frame(),
+                        rules,
+                    ) {
+                        let replaced = self.ares_replace_driver(
+                            foot,
+                            None,
+                            owner,
+                            false,
+                            rules,
+                            registry,
+                            frame_effects,
+                        );
+                        passes.replaced(replaced);
+                    }
                 }
                 CallFollowUp::KillDriver {
                     target,

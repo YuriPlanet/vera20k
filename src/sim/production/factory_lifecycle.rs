@@ -27,6 +27,7 @@ use crate::sim::cheats::trainer_owner;
 use crate::sim::command::CommandRefusal;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
@@ -997,7 +998,7 @@ pub(in crate::sim) fn release_delivered_mobile(
             object,
         );
         // Wasm module `Birth` (RFC 0001 appendix 4.3).
-        sim.raise_module_birth(rules, effects, product, None);
+        sim.raise_module_event(rules, effects, ModuleEvent::birth(product, None));
     }
 }
 

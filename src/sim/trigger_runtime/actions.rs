@@ -19,6 +19,7 @@ use crate::sim::anim_class::trigger_play_anim_at_waypoint;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -268,7 +269,7 @@ impl Simulation {
         );
         // Wasm module `Birth` (RFC 0001 appendix 4.3) after 6E4200's
         // Grand_Opening.
-        self.raise_module_birth(rules, frame_effects, created, None);
+        self.raise_module_event(rules, frame_effects, ModuleEvent::birth(created, None));
         true
     }
 
@@ -1230,14 +1231,26 @@ impl Simulation {
                 ) else {
                     return false;
                 };
-                self.control_house_buildings(
+                // 50D290/50D2D0 walk the source House's buildings backwards:
+                // ChangeOwner, then the +2E0/+2CC writes, for each one.
+                let mut walk = crate::sim::capture_manager::HouseControlWalk::new(
+                    &self.houses,
                     owner,
                     selected,
                     action.kind == 124,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
                 );
+                while let Some((id, destination)) =
+                    walk.next(&self.houses, &self.substrate.entities)
+                {
+                    self.change_owner_with_rules(
+                        id,
+                        destination,
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                    );
+                    walk.after_change_owner(&mut self.substrate.entities, id);
+                }
             }
             36 => {
                 let (Some(live), Some(owner), Some(value)) =
@@ -1490,10 +1503,24 @@ impl Simulation {
                 let Some(waypoint) = value else {
                     return false;
                 };
-                return self.trigger_conceal_at_waypoint(
-                    waypoint,
-                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-                );
+                // Execute1016DE8B7 ->6E1A70: Map567F70 conceals each
+                // represented map's circle, then Map578100 updates that map
+                // before the next one. The tests' `trigger_conceal_at_waypoint`
+                // (shroud_refresh_tests.rs) runs this same sequence.
+                let mut conceal_context =
+                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
+                let mut area = match self.trigger_conceal_area(waypoint, &conceal_context) {
+                    std::ops::ControlFlow::Continue(area) => area,
+                    std::ops::ControlFlow::Break(handled) => return handled,
+                };
+                while let Some(viewer) = area.conceal_next_map(
+                    &mut self.fog,
+                    self.map.resolved_terrain.as_ref(),
+                    &conceal_context,
+                ) {
+                    self.update_shroud_edges(viewer, conceal_context.reborrow());
+                }
+                return true;
             }
             18 => {
                 let Some(waypoint) = value else {

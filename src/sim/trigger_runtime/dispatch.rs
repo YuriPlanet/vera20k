@@ -12,6 +12,7 @@ use super::{
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::raise_module_global_stock_event;
 use crate::sim::ext_modules::raise_module_line_events;
 use crate::sim::houses::Houses;
@@ -331,14 +332,9 @@ impl Simulation {
                 source: input.source,
                 ares_source: input.ares_source,
             };
-            self.raise_module_stock_object_event(
-                context.rules(),
-                context.effects(),
-                input.kind,
-                subject,
-                other,
-                stock,
-            );
+            if let Some(event) = ModuleEvent::stock_object(input.kind, subject, other, stock) {
+                self.raise_module_event(context.rules(), context.effects(), event);
+            }
         }
         tag.is_some()
     }

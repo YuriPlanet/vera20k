@@ -45,6 +45,7 @@ use crate::sim::world::world_commands::object_deselect;
 use crate::sim::world::world_hash::shared_cell_dummy_retained;
 use crate::sim::world::world_orders::house_is_human_player;
 use crate::sim::{pathfinding::PathGrid, vision};
+use std::ops::ControlFlow;
 
 /// The clients on which `HouseClass::IsHumanPlayer @ 0x0050B6F0` passes for
 /// a house ([`Simulation::human_player_client_set`]), read as a slice.
@@ -394,6 +395,45 @@ pub(crate) fn deselect_over_player_shroud(
     }
 }
 
+/// Map567F70's circle around Action101's waypoint and the represented maps
+/// it conceals ([`Simulation::trigger_conceal_area`]). Action101's world
+/// caller (`execute_live_trigger_action`) walks the maps in order:
+/// [`Self::conceal_next_map`] conceals one, then the caller runs its
+/// Map578100 update ([`Simulation::update_shroud_edges`]) before the next.
+pub(crate) struct ConcealArea {
+    /// The represented maps not walked yet, in [`represented_player_maps`]
+    /// order.
+    viewers: std::vec::IntoIter<InternedId>,
+    /// The circle's cells ([`vision::conceal_area_cells`]).
+    cells: Vec<(u16, u16)>,
+}
+
+impl ConcealArea {
+    /// The next represented map whose House+240 is still clear, read after
+    /// the previous map's Map578100 update, with Map567F70's cell receiver
+    /// run on each cell of the circle; a map revealed whole is skipped.
+    /// `None` once every map is walked.
+    #[must_use = "run the map's Map578100 update (Simulation::update_shroud_edges)"]
+    pub(crate) fn conceal_next_map(
+        &mut self,
+        fog: &mut FogState,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        context: &UninitContext<'_>,
+    ) -> Option<InternedId> {
+        let viewer = self
+            .viewers
+            .find(|&viewer| !fog.whole_map_revealed_for_owner(viewer))?;
+        for &cell in &self.cells {
+            let native_cells = context
+                .terrain()
+                .or(resolved_terrain)
+                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            fog.conceal_map_cell(viewer, cell, native_cells.as_ref());
+        }
+        Some(viewer)
+    }
+}
+
 impl Simulation {
     /// Original Execute1016DE8B7 ->6E1A70 ->567F70 ->578100. Action+90
     /// names the waypoint; current Player+240 gates both local conceal and
@@ -403,26 +443,34 @@ impl Simulation {
     /// with their own owners. Steam gamemd, executed13 empty-resident
     /// controls in tools/spatial_oracle/trigger_conceal_area.json. No own
     /// RNG draw, timer or detach; resident callbacks use5865F0's owner.
-    pub(crate) fn trigger_conceal_at_waypoint(
-        &mut self,
+    ///
+    /// This answers 6E1A70's admission and Map567F70's circle: `Break` with
+    /// Action101's answer when nothing is concealed (false without a
+    /// represented map or a terrain, true when every map is revealed whole),
+    /// otherwise the [`ConcealArea`]. Action101's world caller
+    /// (`execute_live_trigger_action`) conceals it map by map and runs each
+    /// map's Map578100 update ([`Self::update_shroud_edges`]) before the
+    /// next, then answers true.
+    pub(crate) fn trigger_conceal_area(
+        &self,
         index: i32,
-        mut context: UninitContext<'_>,
-    ) -> bool {
+        context: &UninitContext<'_>,
+    ) -> ControlFlow<bool, ConcealArea> {
         let viewers = represented_player_maps(&self.session, &self.houses);
         if viewers.is_empty() {
-            return false;
+            return ControlFlow::Break(false);
         }
         if viewers
             .iter()
             .all(|&viewer| self.fog.whole_map_revealed_for_owner(viewer))
         {
-            return true;
+            return ControlFlow::Break(true);
         }
         let rules = context.rules();
         let cell = self.session.waypoint_cell(index).unwrap_or((0, 0));
         let coord = {
             let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
-                return false;
+                return ControlFlow::Break(false);
             };
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
             let bridge = cells.flags(cells.lookup(cell)) & 0x100 != 0
@@ -447,21 +495,10 @@ impl Simulation {
                 trace.walks.push(cells.clone());
             }
         });
-        for viewer in viewers {
-            if self.fog.whole_map_revealed_for_owner(viewer) {
-                continue;
-            }
-            for &cell in &cells {
-                let native_cells = context
-                    .terrain()
-                    .or(self.map.resolved_terrain.as_ref())
-                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                self.fog
-                    .conceal_map_cell(viewer, cell, native_cells.as_ref());
-            }
-            self.update_shroud_edges(viewer, context.reborrow());
-        }
-        true
+        ControlFlow::Continue(ConcealArea {
+            viewers: viewers.into_iter(),
+            cells,
+        })
     }
 
     /// Logic55B29A/55B2AD's admission is outside the578100 owner: Action101
@@ -506,7 +543,12 @@ impl Simulation {
     /// leaves the shared cursor and the canonical Dummy as the complete walk
     /// does, and falls back to that walk when a callback moves the cursor.
     /// Tests visiting every cell take the complete walk.
-    fn update_shroud_edges(
+    ///
+    /// Action101's world caller (`execute_live_trigger_action`) runs it for
+    /// each map [`ConcealArea::conceal_next_map`] conceals, and
+    /// [`Self::tick_pending_shroud_conceal`] for every map on each 120th
+    /// frame.
+    pub(crate) fn update_shroud_edges(
         &mut self,
         viewer: crate::sim::intern::InternedId,
         context: UninitContext<'_>,

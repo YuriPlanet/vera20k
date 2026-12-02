@@ -3,7 +3,8 @@
 //!
 //! - SW_DropPod::Activate (`0x10070E40`, [`launch`]) draws how many units to
 //!   drop and, per try, which type, and lands each through
-//!   TechnoExt::CreateWithDroppod (`0x10044030`, [`create_with_drop_pod`]).
+//!   TechnoExt::CreateWithDroppod (`0x10044030`): [`create_with_drop_pod`],
+//!   the pod's two Move_To calls, then [`finish_create_with_drop_pod`].
 //! - gamemd's DropPodLocomotionClass has no stock installer (its CLSID's one
 //!   installer `0x004DB8A0` has no references), so only this launch reaches
 //!   it. Its Move_To (`0x004B6040`, [`Simulation::drop_pod_move_to`]) puts the
@@ -117,10 +118,12 @@ impl DropPodFlight {
 /// veterancy to the value when lower, takes the nearby Wheel cell of the
 /// current cell (`MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` with
 /// Normal, 1x1, no zone, gate or target) and lands it there
-/// ([`create_with_drop_pod`]). Unless that finished the drop, a draw picks
-/// the first of the eight neighbours of that cell, walked from it, the
-/// object may enter (`IsCellOccupied`, vt+0x1AC, `(-1, -1, NULL, 1)`), which
-/// becomes the current cell; an object still in limbo is deleted.
+/// (CreateWithDroppod: [`create_with_drop_pod`], the pod's two Move_To calls
+/// ([`Simulation::drop_pod_move_to`]) and [`finish_create_with_drop_pod`]).
+/// Unless that finished the drop, a draw picks the first of the eight
+/// neighbours of that cell, walked from it, the object may enter
+/// (`IsCellOccupied`, vt+0x1AC, `(-1, -1, NULL, 1)`), which becomes the
+/// current cell; an object still in limbo is deleted.
 pub(super) fn launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -234,7 +237,17 @@ pub(super) fn launch(
             y: i32::from(found.1) * 256 + 128,
             z: 0,
         };
-        if create_with_drop_pod(sim, rules, id, landing, registry, effects) {
+        let landed = if create_with_drop_pod(sim, rules, id, landing, registry) {
+            // SetDestination's Foot tail (`0x004D94B0`) reaches the pod's
+            // Move_To.
+            sim.drop_pod_move_to(id, landing, rules, registry, effects);
+            // Locomotor->Move_To(XYZ) (`0x100440C9`).
+            sim.drop_pod_move_to(id, landing, rules, registry, effects);
+            finish_create_with_drop_pod(sim, rules, id)
+        } else {
+            false
+        };
+        if landed {
             count -= 1;
             if count == 0 {
                 return true;
@@ -336,21 +349,25 @@ fn can_enter(
     .is_ok_and(|code| code == 0)
 }
 
-/// TechnoExt::CreateWithDroppod (`0x10044030`): the Foot lands at `coord`
-/// from a drop pod. Its cell must be open to it (IsCellOccupied with
-/// `(-1, -1, NULL, 0)`). Then the pod piggybacks its locomotor, the Foot
-/// moves to the coordinate at Z 0, takes the cell as its destination (the
-/// Foot tail publishes NavCom and calls the pod's Move_To, which puts the
-/// Foot in the air), the pod is sent there again (ignored once it has a
-/// destination) and the Foot faces north. Out of limbo it queues Guard and
-/// commences it, and the landing counts.
+/// TechnoExt::CreateWithDroppod (`0x10044030`) up to its Move_To calls, for
+/// the Foot to land at `coord` from a drop pod. Its cell must be open to it
+/// (IsCellOccupied with `(-1, -1, NULL, 0)`): false, and the landing does
+/// not count, when it is not. Then the pod piggybacks its locomotor, the
+/// Foot moves to the coordinate at Z 0 and takes the cell as its
+/// destination, whose Foot tail publishes NavCom.
+///
+/// True owes the pod's Move_To to `coord` twice
+/// ([`Simulation::drop_pod_move_to`]), which [`launch`] makes: the Foot
+/// tail's, which puts the Foot in the air, then CreateWithDroppod's own
+/// (`0x100440C9`), ignored once the pod has a destination. Then
+/// [`finish_create_with_drop_pod`] answers whether the landing counts.
+#[must_use = "true owes drop_pod_move_to twice, then finish_create_with_drop_pod"]
 pub(crate) fn create_with_drop_pod(
     sim: &mut Simulation,
     rules: &RuleSet,
     id: u64,
     coord: DriveCoord,
     registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
 ) -> bool {
     // GetCellAt(CoordStruct), toward zero.
     let cell = ((coord.x / 256) as i16, (coord.y / 256) as i16);
@@ -408,16 +425,21 @@ pub(crate) fn create_with_drop_pod(
         registry,
     );
     // SetDestination(cell, true) (vt+0x480), through the Foot tail
-    // (`0x004D94B0`) to the active locomotor's Move_To: the pod's.
+    // (`0x004D94B0`) to the active locomotor's Move_To: the pod's, which the
+    // caller makes.
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         crate::sim::movement::navcom::publish_nav_com(
             entity,
             NavTargetRef::cell(cell.0 as u16, cell.1 as u16),
         );
     }
-    sim.drop_pod_move_to(id, coord, rules, registry, effects);
-    // Locomotor->Move_To(XYZ) (`0x100440C9`).
-    sim.drop_pod_move_to(id, coord, rules, registry, effects);
+    true
+}
+
+/// The rest of CreateWithDroppod (`0x10044030`) after its two Move_To calls:
+/// the Foot faces north and, out of limbo, queues Guard and commences it.
+/// Answers whether the landing counts.
+fn finish_create_with_drop_pod(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
     // Facing.set(DirStruct()) (`0x100440D9..0x100440F3`).
     let frame = sim.session.binary_frame();
     let Some(entity) = sim.substrate.entities.get_mut(id) else {

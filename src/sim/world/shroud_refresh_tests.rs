@@ -225,6 +225,26 @@ fn conceal_expected_after(topology: &Value, row: &Value) -> BTreeMap<(u16, u16),
     expected
 }
 
+/// Action101 as its world caller (`execute_live_trigger_action`) runs it:
+/// the area [`Simulation::trigger_conceal_area`] answers, then each map's
+/// conceal ([`ConcealArea::conceal_next_map`]) and its Map578100 update.
+fn trigger_conceal_at_waypoint(
+    sim: &mut Simulation,
+    index: i32,
+    mut context: UninitContext<'_>,
+) -> bool {
+    let mut area = match sim.trigger_conceal_area(index, &context) {
+        ControlFlow::Continue(area) => area,
+        ControlFlow::Break(handled) => return handled,
+    };
+    while let Some(viewer) =
+        area.conceal_next_map(&mut sim.fog, sim.map.resolved_terrain.as_ref(), &context)
+    {
+        sim.update_shroud_edges(viewer, context.reborrow());
+    }
+    true
+}
+
 #[test]
 fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
@@ -276,7 +296,9 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
         }
         assert_eq!(rng_hashes(&sim), row["rng_before"], "{}", input["name"]);
         let ((returned, trace), draws) = crate::sim::rng::trace_draws(|| {
-            trace_reveal_calls(|| sim.trigger_conceal_at_waypoint(7, UninitContext::new(&rules)))
+            trace_reveal_calls(|| {
+                trigger_conceal_at_waypoint(&mut sim, 7, UninitContext::new(&rules))
+            })
         });
         assert_eq!(returned, row["result"] == 1, "{}", input["name"]);
         let expected_walk: Vec<_> = row["conceal_probes"]

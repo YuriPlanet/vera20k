@@ -1003,50 +1003,107 @@ pub(crate) fn init_capture_manager(
     })
 }
 
-impl Simulation {
-    /// House50D290 /50D2D0, reached by active TAction123/124 through
-    /// 6E0CA0/6E0D00 (Steam gamemd). Walk the current House
-    /// building list backwards; ChangeOwner callbacks mutate that same list.
-    /// No health/limbo/type filter and no independent ownership copy.
-    pub(crate) fn control_house_buildings(
-        &mut self,
+/// House50D290 /50D2D0, reached by active TAction123/124 through
+/// 6E0CA0/6E0D00 (Steam gamemd): the walk of the source House's building
+/// list backwards. ChangeOwner callbacks mutate that same list, so each step
+/// reads it again at the next lower index. No health/limbo/type filter and
+/// no independent ownership copy.
+///
+/// Action123/124's world caller (`execute_live_trigger_action`) runs the
+/// walk: [`Self::next`] answers a building and its new House, the caller
+/// changes the building's owner (`change_owner_with_rules`), then
+/// [`Self::after_change_owner`] writes its `+0x2E0` and `+0x2CC`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HouseControlWalk {
+    /// The action's incoming House, which takes `selected`'s buildings
+    /// (50D290) or gives back those it took from `selected` (50D2D0).
+    incoming: InternedId,
+    /// The House the action's value selects.
+    selected: InternedId,
+    /// 50D2D0's give-back rather than 50D290's take.
+    restore: bool,
+    /// The walk's place in the source House's list: it reads the entry
+    /// below this index next.
+    index: usize,
+}
+
+impl HouseControlWalk {
+    /// The walk from the end of the source House's building list:
+    /// `selected`'s, whose buildings `incoming` takes (50D290), or with
+    /// `restore` `incoming`'s, whose buildings taken from `selected` go back
+    /// to it (50D2D0).
+    #[must_use = "walk it: next, change_owner_with_rules, then after_change_owner"]
+    pub(crate) fn new(
+        houses: &Houses,
         incoming: InternedId,
         selected: InternedId,
         restore: bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let source = if restore { incoming } else { selected };
-        let destination = if restore { selected } else { incoming };
-        let mut count = self
-            .houses
-            .get(&source)
-            .map_or(0, |house| house.base_projection().buildings().len());
-        while count != 0 {
-            count -= 1;
-            let Some(id) = self
-                .houses
+    ) -> Self {
+        let walk = Self {
+            incoming,
+            selected,
+            restore,
+            index: 0,
+        };
+        let (source, _) = walk.transfer();
+        Self {
+            index: houses
                 .get(&source)
-                .and_then(|house| house.base_projection().buildings().get(count))
+                .map_or(0, |house| house.base_projection().buildings().len()),
+            ..walk
+        }
+    }
+
+    /// The House whose buildings change owner, and the House they go to.
+    fn transfer(&self) -> (InternedId, InternedId) {
+        if self.restore {
+            (self.incoming, self.selected)
+        } else {
+            (self.selected, self.incoming)
+        }
+    }
+
+    /// The next building down the source House's current list and the House
+    /// it goes to; with `restore`, only one whose original owner (`+0x2E0`)
+    /// is `selected`. `None` at the list's start.
+    #[must_use = "change_owner_with_rules the building to the House, then after_change_owner"]
+    pub(crate) fn next(
+        &mut self,
+        houses: &Houses,
+        entities: &EntityStore,
+    ) -> Option<(u64, InternedId)> {
+        let (source, destination) = self.transfer();
+        while self.index != 0 {
+            self.index -= 1;
+            let Some(id) = houses
+                .get(&source)
+                .and_then(|house| house.base_projection().buildings().get(self.index))
                 .copied()
             else {
                 continue;
             };
-            if restore
-                && self.substrate.entities.get(id).is_none_or(|entity| {
-                    entity.seldom.mind_control.house_original_owner != Some(selected)
+            if self.restore
+                && entities.get(id).is_none_or(|entity| {
+                    entity.seldom.mind_control.house_original_owner != Some(self.selected)
                 })
             {
                 continue;
             }
-            self.change_owner_with_rules(id, destination, rules, registry, frame_effects);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                // Native writes AFTER the entire virtual ChangeOwner. The
-                // shared Techno half has already cleared its old +2E0.
-                entity.seldom.mind_control.house_original_owner = (!restore).then_some(selected);
-                entity.seldom.mind_control.house_controller = (!restore).then_some(incoming);
-            }
+            return Some((id, destination));
+        }
+        None
+    }
+
+    /// The writes to `id` after its ChangeOwner: `+0x2E0` (original owner)
+    /// and `+0x2CC` (controlling House) after a take, both cleared after a
+    /// give-back.
+    pub(crate) fn after_change_owner(&self, entities: &mut EntityStore, id: u64) {
+        if let Some(entity) = entities.get_mut(id) {
+            // Native writes AFTER the entire virtual ChangeOwner. The
+            // shared Techno half has already cleared its old +2E0.
+            entity.seldom.mind_control.house_original_owner =
+                (!self.restore).then_some(self.selected);
+            entity.seldom.mind_control.house_controller = (!self.restore).then_some(self.incoming);
         }
     }
 }
