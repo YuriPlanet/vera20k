@@ -8,9 +8,9 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-VERA 扩展了其现有 INI 源选择路径中的内容。 Ares `[#include]` 在游戏中的每个版本中运行，读取 Ares 方式 ([Ares](ares.md))，作为 `ares.mix` 附带的选定 mod； Phobos `[$Include]` 与 `--features phobos` 一起编译。其他游戏和构建将它们视为普通的、未使用的 INI 内容。这些是扩展指令，而不是本机 YR 语法。没有指令的文件保留其本机解析表示、重复部分行为、内容哈希和保存的编码。原始`IniFile`字节解析器和反序列化器从不加载其他文件。
+VERA 在既有的 INI 源选择路径中展开包含。Ares `[#include]` 在以 Ares 方式（[Ares](ares.md)）读取的游戏中、每个构建都会运行，效果等同于选中的 mod 自带 `ares.mix`；Phobos `[$Include]` 则随 `--features phobos` 编入。其他游戏和构建会把它们当作普通的、未使用的 INI 内容。这些是扩展指令，不是原生 YR 语法。不含指令的文件保留其原生解析表示、重复段行为、内容哈希和保存用编码。原始 `IniFile` 字节解析器和反序列化器从不加载其他文件。
 
-下面的 `$Inherits` 部分复制政策是 [Source mapping](#source-mapping) 中注明的 ra2-mono 改编，而不是 Ares 或 Phobos 声明； Phobos 自己的 `$Inherits` 通过不同的钩子读取。
+下面的 `$Inherits` 段复制策略是在[来源映射](#source-mapping)中致谢的 ra2-mono 改编，并非 Ares 或 Phobos 的声明；Phobos 自己的 `$Inherits` 通过另一个钩子读取。
 
 ```ini
 [#include]
@@ -24,30 +24,30 @@ Strength=250
 
 ## 优先级和边界
 
-- 使用 `--features phobos`，文档的 `[$Include]` 运行并接管其 `[#include]`，就像 Phobos `-Include` 通过在 Ares 钩子 (gamemd `0x474200`/`0x474314`) 处恢复普通字节所做的那样。在游戏阅读 Ares 的方式中，没有 `[$Include]` 的文档会扩展其 `[#include]`，在 `phobos` 构建中也是如此：VERA 没有 `-Include` 启动开关，而本机一次启动运行一种方言。
-- 包含列表按存储的条目顺序读取，因为 Ares 使用 `INIClass::GetKeyName` (`0x00526CC0`) 遍历它们。 Phobos 迭代该节的 `EntryIndex`、gamemd 的 CRC 查找索引； VERA 也保留了它的存储顺序。看起来数字的键仅提供唯一的名称；他们不会重新排序读取。
-- 在两种方言中，当前文档都会在其包含的文件之前被读取。后代会覆盖其包含文档，而后面的列表条目会覆盖较早的条目。 Ares 记录了相同的结果： root `[E1] Strength=200` 加上包含的 `Strength=300` 给出 `300` ([official example](https://ares-developers.github.io/Ares-docs/new/misc/include.html))； Phobos 表示，稍后读取的值会获胜。Ares在`0x474314`处的尾钩和Phobos在`0x474230`处的`CCINIClass_Load_Inheritance`在加载后都会合并。
-- 两种方言每次根加载时都会读取每个文件一次。 Ares 记录它读取的每个文件（`CCINIClass_ReadCCFile1`），跳过已记录的列出名称（不区分大小写`_stricmp`），并仅在最外层读取返回时清除记录；Phobos保留着`SavedIncludes`。列出的缺失文件会被 Ares 跳过，并在 Phobos (`Debug::FatalErrorAndExit`) 下致命。
-- 每个包含的文件本身都会通过 `LoadFromStraw` 的合并分支加载到列出它的 INI 中。使用 Ares 的解析器钩子 ([Ares INI syntax](ares-ini-syntax.md)) 来读取 Ares 方式的游戏也会做同样的事情；其他游戏由`IniFile::merge`组成。
-- 包含文件的 `[#include]` 列表加入根目录。 Ares 遍历该列表，每个嵌套级别都共享一个索引 (`CCINIClass_ReadCCFile2` `10064660`)，因此父级的剩余条目会在其子级添加的条目之前被读取。重用键的子条目将替换较早的条目。遍历从它最后读取的条目（Ares 的 `GetKeyName` 钩子 `100651D0`）继续，并且 VERA 读取它尚未读取的第一个条目。残留：如果子进程替换了正在行走的条目，则本机将继续从释放的内存中继续。 VERA 读取替换条目及其后面的条目。
-- 残留：Phobos 在每个文件后重新遍历其共享的 `$Include` 部分，跳过保存的名称。 VERA 遵循每个文件自己的 `$Include` 列表深度优先，因此对于嵌套的 Phobos 列表，父级的剩余条目会在子级列表之后读取。
-- 继承在完整的 Include 扩展之后运行。 `$Inherits=A,B` 仅复制缺失的键：子创作的值获胜，然后是第一个提供的父值。父节名称保持区分大小写。指令键不被继承。
-- 丢失文件、回调失败、丢失父项、循环和深度限制会产生带有源和参考链的结构化诊断。默认策略警告并跳过失败的引用；独立引用继续，但缺少 Phobos `$Include` 引用始终是致命的。严格的调用者在第一次诊断时拒绝拥有的候选人。
-- 默认深度限制是活动根以下 64 个参考边，这是一个 VERA 安全界限，因为本机没有。在下一次包含读取之前对其进行检查。完成的继承父母可以重复使用而无需下降。
-- 继承副本还根据聚合扩展文本预算进行收费，在每个副本之前进行检查，并且仅针对子项未创作的条目：构成文档自己的键和值文本的 64 倍，至少 1 MiB，最多 32 MiB。深度和周期的限制不能束缚一个由许多孩子继承的父母；多个为合法的宽扇出留下了空间，而小文档无法授权大存储。超出预算总是会导致加载失败，而不是像 1024 个包含引用限制那样发布部分继承的存储。原版内容远远低于它。
-- 逻辑包含标识独立于主机操作系统/cwd 规范斜杠方向、点段和 ASCII 大小写。文件查找仍然使用现有的 VFS。所有包含引用都使用相同的资源根目录，而不是包含文件的主机目录。这既不添加任意主机路径访问，也不添加新的 MIX 安装。
+- 使用 `--features phobos` 时，文档的 `[$Include]` 会运行并接管其 `[#include]`，就像 Phobos `-Include` 在 Ares 钩子（gamemd `0x474200`/`0x474314`）处恢复原版字节那样。在以 Ares 方式读取的游戏中，没有 `[$Include]` 的文档会展开其 `[#include]`，`phobos` 构建中也是如此：VERA 没有 `-Include` 启动开关，而原生版本一次启动只运行一种方言。
+- 包含列表按存储的条目顺序读取，因为 Ares 用 `INIClass::GetKeyName`（`0x00526CC0`）遍历它们。Phobos 迭代该段的 `EntryIndex`，即 gamemd 的 CRC 查找索引；VERA 对它也保留存储顺序。看起来像数字的键只提供唯一名称，不会改变读取顺序。
+- 在两种方言中，当前文档都先于其被包含文件读取。被包含文件会覆盖包含方文档，后面的列表项覆盖前面的项。Ares 记录了相同结果：根 `[E1] Strength=200` 加上被包含的 `Strength=300` 得到 `300`（[官方示例](https://ares-developers.github.io/Ares-docs/new/misc/include.html)）；Phobos 表示后读取的值获胜。Ares 在 `0x474314` 处的尾钩和 Phobos 在 `0x474230` 处的 `CCINIClass_Load_Inheritance` 都会在加载后合并。
+- 两种方言在每次根加载时都只读取每个文件一次。Ares 会记录它读取的每个文件（`CCINIClass_ReadCCFile1`），跳过已记录的同名项（不区分大小写，`_stricmp`），并且只在最外层读取返回时清除记录；Phobos 保留 `SavedIncludes`。列出的文件缺失时，Ares 会跳过，Phobos 则视为致命错误（`Debug::FatalErrorAndExit`）。
+- 原生版本会把每个被包含文件通过 `LoadFromStraw` 的合并分支加载进列出它的 INI。以 Ares 方式读取的游戏也这样做，使用 Ares 的解析器钩子（[Ares INI 语法](ares-ini-syntax.md)）；其他游戏用 `IniFile::merge` 组合。
+- 被包含文件的 `[#include]` 列表会并入根列表。Ares 遍历这一张列表，每个嵌套层级共享同一个索引（`CCINIClass_ReadCCFile2` `10064660`），因此父级的剩余条目会先于其子级新增的条目读取。复用某个键的子项会替换较早的项。遍历从最后读取的条目（Ares 的 `GetKeyName` 钩子 `100651D0`）继续，VERA 则读取尚未读取的第一个条目。残留：如果子项替换了正在遍历的条目，原生版本会从已释放的内存继续。VERA 读取替换项及其后面的条目。
+- 残留：Phobos 在每个文件之后重新遍历其共享的 `$Include` 段，跳过已保存的名称。VERA 改为按每个文件自己的 `$Include` 列表深度优先遍历，因此遇到嵌套的 Phobos 列表时，父级的剩余条目会在子级列表之后读取。
+- 继承在 Include 扩展全部完成之后运行。`$Inherits=A,B` 只复制缺失的键：子项自有值获胜，其次是第一个提供该值的父项。父段名保持区分大小写。指令键不会被继承。
+- 文件缺失、回调失败、父项缺失、循环和深度限制都会产生带来源与引用链的结构化诊断。默认策略会警告并跳过失败的引用；相互独立的引用继续处理，但缺失的 Phobos `$Include` 引用始终是致命错误。严格调用方会在第一条诊断时拒绝其候选结果。
+- 默认深度限制是活动根以下 64 条引用边，这是 VERA 的安全界限，因为原生版本没有此限制。它在读取下一个 Include 之前检查。已完成的继承父项可以复用，无需再次下降。
+- 继承副本还要计入聚合扩展文本预算，每次复制前检查，且只针对子项未自有的条目：上限为合成文档自身键和值文本的 64 倍，至少 1 MiB，最多 32 MiB。深度和循环限制无法约束一个被许多子项继承的父项；该倍数给合法的宽扇出留出空间，而小文档无法据此获得大容量存储。超出预算总是使加载失败，而不会像 1024 条包含引用上限那样发布部分继承的存储。原版内容远低于该上限。
+- 逻辑 Include 标识会规范化斜杠方向、点段和 ASCII 大小写，与主机操作系统/当前工作目录无关。文件查找仍由现有 VFS 负责。所有 Include 引用都使用同一个资源根，而不是包含文件所在的主机目录。这既不会增加任意主机路径访问，也不会新增 MIX 挂载。
 
-本机词汇规则仍然适用，包括精确的部分/键大小写、省略空值和无条目部分、字节加宽和物理行限制。这故意不移植 mono 的 UTF-8 解析器或更改普通 YR 词法分析以匹配不同的扩展方言。特别是被本机解析器丢弃的空指令部分不能覆盖另一个已解析的部分。深度限制限制主动递归，而不是总图大小或重复 DAG 扩展工作；包含引用限制、32 MiB 包含源预算和扩展文本预算界限都有效。不透明资源别名不是文件系统/符号链接沙箱。可选层保留其现有的错误策略：跳过不可用或失败的 `langrule.ini`、`soundmd.ini` 或 `evamd.ini` 并发出警告，因此这些可选文件之一内的致命 Phobos 包含错误不会中止启动。所需的规则、ART、AI 和地图选择会传播它。原始/无模组完全跳过`langrule.ini`；其可选选择和扩展仅适用于选定的模组。
+原生词法规则仍然适用，包括精确的段/键大小写、省略空值和空段、字节拓宽以及物理行数限制。这里刻意不移植 mono 的 UTF-8 解析器，也不改动原版 YR 词法分析去匹配另一种扩展方言。尤其要注意，被原生解析器丢弃的空指令段不能覆盖另一个已解析的段。深度限制约束的是活动递归，而不是总图大小或重复 DAG 展开工作量；后者由包含引用上限、32 MiB 包含源预算和扩展文本预算约束。不透明资源别名不是文件系统/符号链接沙箱。可选层保留其现有的错误策略：不可用或加载失败的 `langrule.ini`、`soundmd.ini` 或 `evamd.ini` 会被跳过并发出警告，因此这些可选文件之一内部的致命 Phobos 包含错误不会中止启动。必需的规则、ART、AI 和地图选择会传播该错误。原版/不使用模组会完全跳过 `langrule.ini`；其可选选择和扩展只适用于选中的 mod。
 
-## 生产一体化
+## 生产集成
 
-在游戏中，读取 Ares 方式或 `phobos` 构建，`rules::retail_sources::select_ini` 在将选定的物理快照传输给现有的有序规则所有者之前扩展指令。 `DirectiveOptions::production` 使游戏中的 Ares 方言能够以 Ares 方式读取，而在 `phobos` 版本中，`[$Include]` 可以读取 Phobos 的方言，并且当 Phobos 功能存在时，文档的 `[$Include]` 会取代其 `[#include]` 。该共享条目服务于规则、固定艺术、人工智能、模式/战役定义、声音和 EVA。主题目录使用相同的条目，同时保留其单独的 YR/RA2 播放列表处理。资产支持的地图游戏玩法和元数据在读取其字段之前扩展解码的地图 INI；映射保留现有的物理根源标识，包括 MMX 包装字节。
+在以 Ares 方式读取的游戏或 `phobos` 构建中，`rules::retail_sources::select_ini` 会先展开指令，再把选定的物理快照交给现有的有序规则所有者。`DirectiveOptions::production` 让以 Ares 方式读取的游戏启用 Ares 方言，让 `phobos` 构建启用 Phobos 方言；当 Phobos 能力存在时，文档的 `[$Include]` 会接管其 `[#include]`。这个共享入口服务于规则、固定美术、AI、模式/战役定义、音效和 EVA。主题目录使用同一入口，同时保留其单独的 YR/RA2 播放列表处理。带资产支持的地图玩法和元数据会在读取字段之前展开解码后的地图 INI；地图保留现有的物理根来源标识，包括 MMX 包装字节。
 
-根`IniSourceIdentity` 仍然对确切的根字节进行哈希处理。 `SelectedIni` 还按遍历顺序公开了所包含的物理源和结构化诊断。包含的值输入现有的有效 INI/规则哈希和存储的已处理 INI。加载快照会读取存储的内容；它不会再次打开包含文件。保存的规则所有者和快照头保留构建能力；具有不同功能的构建在承认其模拟之前会拒绝保存。
+根 `IniSourceIdentity` 仍然对精确的根字节做哈希。`SelectedIni` 还会按遍历顺序公开被包含的物理来源和结构化诊断。被包含的值会进入现有的有效 INI/规则哈希和存储的已处理 INI。加载快照读取的是已存储内容；它不会再次打开包含文件。保存的规则所有者和快照头会保留构建能力；能力不同的构建会在接纳其模拟之前拒绝该存档。
 
-这一更改不会选择其他游戏根目录、配置任意存档堆栈、移植其他 Ares/Phobos 游戏标签或与任何一个 mod 建立兼容性。没有资产提供者的原始元数据助手仍然是物理读者。它不加载 Ares 或 Phobos DLL。
+此改动不会选择其他游戏根、配置任意档案栈、移植其他 Ares/Phobos 玩法标签，也不会与任何特定 mod 建立兼容性。没有资产提供者的原始元数据辅助工具仍然是物理读取器。它不加载 Ares 或 Phobos DLL。
 
-## 只读探头
+## 只读探针
 
 ```text
 asset ini-expand rulesmd.ini --ra2-dir <YR directory> --strict
@@ -55,21 +55,21 @@ asset ini-expand rulesmod.ini --ra2-dir <mod directory> --source-only --all-mixe
 asset ini-expand root.ini --ra2-dir <game directory> --max-depth 16
 ```
 
-JSON 报告根和依赖项身份、诊断、物理和唯一部分计数、新提供的部分以及有效的 INI 哈希。 `--strict` 拒绝引用错误；正常模式报告它们而不隐藏有效分支。 `--all-mixes` 是仅使用预先存在的工具进行更广泛的搜索：使用它进行成功的探测并不意味着游戏的正常存档堆栈可以找到这些文件。显式只读 `asset ini-expand` 探针在没有任何功能的情况下仍然可用，并要求两种方言 (`DirectiveOptions::default`)，当两个部分都存在时首选 `$Include`。它使用与启用的游戏相同的解析器、提供程序和遍历。无论是探测成功还是通过回归都不是 mod 的游戏内验收测试。
+JSON 报告根与依赖项标识、诊断、物理段和唯一段计数、新增提供的段以及有效 INI 哈希。`--strict` 会拒绝引用错误；普通模式会报告这些错误，同时不隐藏有效分支。`--all-mixes` 是既有工具提供的更宽搜索：用它探测成功，并不意味着游戏正常的档案栈能找到这些文件。两种特性都未启用时，显式只读的 `asset ini-expand` 探针仍然可用，并同时接受两种方言（`DirectiveOptions::default`），两个段都存在时优先 `$Include`。它使用与启用后的游戏相同的解析器、提供者和遍历。探测成功或回归通过，都不构成某个 mod 的游戏内验收测试。
 
-`--source-only` 创建一个显式的 INI 工具资源根，而不需要普通游戏所需的存档引导程序（例如没有 `multimd.mix` 的 MOD 目录）。它本身读取松散的根文件；添加`--all-mixes` 使用现有的disk-MIX 工具扫描。 JSON 将其标记为`tooling_ini_root`，而不是游戏存档堆栈。游戏构造函数及其所需媒体检查保持不变。此模式不保证 MOD 的本机存档优先级。
+`--source-only` 会创建一个显式的 INI 工具资源根，无需普通游戏所需的档案引导（例如没有 `multimd.mix` 的 MOD 目录）。它本身读取散放的根文件；加上 `--all-mixes` 会使用现有的磁盘 MIX 工具扫描。JSON 会把它标记为 `tooling_ini_root`，而不是游戏档案栈。游戏构造函数及其必需媒体检查保持不变。此模式不保证 MOD 获得原生档案优先级。
 
-## 源映射 <a id="source-mapping"></a>
+## 来源映射 <a id="source-mapping"></a>
 
-包含和继承遍历改编自 **baixiong443** 的 ra2-mono `IniFile`，包括有界遍历修复。 `$Inherits` 仍然是改编；其未提交的文件不会在已发布的捐助者Promise中被认领。此贡献遵循 VERA 的 GPLv3；没有导入 Ares/Phobos C++。
+包含与继承遍历改编自 **baixiong443** 的 ra2-mono `IniFile`，包括有界遍历修复。`$Inherits` 仍属于该改编；其未提交的文件未在已发布的捐赠者提交中声明。此贡献按 VERA 的 GPLv3 授权；未导入 Ares/Phobos 的 C++ 代码。
 
-|原生来源 | VERA改编|
+| 原生来源 | VERA 改编 |
 | --- | --- |
-| Ares.dll `CCINIClass_ReadCCFile1`/`2` 钩子 (gamemd `0x474200`/`0x474314`, `ReadCCFile` `0x4741F0`) | `rules/ini_directives.rs` 中的 Ares 方言：遍历共享存储顺序列表、跳过每个根加载一次、跳过丢失文件、加载后合并 |
-| Ares `INIClass::GetKeyCount` `0x526960`, `GetKeyName` `0x526CC0`, `ReadString` `0x528A10` | `IniSection::physical_entries` walk plus `read_name` with the native `0x80` buffer capacity |
-| Phobos `src/Misc/Hooks.INIInheritance.cpp` (`CCINIClass_Load_Inheritance` `0x474230`) | Phobos 方言：`$Include`、`SavedIncludes` 每个文件一次、致命丢失文件、加载后合并 |
-| Phobos `src/Phobos.cpp` `-Include` (`0x474200`/`0x474314` 已恢复) | A document's `$Include` takes over from its `[#include]`; selected by `DirectiveOptions::production` |
-| ra2-单声道 `IniFile.cs` (`InheritFromParent`, `DirectiveTraversal`), `IniDirectiveProcessingOptions.cs` | `$Inherits` 策略、结构化诊断、严格模式和 VERA 深度/工作限制 |
-| `Ra2.Tests/IniDirectiveTests.cs` | `rules/ini_directives_tests.rs`，加上 VERA VFS、类型化处理、映射、散列和恢复回归 |
+| Ares.dll `CCINIClass_ReadCCFile1`/`2` 钩子（gamemd `0x474200`/`0x474314`，`ReadCCFile` `0x4741F0`） | `rules/ini_directives.rs` 中的 Ares 方言：对共享的存储顺序列表做一次遍历、每次根加载只跳过已记录项、缺失文件跳过、加载后合并 |
+| Ares `INIClass::GetKeyCount` `0x526960`、`GetKeyName` `0x526CC0`、`ReadString` `0x528A10` | 遍历 `IniSection::physical_entries`，并以原生 `0x80` 缓冲容量调用 `read_name` |
+| Phobos `src/Misc/Hooks.INIInheritance.cpp`（`CCINIClass_Load_Inheritance` `0x474230`） | Phobos 方言：`$Include`、每文件一次 `SavedIncludes`、缺失文件致命、加载后合并 |
+| Phobos `src/Phobos.cpp` `-Include`（恢复 `0x474200`/`0x474314`） | 文档的 `$Include` 接管其 `[#include]`；由 `DirectiveOptions::production` 选择 |
+| ra2-mono `IniFile.cs`（`InheritFromParent`、`DirectiveTraversal`）、`IniDirectiveProcessingOptions.cs` | `$Inherits` 策略、结构化诊断、严格模式以及 VERA 的深度/工作量限制 |
+| `Ra2.Tests/IniDirectiveTests.cs` | `rules/ini_directives_tests.rs`，加上 VERA 的 VFS、类型化处理、地图、哈希和恢复回归 |
 
-有意的调整包括主机的本机解析器/合并和不可变源快照、根相对 VFS 命名而不是主机 cwd 身份、VERA 的有限深度/工作限制（本机两者都没有）以及丢弃其拥有的候选者的严格负载。 Phobos 的跳过第一行的怪癖没有被重现：VERA 解析整个包含的文件。记录的 Ares 示例以及从 Ares.dll 和 Phobos 源读取的包含策略由 Rust 回归覆盖，而不是 Ares DLL 运行。
+有意的调整包括：沿用宿主原生解析器/合并与不可变源快照，使用根相对 VFS 命名而不是主机当前工作目录标识，采用 VERA 的有界深度/工作量限制（原生两者都没有），以及严格加载会丢弃其候选结果。Phobos 跳过首行的怪癖未被复现：VERA 会解析整个被包含文件。文档中的 Ares 示例以及从 Ares.dll 和 Phobos 源码读出的包含策略，由 Rust 回归覆盖，而不是运行 Ares DLL。
