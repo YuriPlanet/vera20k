@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第八十五轮：同时整页重写 `ini-commander-personalities.md` 与 `ares-ini-syntax.md`——前者把标题“冲突指挥官性格”改为“遭遇战指挥官性格”，纠正“小规模战斗/触发绘制/雷达电影/传输/选择加入/登记处/重量/冲刺/门/火灾/默哀/启动槽/接缝/抽签”等误译（遭遇战、触发抽取、雷达影片、战役通讯、默认关闭、注册表、权重、更急、门槛、触发、静默、启动槽位、接缝、抽取），并按 UI 文案统一为“指挥官片段”；后者重写 `LoadFromStraw` 双分支、`+` 键计数、`[Child]:[Base]` 继承与 Ares bug 895552、重复键覆盖，并修掉钩子表里重复的 `INIClass_Parse_IniSectionInincludes_CopySection2`。指标：性格页 15→3，INI 语法页 14→8。
 - 第八十四轮：同时整页重写 `phobos-placement-preview.md` 与 `phobos-custom-radiation.md`——前者纠正“艺术作品/地形分机/堆积/抽屉/放置室/重影/条带缓存/交换机/锚定”为美术、地形扩展名、建造动画、绘制器、放置阵营、残影、条带缓存、开关、校验，并理清三个开关、railing 回退与 0/25/50/75 映射；后者纠正“位点/站点/水平/本地人/跳跃/裸区域/灭”等表述，统一辐射区、等级、原生、跳过、裸区域调用，标题“定制”改“自定义”，并把英文 `## Residuals` 改为“残留”。指标：放置预览页 16→2，辐射类型页 14→3。
 - 第八十三轮：同时整页重写 `ares-superweapon-money.md` 与 `android.md`——前者把标题从“超级武器金钱.数量”改回 `Money.Amount`，纠正“版本/部分/两级动力/提供者/权力/票证/演示/会员/图标/模式/驱动”等误译（构建、节、两阶段超级武器、提供者、超级武器、票据、表现、成员关系、建造图标、模式、驱动），重写费用契约、两阶段结算与证据边界；后者把 `建筑` 改回“构建”，重写目录表、Gradle 与 cargo-ndk 步骤、启动器图标与 activity-alias、局域网对战三重条件、五条未决项与真机结果。指标：`Money.Amount` 页 14→2，Android 页 14→3。
 - 第八十二轮：同时整页重写 `ares-attach-effect.md` 与 `phobos-digital-display.md`——前者纠正“附件/木箱/吸气剂/黄金/本机/地狱边境/Promise 输出/射弹残留物”为附着、补给箱（速度、火力、装甲）、取值函数、基准、原生、Limbo、已提交输出、弹丸残留，并重建六节结构与四组原生对照表述；后者纠正“数字显示器/移动设备/健康栏/抽签/仅限构建/退伍军人/居住者/护罩/存储包/支架”为数字显示、机动单位、血条、绘制、仅限建筑、老兵、乘员、黑幕、整包储量、选择框。指标：附着效果页 15→2，数字显示页 14→3。
@@ -1154,7 +1155,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 1 个代码块内容与源文不同
   - 译文缺少源文链接目标：../src/rules/ini_ares_syntax.rs
   - 正文段落数量差异：源文 12，译文 5
-  - 7 段疑似残留英文正文：| `0x5260A2` | `10065280` | INIClass_Parse_IteratorChar1 | `ares_syntax::load_fresh` (`iterator_key`
+  - 7 段疑似残留英文正文：| `0x5260A2` | `10065280` | INIClass_Parse_IteratorChar1 | `ares_syntax::load_fresh`（`iterator_key`）
 - 说明：
   - 机器译；语义未逐句人工确认
 - 人工阅读发现：
@@ -2662,7 +2663,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -3757,7 +3758,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 223 · `docs/zh-CN/ini-commander-personalities.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：冲突指挥官性格
+- 标题：遭遇战指挥官性格
 - 源文：`docs/ini-commander-personalities.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
@@ -4013,7 +4014,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
@@ -4539,7 +4540,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4585,7 +4586,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
