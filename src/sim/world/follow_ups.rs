@@ -32,8 +32,8 @@ use crate::sim::world::world_commands::techno_select_voice;
 /// What a new discovery leaves for the world when its caller is the sight
 /// walk's cell notification, a Foot's cell entry or a Foot's Place_Down
 /// ([`super::lifecycle::leave_techno_discovery`]); a caller holding the
-/// whole world runs it at once ([`Simulation::discover_techno`]). gamemd
-/// runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building
+/// whole world runs it at once ([`super::lifecycle::discover_techno`]).
+/// gamemd runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building
 /// `0x0044D5D0`).
 /// Sim-scale deviation: left, it runs after the turn, frame step, House,
 /// command dispatch or load step that made the discovery, never in a later

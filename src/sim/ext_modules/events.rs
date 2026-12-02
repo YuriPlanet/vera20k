@@ -1243,10 +1243,10 @@ pub(crate) enum ModuleOffer {
         house: Option<u32>,
         stock: StockInput,
     },
-    /// Event 25 or 26 for `actor` ([`Simulation::raise_module_line_events`]).
+    /// Event 25 or 26 for `actor` ([`raise_module_line_events`]).
     Line { kind: i32, actor: u64 },
     /// `SuperWeaponLaunched`
-    /// ([`Simulation::raise_module_super_weapon_launched`]).
+    /// ([`raise_module_super_weapon_launched`]).
     SuperWeaponLaunched {
         id: i32,
         cell: (u16, u16),

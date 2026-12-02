@@ -3,7 +3,6 @@
 //! unlimbo and campaign discovery on cell put.
 
 use super::*;
-use crate::sim::world::lifecycle::discover_by_player;
 use crate::sim::world::playfield_membership::promote_entity_playfield_membership_after_move;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
@@ -74,21 +73,7 @@ fn native_trigger_reveal_cell_put_discovers_unshrouded_campaign_resident() {
         let scenario = sim.scenario_rng.native_state_hex();
         let main = sim.main_rng.native_state_hex();
         let mapgen = sim.mapgen_rng.native_state_hex();
-        discover_by_player(
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.interner,
-            &sim.session,
-            &sim.object_placement_scope,
-            &sim.fog,
-            &mut sim.houses,
-            &sim.map,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
-            id,
-            Some((10, 10)),
-            super::UninitContext::default(),
-        );
+        sim.discover_by_player(id, Some((10, 10)), super::UninitContext::default());
         let history = sim.substrate.entities.get(id).unwrap().seldom.discovery;
         assert_eq!(
             history.discovered_by_current_house(),

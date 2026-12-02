@@ -600,7 +600,7 @@ fn discover_techno_with_tail(
 
 impl Simulation {
     /// Run what a discovery left ([`DiscoveryFollowUp`]): when
-    /// [`Self::discover_techno`]'s call returns
+    /// [`discover_techno`]'s call returns
     /// ([`crate::sim::world::CallFollowUp::Discovery`]), or from
     /// [`Self::apply_world_follow_ups`] for [`leave_techno_discovery`] when
     /// it still applies ([`DiscoveryFollowUp::still_applies`]).
@@ -661,14 +661,18 @@ impl Simulation {
     /// repeated base callback returns false before any Building tail.
     /// Original execution controls: trigger_action_values.py's discovery
     /// aggregate, including owner-entry/current/repeat and6E4 fast return.
+    /// Tests call it as a world caller does: what the discovery left (its
+    /// Tag event or Grand_Opening,
+    /// [`crate::sim::world::CallFollowUp::Discovery`]) applies
+    /// right after it.
     #[cfg(test)]
     pub(crate) fn discover_techno(
         &mut self,
         id: u64,
         viewer: InternedId,
-        context: UninitContext<'_>,
+        mut context: UninitContext<'_>,
     ) -> bool {
-        discover_techno(
+        let discovered = discover_techno(
             &mut self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.interner,
@@ -679,8 +683,60 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             viewer,
-            context,
-        )
+            context.reborrow(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
+        discovered
+    }
+
+    /// [`discover_building_owner_after_unlimbo`] as a world caller makes it,
+    /// with what it left applied right after.
+    #[cfg(test)]
+    pub(crate) fn discover_building_owner_after_unlimbo(
+        &mut self,
+        id: u64,
+        mut context: UninitContext<'_>,
+    ) {
+        discover_building_owner_after_unlimbo(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.houses,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            context.reborrow(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
+    }
+
+    /// [`discover_by_player`] as a world caller makes it, with what it left
+    /// applied right after.
+    #[cfg(test)]
+    pub(crate) fn discover_by_player(
+        &mut self,
+        id: u64,
+        cell_put: Option<(u16, u16)>,
+        mut context: UninitContext<'_>,
+    ) {
+        discover_by_player(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.object_placement_scope,
+            &self.fog,
+            &mut self.houses,
+            &self.map,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            cell_put,
+            context.reborrow(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
     }
 }
 
@@ -757,7 +813,7 @@ fn discover_techno_in_views(
     }
 }
 
-/// [`Simulation::discover_techno`] for the sight walk's cell notification
+/// [`discover_techno`] for the sight walk's cell notification
 /// (CellChangeNotify `0x005865F0`) and a Foot's cell entry
 /// (`0x006F5140..0x006F516C`) and Place_Down (`0x005683C0`), which leave
 /// what waits for the world
@@ -850,7 +906,7 @@ pub(crate) fn discover_by_player(
     );
 }
 
-/// [`Simulation::discover_by_player`] for a CellPUT that leaves what waits
+/// [`discover_by_player`] for a CellPUT that leaves what waits
 /// for the world ([`leave_techno_discovery`], sim-scale deviation): a Foot's
 /// in its Place_Down ([`crate::sim::movement::foot_mark::foot_place_down`]), whose discovery
 /// leaves at most its Tag's "discovered" event, never an opening, and a

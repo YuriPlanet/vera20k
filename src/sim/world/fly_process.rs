@@ -368,7 +368,7 @@ impl Simulation {
     /// - a living one guarding with a NavCom and nothing queued, not
     ///   AirportBound (Fly `+0x18`), queues Move (`0x004CD9C8..0x004CDA02`);
     /// - past Is_Moving (`0x004CDA08`, `0x004CCA90`) the step
-    ///   ([`Self::fly_flight_step`]).
+    ///   ([`fly_flight_step`]).
     fn fly_update_flight_motion(
         &mut self,
         id: u64,

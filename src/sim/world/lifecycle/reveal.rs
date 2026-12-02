@@ -1221,8 +1221,8 @@ impl Simulation {
 /// building the player has discovered (`+0x41B`), or whose Unlimbo cell's
 /// ground is not open to the player (`Cell+0x12C & 0x10`), is lit here
 /// ([`Self::light_building`]). Any other takes DiscoveredBy(PlayerPtr)
-/// (`0x00440D61`, [`Self::discover_by_player`]) and is lit when it
-/// opens. That call mostly repeats CellPUT's, which tests the
+/// (`0x00440D61`, [`super::discovery::discover_by_player`]) and is lit
+/// when it opens. That call mostly repeats CellPUT's, which tests the
 /// height-projected cell's mapped bit instead; where CellPUT missed the
 /// building, a human-owned one opens and lights here.
 fn light_building_at_unlimbo(

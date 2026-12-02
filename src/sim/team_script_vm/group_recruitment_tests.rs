@@ -14,7 +14,6 @@ use crate::sim::team_script_vm::membership::destroy_team;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::intern_rule_type_ids;
-use crate::sim::world::lifecycle::discover_techno;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 #[test]
@@ -110,15 +109,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
 
     // Techno::DiscoveredBy6F4960 -> attached event4 at6F4A18 -> the active
     // TAction::Execute4 call6DEB6E -> CreateTeam6F09C0 constructs an empty Team.
-    assert!(discover_techno(
-        &mut sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.interner,
-        &sim.session,
-        &sim.object_placement_scope,
-        &mut sim.houses,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    assert!(sim.discover_techno(
         *members.first().unwrap(),
         player,
         UninitContext::new(&rules),

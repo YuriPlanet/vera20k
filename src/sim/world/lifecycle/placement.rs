@@ -141,7 +141,7 @@ impl Simulation {
     /// Mark(PUT) through the object's vt+0x124: `FootClass::Mark`
     /// ([`crate::sim::movement::foot_mark::foot_mark_put`]) for Infantry, Unit and Aircraft, the
     /// building transaction below for a Structure, whose CellPUT discovers it
-    /// for the player at once ([`Self::discover_by_player`]).
+    /// for the player at once ([`super::discovery::discover_by_player`]).
     pub(crate) fn mark_entity_put(
         &mut self,
         stable_id: u64,
@@ -246,8 +246,8 @@ impl Simulation {
 /// production caller lifts or drops a building, and a building already
 /// on the map is known to the player its cells showed it to. A body of
 /// its own rather than a mode of [`Self::mark_entity_put`]: a mode would
-/// put [`Self::discover_by_player`], which reaches the re-entrant core,
-/// back in reach of every height write.
+/// put [`super::discovery::discover_by_player`], which reaches the
+/// re-entrant core, back in reach of every height write.
 pub(crate) fn mark_entity_put_leaving_discovery(
     playfield_bounds: Option<PlayfieldBounds>,
     object_placement_scope_depth: u32,

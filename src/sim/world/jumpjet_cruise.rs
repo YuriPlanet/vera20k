@@ -1044,9 +1044,10 @@ fn jumpjet_locomotor(entity: &crate::sim::game_entity::GameEntity) -> bool {
 }
 
 /// Process's discovery probe (`0x0054B112..0x0054B166`): the player
-/// (`0x00A83D4C`) discovers (vt+0x198, [`Simulation::discover_techno`]) another
-/// house's object it has not discovered (`+0x41B`) whose Location is not
-/// shrouded on its map (`MapClass::IsShrouded @ 0x00586360`). So an enemy
+/// (`0x00A83D4C`) discovers (vt+0x198,
+/// [`super::lifecycle::discover_techno`]) another house's object it has
+/// not discovered (`+0x41B`) whose Location is not shrouded on its map
+/// (`MapClass::IsShrouded @ 0x00586360`). So an enemy
 /// jumpjet flying into ground the player has mapped is discovered there;
 /// a Jumpjet's PerCell runs only at touchdown. Outside a campaign a Cell
 /// put (`0x0047E953..0x0047E9DC`, [`super::lifecycle::leave_player_discovery`]) has

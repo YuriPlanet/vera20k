@@ -2,7 +2,6 @@
 //! the neutral house's discovery dispatch.
 
 use super::*;
-use crate::sim::world::lifecycle::discover_techno;
 
 #[test]
 fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch() {
@@ -97,52 +96,16 @@ fn native_trigger_reveal_initial_event48_tags_receive_neutral_discovery_dispatch
         let before = (*sim.trigger_runtime).clone();
         let (_, draws) = crate::sim::rng::trace_draws(|| {
             sim.with_object_placement_scope(|sim| {
-                assert!(discover_techno(
-                    &mut sim.substrate.entities,
-                    &mut sim.substrate.call_follow_ups,
-                    &sim.interner,
-                    &sim.session,
-                    &sim.object_placement_scope,
-                    &mut sim.houses,
-                    &mut sim.power_states,
-                    &sim.trigger_runtime,
-                    id,
-                    owner,
-                    UninitContext::new(&rules)
-                ));
+                assert!(sim.discover_techno(id, owner, UninitContext::new(&rules)));
             });
             assert!(sim.trigger_runtime.dispatch_trace.is_empty());
-            assert!(discover_techno(
-                &mut sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &sim.interner,
-                &sim.session,
-                &sim.object_placement_scope,
-                &mut sim.houses,
-                &mut sim.power_states,
-                &sim.trigger_runtime,
-                id,
-                player,
-                UninitContext::new(&rules)
-            ));
+            assert!(sim.discover_techno(id, player, UninitContext::new(&rules)));
         });
         assert!(draws.is_empty());
         assert_eq!(sim.trigger_runtime.dispatch_trace, [(tag, 4)]);
         assert_eq!(*sim.trigger_runtime, before);
         assert!(sim.drain_trigger_effects().is_empty());
-        assert!(!discover_techno(
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.interner,
-            &sim.session,
-            &sim.object_placement_scope,
-            &mut sim.houses,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
-            id,
-            player,
-            UninitContext::new(&rules)
-        ));
+        assert!(!sim.discover_techno(id, player, UninitContext::new(&rules)));
         assert_eq!(sim.trigger_runtime.dispatch_trace, [(tag, 4)]);
         compared += 1;
     }

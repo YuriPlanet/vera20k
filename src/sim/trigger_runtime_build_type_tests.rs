@@ -9,7 +9,6 @@ use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::events::register_live_trigger_event;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::intern_rule_type_ids;
-use crate::sim::world::lifecycle::discover_techno;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -329,36 +328,10 @@ fn building_discovery_updates_last_type_only_after_admission_outside_init() {
         let context = UninitContext::new(&rules);
         let returned = if integer(&row["scenario_init"]) == 2 {
             sim.with_object_placement_scope(|sim| {
-                sim.with_object_placement_scope(|sim| {
-                    discover_techno(
-                        &mut sim.substrate.entities,
-                        &mut sim.substrate.call_follow_ups,
-                        &sim.interner,
-                        &sim.session,
-                        &sim.object_placement_scope,
-                        &mut sim.houses,
-                        &mut sim.power_states,
-                        &sim.trigger_runtime,
-                        id,
-                        viewer,
-                        context,
-                    )
-                })
+                sim.with_object_placement_scope(|sim| sim.discover_techno(id, viewer, context))
             })
         } else {
-            discover_techno(
-                &mut sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &sim.interner,
-                &sim.session,
-                &sim.object_placement_scope,
-                &mut sim.houses,
-                &mut sim.power_states,
-                &sim.trigger_runtime,
-                id,
-                viewer,
-                context,
-            )
+            sim.discover_techno(id, viewer, context)
         };
         assert_eq!(returned, integer(&row["returned"]) != 0, "{row}");
         assert_eq!(

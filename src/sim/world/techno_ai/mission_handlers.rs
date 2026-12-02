@@ -1838,7 +1838,7 @@ impl Simulation {
 /// ([`Simulation::unit_enter_idle_mode`]), Infantry `0x0051CBA0`
 /// ([`Simulation::infantry_enter_idle_mode`]), Aircraft `0x004176F0`
 /// ([`crate::sim::aircraft::enter_idle_mode_for`]) and Building `0x0044D6A0`
-/// ([`Simulation::building_enter_idle_mode`]). Unlimbo's `(1, 1)` is
+/// ([`crate::sim::world::world_spawn::building_enter_idle_mode`]). Unlimbo's `(1, 1)` is
 /// [`techno_unlimbo_idle_mode`].
 pub(crate) fn enter_idle_mode(
     sim: &mut Simulation,

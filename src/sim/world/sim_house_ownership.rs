@@ -232,7 +232,7 @@ impl Simulation {
     /// owner's house, priced like [`Self::house_added_to_game`]. Between its
     /// sidebar update and its class switch, a counted `PowersUnit=` building
     /// stops counting (`0x0050263B..0x00502776`,
-    /// [`Self::powered_center_removed`]). The prefix counters precede that
+    /// [`crate::sim::powered_unit::powered_center_removed`]). The prefix counters precede that
     /// callback; class/type/capacity reads follow it on the same receiving House.
     /// A Building invalidates its house's power regardless of
     /// DontScore (`0x005027FA`).

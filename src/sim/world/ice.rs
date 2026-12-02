@@ -135,7 +135,7 @@ pub(super) fn facing_eighth(facing: u16) -> usize {
     ((usize::from(facing >> 12) + 1) >> 1) & 7
 }
 
-/// What an explosion's ice chain ([`Simulation::explosion_ice`]) leaves
+/// What an explosion's ice chain ([`explosion_ice`]) leaves
 /// for [`Simulation::finish_explosion_ice`]: its run, and whether the ice
 /// broke.
 pub(crate) struct ExplosionIce {
@@ -986,7 +986,7 @@ pub(crate) fn explosion_ice(
 }
 
 impl Simulation {
-    /// The rest of Explosion_Damage's ice chain ([`Self::explosion_ice`])
+    /// The rest of Explosion_Damage's ice chain ([`explosion_ice`])
     /// once Break_Ice's occupants went under: Recalc_Ice when the ice
     /// broke, then the run's publication.
     pub(crate) fn finish_explosion_ice(
@@ -1009,7 +1009,7 @@ impl Simulation {
     }
 }
 
-/// The rest of Explosion_Damage's ice chain ([`Self::explosion_ice`])
+/// The rest of Explosion_Damage's ice chain ([`explosion_ice`])
 /// once Break_Ice's occupants went under: Recalc_Ice when the ice
 /// broke, then the run's publication.
 pub(crate) fn finish_explosion_ice(
