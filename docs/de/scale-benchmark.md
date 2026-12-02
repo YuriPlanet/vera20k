@@ -27,7 +27,7 @@ Es wird als Offline-Gefecht zwischen einem lokalen Haus und 29 Computerhäusern 
 
 - Das Haus jedes Starts stellt 780 Einheiten, insgesamt 23.400, in 78 Zehnergruppen auf: Schützen, andere Infanterie, Panzer und Artillerie, gemischt nach der Position des Starts im Raster, sodass die Nachbarn unterschiedliche Armeen aufstellen.
 - Eine Front ist die Linie zwischen zwei benachbarten Starts, mit acht Wegpunkten, die beide Häuser patrouillieren. Die ersten Trupps landen zwischen Sekunden 8 und 14 ein paar Zellen vor ihrer Front, und jeder Trupp patrouilliert endgültig zwischen zwei Wegpunkten seiner Front. Ein Patrouillenteam greift an, was der Scan seines Anführers findet, und seine Mitglieder wählen während ihrer Bewegung selbst Ziele aus, sodass sich die beiden Häuser einer Front immer wieder treffen.
-- Ein Trupp ist ein Markerteam aus einer Einheit und ein Körperteam aus den anderen neun Einheiten. Wenn der Marker stirbt, landet ein Auslöser einen neuen Marker und Körper neben dem Hausanfang und sie patrouillieren zum selben Posten. Was vom alten Körper übrig bleibt, kämpft weiter. Die Armee behält also im Durchschnitt ihre Größe bei: Sie sinkt bei Frame 1.200 auf etwa sieben Achtel und steigt wieder an.
+- Ein Trupp ist ein Markerteam aus einer Einheit und ein Haupttrupp aus den anderen neun Einheiten. Wenn der Marker stirbt, landet ein Auslöser einen neuen Marker und Haupttrupp neben dem Hausanfang und sie patrouillieren zum selben Posten. Was vom alten Haupttrupp übrig bleibt, kämpft weiter. Die Armee behält also im Durchschnitt ihre Größe bei: Sie sinkt bei Frame 1.200 auf etwa sieben Achtel und steigt wieder an.
 - Die Karte legt drei Regeln für sich selbst fest: `[General] AINearestEnemy=yes` ([what it does](ai-nearest-enemy.md)), sodass die Computerhäuser gegeneinander und nicht nur gegen die Menschen kämpfen, und `Immune=yes` und `LegalTarget=no` auf den Bauhöfen und MCVs, sodass kein Haus besiegt wird und der Kampf nie endet.
 
 Bei einem Durchlauf von 3.000 Bildern enthält die Karte zwischen 20.900 und 23.900 mobile Objekte. Ab Bild 500 sterben etwa 15 von ihnen und 15 kommen in jedem Bild an, etwa 1.000 Schüsse sind in der Luft und die Bilder ergeben jeweils etwa 330 Objekte, einschließlich Aufnahmen und Animationen.
@@ -54,7 +54,7 @@ Die Basislinie ist die Engine vor der Arbeit, für die dieser Benchmark erstellt
 | Mittlerer Tick, jeder CPU-Thread | 85,5 ms (87,0, 85,3, 85,5) | 15 ms |
 | 99. Perzentil-Tick, jeder CPU-Thread | 138,6 ms (138,6, 138,9, 137,0) | 69,3 ms |
 | Mittlerer Tick, vier Threads | 88,3 ms (88,1, 88,3, 90,1) | 44,1 ms |
-| Clientsrahmen | 15,8 ms (15,7, 15,8, 15,9) | 7,9 ms |
+| Client-Frame | 15,8 ms (15,7, 15,8, 15,9) | 7,9 ms |
 
 Der mittlere Tick betrug 84,2 ms und der größte 222 ms; die 99. Perzentile der Vier-Thread-Läufe betrugen 142, 153 und 164 ms. Der Client-Frame betrug 5,3 ms für ein gezeichnetes Bild und 10,5 ms für den Match-Dienst eines Simulations-Frames. Der Prozess verbrauchte 2,2 Kerne mit jedem Thread im Pool und 1,6 mit vier: Der Tick war die Arbeit eines Threads. Jeder Lauf endete mit dem Status-Hash `2b60126ee960919b`.
 

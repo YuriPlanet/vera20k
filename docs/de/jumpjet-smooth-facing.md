@@ -19,16 +19,16 @@ Das `rulesmd.ini` eines Mods oder eine Karte kann es festlegen. In einem Online-
 
 ## Was das Original macht
 
-Ein Jumpjet behält zwei Richtungen: die seines Körpers und die seines Locomotors. Während er sich bewegt, wird die Richtung des Locomotors in jedem Frame in einem Schritt auf den Körper kopiert (`JumpjetLocomotionClass::Update_Coordinates_And_Altitude`, `0x0054D67B..0x0054D692`). Das ergibt drei plötzliche Wendungen:
+Ein Jumpjet behält zwei Richtungen: die seines Rumpfs und die seines Locomotors. Während er sich bewegt, wird die Richtung des Locomotors in jedem Frame in einem Schritt auf den Rumpf kopiert (`JumpjetLocomotionClass::Update_Coordinates_And_Altitude`, `0x0054D67B..0x0054D692`). Das ergibt drei plötzliche Wendungen:
 
-- **Erster Start:** Die Richtung des Locomotors beginnt bei der Herstellung der Einheit mit Osten (`Link_To_Object`, `0x0054AE19`), sodass der Körper nach Osten springt, bevor er sich auf seinen Kurs dreht.
-- **Entladen:** Die Entladen-Mission dreht den Körper in einem Schritt in seine Austrittsrichtung (`Do_Turn`, `0x0054B6E0`), wobei die Richtung des Locomotors unverändert bleibt.
-- **Nächster Start:** Der alte Kurs des Locomotors wird zurück auf den Körper kopiert (`Process` führt Update bei `0x0054AEF0` aus, bevor Zustand 0 bei `0x0054B046` dem Locomotor den Kurs des Körpers gibt).
+- **Erster Start:** Die Richtung des Locomotors beginnt bei der Herstellung der Einheit mit Osten (`Link_To_Object`, `0x0054AE19`), sodass der Rumpf nach Osten springt, bevor er sich auf seinen Kurs dreht.
+- **Entladen:** Die Entladen-Mission dreht den Rumpf in einem Schritt in seine Austrittsrichtung (`Do_Turn`, `0x0054B6E0`), wobei die Richtung des Locomotors unverändert bleibt.
+- **Nächster Start:** Der alte Kurs des Locomotors wird zurück auf den Rumpf kopiert (`Process` führt Update bei `0x0054AEF0` aus, bevor Zustand 0 bei `0x0054B046` dem Locomotor den Kurs des Rumpfs gibt).
 
 ## Was sich durch die Option ändert
 
-- Am Boden wird die Richtung des Locomotores nicht auf den Körper übertragen. Der Start beginnt dann bei dem Kurs, den der Körper hat, und der Körper dreht sich auf seinen Kurs bei `JumpjetTurnRate=`.
-- Beim Entladen dreht sich der Körper eines Jumpjets an seinem `ROT=` in die Austrittsrichtung und nicht in einem Schritt. Die Passagiere gehen wie zuvor, indem sie sich an die Kopfzeile orientieren, die der Körper trägt, wenn jeder aussteigt.
+- Am Boden wird die Richtung des Locomotores nicht auf den Rumpf übertragen. Der Start beginnt dann bei dem Kurs, den der Rumpf hat, und der Rumpf dreht sich auf seinen Kurs bei `JumpjetTurnRate=`.
+- Beim Entladen dreht sich der Rumpf eines Jumpjets an seinem `ROT=` in die Austrittsrichtung und nicht in einem Schritt. Die Passagiere gehen wie zuvor, indem sie sich an die Kopfzeile orientieren, die der Rumpf trägt, wenn jeder aussteigt.
 
 Nicht geändert: Wenden im Flug und die Wendungen anderer Befehle, die einem Jumpjet am Boden gegenüberstehen (ein einfacher Einsatz, Teamskript-Aktion 42).
 
