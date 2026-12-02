@@ -94,26 +94,26 @@ pub(crate) fn is_alt_held(input: &MatchInputState) -> bool {
 /// every object, so a draw reads this once and hands it to its consumers, and
 /// while the ledger stands as the frame's reconciliation left it
 /// ([`CommittedSelection`]) the ledger is the answer and nothing is walked.
-pub(crate) fn selected_in_order(frontend: &FrontendState, match_state: &MatchState) -> Vec<u64> {
+pub(crate) fn selected_in_order(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Vec<u64> {
     let input = &match_state.input;
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
     let read = || {
         selected_stable_ids_in_order(
             sim,
-            crate::app::state::active_rules(frontend, match_state),
+            rules,
             &input.selection_order,
             input.selection_order_pending,
         )
     };
     if let Some(sim) = sim
         && !input.selection_order_pending
-        && input.selection_committed.as_ref().is_some_and(|committed| {
-            committed.holds(
-                sim,
-                crate::app::state::active_rules(frontend, match_state),
-                &input.selection_order,
-            )
-        })
+        && input
+            .selection_committed
+            .as_ref()
+            .is_some_and(|committed| committed.holds(sim, rules, &input.selection_order))
     {
         debug_assert!(
             !crate::sim::live_read_check_enabled() || input.selection_order == read(),
@@ -403,6 +403,8 @@ pub(super) fn apply_selection_mutation(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -417,7 +419,7 @@ pub(super) fn apply_selection_mutation(
     };
     let current = selected_stable_ids_in_order(
         Some(sim),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -431,7 +433,7 @@ pub(super) fn apply_selection_mutation(
         unselected_all,
     } = resolve_selection_mutation(
         sim,
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         current,
         match_state.input.follow_target,
         match_state.input.armed_building_type().is_some(),
@@ -487,6 +489,8 @@ pub(super) fn apply_selection_mutation(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -698,6 +702,8 @@ pub(crate) fn queue_selection_snapshot_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -710,6 +716,8 @@ pub(crate) fn queue_selection_snapshot_command(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,

@@ -53,6 +53,7 @@ fn kicks_guest(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     action: &SetupAction,
@@ -70,6 +71,7 @@ fn kicks_guest(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
         )
@@ -93,6 +95,14 @@ fn guest_on_row(session: &MatchSession, row: u8) -> Option<(usize, LaunchTeam)> 
 pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
     let dialog = super::dialog(&state.frontend, &state.shell_layout, &state.match_state);
     let phase = super::start_phase(state.frontend.network_setup_protocol.as_ref());
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let kick = phase.in_progress()
         && kicks_guest(
             &state.renderer,
@@ -101,6 +111,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             &action,
@@ -109,27 +120,43 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         return;
     }
     let result = match action {
-        SetupAction::Start => start::request_start(
-            state.config.game_config(),
-            &state.renderer,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &mut state.match_state,
-            &mut state.process_assets,
-            &state.strings,
-        ),
-        SetupAction::Accept => accept(
-            &state.renderer,
-            &mut state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &mut state.match_state,
-            &state.process_assets,
-            &state.strings,
-        ),
+        SetupAction::Start => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            start::request_start(
+                state.config.game_config(),
+                &state.renderer,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &mut state.process_assets,
+                &state.strings,
+            )
+        }
+        SetupAction::Accept => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            accept(
+                &state.renderer,
+                &mut state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+            )
+        }
         SetupAction::Back => {
             if state
                 .frontend
@@ -201,66 +228,114 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             }
             Ok(())
         }
-        SetupAction::Toggle { control } => toggle(
-            &state.renderer,
-            &mut state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &mut state.match_state,
-            &state.process_assets,
-            &state.strings,
-            control,
-        ),
-        SetupAction::Trackbar { control, value } => trackbar(
-            &state.renderer,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &mut state.match_state,
-            &state.process_assets,
-            &state.strings,
-            control,
-            value,
-        ),
-        SetupAction::Select { control, value } => select(
-            state.config.game_config(),
-            &state.renderer,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &mut state.match_state,
-            &mut state.process_assets,
-            &state.strings,
-            control,
-            value,
-        ),
-        SetupAction::Join { control } => join(
-            &state.renderer,
-            &mut state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &mut state.match_state,
-            &state.process_assets,
-            &state.strings,
-            control,
-        ),
-        SetupAction::DropRow { row, group } => drop_row(
-            &state.renderer,
-            &mut state.frontend,
-            &state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            &mut state.match_state,
-            &state.process_assets,
-            &state.strings,
-            row,
-            group,
-        ),
+        SetupAction::Toggle { control } => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            toggle(
+                &state.renderer,
+                &mut state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                control,
+            )
+        }
+        SetupAction::Trackbar { control, value } => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            trackbar(
+                &state.renderer,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                control,
+                value,
+            )
+        }
+        SetupAction::Select { control, value } => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            select(
+                state.config.game_config(),
+                &state.renderer,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &mut state.process_assets,
+                &state.strings,
+                control,
+                value,
+            )
+        }
+        SetupAction::Join { control } => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            join(
+                &state.renderer,
+                &mut state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                control,
+            )
+        }
+        SetupAction::DropRow { row, group } => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            drop_row(
+                &state.renderer,
+                &mut state.frontend,
+                &state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                row,
+                group,
+            )
+        }
         SetupAction::Chat(text) if dialog.wol() => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             super::wol::chat(
                 &state.renderer,
                 &mut state.frontend,
@@ -268,6 +343,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 text,
@@ -275,6 +351,14 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             Ok(())
         }
         SetupAction::Emote => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             super::wol::emote(
                 &state.renderer,
                 &mut state.frontend,
@@ -282,6 +366,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
             );
@@ -289,6 +374,14 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         }
         // 0x00790C8D (C2) and 0x0079235F (C9): the modal page dialog 0xCF.
         SetupAction::RosterPage { forward } => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             if let Some(view) = super::view(
                 &state.renderer,
                 &state.frontend,
@@ -296,6 +389,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
             ) && !view.locked
@@ -372,6 +466,14 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 .unwrap_or_default()
                 .to_owned();
             let display = format!("[{name}] {}", String::from_utf16_lossy(&text));
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             crate::app::shell_lan::append_room_chat(
                 &state.renderer,
                 &mut state.frontend,
@@ -379,6 +481,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 crate::ui::lan_shell::LanChatLine {
@@ -411,6 +514,8 @@ fn toggle(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
@@ -422,6 +527,7 @@ fn toggle(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
     )
@@ -469,7 +575,7 @@ fn toggle(
         _ => anyhow::bail!("unknown setup checkbox"),
     }
     match_state.session.set_network_options(options)?;
-    super::bans::clear_banned_rows(frontend, match_state)?;
+    super::bans::clear_banned_rows(match_state, rules_source, shell_rules)?;
     host_option_edited(frontend, shell_layout, match_state)?;
     queue(
         &mut frontend.network_setup_protocol,
@@ -501,6 +607,8 @@ fn trackbar(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
@@ -513,6 +621,7 @@ fn trackbar(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
     )
@@ -533,6 +642,8 @@ fn trackbar(
             shell_layout,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             value,
@@ -632,6 +743,8 @@ fn select(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
     control: u16,
@@ -644,6 +757,7 @@ fn select(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
     )
@@ -670,6 +784,8 @@ fn select(
             shell_layout,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             control,
@@ -690,6 +806,8 @@ fn select(
                 shell_layout,
                 maps,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 control,
                 value,
@@ -721,6 +839,8 @@ fn select(
                 frontend,
                 shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 index,
                 team,
                 observer,
@@ -824,6 +944,8 @@ fn select(
             frontend,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             index,
             slot,
             observer,
@@ -835,6 +957,8 @@ fn select(
         frontend,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         row as u8,
         slot,
         observer,
@@ -848,6 +972,8 @@ fn commit_row(
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     row: u8,
     slot: crate::skirmish_launch::SkirmishLocalSlot,
     observer: bool,
@@ -869,6 +995,8 @@ fn commit_row(
                 frontend,
                 shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 index,
                 slot,
                 observer,
@@ -904,6 +1032,8 @@ fn join(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     control: u16,
@@ -915,6 +1045,7 @@ fn join(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
     )
@@ -946,7 +1077,16 @@ fn join(
         SetupGroup::ClosedSeats => anyhow::bail!("closed seats have no Join"),
         SetupGroup::Spectators => true,
     };
-    commit_row(frontend, shell_layout, match_state, row, slot, observer)
+    commit_row(
+        frontend,
+        shell_layout,
+        match_state,
+        rules_source,
+        shell_rules,
+        row,
+        slot,
+        observer,
+    )
 }
 
 /// The host drops a dragged roster row on another box ([`put_on_team`]).
@@ -957,6 +1097,8 @@ fn drop_row(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     row: u8,
@@ -969,6 +1111,7 @@ fn drop_row(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
     )
@@ -988,7 +1131,16 @@ fn drop_row(
         _ => LaunchTeam::None,
     };
     let observer = group == SetupGroup::Spectators;
-    let change = put_on_team(frontend, shell_layout, match_state, row, team, observer)?;
+    let change = put_on_team(
+        frontend,
+        shell_layout,
+        match_state,
+        rules_source,
+        shell_rules,
+        row,
+        team,
+        observer,
+    )?;
     super::service::publish_choices(frontend, shell_layout, match_state, change);
     Ok(())
 }
@@ -1001,6 +1153,8 @@ pub(super) fn put_on_team(
     frontend: &FrontendState,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     row: u8,
     team: LaunchTeam,
     observer: bool,
@@ -1021,6 +1175,8 @@ pub(super) fn put_on_team(
             frontend,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             index,
             team,
             observer,
@@ -1099,6 +1255,8 @@ pub(super) fn accept(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
@@ -1109,6 +1267,7 @@ pub(super) fn accept(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
     )

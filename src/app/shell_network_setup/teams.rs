@@ -336,13 +336,16 @@ pub(super) fn seats(launch: &SkirmishLaunchSession) -> Vec<(u8, LaunchTeam, Laun
 /// list and the loaded rules' `[Colors]`. Players can still change theirs.
 /// Returns whether it gave any out.
 pub(super) fn team_colors(
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
 ) -> anyhow::Result<bool> {
     let Some(count) = match_state.session.network_teams() else {
         return Ok(false);
     };
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return Ok(false);
     };
     let listed = crate::ui::team_tools::listed_hues(rules);

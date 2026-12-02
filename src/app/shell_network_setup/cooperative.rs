@@ -461,6 +461,8 @@ pub(super) fn guest_joined(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> anyhow::Result<()> {
@@ -499,6 +501,11 @@ pub(super) fn guest_joined(
                 shell_layout,
                 maps,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 process_assets,
                 strings,
                 crate::ui::lan_shell::LanChatLine {

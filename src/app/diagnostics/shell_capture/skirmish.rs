@@ -307,6 +307,7 @@ fn guard(
     frontend: &FrontendState,
     dialogs: &crate::ui::shell::controller::DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     chooser: Option<ChooserTarget>,
     loading: bool,
@@ -348,6 +349,7 @@ fn guard(
             renderer,
             frontend,
             match_state,
+            rules,
             settings,
         ),
         // The game moves the pointer; the quit route puts it back at rest
@@ -633,6 +635,7 @@ impl SkirmishCapture {
         frontend: &FrontendState,
         dialogs: &crate::ui::shell::controller::DialogController,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Result<()> {
         let rest = self.rest_point();
@@ -642,6 +645,7 @@ impl SkirmishCapture {
             frontend,
             dialogs,
             match_state,
+            rules,
             settings,
             self.chooser,
             matches!(
@@ -720,13 +724,13 @@ impl SkirmishCapture {
     /// The local player's first entity (stable order) whose rules type
     /// matches.
     fn local_entity(
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         wanted: impl Fn(&crate::rules::object_type::ObjectType) -> bool,
     ) -> Option<u64> {
         let owner = crate::app::input::commands::preferred_local_owner_name(match_state)?;
         let sim = &match_state.sim_runtime.runtime()?.simulation;
-        let rules = crate::app::state::active_rules(frontend, match_state)?;
+        let rules = rules?;
         sim.entities()
             .values_sorted()
             .filter(|entity| sim.interner().resolve(entity.owner()) == owner)
@@ -748,6 +752,8 @@ impl SkirmishCapture {
         diag: &DiagnosticsState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         strings: &Strings,
         sounds: &mut UiSounds,
         settings: &RetailOptionsProfile,
@@ -779,9 +785,15 @@ impl SkirmishCapture {
         let owner = crate::app::input::commands::preferred_local_owner_name(match_state)
             .context("no local owner in the game")?;
         if !self.deploy_sent {
-            let mcv = Self::local_entity(frontend, match_state, |object| {
-                object.deploys_into.is_some()
-            })
+            let mcv = Self::local_entity(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                |object| object.deploys_into.is_some(),
+            )
             .context("the local player has no MCV")?;
             crate::app::input::commands::schedule_command(
                 platform,
@@ -789,6 +801,8 @@ impl SkirmishCapture {
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -799,8 +813,15 @@ impl SkirmishCapture {
                 "action": "deploy MCV", "entity": mcv}));
             self.deploy_sent = true;
         } else if !self.sell_sent
-            && let Some(yard) =
-                Self::local_entity(frontend, match_state, |object| object.construction_yard)
+            && let Some(yard) = Self::local_entity(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                |object| object.construction_yard,
+            )
         {
             crate::app::input::commands::schedule_command(
                 platform,
@@ -808,6 +829,8 @@ impl SkirmishCapture {
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -959,9 +982,15 @@ impl SkirmishCapture {
                 Some(false),
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -1021,9 +1050,15 @@ impl SkirmishCapture {
                 &mut sounds,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -1102,9 +1137,15 @@ impl SkirmishCapture {
                 &mut sounds,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -1377,23 +1418,41 @@ impl SkirmishCapture {
             state.match_state.input.cursor_x = EXPECTED_CURSOR_X as f32;
             state.match_state.input.cursor_y = EXPECTED_CURSOR_Y as f32;
         }
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         self.guard(
             &state.platform,
             &state.renderer,
             &state.frontend,
             &state.dialogs,
             &state.match_state,
+            rules,
             &state.settings,
         )?;
         self.last_presented = Some(rendered);
         match (self.phase, rendered) {
             (Phase::MainMenu, PresentedShell::MainMenu) => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 if steady_main_menu_capture_ready(
                     MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        rules,
                         &state.settings,
                     )
                     .scaled_as_reference(),
@@ -1459,12 +1518,21 @@ impl SkirmishCapture {
                 }
             }
             (Phase::Skirmish, PresentedShell::Skirmish) => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 if self.settled(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.dialogs,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )? && self.selected_scene.is_none()
                 {
@@ -1520,6 +1588,7 @@ impl SkirmishCapture {
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.maps,
+                        &state.shell_rules,
                         &state.strings,
                         &state.settings,
                     );
@@ -1713,9 +1782,15 @@ impl SkirmishCapture {
                             &mut sounds,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -1778,9 +1853,15 @@ impl SkirmishCapture {
                             &mut sounds,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -1897,6 +1978,10 @@ impl SkirmishCapture {
                 if self.in_game_frames == QUIT_AFTER_FRAMES {
                     // The abort box's Leave through the production action
                     // (queues the EXIT event, `0x004F192C`).
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::input::abort::activate(
                         &mut state.platform,
                         &state.config,
@@ -1906,6 +1991,8 @@ impl SkirmishCapture {
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
@@ -1936,6 +2023,14 @@ impl SkirmishCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
                             &state.settings,
                         )
                         .context("Diplomacy has no loaded geometry")?;
@@ -1962,6 +2057,14 @@ impl SkirmishCapture {
                 }
             }
             (Phase::Diplomacy, _) => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     state.match_state.match_presentation.in_game_menu
                         == crate::ui::pause_menu::InGameMenuState::Diplomacy
@@ -1970,7 +2073,8 @@ impl SkirmishCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.settings
+                            rules,
+                            &state.settings,
                         ),
                     "Diplomacy did not present with its required loaded artwork"
                 );
@@ -2015,21 +2119,33 @@ impl SkirmishCapture {
             }
             (Phase::Defeating, _) => {
                 let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 let lost = self.lose_the_game(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.strings,
                     &mut sounds,
                     &state.settings,
                     frame,
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -2089,6 +2205,14 @@ impl SkirmishCapture {
             bail!("the in-game menu phase runs only for menu targets");
         };
         if self.menu_opened {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             ensure!(
                 state.match_state.match_presentation.in_game_menu == target.state()
                     && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
@@ -2096,7 +2220,8 @@ impl SkirmishCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
-                        &state.settings
+                        rules,
+                        &state.settings,
                     ),
                 "{target:?} did not present with its required loaded artwork"
             );
@@ -2114,11 +2239,20 @@ impl SkirmishCapture {
         match target {
             InGameMenuTarget::Menu | InGameMenuTarget::AbortConfirm => {}
             InGameMenuTarget::Options => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let rect = *crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("B5 has no loaded hit geometry")?
@@ -2140,11 +2274,20 @@ impl SkirmishCapture {
                 );
             }
             InGameMenuTarget::Sound => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let rect = crate::app::input::pause_menu::options_page_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("Game Controls has no loaded page geometry")?
@@ -2158,11 +2301,20 @@ impl SkirmishCapture {
             InGameMenuTarget::Keyboard => {
                 // The sidebar row under Options, or the page's own button
                 // where the sidebar has no row for it.
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let rect = match crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .and_then(|layout| layout.button(PauseMenuButton::Keyboard))
@@ -2173,6 +2325,7 @@ impl SkirmishCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        rules,
                         &state.settings,
                     )
                     .and_then(|layout| layout.button_rect(LauncherButton::InGameKeyboard))
@@ -2207,9 +2360,18 @@ impl SkirmishCapture {
         frontend: &FrontendState,
         dialogs: &crate::ui::shell::controller::DialogController,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Result<bool> {
-        self.guard(platform, renderer, frontend, dialogs, match_state, settings)?;
+        self.guard(
+            platform,
+            renderer,
+            frontend,
+            dialogs,
+            match_state,
+            rules,
+            settings,
+        )?;
         ensure!(
             frontend.shell_route == ShellRoute::Skirmish,
             "skirmish capture did not reach the Skirmish shell"
@@ -2235,9 +2397,18 @@ impl SkirmishCapture {
         dialogs: &crate::ui::shell::controller::DialogController,
         maps: &Maps,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Result<bool> {
-        self.guard(platform, renderer, frontend, dialogs, match_state, settings)?;
+        self.guard(
+            platform,
+            renderer,
+            frontend,
+            dialogs,
+            match_state,
+            rules,
+            settings,
+        )?;
         if let Some(target) = self.entry_tick {
             return Ok(self.entry_held
                 && entry_wave_tick(frontend, ShellSlideKind::Skirmish) == Some(target));
@@ -2293,6 +2464,7 @@ impl SkirmishCapture {
                                 frontend,
                                 dialogs,
                                 match_state,
+                                rules,
                                 settings,
                             )?
                     }
@@ -2337,6 +2509,7 @@ impl SkirmishCapture {
                                 frontend,
                                 dialogs,
                                 match_state,
+                                rules,
                                 settings,
                             )?
                     }
@@ -2352,6 +2525,7 @@ impl SkirmishCapture {
                         frontend,
                         dialogs,
                         match_state,
+                        rules,
                         settings,
                     )?);
             }
@@ -2367,7 +2541,15 @@ impl SkirmishCapture {
             return Ok(self.phase == Phase::Continuing
                 && frontend.screen == GameScreen::MainMenu
                 && self.last_presented == Some(PresentedShell::Skirmish)
-                && self.settled(platform, renderer, frontend, dialogs, match_state, settings)?);
+                && self.settled(
+                    platform,
+                    renderer,
+                    frontend,
+                    dialogs,
+                    match_state,
+                    rules,
+                    settings,
+                )?);
         }
         if self.loading == Some(LoadingTarget::Diplomacy) {
             return Ok(self.phase == Phase::Diplomacy && self.diplomacy_frames >= 2);
@@ -2390,7 +2572,15 @@ impl SkirmishCapture {
                 && (match_state.input.cursor_x, match_state.input.cursor_y)
                     == (EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32)
                 && self.last_presented == Some(PresentedShell::Skirmish)
-                && self.settled(platform, renderer, frontend, dialogs, match_state, settings)?);
+                && self.settled(
+                    platform,
+                    renderer,
+                    frontend,
+                    dialogs,
+                    match_state,
+                    rules,
+                    settings,
+                )?);
         }
         if let Some(target) = self.loading {
             let next = match target {
@@ -2426,7 +2616,15 @@ impl SkirmishCapture {
         {
             return Ok(false);
         }
-        if !self.settled(platform, renderer, frontend, dialogs, match_state, settings)? {
+        if !self.settled(
+            platform,
+            renderer,
+            frontend,
+            dialogs,
+            match_state,
+            rules,
+            settings,
+        )? {
             return Ok(false);
         }
         ensure!(
@@ -2569,9 +2767,15 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &mut sounds,
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );
@@ -2591,9 +2795,15 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &mut sounds,
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );

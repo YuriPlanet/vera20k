@@ -102,8 +102,8 @@ impl FailureCapture {
 
     pub(super) fn arm(
         &mut self,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         strings: &Strings,
     ) -> Result<()> {
         let live = match_state
@@ -120,13 +120,9 @@ impl FailureCapture {
         let source = network_match::house_source(&match_state.session, sim, house)
             .context("failure peer source")?;
         let owner = sim.houses().order()[house as usize];
-        self.peer_name = crate::app::presentation::house_ui::house_ui_name(
-            frontend,
-            match_state,
-            strings,
-            owner,
-        )
-        .context("failure peer UI name")?;
+        self.peer_name =
+            crate::app::presentation::house_ui::house_ui_name(match_state, rules, strings, owner)
+                .context("failure peer UI name")?;
         self.peer_house = Some(house);
         self.peer_source = Some(source);
         self.sent_before = live.sent_commands();
@@ -167,9 +163,15 @@ impl FailureCapture {
                 route,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -294,6 +296,14 @@ impl FailureCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.settings,
                     )
                     .map(|shell| {

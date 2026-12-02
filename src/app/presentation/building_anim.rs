@@ -6,7 +6,6 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -506,13 +505,16 @@ fn radar_availability_sound(
 }
 
 /// Whether the local player's House has the tactical radar.
-pub(crate) fn local_has_radar(frontend: &FrontendState, match_state: &MatchState) -> bool {
+pub(crate) fn local_has_radar(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> bool {
     match (
         match_state
             .sim_runtime
             .presentation()
             .map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
         preferred_local_owner_name(match_state).as_deref(),
     ) {
         (Some(sim), Some(rules), Some(owner)) => {

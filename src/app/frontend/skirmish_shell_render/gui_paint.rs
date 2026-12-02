@@ -41,7 +41,6 @@ use super::{
 };
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
@@ -613,7 +612,7 @@ pub(crate) fn paint_gui_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     gui: &Gui,
     root: NodeId,
@@ -624,7 +623,7 @@ pub(crate) fn paint_gui_children(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         gui,
         root,
@@ -643,7 +642,7 @@ pub(crate) fn paint_gui_styled(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     gui: &Gui,
     root: NodeId,
@@ -653,17 +652,7 @@ pub(crate) fn paint_gui_styled(
 ) -> HudPaint {
     let mut paint = HudPaint::default();
     paint_gui_styled_into(
-        &mut paint,
-        ime,
-        bit_font,
-        frontend,
-        dialogs,
-        match_state,
-        strings,
-        gui,
-        root,
-        scale,
-        overlays,
+        &mut paint, ime, bit_font, frontend, dialogs, rules, strings, gui, root, scale, overlays,
         style,
     );
     paint
@@ -677,7 +666,7 @@ pub(crate) fn paint_gui_styled_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     gui: &Gui,
     root: NodeId,
@@ -692,7 +681,7 @@ pub(crate) fn paint_gui_styled_into(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             Some(atlas),
             gui,
@@ -712,7 +701,7 @@ pub(crate) fn paint_gui_ids(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     gui: &Gui,
     root: NodeId,
@@ -722,18 +711,7 @@ pub(crate) fn paint_gui_ids(
 ) -> HudPaint {
     let mut paint = HudPaint::default();
     paint_gui_ids_into(
-        &mut paint,
-        ime,
-        bit_font,
-        frontend,
-        dialogs,
-        match_state,
-        strings,
-        gui,
-        root,
-        ids,
-        scale,
-        style,
+        &mut paint, ime, bit_font, frontend, dialogs, rules, strings, gui, root, ids, scale, style,
     );
     paint
 }
@@ -745,7 +723,7 @@ pub(crate) fn paint_gui_ids_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     gui: &Gui,
     root: NodeId,
@@ -763,7 +741,7 @@ pub(crate) fn paint_gui_ids_into(
             bit_font,
             frontend,
             dialogs,
-            match_state,
+            rules,
             strings,
             gui,
             node,
@@ -781,7 +759,7 @@ pub(crate) fn paint_gui_with(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
     gui: &Gui,
@@ -797,7 +775,7 @@ pub(crate) fn paint_gui_with(
         bit_font,
         frontend,
         dialogs,
-        match_state,
+        rules,
         strings,
         Some(atlas),
         gui,
@@ -822,7 +800,7 @@ pub(crate) fn paint_gui_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     gui: &Gui,
@@ -1228,17 +1206,7 @@ pub(crate) fn paint_gui_into(
                 }
                 let face = (rect, !covered);
                 paint_combo(
-                    paint,
-                    bit_font,
-                    frontend,
-                    match_state,
-                    atlas,
-                    gui,
-                    node,
-                    face,
-                    enabled,
-                    scale,
-                    style,
+                    paint, bit_font, rules, atlas, gui, node, face, enabled, scale, style,
                 );
             }
             NodeKind::List => {
@@ -2158,8 +2126,7 @@ fn combo_popup_rows(
 fn paint_combo(
     paint: &mut HudPaint,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     atlas: &SkirmishShellChromeAtlas,
     gui: &Gui,
     node: NodeId,
@@ -2174,10 +2141,7 @@ fn paint_combo(
     let swatches = items(gui, node, Prop::Swatches);
     let swatch = |row: usize| {
         let index = swatches.get(row)?.parse().ok()?;
-        Some(super::controls::house_color_tint(
-            crate::app::state::active_rules(frontend, match_state),
-            index,
-        ))
+        Some(super::controls::house_color_tint(rules, index))
     };
     let face_swatch = selected.and_then(swatch);
     let items = items(gui, node, Prop::Items);

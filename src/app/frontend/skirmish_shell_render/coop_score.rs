@@ -44,6 +44,8 @@ pub(crate) fn render_coop_score<R>(
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -57,7 +59,12 @@ pub(crate) fn render_coop_score<R>(
     {
         return Ok(false);
     }
-    let Some(view) = crate::app::cooperative_round::view(frontend, match_state, strings) else {
+    let Some(view) = crate::app::cooperative_round::view(
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+    ) else {
         return Ok(false);
     };
     crate::app::input::coop_score::update_geometry(
@@ -66,6 +73,7 @@ pub(crate) fn render_coop_score<R>(
         dialogs,
         shell_layout,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
     );
     let layout = crate::app::input::coop_score::layout(&renderer.gpu, shell_layout.wide());
@@ -266,7 +274,11 @@ pub(crate) fn render_coop_score<R>(
             &renderer.bit_font,
             frontend,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             atlas,
             gui,
@@ -309,7 +321,11 @@ pub(crate) fn render_coop_score<R>(
             &renderer.bit_font,
             frontend,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             controller.gui(),
             root,
@@ -328,6 +344,8 @@ pub(crate) fn render_coop_score<R>(
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

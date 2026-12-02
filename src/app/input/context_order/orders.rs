@@ -610,6 +610,8 @@ pub(super) fn finish_order(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -638,7 +640,7 @@ pub(super) fn finish_order(
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
     let mut selected = selected_stable_ids_in_order(
         sim,
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -654,6 +656,8 @@ pub(super) fn finish_order(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             &selected,
@@ -706,6 +710,8 @@ pub(super) fn finish_order(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,

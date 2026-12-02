@@ -110,33 +110,57 @@ impl LiveRoundFlow {
             Step::Joining => {
                 self.await_watched_match(&mut run, &state.frontend, &state.match_state, frame)
             }
-            Step::Playing => self.play_watched_match(
-                &mut run,
-                &state.platform,
-                &mut state.renderer,
-                &state.frontend,
-                &mut state.match_state,
-                &mut state.audio.sfx_player,
-                &state.settings,
-                frame,
-            ),
-            Step::Panning => self.pan_watched_view(
-                &mut run,
-                &state.platform,
-                &mut state.renderer,
-                &state.frontend,
-                &mut state.match_state,
-                &state.settings,
-                frame,
-            ),
-            Step::Followed => self.leave_watched_match(
-                &mut run,
-                &state.platform,
-                &state.frontend,
-                &mut state.match_state,
-                &mut state.audio.sfx_player,
-                frame,
-            ),
+            Step::Playing => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                self.play_watched_match(
+                    &mut run,
+                    &state.platform,
+                    &mut state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.audio.sfx_player,
+                    &state.settings,
+                    frame,
+                )
+            }
+            Step::Panning => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                self.pan_watched_view(
+                    &mut run,
+                    &state.platform,
+                    &mut state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                    frame,
+                )
+            }
+            Step::Followed => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                self.leave_watched_match(
+                    &mut run,
+                    &state.platform,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.audio.sfx_player,
+                    frame,
+                )
+            }
             Step::Returning => self.watch_returned(&mut run, state, rendered, frame),
         };
         self.watch = Some(run);
@@ -261,6 +285,8 @@ impl LiveRoundFlow {
         renderer: &mut RendererState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         sfx_player: &mut Option<SfxPlayer>,
         settings: &RetailOptionsProfile,
         frame: u32,
@@ -324,7 +350,15 @@ impl LiveRoundFlow {
                 "Tab never came back to {start}: {}",
                 views.join(" -> ")
             );
-            press(platform, frontend, match_state, sfx_player, KeyCode::Tab)?;
+            press(
+                platform,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                sfx_player,
+                KeyCode::Tab,
+            )?;
             let view = shown_view(&match_state.sim_runtime)?;
             ensure!(
                 views.last().unwrap_or(&start) != &view,
@@ -364,6 +398,8 @@ impl LiveRoundFlow {
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
         )?);
         run.advance(Step::Panning);
@@ -380,6 +416,8 @@ impl LiveRoundFlow {
         renderer: &mut RendererState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         settings: &RetailOptionsProfile,
         frame: u32,
     ) -> Result<()> {
@@ -403,6 +441,8 @@ impl LiveRoundFlow {
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
             MouseButton::Right,
             false,
@@ -427,11 +467,21 @@ impl LiveRoundFlow {
         platform: &PlatformState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         sfx_player: &mut Option<SfxPlayer>,
         frame: u32,
     ) -> Result<()> {
         let native = native_frame(&match_state.sim_runtime)?;
-        press(platform, frontend, match_state, sfx_player, KeyCode::Escape)?;
+        press(
+            platform,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            sfx_player,
+            KeyCode::Escape,
+        )?;
         run.exit_route
             .push(json!({"step":"Escape","render_frame":frame,"native_frame":native}));
         self.record(frame, "Escape pressed in the watched match");
@@ -549,6 +599,8 @@ fn begin_pan(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Result<(f32, f32)> {
     MoviesCapture::restore_neutral_pointer(&renderer.gpu, &mut match_state.input);
@@ -568,6 +620,8 @@ fn begin_pan(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         MouseButton::Right,
         true,
@@ -582,6 +636,8 @@ fn press(
     platform: &PlatformState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
     code: KeyCode,
 ) -> Result<()> {
@@ -593,12 +649,13 @@ fn press(
         ensure!(
             watching::key(
                 platform,
-                frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 sfx_player,
                 code,
                 pressed,
-                false
+                false,
             ),
             "{code:?} is no watcher's key"
         );

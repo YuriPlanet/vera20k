@@ -320,6 +320,14 @@ fn advance(state: &mut AppState) -> Option<Instant> {
         Phase::Found { package, offer } => {
             // Before the menu shows, the slide-out below is skipped and the
             // offer opens at once.
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             if crate::app::state::main_menu_at_rest(
                 &state.platform,
                 &state.renderer,
@@ -327,6 +335,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 &state.movie_player,
                 &state.movies,
                 &state.match_state,
+                rules,
                 &state.settings,
                 &state.saved_games,
                 &state.startup,
@@ -360,6 +369,10 @@ fn advance(state: &mut AppState) -> Option<Instant> {
         } => match result.try_recv() {
             Ok(Ok(mut finish)) => {
                 state.frontend.updater.phase = Phase::Finished;
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 restart(
                     &state.platform,
                     &state.config,
@@ -368,6 +381,8 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     &mut state.frontend,
                     &mut state.dialogs,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
@@ -849,6 +864,8 @@ fn restart(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -870,6 +887,8 @@ fn restart(
                 frontend,
                 dialogs,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,

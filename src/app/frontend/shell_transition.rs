@@ -438,6 +438,7 @@ pub(crate) fn drive_shell_entry<R>(
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -463,9 +464,8 @@ pub(crate) fn drive_shell_entry<R>(
             // shell dialog's controls-reveal slide; silent while the key is
             // empty or unset.
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                rules,
+                process_assets.audio_catalog(),
                 sfx_player,
                 UiSound::GuiMoveIn.into(),
             );
@@ -484,9 +484,8 @@ pub(crate) fn drive_shell_entry<R>(
     // (`0x00607F46..0x00607F9B`); a slide-out ends with `0x4ED` and no
     // sound. Stock rules leave the key empty, so this is silent there.
     play_ui_sounds(
-        frontend,
-        match_state,
-        process_assets,
+        rules,
+        process_assets.audio_catalog(),
         sfx_player,
         UiSound::ShellButtonSlide.into(),
     );
@@ -497,6 +496,7 @@ pub(crate) fn drive_shell_entry<R>(
         shell_layout,
         maps,
         match_state,
+        rules,
         saved_games,
         process_assets,
         strings,
@@ -516,6 +516,7 @@ fn show_completion(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -535,6 +536,7 @@ fn show_completion(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
             );
@@ -577,7 +579,7 @@ fn show_completion(
                 .as_ref()
                 .and_then(|art| art.scra.as_ref())
                 .map_or(0, |strip| strip.frames.len());
-            let sound = crate::app::state::active_rules(frontend, match_state)
+            let sound = rules
                 .filter(|_| kind == ShellSlideKind::CampaignScore)
                 .and_then(|rules| rules.general.score_anim_sound())
                 .map(str::to_owned);

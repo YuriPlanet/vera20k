@@ -112,9 +112,15 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
         },
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );
@@ -203,6 +209,8 @@ pub(crate) fn post_type_select_feedback(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     csf_key: &str,
@@ -213,6 +221,8 @@ pub(crate) fn post_type_select_feedback(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         csf_key,
@@ -229,6 +239,8 @@ pub(crate) fn post_planning_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     csf_key: &str,
@@ -239,6 +251,8 @@ pub(crate) fn post_planning_message(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         csf_key,
@@ -252,6 +266,8 @@ fn post_silent_house_feedback(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     csf_key: &str,
@@ -262,7 +278,7 @@ fn post_silent_house_feedback(
     let rgb = house_message_rgb(
         crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
         &match_state.match_presentation.house_color_map,
-        crate::app::state::active_rules(frontend, match_state)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
             .map(|rules| rules.color_schemes.as_slice()),
     );
     let font = &renderer.bit_font;
@@ -338,6 +354,8 @@ pub(crate) fn post_selection_navigation_text(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     text: &str,
 ) {
@@ -346,7 +364,7 @@ pub(crate) fn post_selection_navigation_text(
     let rgb = house_message_rgb(
         crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
         &match_state.match_presentation.house_color_map,
-        crate::app::state::active_rules(frontend, match_state)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
             .map(|rules| rules.color_schemes.as_slice()),
     );
     let font = &renderer.bit_font;
@@ -544,6 +562,8 @@ pub(crate) fn post_ares_superweapon_refusal(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -564,6 +584,8 @@ pub(crate) fn post_ares_superweapon_refusal(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -581,6 +603,8 @@ pub(crate) fn post_ares_superweapon_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -588,14 +612,17 @@ pub(crate) fn post_ares_superweapon_message(
     message: crate::rules::superweapon_type::AresSuperWeaponMessage,
     firer: Option<&str>,
 ) {
-    let Some(sw_messages) = crate::app::state::active_rules(frontend, match_state)
-        .and_then(|rules| rules.super_weapon(section))
-        .map(|sw| sw.ares_messages().clone())
+    let Some(sw_messages) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| rules.super_weapon(section))
+            .map(|sw| sw.ares_messages().clone())
     else {
         return;
     };
     let player = crate::app::input::commands::preferred_local_owner_name(match_state);
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let Some(post) = ares_message_post(
@@ -633,6 +660,8 @@ pub(crate) fn post_hud_message(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -653,6 +682,8 @@ pub(crate) fn post_hud_message(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -682,6 +713,8 @@ pub(crate) fn post_hud_message(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -702,7 +735,11 @@ pub(crate) fn post_hud_message(
         }) else {
             return;
         };
-        let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+        let Some(rules) = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        ) else {
             return;
         };
         let post = crate::ui::messages::MessagePost {
@@ -730,13 +767,24 @@ pub(crate) fn post_hud_message(
         return;
     }
     if let HudMessage::EvaObjectLine { label, type_id } = message {
-        if let Some(name) = eva_text_product_name(frontend, match_state, strings, type_id) {
+        if let Some(name) = eva_text_product_name(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
+            type_id,
+        ) {
             post_eva_text(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -753,6 +801,8 @@ pub(crate) fn post_hud_message(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -770,6 +820,8 @@ pub(crate) fn post_hud_message(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -786,6 +838,8 @@ pub(crate) fn post_hud_message(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -795,7 +849,9 @@ pub(crate) fn post_hud_message(
         );
         return;
     }
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let rgb = house_message_rgb(
@@ -822,8 +878,8 @@ pub(crate) fn post_hud_message(
 /// ([`crate::assets::csf_file::type_ui_name`]); a type with no `UIName=`
 /// keeps its rules key (e.g. `HTNK`).
 fn eva_text_product_name(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     type_id: crate::sim::intern::InternedId,
 ) -> Option<String> {
@@ -833,11 +889,7 @@ fn eva_text_product_name(
         .simulation
         .interner()
         .resolve(type_id);
-    eva_text_name(
-        section,
-        crate::app::state::active_rules(frontend, match_state)?,
-        strings.table(),
-    )
+    eva_text_name(section, rules?, strings.table())
 }
 
 fn eva_text_name(
@@ -865,6 +917,8 @@ pub(crate) fn post_eva_production_start(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -882,6 +936,8 @@ pub(crate) fn post_eva_production_start(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -899,6 +955,8 @@ pub(crate) fn post_eva_cancel(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -916,6 +974,8 @@ pub(crate) fn post_eva_cancel(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -930,6 +990,8 @@ fn post_eva_type_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -939,8 +1001,9 @@ fn post_eva_type_line(
     if !settings.detailed_eva_text() {
         return;
     }
-    let Some(name) = crate::app::state::active_rules(frontend, match_state)
-        .and_then(|rules| eva_text_name(type_key, rules, strings.table()))
+    let Some(name) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| eva_text_name(type_key, rules, strings.table()))
     else {
         return;
     };
@@ -950,6 +1013,8 @@ fn post_eva_type_line(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -971,6 +1036,8 @@ pub(crate) fn post_eva_new_construction(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -981,6 +1048,8 @@ pub(crate) fn post_eva_new_construction(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -998,6 +1067,8 @@ fn post_eva_plain_text(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1009,7 +1080,9 @@ fn post_eva_plain_text(
     let Some(text) = crate::i18n::find(label) else {
         return;
     };
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
@@ -1043,6 +1116,8 @@ fn post_eva_text(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1056,7 +1131,9 @@ fn post_eva_text(
         return;
     };
     let text = crate::i18n::fill(&template, &[("name", &name)]);
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
@@ -1099,6 +1176,8 @@ pub(crate) fn post_eva_auto_loaded(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1110,7 +1189,9 @@ pub(crate) fn post_eva_auto_loaded(
     let Some(text) = auto_loaded_line(count) else {
         return;
     };
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
@@ -1159,6 +1240,8 @@ pub(crate) fn post_house_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1172,6 +1255,8 @@ pub(crate) fn post_house_line(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1189,6 +1274,8 @@ pub(crate) fn post_player_house_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1203,6 +1290,8 @@ pub(crate) fn post_player_house_line(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1220,6 +1309,8 @@ fn post_house_names_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1230,7 +1321,16 @@ fn post_house_names_line(
     let Some(names) = houses
         .iter()
         .map(|&house| {
-            crate::app::presentation::house_ui::house_ui_name(frontend, match_state, strings, house)
+            crate::app::presentation::house_ui::house_ui_name(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
+                house,
+            )
         })
         .collect::<Option<Vec<String>>>()
     else {
@@ -1245,6 +1345,8 @@ fn post_house_names_line(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1262,6 +1364,8 @@ fn post_named_house_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1283,7 +1387,9 @@ fn post_named_house_line(
         .get(&house)
         .and_then(|house_state| house_state.country())
         .map(|country| sim.interner().resolve(country).to_string());
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let rgb = match color {
@@ -1331,8 +1437,8 @@ fn post_named_house_line(
 /// MapPlayerColorToScheme `0x0069A310` of a player's Session colour: VERA
 /// reads it as the House's own scheme, as MPlayer_Defeated's lines do.
 pub(crate) fn player_line_rgb(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     owner: crate::sim::intern::InternedId,
 ) -> [f32; 3] {
     let owner = match_state
@@ -1342,19 +1448,17 @@ pub(crate) fn player_line_rgb(
     house_message_rgb(
         owner.as_deref(),
         &match_state.match_presentation.house_color_map,
-        crate::app::state::active_rules(frontend, match_state)
-            .map(|rules| rules.color_schemes.as_slice()),
+        rules.map(|rules| rules.color_schemes.as_slice()),
     )
 }
 
 /// Network packet colour is a Session priority, converted by69A310 before
 /// TextLabel72A4A0. Keep this in the same message-colour owner as local echoes.
 pub(crate) fn packet_player_line_rgb(
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     priority: i32,
 ) -> [f32; 3] {
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) = rules else {
         return MESSAGE_RGB_SYSTEM;
     };
     country_message_rgb(
@@ -1372,6 +1476,8 @@ pub(crate) fn post_chat_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1379,7 +1485,9 @@ pub(crate) fn post_chat_line(
     text: &str,
     rgb: [f32; 3],
 ) {
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
@@ -1410,16 +1518,19 @@ pub(crate) fn post_movie_subtitle(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     text: &str,
     duration: u32,
 ) {
-    let rgb = crate::app::state::active_rules(frontend, match_state)
-        .map_or(MESSAGE_RGB_SYSTEM, |rules| {
-            country_message_rgb(0, &rules.color_schemes)
-        });
+    let rgb =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .map_or(MESSAGE_RGB_SYSTEM, |rules| {
+                country_message_rgb(0, &rules.color_schemes)
+            });
     post_resolved_message(
         platform,
         renderer,
@@ -1457,6 +1568,8 @@ pub(crate) fn post_observer_refusal(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1467,6 +1580,8 @@ pub(crate) fn post_observer_refusal(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1485,6 +1600,8 @@ pub(crate) fn post_wol_row(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1496,6 +1613,8 @@ pub(crate) fn post_wol_row(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1514,6 +1633,8 @@ pub(crate) fn post_wol_connection_lost(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1524,6 +1645,8 @@ pub(crate) fn post_wol_connection_lost(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1542,6 +1665,8 @@ pub(crate) fn post_cooperative_save_result(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1558,6 +1683,8 @@ pub(crate) fn post_cooperative_save_result(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1588,6 +1715,8 @@ fn post_grey_row(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1595,7 +1724,9 @@ fn post_grey_row(
     localize: bool,
     silent: bool,
 ) {
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
@@ -1629,6 +1760,8 @@ pub(crate) fn post_relay_notice(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1640,6 +1773,8 @@ pub(crate) fn post_relay_notice(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1657,6 +1792,8 @@ pub(crate) fn post_chat_command_answer(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1668,6 +1805,8 @@ pub(crate) fn post_chat_command_answer(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1689,13 +1828,17 @@ pub(crate) fn show_status_notices(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
     use crate::ui::messages::NoticeSlot;
     if frontend.screen != GameScreen::InGame {
         return;
     }
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    else {
         return;
     };
     let rgb = grey_rgb(rules);
@@ -1742,6 +1885,8 @@ pub(crate) fn post_layout_problem(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1762,6 +1907,8 @@ pub(crate) fn post_layout_problem(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1786,6 +1933,8 @@ pub(crate) fn post_art_problems(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1798,6 +1947,8 @@ pub(crate) fn post_art_problems(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1835,6 +1986,8 @@ pub(crate) fn post_layout_edit(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1851,6 +2004,8 @@ pub(crate) fn post_layout_edit(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1869,6 +2024,8 @@ pub(crate) fn post_formation_lock(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1886,6 +2043,8 @@ pub(crate) fn post_formation_lock(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1904,6 +2063,8 @@ pub(crate) fn post_primary_rotation(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1920,6 +2081,8 @@ pub(crate) fn post_primary_rotation(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1937,6 +2100,8 @@ pub(crate) fn post_hd_art(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1953,6 +2118,8 @@ pub(crate) fn post_hd_art(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1968,6 +2135,8 @@ pub(super) fn post_command_backpressure(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1978,6 +2147,8 @@ pub(super) fn post_command_backpressure(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,

@@ -2344,6 +2344,7 @@ impl MainMenuCaptureSnapshot {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Self {
         let movie_identity = frontend.main_menu_movie_identity;
@@ -2382,6 +2383,7 @@ impl MainMenuCaptureSnapshot {
                 renderer,
                 frontend,
                 match_state,
+                rules,
                 settings,
             ),
             cursor_x: match_state.input.cursor_x,
@@ -2735,6 +2737,8 @@ impl ShellCaptureSession {
         shell_layout: &mut ShellLayout,
         maps: &mut Maps,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         strings: &mut Strings,
         settings: &mut RetailOptionsProfile,
     ) {
@@ -2754,6 +2758,8 @@ impl ShellCaptureSession {
             frontend,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             &language,
         ) {
@@ -2841,6 +2847,7 @@ impl ShellCaptureSession {
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         persistence: &PersistenceState,
@@ -2856,6 +2863,7 @@ impl ShellCaptureSession {
                 movies,
                 shell_layout,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 persistence,
@@ -2877,6 +2885,7 @@ impl ShellCaptureSession {
                 dialogs,
                 maps,
                 match_state,
+                rules,
                 settings,
             ),
             None => {
@@ -2885,6 +2894,7 @@ impl ShellCaptureSession {
                     renderer,
                     frontend,
                     match_state,
+                    rules,
                     settings,
                 );
                 let window = (self.request.width, self.request.height);
@@ -2936,6 +2946,7 @@ impl ShellCaptureSession {
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         persistence: &PersistenceState,
@@ -2975,6 +2986,7 @@ impl ShellCaptureSession {
             movie_player,
             movies,
             match_state,
+            rules,
             process_assets,
             strings,
             persistence,
@@ -3029,6 +3041,7 @@ impl ShellCaptureSession {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Result<Option<EntrySequenceFrameIdentity>> {
         let Some(sequence) = self.entry_sequence.as_ref() else {
@@ -3052,6 +3065,7 @@ impl ShellCaptureSession {
             renderer,
             frontend,
             match_state,
+            rules,
             settings,
         );
         ensure!(
@@ -3160,6 +3174,7 @@ impl ShellCaptureSession {
         movies: &MoviesPage,
         movie_player: &MoviePlayer<MovieReturn>,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         sfx_player: &Option<SfxPlayer>,
@@ -3268,6 +3283,7 @@ impl ShellCaptureSession {
                 movie_player,
                 movies,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 persistence,
@@ -3301,6 +3317,7 @@ impl ShellCaptureSession {
                 movie_player,
                 dialogs,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 sfx_player,

@@ -74,6 +74,8 @@ pub(crate) fn mission_ended(
     frontend: &mut crate::app::frontend::state::FrontendState,
     maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &crate::app::strings::Strings,
     sounds: &mut UiSounds,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -92,8 +94,12 @@ pub(crate) fn mission_ended(
         .into_iter()
         .map(|row| CooperativeMissionRow {
             name: crate::app::presentation::house_ui::house_ui_name(
-                frontend,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 row.owner,
             )
@@ -124,6 +130,8 @@ pub(crate) fn mission_ended(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -186,10 +194,19 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
         .match_state
         .scenario_elapsed_clock
         .stop_buckets(crate::app::match_runtime::frame_pacer::wall_clock_ms());
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let Some(model) = build_model(
         &state.frontend,
         &state.maps,
         &state.match_state,
+        rules,
         &state.strings,
         can_continue,
         elapsed,
@@ -218,9 +235,18 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
     let rows = model.rows.len();
     let campaign_end = victory
         .then(|| {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             build_campaign_end(
                 &state.frontend,
                 &state.match_state,
+                rules,
                 &state.strings,
                 model.side,
             )
@@ -284,6 +310,7 @@ fn build_model(
     frontend: &crate::app::frontend::state::FrontendState,
     maps: &Maps,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &crate::app::strings::Strings,
     can_continue: bool,
     elapsed: i32,
@@ -291,8 +318,8 @@ fn build_model(
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        frontend,
         match_state,
+        rules,
         strings.table(),
         &computer,
     );
@@ -301,8 +328,8 @@ fn build_model(
         .into_iter()
         .map(|row| crate::ui::score_shell::ScoreRow {
             name: crate::app::presentation::house_ui::house_ui_name(
-                frontend,
                 match_state,
+                rules,
                 strings,
                 row.owner,
             )
@@ -379,6 +406,7 @@ fn build_model(
 fn build_campaign_end(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &crate::app::strings::Strings,
     side: i32,
 ) -> Option<crate::ui::campaign_score_shell::CampaignEndModel> {
@@ -386,8 +414,8 @@ fn build_campaign_end(
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        frontend,
         match_state,
+        rules,
         strings.table(),
         &computer,
     );
@@ -398,8 +426,8 @@ fn build_campaign_end(
         .map(|row| {
             (
                 crate::app::presentation::house_ui::house_ui_name(
-                    frontend,
                     match_state,
+                    rules,
                     strings,
                     row.owner,
                 )
@@ -508,6 +536,7 @@ pub(crate) struct CoopScoreView {
 pub(crate) fn view(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &crate::app::strings::Strings,
 ) -> Option<CoopScoreView> {
     use crate::app::frontend::skirmish_shell_render::{
@@ -539,8 +568,7 @@ pub(crate) fn view(
         } else {
             (
                 choice(
-                    frontend,
-                    match_state,
+                    rules,
                     strings,
                     SkirmishComboItem::Country(SkirmishCountryChoice::Country(slot.country)),
                 ),
@@ -552,11 +580,11 @@ pub(crate) fn view(
         } else {
             SkirmishComboItem::Color(usize::from(slot.color_index))
         };
-        let rules = match_state
+        let runtime_rules = match_state
             .sim_runtime
             .runtime()
             .map(|rt| &rt.resources.rules);
-        let flag = rules
+        let flag = runtime_rules
             .and_then(|rules| {
                 let index = u16::try_from(country_value).ok()?;
                 let id = rules.country_name(CountryIdx(index))?;
@@ -567,10 +595,9 @@ pub(crate) fn view(
             name: human.name.clone(),
             country,
             flag,
-            color: choice(frontend, match_state, strings, color_item),
+            color: choice(rules, strings, color_item),
             start: choice(
-                frontend,
-                match_state,
+                rules,
                 strings,
                 SkirmishComboItem::Start(slot.start_position),
             ),
@@ -645,7 +672,17 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
         CooperativeRoundStep::Assign => {
             // Native cannot fail here. A refused assignment has sent no
             // begin; leaving with `0x24` returns every peer's Quit.
-            match assign(&mut state.frontend, &state.maps, &mut state.match_state) {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            match assign(
+                &mut state.frontend,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+            ) {
                 Ok(next) => run_step(state, next),
                 Err(error) => {
                     log::error!("co-op round assignment failed: {error:#}");
@@ -697,6 +734,14 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
         CooperativeRoundStep::TimedOut => {
             finish(state);
             let text = state.strings.text("TXT_SYSTEM_NOT_RESPONDING");
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             crate::app::shell_lan::append_chat(
                 &state.renderer,
                 &mut state.frontend,
@@ -704,6 +749,7 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 crate::ui::lan_shell::LanChatLine {
@@ -723,6 +769,8 @@ fn assign(
     frontend: &mut crate::app::frontend::state::FrontendState,
     maps: &Maps,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
 ) -> anyhow::Result<CooperativeRoundStep> {
     let launch = match_state
         .session
@@ -752,8 +800,8 @@ fn assign(
         .expect("the round keeps its roster")
         .clone();
     let banned = crate::app::shell_network_setup::bans::banned_countries(
-        frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         launch.options.bans,
     );
     let resolved = frontend

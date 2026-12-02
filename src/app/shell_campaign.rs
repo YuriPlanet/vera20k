@@ -54,12 +54,13 @@ impl App {
     pub(super) fn open_campaign_page(
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         options_profile: &RetailOptionsProfile,
         process_assets: &mut ProcessAssets,
     ) {
         Self::destroy_current_shell_dialog(frontend, dialogs);
         process_assets.refresh_empty_campaigns_if_available();
-        let menu = Self::campaign_menu(frontend.frontend_rules.as_ref(), process_assets);
+        let menu = Self::campaign_menu(shell_rules.rules(), process_assets);
         frontend.campaign = Some(CampaignShellState::open(options_profile.difficulty(), menu));
         Self::show_shell_page(frontend, dialogs, ShellRoute::Campaign, CAMPAIGN_DIALOG);
     }
@@ -170,6 +171,7 @@ impl App {
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
         down: Option<bool>,
@@ -218,7 +220,7 @@ impl App {
         let mut rest = Vec::new();
         let mut sounds = UiSounds::default();
         let events = Self::shell_page_events(dialogs, &mut sounds, true);
-        play_ui_sounds(frontend, match_state, process_assets, sfx_player, sounds);
+        play_ui_sounds(rules, process_assets.audio_catalog(), sfx_player, sounds);
         for event in events {
             match event {
                 PageEvent::Slid { value, .. } => {
@@ -227,9 +229,8 @@ impl App {
                     if moved {
                         // 0x0061E6DD: mouse-driven position changes click.
                         play_ui_sounds(
-                            frontend,
-                            match_state,
-                            process_assets,
+                            rules,
+                            process_assets.audio_catalog(),
                             sfx_player,
                             UiSound::GenericClick.into(),
                         );
@@ -279,6 +280,7 @@ impl App {
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
     ) {
@@ -288,6 +290,7 @@ impl App {
             dialogs,
             shell_layout,
             match_state,
+            rules,
             process_assets,
             sfx_player,
             None,
@@ -308,6 +311,7 @@ impl App {
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
     ) {
@@ -317,6 +321,7 @@ impl App {
             dialogs,
             shell_layout,
             match_state,
+            rules,
             process_assets,
             sfx_player,
             Some(true),
@@ -326,12 +331,21 @@ impl App {
     pub(super) fn handle_campaign_mouse_up(state: &mut AppState) {
         let captured = Self::campaign_captured(&state.dialogs);
         let hovered = menu_page::hovered_id(&state.dialogs, CAMPAIGN_DIALOG);
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let events = Self::campaign_pointer(
             &state.renderer.gpu,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
             &state.match_state,
+            rules,
             &state.process_assets,
             &mut state.audio.sfx_player,
             Some(false),
@@ -339,12 +353,21 @@ impl App {
         if captured == Some(DIFFICULTY_SLIDER) {
             // The release frees the mouse; the pointer's next hit test finds
             // what lies under it.
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             Self::handle_campaign_mouse_move(
                 &state.renderer.gpu,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
             );

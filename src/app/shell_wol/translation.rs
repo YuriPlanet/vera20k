@@ -84,6 +84,8 @@ pub(super) fn show(
     maps: &Maps,
     platform: &PlatformState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -119,6 +121,11 @@ pub(super) fn show(
                     shell_layout,
                     maps,
                     match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     process_assets,
                     strings,
                     line,
@@ -131,6 +138,11 @@ pub(super) fn show(
                     shell_layout,
                     maps,
                     match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     process_assets,
                     strings,
                     line,
@@ -140,14 +152,22 @@ pub(super) fn show(
             platform.window.request_redraw();
         }
         TranslatedLine::Match { name, color } if in_match => {
-            let rgb =
-                crate::app::input::messages::packet_player_line_rgb(frontend, match_state, color);
+            let rgb = crate::app::input::messages::packet_player_line_rgb(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                color,
+            );
             crate::app::input::messages::post_chat_line(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,

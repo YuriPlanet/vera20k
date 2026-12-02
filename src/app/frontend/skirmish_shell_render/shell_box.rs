@@ -18,7 +18,6 @@ use super::{
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -107,7 +106,7 @@ fn paint_box_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
@@ -146,19 +145,8 @@ fn paint_box_into(
     let (scale, covered) = (parts.scale, look.covered);
     if let Some(body) = body_node(gui, root) {
         paint_gui_into(
-            paint,
-            ime,
-            bit_font,
-            frontend,
-            dialogs,
-            match_state,
-            strings,
-            atlas,
-            gui,
-            body,
-            scale,
-            covered,
-            style,
+            paint, ime, bit_font, frontend, dialogs, rules, strings, atlas, gui, body, scale,
+            covered, style,
         );
     }
     // Only the box's own buttons, each once: a host's dialog may hold more
@@ -173,19 +161,8 @@ fn paint_box_into(
         if painted & bit == 0 {
             painted |= bit;
             paint_gui_into(
-                paint,
-                ime,
-                bit_font,
-                frontend,
-                dialogs,
-                match_state,
-                strings,
-                atlas,
-                gui,
-                node,
-                scale,
-                covered,
-                style,
+                paint, ime, bit_font, frontend, dialogs, rules, strings, atlas, gui, node, scale,
+                covered, style,
             );
         }
     }
@@ -198,7 +175,7 @@ pub(crate) fn paint_shell_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
@@ -209,19 +186,8 @@ pub(crate) fn paint_shell_box(
 ) -> ModalDraw {
     let mut paint = HudPaint::default();
     paint_box_into(
-        &mut paint,
-        ime,
-        bit_font,
-        frontend,
-        dialogs,
-        match_state,
-        strings,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        &pressed,
-        look,
+        &mut paint, ime, bit_font, frontend, dialogs, rules, strings, atlas, tree, shell_box,
+        parts, &pressed, look,
     );
     ModalDraw {
         sprites: paint.take_lane(Material::Controls),
@@ -268,7 +234,7 @@ fn skirmish_box_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
@@ -291,19 +257,8 @@ fn skirmish_box_into(
         });
     }
     paint_box_into(
-        &mut paint,
-        ime,
-        bit_font,
-        frontend,
-        dialogs,
-        match_state,
-        strings,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        pressed,
-        look,
+        &mut paint, ime, bit_font, frontend, dialogs, rules, strings, atlas, tree, shell_box,
+        parts, pressed, look,
     );
     SkirmishBoxDraw {
         paint,
@@ -319,7 +274,7 @@ pub(crate) fn skirmish_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
@@ -330,19 +285,8 @@ pub(crate) fn skirmish_box(
 ) -> SkirmishBoxDraw {
     let paint = HudPaint::default();
     skirmish_box_into(
-        paint,
-        ime,
-        bit_font,
-        frontend,
-        dialogs,
-        match_state,
-        strings,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        &pressed,
-        look,
+        paint, ime, bit_font, frontend, dialogs, rules, strings, atlas, tree, shell_box, parts,
+        &pressed, look,
     )
 }
 
@@ -354,7 +298,7 @@ pub(crate) fn push_skirmish_box(
     bit_font: &BitFont,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     tree: BoxTree<'_>,
@@ -366,17 +310,7 @@ pub(crate) fn push_skirmish_box(
     (texts, exclude_under): (&mut Vec<ShellTextDraw>, bool),
 ) {
     let mut draw = skirmish_box(
-        ime,
-        bit_font,
-        frontend,
-        dialogs,
-        match_state,
-        strings,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        pressed,
+        ime, bit_font, frontend, dialogs, rules, strings, atlas, tree, shell_box, parts, pressed,
         look,
     );
     draw.push_sprites(sprites);
@@ -414,7 +348,7 @@ pub(crate) fn choose_map_prompt_box(
     frontend: &FrontendState,
     dialogs: &DialogController,
     maps: &Maps,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
@@ -447,18 +381,7 @@ pub(crate) fn choose_map_prompt_box(
     let look = BoxLook::prompt(background);
     let tree = controller_tree(controller, shell_box.dialog);
     skirmish_box_into(
-        paint,
-        ime,
-        bit_font,
-        frontend,
-        dialogs,
-        match_state,
-        strings,
-        atlas,
-        tree,
-        shell_box,
-        parts,
-        &pressed,
-        look,
+        paint, ime, bit_font, frontend, dialogs, rules, strings, atlas, tree, shell_box, parts,
+        &pressed, look,
     )
 }

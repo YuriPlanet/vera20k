@@ -480,14 +480,31 @@ impl MoviesCapture {
         for rect in [geometry.row(visible), start] {
             state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
             state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             App::handle_campaign_mouse_move(
                 &state.renderer.gpu,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
+            );
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
             );
             App::handle_campaign_mouse_down(
                 &state.renderer.gpu,
@@ -495,6 +512,7 @@ impl MoviesCapture {
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
             );
@@ -586,6 +604,11 @@ impl MoviesCapture {
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
@@ -593,9 +616,15 @@ impl MoviesCapture {
                 crate::sim::command::Command::SetGameSpeed { speed: 2 },
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -787,11 +816,20 @@ impl MoviesCapture {
             (Phase::MainMenu, PresentedShell::MainMenu) => {
                 // Only VERA's room's capture runs in a scaled window
                 // (`parse_launch_args`).
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let snapshot = MainMenuCaptureSnapshot::from_state(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .scaled_as_reference();
@@ -1277,14 +1315,31 @@ impl MoviesCapture {
                         let point = (rect.x + rect.w / 2, rect.y + rect.h / 2);
                         state.match_state.input.cursor_x = point.0 as f32;
                         state.match_state.input.cursor_y = point.1 as f32;
+                        let rules = crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         App::handle_campaign_mouse_move(
                             &state.renderer.gpu,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
+                        );
+                        let rules = crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1292,6 +1347,7 @@ impl MoviesCapture {
                             &mut state.dialogs,
                             &state.shell_layout,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
                         );
@@ -1323,14 +1379,31 @@ impl MoviesCapture {
                         let point = (rect.x + rect.w / 2, rect.y + rect.h / 2);
                         state.match_state.input.cursor_x = point.0 as f32;
                         state.match_state.input.cursor_y = point.1 as f32;
+                        let rules = crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         App::handle_campaign_mouse_move(
                             &state.renderer.gpu,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
+                        );
+                        let rules = crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1338,6 +1411,7 @@ impl MoviesCapture {
                             &mut state.dialogs,
                             &state.shell_layout,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
                         );
@@ -1379,14 +1453,31 @@ impl MoviesCapture {
                         if let Some(over) = hold_over {
                             // The pointer reaches the slider, presses, and keeps
                             // the button down on its way to `over`.
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            );
                             App::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
                                 &mut state.frontend,
                                 &mut state.dialogs,
                                 &state.shell_layout,
                                 &state.match_state,
+                                rules,
                                 &state.process_assets,
                                 &mut state.audio.sfx_player,
+                            );
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
                             );
                             App::handle_campaign_mouse_down(
                                 &state.renderer.gpu,
@@ -1394,17 +1485,27 @@ impl MoviesCapture {
                                 &mut state.dialogs,
                                 &state.shell_layout,
                                 &state.match_state,
+                                rules,
                                 &state.process_assets,
                                 &mut state.audio.sfx_player,
                             );
                             state.match_state.input.cursor_x = over.0 as f32;
                             state.match_state.input.cursor_y = over.1 as f32;
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            );
                             App::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
                                 &mut state.frontend,
                                 &mut state.dialogs,
                                 &state.shell_layout,
                                 &state.match_state,
+                                rules,
                                 &state.process_assets,
                                 &mut state.audio.sfx_player,
                             );
@@ -1415,12 +1516,21 @@ impl MoviesCapture {
                             return Ok(());
                         }
                         // The native helper clicks, then recenters the pointer.
+                        let rules = crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
                         );
@@ -1432,12 +1542,21 @@ impl MoviesCapture {
                         &state.renderer.gpu,
                         &mut state.match_state.input,
                     );
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     App::handle_campaign_mouse_move(
                         &state.renderer.gpu,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
                     );
@@ -1534,12 +1653,21 @@ impl MoviesCapture {
                     && Self::slide_settled(&state.frontend, ShellSlideKind::Keyboard)
                 {
                     if self.target == (MoviesTarget::Keyboard0xA3 { list: true }) {
+                        let rules = crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         let rect = crate::app::input::keyboard::layout(
                             &state.platform,
                             &state.renderer,
                             &state.frontend,
                             &state.shell_layout,
                             &state.match_state,
+                            rules,
                             &state.settings,
                         )
                         .and_then(|layout| layout.rect(KeyboardControl::Category.id()))
@@ -1605,9 +1733,15 @@ impl MoviesCapture {
                             down,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -1842,11 +1976,20 @@ impl MoviesCapture {
                 }
             }
             (Phase::NetworkReturned, PresentedShell::MainMenu) => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 ))? {
                     self.route
@@ -1964,6 +2107,14 @@ impl MoviesCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.settings,
                     ))? {
                         let cleanup = campaign_abort_cleanup_receipt(
@@ -1992,6 +2143,7 @@ impl MoviesCapture {
         movies: &MoviesPage,
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         persistence: &PersistenceState,
@@ -2033,11 +2185,12 @@ impl MoviesCapture {
                 renderer,
                 frontend,
                 match_state,
+                rules,
                 settings,
             ));
         }
         if let Some(restart) = self.restart.as_ref() {
-            return restart.ready(platform, renderer, frontend, match_state, settings);
+            return restart.ready(platform, renderer, frontend, match_state, rules, settings);
         }
         if let Some(target) = self.target.campaign_start() {
             if target == CampaignStartTarget::InitialSaved
@@ -2332,6 +2485,7 @@ impl MoviesCapture {
         movie_player: &MoviePlayer<MovieReturn>,
         dialogs: &crate::ui::shell::controller::DialogController,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         sfx_player: &Option<SfxPlayer>,
@@ -2359,6 +2513,7 @@ impl MoviesCapture {
                 renderer,
                 frontend,
                 match_state,
+                rules,
                 settings,
             ) && match_state.input.cursor_visibility.is_visible()
             {
@@ -2538,6 +2693,7 @@ impl MoviesCapture {
                     renderer,
                     frontend,
                     match_state,
+                    rules,
                     process_assets,
                     sfx_player,
                     settings,
@@ -2570,7 +2726,7 @@ impl MoviesCapture {
                 "loading_session_present": frontend.loading_session.is_some()});
         }
         if let Some(lan) = self.lan.as_ref() {
-            manifest["lan"] = lan.receipt(frontend, match_state)?;
+            manifest["lan"] = lan.receipt(frontend, match_state, rules)?;
         }
         if let Some(wol) = self.wol.as_ref() {
             manifest["wol"] = wol.receipt(config.game_config(), frontend, dialogs);
@@ -2691,6 +2847,10 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
         }
         *dialog = state.match_state.match_presentation.in_game_menu;
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         App::enter_in_game_menu_state(
             &mut state.platform,
             &state.config,
@@ -2699,6 +2859,8 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &mut state.dialogs,
             &state.shell_layout,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,

@@ -77,6 +77,7 @@ pub(super) fn visit_joined(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -113,6 +114,7 @@ pub(super) fn visit_joined(
         shell_layout,
         maps,
         match_state,
+        shell_rules,
         process_assets,
         strings,
         renderer,
@@ -121,12 +123,19 @@ pub(super) fn visit_joined(
         let room = current_channel(frontend.wol.as_ref())
             .map(|room| room.name)
             .unwrap_or_default();
+        // Read on the lobby page the visit just showed.
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+            shell_rules,
+            &match_state.sim_runtime,
+        );
         message_line(
             frontend,
             dialogs,
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -142,6 +151,7 @@ fn show_visit(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -151,12 +161,19 @@ fn show_visit(
         visit.page = WolPage::Lobby;
     }
     dialogs.reset_to(super::WOL_LOBBY_DIALOG);
+    // Read on the lobby page just shown.
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+        shell_rules,
+        &match_state.sim_runtime,
+    );
     let join = selected_admits(
         frontend,
         dialogs,
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -177,6 +194,7 @@ pub(super) fn selected_admits(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -190,6 +208,7 @@ pub(super) fn selected_admits(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -202,6 +221,7 @@ pub(super) fn selected_admits(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -221,6 +241,7 @@ pub(super) fn back_to_room(
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -232,6 +253,7 @@ pub(super) fn back_to_room(
         maps,
         window,
         match_state,
+        shell_rules,
         process_assets,
         strings,
         renderer,
@@ -249,6 +271,7 @@ pub(in crate::app::shell_wol) fn visit_ends(
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -278,6 +301,7 @@ pub(in crate::app::shell_wol) fn visit_ends(
         shell_layout,
         maps,
         match_state,
+        shell_rules,
         process_assets,
         strings,
     );
@@ -291,6 +315,7 @@ pub(super) fn visit_failed(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -305,6 +330,7 @@ pub(super) fn visit_failed(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -360,12 +386,18 @@ pub(super) fn visit_room_left(state: &mut AppState) {
     } else {
         "VERA:VisitedRoomClosed"
     };
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     visit_settles(
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &state.renderer,
@@ -382,6 +414,8 @@ pub(super) fn visit_settles(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -397,6 +431,7 @@ pub(super) fn visit_settles(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
         renderer,
@@ -413,6 +448,7 @@ pub(super) fn visit_settles(
         shell_layout,
         maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         strings,
         renderer,
