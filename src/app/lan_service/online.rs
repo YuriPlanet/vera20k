@@ -283,16 +283,17 @@ pub(crate) fn begin_direct_spawn(
 }
 
 /// The direct spawn host starts the ordinary LAN GO once every guest is up.
-/// A failed launch never does: the participant that ended it is retired, so
-/// the rest may all have answered. A GO that cannot start returns the step
-/// that fails the launch.
+/// A failed launch (`launch_failed`) never does: the participant that ended
+/// it is retired, so the rest may all have answered. A GO that cannot start
+/// returns the step that fails the launch.
 #[must_use]
 pub(super) fn poll_direct_start(
     frontend: &mut crate::app::frontend::state::FrontendState,
+    launch_failed: bool,
     match_state: &mut crate::app::match_runtime::state::MatchState,
 ) -> Option<ClientStep> {
     if !match_state.session.host()
-        || frontend.external_launch_error.is_some()
+        || launch_failed
         || !super::shell_network_setup::external(frontend.network_setup_protocol.as_ref())
         || !frontend
             .network_setup_protocol

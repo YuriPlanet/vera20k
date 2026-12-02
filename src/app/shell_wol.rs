@@ -662,7 +662,11 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
         // VERA's kept game room returns only to the custom lobby runner.
         state.match_state.session.take_network_room_return();
     }
-    live_service::match_returned(&mut state.frontend, &state.match_state.session);
+    live_service::match_returned(
+        &mut state.frontend,
+        &state.external_launch,
+        &state.match_state.session,
+    );
     if !App::prepare_multiplayer_settings(
         &mut state.frontend,
         &mut state.match_state,

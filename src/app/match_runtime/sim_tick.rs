@@ -24,6 +24,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::spawn_frame_cost::Sample;
 use crate::app::strings::Strings;
 
 use crate::app::types::SIM_TICK_MS;
@@ -256,7 +257,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // docs/spawn.md "Watching": a launcher's watcher is none of the players,
     // so the House it stands in deciding ends the watch with no verdict or
     // score page of that player's, and its launch with no result.
-    if state.frontend.external_launch && super::watching::active(&state.match_state) {
+    if state.external_launch.is_external() && super::watching::active(&state.match_state) {
         log::info!("The watched match is decided; the watcher leaves it");
         crate::app::App::leave_network_wait_to_main_menu(state);
         return;
@@ -279,14 +280,14 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
         crate::app::match_runtime::scenario_exit::outcome_title(outcome)
     );
     crate::app::App::record_match_result(
-        &mut state.frontend,
+        &mut state.external_launch,
         &state.match_state,
         match outcome {
             crate::sim::house_state::HouseOutcomeKind::Victory => {
-                crate::app::cncnet::ExternalMatchResult::Won
+                crate::app::external_launch::ExternalMatchResult::Won
             }
             crate::sim::house_state::HouseOutcomeKind::Defeat => {
-                crate::app::cncnet::ExternalMatchResult::Lost
+                crate::app::external_launch::ExternalMatchResult::Lost
             }
         },
     );
@@ -2535,10 +2536,10 @@ fn advance_one_simulation_frame(
         drain_radar_terrain_marks(&mut state.match_state);
     }
     let hash_interval = play_hash_interval(state.match_state.live_network.is_some());
-    let slow = crate::app::cncnet::SpawnSlowPc::of(&state.frontend);
+    let slow = crate::app::cncnet::SpawnSlowPc::of(&state.external_launch);
     // A spawn test switch counts a tick this thread runs itself apart from
     // the service around it (`spawn_frame_cost`).
-    let inline_cost = crate::app::spawn_frame_cost::begin(&state.frontend.external_progress);
+    let inline_cost = state.external_launch.cost_span();
     // A lent tick publishes the frame the last read captured: until `lend`
     // below, this dispatch writes nothing a frame records.
     let parts = if threaded {
@@ -2819,7 +2820,7 @@ fn advance_one_simulation_frame(
                 Err(error) => {
                     let message = format!("Replay failed: {error:#}");
                     log::error!("{message}");
-                    state.frontend.external_launch_error = Some(message);
+                    state.external_launch.replace_failure(message);
                     return false;
                 }
             }
@@ -2837,16 +2838,18 @@ fn advance_one_simulation_frame(
     // The thread's part of a handed-off frame counted its cost; the exchange
     // adds no second sample.
     let tick_cost = (resume != FrameResume::QueueHandoff).then(|| advance_started.elapsed());
-    crate::app::spawn_frame_cost::end_inline_tick(
-        &mut state.frontend.external_progress,
-        inline_cost,
-    );
+    state
+        .external_launch
+        .count_cost(Sample::InlineTick(inline_cost));
     if let Some(tick_cost) = tick_cost {
         state
             .platform
             .frame_pacer
             .record_frame_cost(tick_cost, false);
-        crate::app::spawn_frame_cost::tick(&mut state.frontend.external_progress, tick_cost, false);
+        state.external_launch.count_cost(Sample::Tick {
+            took: tick_cost,
+            lent: false,
+        });
     }
     record_replay_frame(
         state.match_state.match_diagnostics.replay_log.as_mut(),
@@ -2954,7 +2957,10 @@ fn finish_threaded_output(
         .platform
         .frame_pacer
         .record_frame_cost(tick_cost, true);
-    crate::app::spawn_frame_cost::tick(&mut state.frontend.external_progress, tick_cost, true);
+    state.external_launch.count_cost(Sample::Tick {
+        took: tick_cost,
+        lent: true,
+    });
     let committed = finish_simulation_frame(state, finish, output, Some(tick_cost), mouse_scroll);
     // The draw left this tick's radar-terrain marks with it
     // (`App::drain_radar_terrain_marks`); they go to the minimap now.

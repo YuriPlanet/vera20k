@@ -27,6 +27,7 @@ pub(crate) fn render_network_failure<R>(
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
+    external_launch: bool,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -36,7 +37,7 @@ pub(crate) fn render_network_failure<R>(
     );
     let (body, button) = labels(&match_state.sim_runtime);
     let shell_box = crate::ui::shell::modal::ShellBox::notice(
-        vera_body(frontend, match_state, process_assets)
+        vera_body(frontend, match_state, process_assets, external_launch)
             .unwrap_or_else(|| strings.label(body.0, body.1)),
         strings.label(button.0, button.1),
     )

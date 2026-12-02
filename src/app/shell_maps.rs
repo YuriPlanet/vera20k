@@ -20,7 +20,8 @@ use crate::ui::skirmish_shell::{
 use crate::util::time::Instant;
 
 /// Starts the library's reads once the player is online, then takes the
-/// catalog and a finished download.
+/// catalog and a finished download. An external launch (`external_launch`)
+/// reads no library.
 pub(crate) fn poll(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
@@ -28,8 +29,9 @@ pub(crate) fn poll(
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    external_launch: bool,
 ) -> Option<Instant> {
-    let online = in_online_play(frontend) && !frontend.external_launch;
+    let online = in_online_play(frontend) && !external_launch;
     let news = maps.poll_library(config, process_assets.manager(), online);
     if news.stars_moved {
         save_favorites(config, frontend, maps);
