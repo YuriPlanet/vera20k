@@ -38,13 +38,21 @@ use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_tiberium::overlay_chain_reacts;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::light_sources::publish_cell_lighting_levels;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
+use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::wave::WaveStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::client_world;
 use crate::sim::world::damage_consequences::commit_work_pending;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_object_admission::admit_wave;
@@ -409,35 +417,66 @@ impl Simulation {
         )
         .bridge_state_changed
     }
+}
 
-    /// `weapon_index` is FireAt's own argument; `overlay_registry` reaches
-    /// the constructor's immediate update.
-    pub(crate) fn commit_fired_wave(
-        &mut self,
-        rules: &RuleSet,
-        event: &SimFireEvent,
-        wave_type: u8,
-        weapon_index: i32,
+/// `weapon_index` is FireAt's own argument; `overlay_registry` reaches
+/// the constructor's immediate update.
+pub(crate) fn commit_fired_wave(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
+    session: &ScenarioSession,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    active_wave_links: &mut ActiveWaveLinks,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    rules: &RuleSet,
+    event: &SimFireEvent,
+    wave_type: u8,
+    weapon_index: i32,
+) {
+    if let Some(wave) = prepare_fired_wave(
+        &substrate.entities,
+        interner,
+        &*terrain_objects,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
+        rules,
+        event,
+        wave_type,
     ) {
-        if let Some(wave) = prepare_fired_wave(
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            &self.map.shared_cell_dummy,
-            rules,
-            event,
-            wave_type,
-        ) {
-            // Ares CreateWave (Ares.dll 10055160) stores the BYTE weapon index
-            // in the owner's TechnoExt before the constructor runs.
-            if rules.ares()
-                && let Some(owner) = self.substrate.entities.get_mut(event.attacker_id)
-            {
-                owner.record_ares_wave_weapon_slot(weapon_index as u8);
-            }
-            self.admit_fired_wave(event.attacker_id, wave, rules);
+        // Ares CreateWave (Ares.dll 10055160) stores the BYTE weapon index
+        // in the owner's TechnoExt before the constructor runs.
+        if rules.ares()
+            && let Some(owner) = substrate.entities.get_mut(event.attacker_id)
+        {
+            owner.record_ares_wave_weapon_slot(weapon_index as u8);
         }
+        admit_fired_wave(
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            native_unique_ids_slot,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            projectiles,
+            waves,
+            active_wave_links,
+            houses,
+            map,
+            power_states,
+            event.attacker_id,
+            wave,
+            rules,
+        );
     }
 }
 
@@ -503,70 +542,146 @@ pub(super) fn prepare_fired_wave(
     Some(wave)
 }
 
+/// Commit identity, constructor cleanup and immediate Logic admission in their
+/// original order. The receiver keeps ownership of all combat/map state.
+pub(super) fn admit_fired_wave(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
+    session: &ScenarioSession,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    active_wave_links: &mut ActiveWaveLinks,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    attacker_id: u64,
+    mut wave: crate::sim::wave::Wave,
+    rules: &RuleSet,
+) {
+    let stable_id = substrate.allocate_stable_id();
+    if !wave.constructor_distance_is_live(session.map_exceeds_original_size()) {
+        // Constructor UnInit precedes registration and unique identity,
+        // but FireAt stores the returned dead pointer. The stable id only
+        // represents that same-frame deferred cleanup window.
+        waves.spawn(stable_id, wave);
+        active_wave_links.link(attacker_id, stable_id);
+        substrate
+            .call_follow_ups
+            .push(CallFollowUp::Teardown(Teardown::Retire { id: stable_id }));
+        return;
+    }
+    // 75EAA4 calls Create_ID410230 only after the short-distance abort.
+    // The Scenario-owned cursor is separate from Rust's stable handle;
+    // this chain has no consumer of the Wave's numeric ID itself.
+    next_native_runtime_id(&mut *native_unique_ids_slot);
+    // Constructor75E950 runs an immediate Update_Wave762AF0, including
+    // current target+58 and GetFLH(0), before the first Logic AI visit.
+    let context = wave_update_context(
+        &substrate.occupancy,
+        &substrate.entities,
+        &substrate.voxel_anims,
+        interner,
+        &*terrain_objects,
+        session,
+        fog,
+        alliances,
+        &*active_wave_links,
+        houses,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        power_states,
+        &wave,
+        rules,
+    );
+    let terminal = wave.initialize(context, map.resolved_terrain.as_ref());
+    admit_wave(
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *lifecycle_test_events,
+        &mut *projectiles,
+        &mut *waves,
+        map.smudge_grid.as_ref(),
+        stable_id,
+        wave,
+    );
+    active_wave_links.link(attacker_id, stable_id);
+    if terminal {
+        substrate
+            .call_follow_ups
+            .push(CallFollowUp::Teardown(Teardown::Retire { id: stable_id }));
+    }
+}
+
+/// [`commit_fired_wave`] and [`admit_fired_wave`] as their world caller
+/// makes them, with the retire they may leave applied right after.
+#[cfg(test)]
 impl Simulation {
-    /// Commit identity, constructor cleanup and immediate Logic admission in their
-    /// original order. The receiver keeps ownership of all combat/map state.
-    pub(super) fn admit_fired_wave(
+    pub(crate) fn commit_fired_wave(
         &mut self,
-        attacker_id: u64,
-        mut wave: crate::sim::wave::Wave,
         rules: &RuleSet,
+        event: &SimFireEvent,
+        wave_type: u8,
+        weapon_index: i32,
     ) {
-        let stable_id = self.substrate.allocate_stable_id();
-        if !wave.constructor_distance_is_live(self.session.map_exceeds_original_size()) {
-            // Constructor UnInit precedes registration and unique identity,
-            // but FireAt stores the returned dead pointer. The stable id only
-            // represents that same-frame deferred cleanup window.
-            self.waves.spawn(stable_id, wave);
-            self.active_wave_links.link(attacker_id, stable_id);
-            self.substrate
-                .call_follow_ups
-                .push(CallFollowUp::Teardown(Teardown::Retire { id: stable_id }));
-            return;
-        }
-        // 75EAA4 calls Create_ID410230 only after the short-distance abort.
-        // The Scenario-owned cursor is separate from Rust's stable handle;
-        // this chain has no consumer of the Wave's numeric ID itself.
-        next_native_runtime_id(&mut self.native_unique_ids);
-        // Constructor75E950 runs an immediate Update_Wave762AF0, including
-        // current target+58 and GetFLH(0), before the first Logic AI visit.
-        let context = wave_update_context(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
+        commit_fired_wave(
+            &mut self.substrate,
             &self.interner,
-            &self.terrain_objects,
+            &mut self.terrain_objects,
             &self.session,
+            &mut self.native_unique_ids,
             &self.fog,
             &self.house_alliances,
-            &self.active_wave_links,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            &self.map.shared_cell_dummy,
-            self.map.overlay_grid.as_ref(),
-            &self.power_states,
-            &wave,
-            rules,
-        );
-        let terminal = wave.initialize(context, self.map.resolved_terrain.as_ref());
-        admit_wave(
-            &mut self.substrate,
-            &mut self.terrain_objects,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-            wave,
+            &mut self.active_wave_links,
+            &self.houses,
+            &self.map,
+            &self.power_states,
+            rules,
+            event,
+            wave_type,
+            weapon_index,
         );
-        self.active_wave_links.link(attacker_id, stable_id);
-        if terminal {
-            self.substrate
-                .call_follow_ups
-                .push(CallFollowUp::Teardown(Teardown::Retire { id: stable_id }));
-        }
+        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
     }
 
+    pub(super) fn admit_fired_wave(
+        &mut self,
+        attacker_id: u64,
+        wave: crate::sim::wave::Wave,
+        rules: &RuleSet,
+    ) {
+        admit_fired_wave(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &self.session,
+            &mut self.native_unique_ids,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.active_wave_links,
+            &self.houses,
+            &self.map,
+            &self.power_states,
+            attacker_id,
+            wave,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, &mut FrameEffects::default());
+    }
+}
+
+impl Simulation {
     /// Visit the non-Techno Logic objects from `first_tail_id` on, for
     /// fixtures that run without the live object pass (the receiver fixture's
     /// combat pass, a bullet's flight frames). FireAt appends each bullet,

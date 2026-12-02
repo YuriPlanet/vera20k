@@ -1855,7 +1855,33 @@ fn techno_ai_shell(
                         &mut ctx.effects,
                     );
             }
-            crate::sim::production::update_repair_and_power(sim, rules, id, ctx.overlay_registry);
+            crate::sim::production::update_repair_and_power(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                &sim.trigger_runtime,
+                rules,
+                id,
+                ctx.overlay_registry,
+            );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             // A `Factory=` type's own production (`0x004401BB..0x004401CD`).
             let has_factory = sim

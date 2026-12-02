@@ -16,6 +16,7 @@ use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::passenger::remove_cargo_passenger;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -95,207 +96,233 @@ pub(crate) fn update_ares_driver_killed_mission(
     });
 }
 
-impl Simulation {
-    /// ReceiveDamage_Aftermath1004AB50, after protected-Techno responses and
-    /// before the native Uncloak70281D. Unlike EMP this is not a Bullet AoE.
-    /// A damaging hit first restarts the victim's self-heal combat timer with
-    /// its type's `SelfHealing.CombatDelay`. Behind the EffectsRequireDamage/
-    /// EffectsRequireVerses gates it applies KillDriver (10052B40), then
-    /// `Sonar.Duration`, `DisableWeapons.Duration` and `Flash.Duration`
-    /// ([`AftermathTail`]): a driver replacement KillDriver makes is left for
-    /// the world caller with that tail behind it
-    /// ([`crate::sim::world::CallFollowUp::KillDriver`]). `registry`: whether
-    /// the caller read the overlay types.
-    pub(crate) fn ares_driver_kill_aftermath(
-        &mut self,
-        event: &EntityDamageEvent,
-        state: DamageState,
-        initially_positive: bool,
-        current_damage: i32,
-        rules: &RuleSet,
-        registry: bool,
-    ) {
-        //1004AB9C..1004ABC4: a nonzero result of an initially positive hit
-        // starts SelfHealingCombatTimer (TechnoExt+5C) for a positive delay,
-        // before the warhead is read.
-        if state != DamageState::Unaffected && initially_positive {
-            let frame = self.session.binary_frame() as i32;
-            let delay = self
-                .substrate
-                .entities
-                .get(event.target_id)
-                .and_then(|target| entity_object_type(&self.interner, target, rules))
-                .map_or(0, |kind| kind.techno_combat().self_healing().combat_delay());
-            if delay > 0
-                && let Some(target) = self.substrate.entities.get_mut(event.target_id)
-            {
-                target.seldom.ares.ares_self_heal_combat.start(frame, delay);
-            }
-        }
-        let Some(warhead) = self.interner.warhead_type(event.warhead_ref, rules) else {
-            return;
-        };
-        let Some(settings) = warhead.ares_rules() else {
-            return;
-        };
-        let flash = settings.combat().flash_duration();
-        let disable_weapons = settings.combat().disable_weapons_duration();
-        let sonar = settings.combat().sonar_duration();
-        if !settings.kill_driver().enabled() && flash <= 0 && disable_weapons <= 0 && sonar <= 0 {
-            return;
-        }
-        if state == DamageState::Unaffected
-            && !event.receiver_flags.ignore_defenses
-            && initially_positive
-            && current_damage == 0
-            && settings.effects_require_damage()
+/// ReceiveDamage_Aftermath1004AB50, after protected-Techno responses and
+/// before the native Uncloak70281D. Unlike EMP this is not a Bullet AoE.
+/// A damaging hit first restarts the victim's self-heal combat timer with
+/// its type's `SelfHealing.CombatDelay`. Behind the EffectsRequireDamage/
+/// EffectsRequireVerses gates it applies KillDriver (10052B40), then
+/// `Sonar.Duration`, `DisableWeapons.Duration` and `Flash.Duration`
+/// ([`AftermathTail`]): a driver replacement KillDriver makes is left for
+/// the world caller with that tail behind it
+/// ([`crate::sim::world::CallFollowUp::KillDriver`]). `registry`: whether
+/// the caller read the overlay types.
+pub(crate) fn ares_driver_kill_aftermath(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    event: &EntityDamageEvent,
+    state: DamageState,
+    initially_positive: bool,
+    current_damage: i32,
+    rules: &RuleSet,
+    registry: bool,
+) {
+    //1004AB9C..1004ABC4: a nonzero result of an initially positive hit
+    // starts SelfHealingCombatTimer (TechnoExt+5C) for a positive delay,
+    // before the warhead is read.
+    if state != DamageState::Unaffected && initially_positive {
+        let frame = session.binary_frame() as i32;
+        let delay = substrate
+            .entities
+            .get(event.target_id)
+            .and_then(|target| entity_object_type(interner, target, rules))
+            .map_or(0, |kind| kind.techno_combat().self_healing().combat_delay());
+        if delay > 0
+            && let Some(target) = substrate.entities.get_mut(event.target_id)
         {
-            return;
+            target.seldom.ares.ares_self_heal_combat.start(frame, delay);
         }
-        let Some(target) = self.substrate.entities.get(event.target_id) else {
-            return;
-        };
-        let Some(kind) = entity_object_type(&self.interner, target, rules) else {
-            return;
-        };
-        //1004AC25: positive Verses cutoff, not an absolute-value test.
-        if settings.effects_require_verses()
-            && X::compare(
-                X::load_f64(NativeF64Bits::from_bits(0x3f1a_36e2_eb1c_432d)),
-                X::load_f64(warhead.interaction(kind.armor_id()).multiplier()),
-            ) == Ordering::Greater
-        {
-            return;
-        }
-        let tail = AftermathTail {
-            sonar,
-            disable_weapons,
-            flash,
-        };
-        if settings.kill_driver().enabled()
-            && self.ares_apply_kill_driver(event, warhead, settings, rules, registry, tail)
-        {
-            return;
-        }
-        tail.apply(
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.substrate,
-            event.target_id,
-        );
     }
-
-    /// WarheadTypeExt::applyKillDriver 10052B40 for an aftermath that passed
-    /// its gates. Its driver replacement (KillDriver 100456D0) is its last
-    /// act, left for the world caller with the aftermath's `tail` behind it:
-    /// true when it left them.
-    fn ares_apply_kill_driver(
-        &mut self,
-        event: &EntityDamageEvent,
-        warhead: &crate::rules::warhead_type::WarheadType,
-        settings: &crate::rules::ares_warhead::AresWarheadRules,
-        rules: &RuleSet,
-        registry: bool,
-        tail: AftermathTail,
-    ) -> bool {
-        let Some(target) = self.substrate.entities.get(event.target_id) else {
-            return false;
-        };
-        //10052B4D/5F: no invoker or non-Foot target never attempts the draw.
-        let Some(invoker) = (event.attacker_id != RAD_NO_ATTACKER)
-            .then(|| self.substrate.entities.get(event.attacker_id))
-            .flatten()
-        else {
-            return false;
-        };
-        if !matches!(
-            target.category(),
-            EntityCategory::Unit | EntityCategory::Aircraft | EntityCategory::Infantry
-        ) {
-            return false;
-        }
-        let source_owner = self.houses.get(&invoker.owner()).map(|house| house.name());
-        let target_owner = self.houses.get(&target.owner()).map(|house| house.name());
-        let same_owner = source_owner.is_some() && source_owner == target_owner;
-        let allied = same_owner
-            || source_owner
-                .zip(target_owner)
-                .is_some_and(|(source, target)| {
-                    crate::sim::combat::combat_weapon::is_ally_by_object(
-                        Some(&self.house_alliances),
-                        &self.interner,
-                        source,
-                        target,
-                    )
-                });
-        if !settings.can_affect_house(
-            source_owner.is_some(),
-            same_owner,
-            allied,
-            warhead.affects_allies,
-        ) || !ares_can_kill_driver(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            event.target_id,
-            settings.kill_driver().kill_below_percent(),
+    let Some(warhead) = interner.warhead_type(event.warhead_ref, rules) else {
+        return;
+    };
+    let Some(settings) = warhead.ares_rules() else {
+        return;
+    };
+    let flash = settings.combat().flash_duration();
+    let disable_weapons = settings.combat().disable_weapons_duration();
+    let sonar = settings.combat().sonar_duration();
+    if !settings.kill_driver().enabled() && flash <= 0 && disable_weapons <= 0 && sonar <= 0 {
+        return;
+    }
+    if state == DamageState::Unaffected
+        && !event.receiver_flags.ignore_defenses
+        && initially_positive
+        && current_damage == 0
+        && settings.effects_require_damage()
+    {
+        return;
+    }
+    let Some(target) = substrate.entities.get(event.target_id) else {
+        return;
+    };
+    let Some(kind) = entity_object_type(interner, target, rules) else {
+        return;
+    };
+    //1004AC25: positive Verses cutoff, not an absolute-value test.
+    if settings.effects_require_verses()
+        && X::compare(
+            X::load_f64(NativeF64Bits::from_bits(0x3f1a_36e2_eb1c_432d)),
+            X::load_f64(warhead.interaction(kind.armor_id()).multiplier()),
+        ) == Ordering::Greater
+    {
+        return;
+    }
+    let tail = AftermathTail {
+        sonar,
+        disable_weapons,
+        flash,
+    };
+    if settings.kill_driver().enabled()
+        && ares_apply_kill_driver(
+            &substrate.occupancy,
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            interner,
+            rng,
+            alliances,
+            houses,
+            map,
+            session.binary_frame(),
+            event,
+            warhead,
+            settings,
             rules,
-        ) {
-            return false;
-        }
-        //10052BF8..10052C2F: exactly one Scenario draw even at chance0/1.
-        // The file-backed scale at100954C8 is binary64 2^-31.
-        let draw = self.scenario_rng.next_range_i32_inclusive(1, i32::MAX);
-        let scaled = X::mul(
-            X::load_i32(draw),
-            X::load_f64(NativeF64Bits::from_bits(0x3e00_0000_0000_0000)),
-        );
-        if X::compare(scaled, X::load_f64(settings.kill_driver().chance())) == Ordering::Greater {
-            return false;
-        }
-        let owner = house_kind(
-            &self.interner,
-            &self.houses,
-            settings.kill_driver().owner(),
+            registry,
+            tail,
+        )
+    {
+        return;
+    }
+    tail.apply(
+        interner,
+        session,
+        fog,
+        alliances,
+        &mut *substrate,
+        event.target_id,
+    );
+}
+
+/// WarheadTypeExt::applyKillDriver 10052B40 for an aftermath that passed
+/// its gates. Its driver replacement (KillDriver 100456D0) is its last
+/// act, left for the world caller with the aftermath's `tail` behind it:
+/// true when it left them.
+fn ares_apply_kill_driver(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    binary_frame: u32,
+    event: &EntityDamageEvent,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    settings: &crate::rules::ares_warhead::AresWarheadRules,
+    rules: &RuleSet,
+    registry: bool,
+    tail: AftermathTail,
+) -> bool {
+    let Some(target) = entities.get(event.target_id) else {
+        return false;
+    };
+    //10052B4D/5F: no invoker or non-Foot target never attempts the draw.
+    let Some(invoker) = (event.attacker_id != RAD_NO_ATTACKER)
+        .then(|| entities.get(event.attacker_id))
+        .flatten()
+    else {
+        return false;
+    };
+    if !matches!(
+        target.category(),
+        EntityCategory::Unit | EntityCategory::Aircraft | EntityCategory::Infantry
+    ) {
+        return false;
+    }
+    let source_owner = houses.get(&invoker.owner()).map(|house| house.name());
+    let target_owner = houses.get(&target.owner()).map(|house| house.name());
+    let same_owner = source_owner.is_some() && source_owner == target_owner;
+    let allied = same_owner
+        || source_owner
+            .zip(target_owner)
+            .is_some_and(|(source, target)| {
+                crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(alliances),
+                    interner,
+                    source,
+                    target,
+                )
+            });
+    if !settings.can_affect_house(
+        source_owner.is_some(),
+        same_owner,
+        allied,
+        warhead.affects_allies,
+    ) || !ares_can_kill_driver(
+        occupancy,
+        entities,
+        interner,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        event.target_id,
+        settings.kill_driver().kill_below_percent(),
+        rules,
+    ) {
+        return false;
+    }
+    //10052BF8..10052C2F: exactly one Scenario draw even at chance0/1.
+    // The file-backed scale at100954C8 is binary64 2^-31.
+    let draw = rng.next_range_i32_inclusive(1, i32::MAX);
+    let scaled = X::mul(
+        X::load_i32(draw),
+        X::load_f64(NativeF64Bits::from_bits(0x3e00_0000_0000_0000)),
+    );
+    if X::compare(scaled, X::load_f64(settings.kill_driver().chance())) == Ordering::Greater {
+        return false;
+    }
+    let owner = house_kind(
+        interner,
+        houses,
+        settings.kill_driver().owner(),
+        None,
+        source_owner,
+        source_owner,
+        target_owner,
+        rules,
+        None,
+    )
+    .or_else(|| {
+        house_kind(
+            interner,
+            houses,
+            HouseSelector::Special,
             None,
-            source_owner,
-            source_owner,
-            target_owner,
+            None,
+            None,
+            None,
             rules,
             None,
         )
-        .or_else(|| {
-            house_kind(
-                &self.interner,
-                &self.houses,
-                HouseSelector::Special,
-                None,
-                None,
-                None,
-                None,
-                rules,
-                None,
-            )
-        });
-        let Some(owner) = owner else {
-            return false;
-        };
-        self.substrate
-            .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::KillDriver {
-                target: event.target_id,
-                invoker: event.attacker_id,
-                owner,
-                remove_veterancy: settings.kill_driver().remove_veterancy(),
-                registry,
-                tail,
-            });
-        true
-    }
+    });
+    let Some(owner) = owner else {
+        return false;
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::KillDriver {
+        target: event.target_id,
+        invoker: event.attacker_id,
+        owner,
+        remove_veterancy: settings.kill_driver().remove_veterancy(),
+        registry,
+        tail,
+    });
+    true
 }
 
 /// The rest of the warhead aftermath (`1004AB50`) after applyKillDriver:

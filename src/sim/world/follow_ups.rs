@@ -1567,7 +1567,18 @@ impl Simulation {
                     holder,
                     abandoned,
                 } => {
-                    crate::sim::production::settle_abandoned(self, rules, owner, holder, abandoned);
+                    crate::sim::production::settle_abandoned(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &mut self.production,
+                        &self.session,
+                        &mut self.houses,
+                        rules,
+                        owner,
+                        holder,
+                        abandoned,
+                    );
                 }
                 CallFollowUp::DeleteFactory { holder } => {
                     self.production.delete_factory(holder);

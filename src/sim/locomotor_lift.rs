@@ -65,6 +65,8 @@ use crate::sim::combat::{
     EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TerrainDamageEvent,
 };
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -79,6 +81,8 @@ use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::production::unit_in_contact_war_factory;
 use crate::sim::team_script_vm::leave_team;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::begin_living_ship_sinking;
 use crate::sim::world::cell_objects;
 use crate::sim::world::next_cell_object;
@@ -1078,7 +1082,15 @@ impl Simulation {
                 false
             }
             _ => {
-                self.dropped_crush_damage(id, first, rules);
+                dropped_crush_damage(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    id,
+                    first,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, effects);
                 false
             }
@@ -1149,64 +1161,67 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// The `vt+0x16C` arm of [`Self::dropped_impact`], its last act, left
-    /// for the world caller ([`crate::sim::world::DamageNote::Receiver`]).
-    /// `JumpjetLocomotionClass::State5_Crash` (`0x0054CA90`) passes the
-    /// target's own Health (`+0x6C`, `0x0054CDB5`) as the damage.
-    fn dropped_crush_damage(&mut self, id: u64, target: CellObjectMember, rules: &RuleSet) {
-        let Some(owner) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let (attacker, house) = match owner.seldom.drop_credit.manipulated_by() {
-            Some(magnetron) => (magnetron, None),
-            None => (id, owner.seldom.drop_credit.warped_by_house()),
-        };
-        let warhead = self.interner.intern(&rules.bridge_warheads.crush_name);
-        let receiver = match target {
-            CellObjectMember::Entity(other) => {
-                let Some(health) = self
-                    .substrate
-                    .entities
-                    .get(other)
-                    .map(|entity| entity.health.current())
-                else {
-                    return;
-                };
-                AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
-                    other,
-                    health,
-                    0,
-                    attacker,
-                    house,
-                    warhead,
-                    ReceiverCallFlags {
-                        ignore_defenses: true,
-                        arg6: false,
-                    },
-                ))
-            }
-            CellObjectMember::Terrain(tree) => {
-                let Some(tree) = self.terrain_objects.objects().get(&tree) else {
-                    return;
-                };
-                AreaDamageReceiver::Terrain(TerrainDamageEvent {
-                    damage_writeback: None,
-                    stable_id: tree.stable_id(),
-                    rx: tree.cell().0,
-                    ry: tree.cell().1,
-                    damage: tree.health(),
-                    distance_leptons: 0,
-                    warhead_ref: warhead,
-                    near_center_ic_isolation_eligible: false,
-                })
-            }
-        };
-        self.substrate
-            .call_follow_ups
-            .damage(crate::sim::world::DamageNote::Receiver(receiver));
-    }
+/// The `vt+0x16C` arm of [`Simulation::dropped_impact`], its last act, left
+/// for the world caller ([`crate::sim::world::DamageNote::Receiver`]).
+/// `JumpjetLocomotionClass::State5_Crash` (`0x0054CA90`) passes the
+/// target's own Health (`+0x6C`, `0x0054CDB5`) as the damage.
+fn dropped_crush_damage(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    id: u64,
+    target: CellObjectMember,
+    rules: &RuleSet,
+) {
+    let Some(owner) = entities.get(id) else {
+        return;
+    };
+    let (attacker, house) = match owner.seldom.drop_credit.manipulated_by() {
+        Some(magnetron) => (magnetron, None),
+        None => (id, owner.seldom.drop_credit.warped_by_house()),
+    };
+    let warhead = interner.intern(&rules.bridge_warheads.crush_name);
+    let receiver = match target {
+        CellObjectMember::Entity(other) => {
+            let Some(health) = entities.get(other).map(|entity| entity.health.current()) else {
+                return;
+            };
+            AreaDamageReceiver::Entity(EntityDamageEvent::direct_receiver(
+                other,
+                health,
+                0,
+                attacker,
+                house,
+                warhead,
+                ReceiverCallFlags {
+                    ignore_defenses: true,
+                    arg6: false,
+                },
+            ))
+        }
+        CellObjectMember::Terrain(tree) => {
+            let Some(tree) = terrain_objects.objects().get(&tree) else {
+                return;
+            };
+            AreaDamageReceiver::Terrain(TerrainDamageEvent {
+                damage_writeback: None,
+                stable_id: tree.stable_id(),
+                rx: tree.cell().0,
+                ry: tree.cell().1,
+                damage: tree.health(),
+                distance_leptons: 0,
+                warhead_ref: warhead,
+                near_center_ic_isolation_eligible: false,
+            })
+        }
+    };
+    call_follow_ups.damage(crate::sim::world::DamageNote::Receiver(receiver));
+}
 
+impl Simulation {
     /// Jumpjet State 5's sink for a dropped object its own landing test
     /// refused over water (`0x0054CEB4..0x0054CF37`): `+0x3CD` and the Stun
     /// ([`begin_living_ship_sinking`]), its slaves freed to the dropping

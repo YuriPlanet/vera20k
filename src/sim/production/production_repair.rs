@@ -71,16 +71,20 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::object_has_trigger_tag;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 /// A building's repair byte, `BuildingClass+0x6E8`: the repair step pays for
 /// each `RepairStep=` of health while it is on. The constructor clears it;
@@ -554,65 +558,96 @@ pub fn repair_remaining(
 /// sells takes it behind the sale, both left for the world caller
 /// ([`crate::sim::world::CallFollowUp::SellBack`]).
 pub(crate) fn update_repair_and_power(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    triggers: &TriggerRuntime,
     rules: &RuleSet,
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
     let owner = entity.owner();
-    let admitted = sim
-        .houses
+    let admitted = houses
         .get(&owner)
         .is_some_and(|house| house.current_iq() >= rules.general.iq_repair_sell)
         && !entity.constructing_or_selling()
-        && can_repair_building(&sim.substrate.entities, &sim.interner, rules, id);
+        && can_repair_building(&substrate.entities, &*interner, rules, id);
     if admitted {
-        if available_money(&sim.houses, owner) < rules.general.credit_reserve {
+        if available_money(&*houses, owner) < rules.general.credit_reserve {
             // A sale it ordered carries the repair step behind it.
-            if low_credit_sale(sim, rules, id, registry) {
+            if low_credit_sale(
+                &substrate.entities,
+                &mut substrate.call_follow_ups,
+                &*interner,
+                session,
+                rng,
+                &*houses,
+                triggers,
+                rules,
+                id,
+                registry,
+            ) {
                 return;
             }
         } else {
             auto_repair_start(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &mut sim.sound_events,
-                &mut sim.houses,
+                &mut *substrate,
+                &*interner,
+                session,
+                &mut *rng,
+                &mut *sounds,
+                &mut *houses,
                 rules,
                 id,
             );
         }
     }
     repair_step(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.houses,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
+        object_placement_scope.depth(),
+        &mut *substrate,
+        &mut *interner,
+        building_upgrade_art_names,
+        &mut *terrain_objects,
+        ore_growth_config,
+        &mut *ore_growth_state,
+        session,
+        &mut *rng,
+        &mut *native_unique_ids_slot,
+        &mut *fog,
+        &mut *lifecycle_test_events,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *houses,
+        &mut *expiry_listeners,
+        &mut map.resolved_terrain,
+        &map.shared_cell_dummy,
+        &mut map.overlay_grid,
+        &mut map.smudge_grid,
+        &mut *dirty_cells,
+        power_states,
+        &mut *alpha_shapes,
         rules,
         id,
     );
@@ -629,7 +664,33 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        update_repair_and_power(self, rules, id, registry);
+        update_repair_and_power(
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.houses,
+            &mut self.expiry_listeners,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            &self.trigger_runtime,
+            rules,
+            id,
+            registry,
+        );
         self.apply_call_follow_ups(rules, effects);
     }
 }
@@ -648,26 +709,31 @@ impl Simulation {
 /// with the repair step that follows it (`0x00450813`,
 /// [`crate::sim::world::CallFollowUp::SellBack`]): true when it left them.
 fn low_credit_sale(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
     rules: &RuleSet,
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> bool {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return false;
     };
-    let Some(house) = sim.houses.get(&entity.owner()) else {
+    let Some(house) = houses.get(&entity.owner()) else {
         return false;
     };
-    if !((sim.session.rule_policy().uses_ai_economy()
-        || entity.seldom.ai_sell_repair.ai_sellable())
+    if !((session.rule_policy().uses_ai_economy() || entity.seldom.ai_sell_repair.ai_sellable())
         && entity.seldom.ai_sell_repair.was_attacked_by_enemy()
         && house.authored_iq() as u32 >= rules.general.iq_sell_back as u32)
     {
         return false;
     }
     let tech_level = house.tech_level();
-    let Some(object) = sim.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
     let yard = object.factory_type() == Some(FactoryType::BuildingType);
@@ -678,20 +744,16 @@ fn low_credit_sale(
             .compare_ratio(object.strength, rules.general.condition_red),
         MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
     );
-    let roll = sim.scenario_rng.next_range_u32_inclusive(0, 0x32);
+    let roll = rng.next_range_u32_inclusive(0, 0x32);
     // UpdateRepairAndPower4507D7..4507DC checks raw Object+34 after
     // the roll: even a disabled Trigger's attached Tag vetoes this order.
-    if roll >= tech_level as u32
-        || object_has_trigger_tag(&sim.trigger_runtime, id)
-        || yard
-        || !below_red
-    {
+    if roll >= tech_level as u32 || object_has_trigger_tag(triggers, id) || yard || !below_red {
         return false;
     }
     leave_sell_back(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.interner,
+        entities,
+        &mut *call_follow_ups,
+        interner,
         rules,
         id,
         SellOrder::Computer,

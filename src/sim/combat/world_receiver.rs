@@ -85,6 +85,7 @@ use crate::sim::team_script_vm::team_took_damage;
 use crate::sim::terrain_fire::terrain_catch_fire;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vehicle_theft::ares_driver_kill_aftermath;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
@@ -1997,7 +1998,15 @@ fn commit_entity(
         // damage field before the aftermath reads it again.
         if rules.ares() {
             let current_damage = caller_damage.read(&world.voxel_type_damage, rules);
-            world.ares_driver_kill_aftermath(
+            ares_driver_kill_aftermath(
+                &mut world.substrate,
+                &world.interner,
+                &world.session,
+                &mut world.scenario_rng,
+                &world.fog,
+                &world.house_alliances,
+                &world.houses,
+                &world.map,
                 event,
                 receive_state,
                 ares_initially_positive,
