@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "平滑的 Jumpjet 面"
+title: "平滑 Jumpjet 朝向"
 lang: zh-CN
 ---
 

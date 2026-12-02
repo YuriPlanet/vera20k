@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Tiberische Sonnenschnecken"
+title: "Tiberian-Sun-Limpets"
 lang: de
 ---
 

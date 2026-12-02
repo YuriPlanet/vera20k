@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Tiberianische Sonnennetze"
+title: "Tiberian-Sun-Netze"
 lang: de
 ---
 

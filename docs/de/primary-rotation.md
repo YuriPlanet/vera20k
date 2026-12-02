@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Primärrotation"
+title: "Primärfabrik-Rotation"
 lang: de
 ---
 

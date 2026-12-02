@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "泰伯利亚太阳离子炮"
+title: "泰伯利亚之日离子炮"
 lang: zh-CN
 ---
 

@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Der Retail lässt die Lagerregeln aus"
+title: "Regeln, die Retail ungenutzt lässt"
 lang: de
 ---
 

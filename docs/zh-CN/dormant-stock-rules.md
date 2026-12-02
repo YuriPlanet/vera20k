@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "原版规则原版业被淘汰"
+title: "原版保留但未启用的规则"
 lang: zh-CN
 ---
 

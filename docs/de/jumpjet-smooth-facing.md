@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Glatte Jumpjet-Beschichtung"
+title: "Weiche Jumpjet-Ausrichtung"
 lang: de
 ---
 

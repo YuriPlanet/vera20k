@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "泰伯利亚太阳冰"
+title: "泰伯利亚之日冰面"
 lang: zh-CN
 ---
 

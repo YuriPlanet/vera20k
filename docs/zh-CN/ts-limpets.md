@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "泰伯利亚太阳帽贝"
+title: "泰伯利亚之日帽贝"
 lang: zh-CN
 ---
 

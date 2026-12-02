@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "健康条显示模式"
+title: "血条模式"
 lang: zh-CN
 ---
 

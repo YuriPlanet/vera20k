@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Tiberianisches Sonneneis"
+title: "Tiberian-Sun-Eis"
 lang: de
 ---
 

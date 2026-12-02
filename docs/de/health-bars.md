@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Anzeigemodi des Gesundheitsstreifens"
+title: "Gesundheitsstreifen-Modi"
 lang: de
 ---
 

@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Tiberianische Sonnenionenkanone"
+title: "Tiberian-Sun-Ionenkanone"
 lang: de
 ---
 
