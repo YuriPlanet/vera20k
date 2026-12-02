@@ -199,6 +199,13 @@ impl PresentedKind1Static {
         true
     }
 
+    /// Nothing of this static will paint again without input: its reveal
+    /// never started, or it ran to completion and its final paint is on
+    /// screen.
+    pub fn is_settled(&self) -> bool {
+        self.running.is_none() || self.is_terminal()
+    }
+
     /// The reveal ran to completion and its final paint is on screen.
     pub fn is_terminal(&self) -> bool {
         !self.pending
@@ -421,6 +428,21 @@ pub mod tests {
         }
         assert_eq!(last, 12);
         assert!(reveal.is_terminal());
+    }
+
+    #[test]
+    fn a_static_that_never_started_is_settled_but_not_terminal() {
+        let status = PresentedKind1Static::new(STATUS_LINE_KIND1);
+        // Nothing was ever shown, so no timer can repaint it.
+        assert!(!status.is_terminal());
+        assert!(status.is_settled());
+        let started = {
+            let mut status = PresentedKind1Static::new(STATUS_LINE_KIND1);
+            status.set_text("abc", Instant::now());
+            status.start(Instant::now());
+            status
+        };
+        assert!(!started.is_settled());
     }
 
     #[test]

@@ -124,10 +124,12 @@ impl PictureClock {
 /// published atlas growth and the client modules' nodes, and stands only
 /// while none of its self-moving owners runs (module docs). The shown
 /// performance panel changes it once a second, when it has new figures.
-/// `None` keeps drawing within the limits: captures, modals, other screens,
-/// a replay's terminal picture, a network match's moving composite, recovery line or
-/// in-game menu, exits and loads, a held mouse button (gadgets repeat on it)
-/// and a shake still decaying.
+/// A shell page outside the match is judged by [`shell_still_frame`]: one
+/// whose own clock owners have all stopped stands, the rest keep drawing.
+/// `None` keeps drawing within the limits: captures, modals, a page that is
+/// still moving, a replay's terminal picture, a network match's moving
+/// composite, recovery line or in-game menu, exits and loads, a held mouse
+/// button (gadgets repeat on it) and a shake still decaying.
 pub(crate) fn still_frame(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -146,6 +148,20 @@ pub(crate) fn still_frame(
         match_state,
         persistence,
     );
+    // A shell page has no match behind it: its own clock owners decide.
+    if frontend.screen != GameScreen::InGame {
+        return shell_still_frame(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            persistence,
+            capture,
+            modal.is_some(),
+            page,
+            clock,
+        );
+    }
     let presentation = &match_state.match_presentation;
     let input = &match_state.input;
     let simulation = match_state
@@ -239,6 +255,70 @@ pub(crate) fn still_frame(
         }
         _ => None,
     }
+}
+
+/// The picture of a shell page outside a match, when it can stay on screen
+/// (issue #4032).
+///
+/// Only the Load Saved Game page `0xB7` is converted: its template has no
+/// `0x71C` WARNING monitor and no movie static (`load_saved_game_render.rs`
+/// module docs), so once its entry slide and its kind-1 reveals end nothing
+/// on it repaints without input. Every other shell page still animates the
+/// monitor SHP (91 frames, one per frame-count ms) or the main menu's movie,
+/// and keeps drawing within the limits.
+fn shell_still_frame(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    persistence: &PersistenceState,
+    capture: bool,
+    modal: bool,
+    page: ScreenPage,
+    clock: PictureClock,
+) -> Option<StillFrame> {
+    use crate::app::frontend::shell_transition::{ShellSlideKind, shell_exit_wave};
+    if capture || modal || page != ScreenPage::LoadSavedGame {
+        return None;
+    }
+    let browser = frontend.load_saved_game.as_ref()?;
+    // The page paints only once both family atlases are there. Until then
+    // the route shows a fallback that the next ready pass replaces.
+    if frontend.main_menu_shell_chrome.is_none() || frontend.skirmish_shell_chrome.is_none() {
+        return None;
+    }
+    let sliding = shell_exit_wave(&frontend.shell_exit, ShellSlideKind::LoadSavedGame).is_some()
+        || frontend
+            .shell_first_paint_slide
+            .as_ref()
+            .is_some_and(|wave| !wave.is_complete());
+    if sliding
+        // Heading and status line repaint on their own timers until the
+        // reveal ends; a static that never started cannot repaint.
+        || !frontend.shell_page_title.is_settled()
+        || !frontend.shell_status_line.is_settled()
+        // The browser's prompt box runs its own statics, and a software
+        // cursor moves without input.
+        || browser.prompt.is_some()
+        || !platform.hardware_cursor.on_cursor_plane()
+        || persistence.pending_load.is_some()
+        || frontend.quit_cascade.is_some()
+        || match_state.input.tactical_mouse.left_held()
+        || match_state.input.tactical_mouse.right_held()
+    {
+        return None;
+    }
+    Some(StillFrame::Shell {
+        page,
+        list: (browser.top(), browser.entries.len()),
+        tooltip: match_state
+            .match_presentation
+            .tooltips
+            .active()
+            .map(|tip| (tip.id, tip.x, tip.y)),
+        panel_due: renderer.performance_overlay.readings_due(clock.at),
+        fonts: crate::render::text_engine::fetched_fonts(),
+    })
 }
 
 /// How soon the draws after a present may follow it.
@@ -379,6 +459,22 @@ pub(crate) enum StillFrame {
         tooltip: Option<(u32, i32, i32)>,
         /// Whether the Save page draws its name caret.
         caret: bool,
+        /// Whether the shown performance panel has new figures.
+        panel_due: bool,
+        /// Fonts the browser build fetched, which text may now draw with
+        /// ([`crate::render::text_engine::fetched_fonts`]).
+        fonts: usize,
+    },
+    /// A shell page outside a match whose clock owners have all stopped
+    /// (issue #4032). The Load Saved Game `0xB7` list is the first page
+    /// converted: its template has no `0x71C` monitor, no movie static and no
+    /// caret, so once its slide and reveals end only input changes it.
+    Shell {
+        page: ScreenPage,
+        /// The page's list: its first visible row and its row count.
+        list: (usize, usize),
+        /// The shown tooltip's region and anchor.
+        tooltip: Option<(u32, i32, i32)>,
         /// Whether the shown performance panel has new figures.
         panel_due: bool,
         /// Fonts the browser build fetched, which text may now draw with
@@ -758,6 +854,55 @@ mod tests {
         );
         gate.record_presented(None, t, LIMITS);
         assert_eq!(gate.next_pass(after_limit), NextPass::Draw);
+    }
+
+    /// A shell page whose clock owners stopped stands, and a scroll, a new
+    /// performance reading or input draws it.
+    #[test]
+    fn a_still_load_page_stands_and_a_scrolled_list_draws() {
+        fn shell(row: usize) -> StillFrame {
+            StillFrame::Shell {
+                page: ScreenPage::LoadSavedGame,
+                list: (row, 4),
+                tooltip: None,
+                panel_due: false,
+                fonts: 0,
+            }
+        }
+        let t = Instant::now();
+        let after_limit = t + LIMITS.picture;
+        let shown = shell(0);
+        let mut scrolled = shown;
+        if let StillFrame::Shell { list, .. } = &mut scrolled {
+            *list = (1, 4);
+        }
+        let mut figures = shown;
+        if let StillFrame::Shell { panel_due, .. } = &mut figures {
+            *panel_due = true;
+        }
+        let mut gate = RedrawGate::default();
+        gate.record_presented(Some(shown), t, LIMITS);
+        assert_eq!(gate.next_pass(after_limit), NextPass::Probe);
+        assert_eq!(
+            gate.probe_verdict(Some(shown), after_limit, false),
+            ProbeVerdict::Stands
+        );
+        for changed in [scrolled, figures] {
+            assert_eq!(
+                gate.probe_verdict(Some(changed), after_limit, false),
+                ProbeVerdict::Draw
+            );
+        }
+        gate.note_input();
+        assert_eq!(
+            gate.probe_verdict(Some(shown), after_limit, false),
+            ProbeVerdict::Draw
+        );
+        // A page whose clock owners still run keeps drawing.
+        assert_eq!(
+            gate.probe_verdict(None, after_limit, false),
+            ProbeVerdict::Draw
+        );
     }
 
     /// A standing battlefield is probed; a world change, a scroll, a new
