@@ -313,6 +313,7 @@ pub(crate) fn handle_death(
                         attacker,
                         crate::sim::world::UninitContext::new(rules).with_effects(run.effects()),
                     );
+                    world.apply_call_follow_ups(rules, run.effects());
                 }
                 // `Fire_Death_Weapon(0)` (`0x0070266D`): its bullet
                 // detonates here, inside this ReceiveDamage, through the
@@ -973,12 +974,8 @@ fn finish_concrete_death(
                     // before SpawnSurvivors, the building turns into its
                     // Rubble.Destroyed.
                     if rules.ares() {
-                        world.ares_destroy_into_rubble(
-                            dead_id,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
+                        world.ares_destroy_into_rubble(dead_id, rules, overlay_registry.is_some());
+                        world.apply_call_follow_ups(rules, frame_effects);
                     }
                     let deferred = &mut effects.smudge_spawn_requests;
                     world.spawn_building_survivors(
@@ -1024,6 +1021,7 @@ fn finish_concrete_death(
                         attacker,
                         crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
                     );
+                    world.apply_call_follow_ups(rules, frame_effects);
                     // Ares 3.0 10017130 (hook 0x441F2C): the Foots on the
                     // foundation leave the rubble.
                     if rules.ares() {

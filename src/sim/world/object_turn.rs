@@ -555,11 +555,12 @@ impl Simulation {
         // The impact UnInits the object; `FootClass::AI` returns on the
         // cleared Object+90 (`0x004DA87E`) and the class AI after it
         // (`AircraftClass::AI 0x00414DAA`).
-        process.bridge_state_changed |= if jumpjet {
-            self.jumpjet_crash_impact(stable_id, rules, overlay_registry, effects)
+        if jumpjet {
+            process.bridge_state_changed |=
+                self.jumpjet_crash_impact(stable_id, rules, overlay_registry, effects);
         } else {
-            self.fly_crash_impact(stable_id, rules, overlay_registry, effects)
-        };
+            self.fly_crash_impact(stable_id, rules, overlay_registry, effects);
+        }
         process.ended = true;
         Ok(process)
     }
@@ -1689,7 +1690,17 @@ fn visit_live_object(
         sim.apply_world_follow_ups(rules, &mut object_ctx.effects);
     }
     if let Some(check) = check {
-        sim.finish_sleep_check(stable_id, *check);
+        let hash_after = check.hashes().then(|| sim.state_hash_owners());
+        super::idle_sleep::finish_sleep_check(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.scenario_rng,
+            &sim.main_rng,
+            stable_id,
+            *check,
+            hash_after,
+        );
     }
     // Sleep is asked here, at the end of the object's own turn: its
     // owner note must be the power this turn ran under. The quiet

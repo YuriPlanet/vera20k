@@ -1242,6 +1242,7 @@ fn ares_chronoport(
     if chrono.kill_cargo {
         let context = crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
         sim.ares_kill_cargo(id, context);
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     if category == EntityCategory::Structure {
         if let Some(building) =

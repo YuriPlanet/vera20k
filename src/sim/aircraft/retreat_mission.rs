@@ -22,10 +22,9 @@
 //! same way).
 //!
 
-use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::CellRef;
 use crate::sim::components::NavTargetRef;
-use crate::sim::world::FrameEffects;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::Simulation;
 use crate::sim::world::aircraft_edge_cell;
 use crate::sim::world::aircraft_house_waypoint_edge;
@@ -76,13 +75,11 @@ fn retreat_visit(
 }
 
 /// One visit of aircraft `id`: `AircraftClass::Mission_Retreat`
-/// (`0x00415A50`), which reads the NavCom (`+0x5A4`) first.
-pub(super) fn retreat(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
-) -> i32 {
+/// (`0x00415A50`), which reads the NavCom (`+0x5A4`) first. Its
+/// Assign_Destination is its last act
+/// ([`CallFollowUp::AircraftDestination`]), which the caller applies right
+/// after the visit.
+pub(super) fn retreat(sim: &mut Simulation, id: u64) -> i32 {
     let entity = sim.substrate.entities.get(id).expect("aircraft dispatch");
     let nav_com = match entity.navigation.nav_com() {
         None => RetreatNavCom::None,
@@ -114,20 +111,13 @@ pub(super) fn retreat(
         nav_com,
         house_edge,
         waypoint_edge,
-        &mut WorldRetreat {
-            sim,
-            id,
-            rules,
-            frame_effects: frame_effects.reborrow(),
-        },
+        &mut WorldRetreat { sim, id },
     )
 }
 
 struct WorldRetreat<'a> {
     sim: &'a mut Simulation,
     id: u64,
-    rules: &'a RuleSet,
-    frame_effects: FrameEffects<'a>,
 }
 
 impl RetreatHost for WorldRetreat<'_> {
@@ -141,11 +131,12 @@ impl RetreatHost for WorldRetreat<'_> {
     }
 
     fn assign_destination(&mut self, cell: Option<(u16, u16)>) {
-        self.sim.assign_aircraft_destination(
-            self.id,
-            cell.map(|(rx, ry)| NavTargetRef::cell(rx, ry)),
-            self.rules,
-            &mut self.frame_effects,
-        );
+        self.sim
+            .substrate
+            .call_follow_ups
+            .push(CallFollowUp::AircraftDestination {
+                id: self.id,
+                target: cell.map(|(rx, ry)| NavTargetRef::cell(rx, ry)),
+            });
     }
 }

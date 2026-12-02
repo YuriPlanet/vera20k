@@ -797,14 +797,9 @@ impl Simulation {
                 .as_deref()
                 .and_then(|name| rules.weapon(name))
             {
-                return self.ares_anim_weapon_detonation(
-                    id,
-                    weapon,
-                    whole,
-                    rules,
-                    overlay_registry,
-                    effects,
-                );
+                self.ares_anim_weapon_detonation(id, weapon, whole, overlay_registry.is_some());
+                self.apply_call_follow_ups(rules, effects);
+                return false;
             }
             whole
         } else {
@@ -871,17 +866,17 @@ impl Simulation {
     /// the anim's cell, no owner, the computed damage, the weapon's Warhead
     /// and Bright, given the weapon, Removed, detonated at the anim's
     /// GetCoords and Released. That is the bare `DetonateAtCoord`
-    /// Fire_Death_Weapon makes (`ProjectileDetonationReason::DeathWeapon`).
-    /// Returns whether a bridge changed.
+    /// Fire_Death_Weapon makes (`ProjectileDetonationReason::DeathWeapon`),
+    /// as its last act ([`crate::sim::world::CallFollowUp::LogicDetonation`]),
+    /// which the caller applies right after the call. `registry`: whether the
+    /// caller passed the overlay types.
     fn ares_anim_weapon_detonation(
         &mut self,
         id: AnimId,
         weapon: &crate::rules::weapon_type::WeaponType,
         damage: i32,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+        registry: bool,
+    ) {
         let (Some(warhead), Some(coord)) = (
             weapon.warhead.as_deref(),
             anim_absolute_coord(
@@ -891,7 +886,7 @@ impl Simulation {
                 id,
             ),
         ) else {
-            return false;
+            return;
         };
         let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
         let (rx, ry) = (coord.x.div_euclid(256), coord.y.div_euclid(256));
@@ -921,7 +916,12 @@ impl Simulation {
             payload,
             reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
         };
-        self.commit_logic_projectile_detonations(rules, overlay_registry, &[detonation], effects)
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::LogicDetonation {
+                detonation,
+                registry,
+            });
     }
 
     /// The end of a `MakeInfantry=` anim's last loop with no `Next=`

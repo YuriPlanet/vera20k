@@ -529,24 +529,20 @@ impl Simulation {
     /// owner, given the weapon, Removed, detonated at the building's
     /// GetCoords (vt+0x48, `0x1007132B`) and Released. That is
     /// Fire_Death_Weapon's bare `DetonateAtCoord`
-    /// (`ProjectileDetonationReason::DeathWeapon`). Nothing without a
-    /// weapon. Returns whether a bridge changed.
-    pub(crate) fn emp_cannon_detonate_self(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        overlays: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) -> bool {
+    /// (`ProjectileDetonationReason::DeathWeapon`), as its last act
+    /// ([`crate::sim::world::CallFollowUp::LogicDetonation`]), which the
+    /// caller applies right after the call. Nothing without a weapon.
+    /// `registry`: whether the caller passed the overlay types.
+    pub(crate) fn emp_cannon_detonate_self(&mut self, id: u64, rules: &RuleSet, registry: bool) {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
+            return;
         };
         let Some(weapon) = weapon_zero(&self.substrate.entities, &self.interner, rules, entity)
         else {
-            return false;
+            return;
         };
         let Some(warhead) = weapon.warhead.as_deref() else {
-            return false;
+            return;
         };
         let impact = crate::sim::movement::ground_pose::object_get_coords(
             entity,
@@ -570,7 +566,12 @@ impl Simulation {
             payload,
             reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
         };
-        self.commit_logic_projectile_detonations(rules, overlays, &[detonation], effects)
+        self.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::LogicDetonation {
+                detonation,
+                registry,
+            });
     }
 }
 

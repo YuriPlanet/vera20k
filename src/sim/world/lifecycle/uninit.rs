@@ -263,6 +263,7 @@ impl Simulation {
         // `ObjectClass::UnInit` kills a Techno's passengers with no attacker
         // (`0x005F660D`).
         self.kill_passengers(stable_id, None, context.reborrow());
+        self.apply_call_follow_ups(context.rules(), context.effects());
 
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -688,6 +689,7 @@ impl Simulation {
                 .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
         {
             self.kill_passengers(stable_id, None, context.reborrow());
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         if foot && (game_state as u8) != 0 {
             // Ares3.0's Unit7357F6/Infantry517DF2/Aircraft4140EB hooks

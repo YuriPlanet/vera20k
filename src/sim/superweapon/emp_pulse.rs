@@ -111,7 +111,9 @@ pub(super) fn launch(
         }
         fired += 1;
         if emp.target_self {
-            sim.emp_cannon_detonate_self(id, rules, overlays, effects);
+            // Each blast lands before the walk asks the next building.
+            sim.emp_cannon_detonate_self(id, rules, overlays.is_some());
+            sim.apply_call_follow_ups(rules, effects);
             continue;
         }
         if let Some(building) = sim.substrate.entities.get_mut(id) {

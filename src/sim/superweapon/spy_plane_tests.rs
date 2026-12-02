@@ -256,16 +256,9 @@ fn launch_case_eight_matches_native() {
             (200, 200)
         };
         let sw_type = sim.interner.intern(SPY_PLANE);
-        let launched = super::spy_plane::launch(
-            &mut sim,
-            &rules,
-            americans,
-            sw_type,
-            cell,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        super::spy_plane::launch(&mut sim, &rules, americans, sw_type, cell);
+        sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(spy_planes(&sim).len(), sent, "{row}");
-        assert_eq!(launched, sent > 0, "{row}");
         let reports = sim
             .sound_events
             .iter()
@@ -359,14 +352,8 @@ fn send_spy_planes_matches_native() {
         // The plane's constructor draws one word before the pick.
         let expected = expected_pick(&sim, own, 1);
         let sw_type = sim.interner.intern(SPY_PLANE);
-        assert!(super::spy_plane::launch(
-            &mut sim,
-            &rules,
-            americans,
-            sw_type,
-            TARGET,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        super::spy_plane::launch(&mut sim, &rules, americans, sw_type, TARGET);
+        sim.apply_call_follow_ups_for_test(&rules);
         let [id] = spy_planes(&sim)[..] else {
             panic!("one plane");
         };

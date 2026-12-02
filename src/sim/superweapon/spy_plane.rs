@@ -9,22 +9,22 @@
 //! them.
 //!
 
+use super::paradrop::Flight;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
-use crate::sim::mission::MissionType;
-use crate::sim::world::FrameEffects;
+use crate::sim::world::CallFollowUp;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The plane. gamemd holds the literal (`0x00842560`, looked up at
 /// `0x006CD67F` through `AircraftTypeClass::FindIndex @ 0x0041CAA0`); no INI
 /// key names it.
-const SPY_PLANE: &str = "SPYP";
+pub(super) const SPY_PLANE: &str = "SPYP";
 
 /// Launch case 8 for `owner`'s Spy Plane at `cell`: one plane per
-/// `AllyParaDropInf=` entry, each targeting the cell. Returns whether a plane
-/// took off.
+/// `AllyParaDropInf=` entry, each targeting the cell, sent as the launch's
+/// last act ([`super::paradrop::Flight::Spy`]).
 ///
 /// The case runs only for a charged Super (`+0x6F`, `0x006CD66F`), which
 /// ClickFire already admitted. It finds the plane's type (`0x0041CAA0`, -1
@@ -47,8 +47,7 @@ pub(super) fn launch(
     owner: InternedId,
     sw_type: InternedId,
     (rx, ry): (u16, u16),
-    frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(rx, ry, 0).into();
@@ -69,24 +68,20 @@ pub(super) fn launch(
     });
     let lists = &rules.general.ally_paradrop;
     if !real_cell || lists.infantry.len() != lists.counts.len() {
-        return false;
+        return;
     }
-    let mut sent = false;
-    for _ in 0..lists.infantry.len() {
-        if known_type {
-            sent |= super::paradrop::send_planes(
-                sim,
-                rules,
+    if known_type && !lists.infantry.is_empty() {
+        sim.substrate
+            .call_follow_ups
+            .push(CallFollowUp::SendPlanes {
                 owner,
-                SPY_PLANE,
-                MissionType::SpyplaneApproach,
-                (rx, ry),
-                super::paradrop::Payload::None,
-                frame_effects,
-            );
-        }
+                sw_type,
+                target: (rx, ry),
+                flight: Flight::Spy {
+                    planes: lists.infantry.len(),
+                },
+            });
     }
-    sent
 }
 
 /// SW_SpyPlane::Activate (Ares 3.0 `10075780`, hook 6CC390): a charged
@@ -94,7 +89,8 @@ pub(super) fn launch(
 /// (Initialize: `SPYP`) in `SpyPlane.Mission` (Initialize:
 /// SpyplaneApproach) at the cell `GetCellAt` finds, with no destination,
 /// through `HouseClass::SendSpyPlanes @ 0x0065EAB0`, whose loop stops at the
-/// first plane it cannot build or put on the map. The activation is
+/// first plane it cannot build or put on the map
+/// ([`super::paradrop::Flight::AresSpy`], the launch's last act). The activation is
 /// reported even uncharged; its Flags are none, so the common Launch runs
 /// whole.
 ///
@@ -108,7 +104,6 @@ pub(super) fn ares_launch(
     sw_type: InternedId,
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     cell: (u16, u16),
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return;
@@ -119,21 +114,17 @@ pub(super) fn ares_launch(
     else {
         return;
     };
-    let Some(plane) = spy_plane.plane.as_deref() else {
+    if spy_plane.plane.is_none() {
         return;
-    };
-    for _ in 0..spy_plane.count {
-        if !super::paradrop::send_planes(
-            sim,
-            rules,
-            owner,
-            plane,
-            spy_plane.mission,
-            cell,
-            super::paradrop::Payload::None,
-            frame_effects,
-        ) {
-            break;
-        }
     }
+    sim.substrate
+        .call_follow_ups
+        .push(CallFollowUp::SendPlanes {
+            owner,
+            sw_type,
+            target: cell,
+            flight: Flight::AresSpy {
+                planes: spy_plane.count,
+            },
+        });
 }

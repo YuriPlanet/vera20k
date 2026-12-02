@@ -314,19 +314,11 @@ fn launch_cases_five_and_six_match_native() {
         };
 
         assert_eq!(
-            launch(
-                &mut sim,
-                &rules,
-                americans,
-                cell.0,
-                cell.1,
-                kind,
-                sw_type,
-                &mut crate::sim::world::FrameEffects::default()
-            ),
+            launch(&mut sim, &rules, americans, cell.0, cell.1, kind, sw_type,),
             charged,
             "{row}"
         );
+        sim.apply_call_follow_ups_for_test(&rules);
 
         let reports = sim
             .sound_events
@@ -447,8 +439,8 @@ fn a_water_click_sends_the_plane_to_land_beside_it() {
         TARGET.1,
         ParaDropKind::Generic,
         sw_type,
-        &mut crate::sim::world::FrameEffects::default()
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
 
     let [plane] = planes(&sim)[..] else {
         panic!("one plane");
@@ -701,15 +693,16 @@ fn ares_launch(
     sw_type: InternedId,
 ) -> bool {
     let name = sim.interner.resolve(sw_type).to_owned();
-    super::ares_launch(
+    let activated = super::ares_launch(
         sim,
         rules,
         owner,
         sw_type,
         rules.super_weapon(&name).unwrap(),
         TARGET,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
+    );
+    sim.apply_call_follow_ups_for_test(rules);
+    activated
 }
 
 /// Ares 3.0 `[Country] ParaDrop.Types/Num=` for the acting house's country.

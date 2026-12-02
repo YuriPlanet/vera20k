@@ -289,7 +289,11 @@ pub(crate) fn dispatch_mission(
         Some(MissionType::Enter) => sim.aircraft_mission_enter(id, rules, &mut ctx.effects),
         Some(MissionType::Hunt) => sim.aircraft_mission_hunt(id, rules, ctx),
         Some(MissionType::Patrol) => sim.aircraft_mission_patrol(id, rules, ctx),
-        Some(MissionType::Retreat) => retreat_mission::retreat(sim, id, rules, &mut ctx.effects),
+        Some(MissionType::Retreat) => {
+            let delay = retreat_mission::retreat(sim, id);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            delay
+        }
         Some(MissionType::Unload) => {
             crate::sim::transport_unload::mission_unload(sim, id, rules, registry, &mut ctx.effects)
         }

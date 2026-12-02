@@ -31,7 +31,7 @@ use crate::sim::world::house_kind;
 use crate::sim::world::native_cell_content;
 use crate::sim::world::techno_select;
 use crate::sim::world::{
-    ConcealOutcome, FrameEffects, PlacementEvidence, Simulation, UninitContext,
+    CallFollowUp, ConcealOutcome, FrameEffects, PlacementEvidence, Simulation, UninitContext,
 };
 
 impl Simulation {
@@ -182,20 +182,26 @@ impl Simulation {
 
     /// `BuildingClass_Destroy_RubbleYell @ 10017160` (hook `0x00441F12`): a
     /// dying building whose type has `Rubble.Destroyed` or
-    /// `Rubble.Destroyed.Remove` switches with the `Rubble.Destroyed*` keys.
+    /// `Rubble.Destroyed.Remove` switches with the `Rubble.Destroyed*` keys,
+    /// as its last act ([`CallFollowUp::RubbleSwitch`]), which the caller
+    /// applies right after the call. `registry`: whether the caller passed
+    /// the overlay types.
     pub(crate) fn ares_destroy_into_rubble(
         &mut self,
         building_id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
+        registry: bool,
     ) {
-        let Some(switch) =
-            rubble_destroyed_switch(&self.substrate.entities, &self.interner, building_id, rules)
-        else {
-            return;
-        };
-        let _ = self.ares_switch_rubble(building_id, &switch, rules, registry, effects);
+        if rubble_destroyed_switch(&self.substrate.entities, &self.interner, building_id, rules)
+            .is_some()
+        {
+            self.substrate
+                .call_follow_ups
+                .push(CallFollowUp::RubbleSwitch {
+                    building: building_id,
+                    registry,
+                });
+        }
     }
 
     /// `BuildingClass_Destroy_KickOutOfRubble @ 10017130` (hook `0x00441F2C`)
@@ -364,7 +370,7 @@ impl Simulation {
 }
 
 /// The `Rubble.Destroyed*` switch of a building's type, when it applies.
-fn rubble_destroyed_switch(
+pub(crate) fn rubble_destroyed_switch(
     entities: &EntityStore,
     interner: &StringInterner,
     building_id: u64,

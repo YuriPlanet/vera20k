@@ -964,6 +964,7 @@ impl Simulation {
                 dying.attacker,
                 UninitContext::new(rules).with_effects(effects),
             );
+            self.apply_call_follow_ups(rules, effects);
         }
         // VERA fix of a gamemd bug, in every build (#2958, after NPExt's
         // changelog item 29): gamemd exits here for every `Crashable=` type
