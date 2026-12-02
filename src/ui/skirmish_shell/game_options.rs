@@ -145,7 +145,9 @@ impl MatchRules {
             GameOptionsControl::ExtraUpgradeCrates => Some(&mut self.session.extra_upgrade_crates),
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
-            GameOptionsControl::Slider(_) | GameOptionsControl::Ok => None,
+            GameOptionsControl::Superweapons | GameOptionsControl::Slider(_) | GameOptionsControl::Ok => {
+                None
+            }
         }
     }
 
@@ -191,11 +193,13 @@ pub enum GameOptionsControl {
     TerrainDeformation,
     SkirmishCheats,
     ExtraUpgradeCrates,
+    /// The button that opens VERA's Superweapons page.
+    Superweapons,
     Ok,
 }
 
 /// Every control in paint order: the sliders, the checkboxes, then OK.
-const CONTROLS: [GameOptionsControl; 12] = [
+const CONTROLS: [GameOptionsControl; 13] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -207,6 +211,7 @@ const CONTROLS: [GameOptionsControl; 12] = [
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
     GameOptionsControl::ExtraUpgradeCrates,
+    GameOptionsControl::Superweapons,
     GameOptionsControl::Ok,
 ];
 
@@ -235,6 +240,7 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => 12,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => 14,
             Self::ExtraUpgradeCrates => 15,
+            Self::Superweapons => 16,
         }
     }
 
@@ -273,6 +279,7 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
+            Self::Superweapons => crate::ui::skirmish_shell::superweapons::TITLE_LABEL,
             Self::Ok => return None,
         })
     }
@@ -292,6 +299,7 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
+            Self::Superweapons => crate::ui::skirmish_shell::superweapons::HELP,
             Self::Ok => return None,
         })
     }
@@ -304,11 +312,17 @@ pub const DIALOG: DialogResourceId = DialogResourceId(0x7103);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GameOptionsBox {
     pub rules: MatchRules,
+    /// The Superweapons button asked for its page: the app opens it, which
+    /// needs the rules this box does not hold.
+    pub open_superweapons: bool,
 }
 
 impl GameOptionsBox {
     pub fn new(rules: MatchRules) -> Self {
-        Self { rules }
+        Self {
+            rules,
+            open_superweapons: false,
+        }
     }
 
     /// The slider's position: Superweapon Limit's is 1 while off, else the
@@ -414,6 +428,10 @@ pub fn sync(
                 GameOptionsControl::Ok => NodeSpec::new(NodeKind::Button)
                     .with(Prop::Default, Value::Bool(true))
                     .with(Prop::Cancel, Value::Bool(true)),
+                GameOptionsControl::Superweapons => NodeSpec::new(NodeKind::Button).with(
+                    Prop::Text,
+                    Value::Text(control.label_key().map(crate::i18n::tr).unwrap_or_default()),
+                ),
                 _ => NodeSpec::new(NodeKind::Checkbox).with(
                     Prop::Text,
                     Value::Text(control.label_key().map(crate::i18n::tr).unwrap_or_default()),
@@ -440,6 +458,7 @@ pub fn sync(
         match CONTROLS.into_iter().find(|control| control.id() == id)? {
             GameOptionsControl::Slider(slider) => Some(layout.slider(slider)),
             GameOptionsControl::Ok => Some(layout.ok),
+            GameOptionsControl::Superweapons => Some(layout.superweapons),
             control => layout
                 .checkboxes()
                 .find(|(each, _)| *each == control)
@@ -513,6 +532,9 @@ pub fn pointer(
             PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::Ok.id() => {
                 close = true
             }
+            PageEvent::Activated(id) if i32::from(id) == GameOptionsControl::Superweapons.id() => {
+                open.open_superweapons = true
+            }
             _ => {}
         }
     }
@@ -557,6 +579,8 @@ pub struct GameOptionsLayout {
     /// [`GameOptionsControl::CHECKBOXES`]' rects, in that order.
     pub checkboxes: [RectPx; 8],
     pub ok: RectPx,
+    /// The button that opens the Superweapons page.
+    pub superweapons: RectPx,
     pub scale: ShellScale,
 }
 
@@ -603,6 +627,7 @@ impl GameOptionsLayout {
                 right(3),
             ],
             ok: popup(276, 292, 124, 24),
+            superweapons: popup(24, 292, 160, 24),
             scale,
         }
     }

@@ -611,6 +611,11 @@ pub struct HostRules {
     /// [`admitted_superweapon_limit`]: crate::rules::personal_rules::admitted_superweapon_limit
     #[serde(default, skip_serializing_if = "is_zero")]
     pub superweapon_limit: u8,
+    /// The host's per-superweapon limits, keyed by the name `SuperWeapon=`
+    /// writes; empty while the host limits none on its own. Left out while
+    /// empty, so a room without the page sends the rules it sent before it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub superweapon_limits: std::collections::BTreeMap<String, u8>,
     /// The Building Production Queue. Left out while off, so a room without
     /// it sends the rules it sent before the setting; a lobby or LAN guest
     /// from before it cannot read options that carry it.
@@ -635,6 +640,7 @@ impl HostRules {
     pub fn is_empty(&self) -> bool {
         !self.terrain_deformation
             && self.superweapon_limit == 0
+            && self.superweapon_limits.is_empty()
             && !self.building_production_queue
             && self.wasm_budget == 0
             && !self.automation_allowed
@@ -646,6 +652,7 @@ impl HostRules {
         Self {
             terrain_deformation: own.terrain_deformation(),
             superweapon_limit: own.superweapon_limit(),
+            superweapon_limits: own.superweapon_limits().clone(),
             building_production_queue: own.building_production_queue(),
             wasm_budget: own.wasm_budget(),
             automation_allowed: own.automation_allowed(),
@@ -662,6 +669,9 @@ impl HostRules {
         let mut rules = PersonalRules::default();
         rules.set_terrain_deformation(self.terrain_deformation);
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
+        for (name, limit) in &self.superweapon_limits {
+            rules.set_superweapon_limit_for(name, i32::from(*limit));
+        }
         rules.set_building_production_queue(self.building_production_queue);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
@@ -1927,6 +1937,28 @@ pub fn battle_session(
 mod tests {
     use super::*;
 
+    /// A room also carries the Superweapons page name by name, and a room
+    /// from before the page has no such key and plays the global setting.
+    #[test]
+    fn a_room_carries_its_hosts_superweapon_page_name_by_name() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_superweapon_limit_for("NukeSpecial", 0);
+        own.set_superweapon_limit_for("IronCurtainSpecial", 4);
+        let shared = HostRules::from_own(&own);
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({
+                "superweapon_limits": {"IronCurtainSpecial": 4, "NukeSpecial": 0}
+            })
+        );
+        let played = shared.personal_rules().unwrap();
+        assert_eq!(played.superweapon_limits().get("IronCurtainSpecial"), Some(&4));
+        assert_eq!(played.superweapon_limits().get("NukeSpecial"), Some(&0));
+        let earlier: HostRules =
+            serde_json::from_value(serde_json::json!({"superweapon_limit": 6})).unwrap();
+        assert!(earlier.superweapon_limits.is_empty());
+        assert_eq!(earlier.personal_rules().unwrap().superweapon_limit(), 6);
+    }
     /// A room sends its host's Superweapon Limit as the number, and a guest
     /// plays one past the slider's end at the most it allows.
     #[test]

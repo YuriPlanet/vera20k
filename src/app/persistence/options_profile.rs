@@ -292,6 +292,11 @@ pub(crate) struct RetailOptionsProfile {
     /// 0, off, by default; read as
     /// [`crate::rules::personal_rules::admitted_superweapon_limit`] admits it.
     superweapon_limit: u8,
+    /// `[VERA] SuperweaponLimits=`: the Game Options' Superweapons page, the
+    /// most of each superweapon one house may hold and 0 to keep that
+    /// superweapon out of the game. `Name=Value` pairs, read by
+    /// [`crate::rules::personal_rules::parse_superweapon_limits`].
+    superweapon_limits: std::collections::BTreeMap<String, u8>,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
     wasm_budget: u32,
@@ -561,6 +566,7 @@ impl Default for RetailOptionsProfile {
             terrain_deformation: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
+        superweapon_limits: std::collections::BTreeMap::new(),
             wasm_budget: 0,
             autosave_minutes: 0,
             save_compression: false,
@@ -611,7 +617,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 64],
+    pub(crate) vera: [(&'static str, String); 65],
 }
 
 impl RetailOptionsLoad {
@@ -898,6 +904,9 @@ impl RetailOptionsProfile {
             self.skirmish_cheats = vera.read_bool("SkirmishCheats", self.skirmish_cheats);
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
+            );
+            self.superweapon_limits = crate::rules::personal_rules::parse_superweapon_limits(
+                &vera.read_string("SuperweaponLimits", "", 512),
             );
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
@@ -1219,6 +1228,12 @@ impl RetailOptionsProfile {
                     format_bool(self.terrain_deformation).to_string(),
                 ),
                 ("SuperweaponLimit", self.superweapon_limit.to_string()),
+                (
+                    "SuperweaponLimits",
+                    crate::rules::personal_rules::format_superweapon_limits(
+                        &self.superweapon_limits,
+                    ),
+                ),
                 ("WasmBudget", self.wasm_budget.to_string()),
                 (
                     "SkirmishCheats",
@@ -1555,6 +1570,18 @@ impl RetailOptionsProfile {
     }
     pub(crate) fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
+    }
+    /// The Game Options' Superweapons page, keyed by the name `SuperWeapon=`
+    /// writes.
+    pub(crate) fn superweapon_limits(&self) -> &std::collections::BTreeMap<String, u8> {
+        &self.superweapon_limits
+    }
+
+    pub(crate) fn set_superweapon_limits(
+        &mut self,
+        limits: std::collections::BTreeMap<String, u8>,
+    ) {
+        self.superweapon_limits = limits;
     }
     pub(crate) fn wasm_budget(&self) -> u32 {
         self.wasm_budget
