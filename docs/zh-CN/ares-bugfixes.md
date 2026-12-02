@@ -41,7 +41,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x4748A0` | `1005CC40` | ReadPip 没有默认索引失真；整数值 | ported: `IniSection::read_pip` (`rules/ini_value.rs`); a negative integer keeps the current frame |
 | `0x4759D4` | `1005CD00` | WriteEdge 具有超出范围的边缘 | 不适用：INI 写入器 |
 | `0x47F9A4` | `1005C6F0` | 墙壁以所有者的颜色绘制 | 表现层 |
-| `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | A loaded save keeps its crates: CellClass::Load no longer clears a CRATE or WCRATE overlay (179, 242) and Map's no-init constructor no longer empties the crate slots (#895374, `Misc/Savegame.cpp`) | ported: `Simulation::restore_map_authority_after_user_load` skips `reset_crates_after_user_load` |
+| `0x483BF1`, `0x565215` | `1006ADE0`, `1006AEC0` | 已加载的存档保留其箱子：`CellClass::Load` 不再清除 CRATE 或 WCRATE 覆盖层（179、242），Map 的无初始化构造函数也不再清空箱子槽位（#895374，`Misc/Savegame.cpp`） | 移植：`Simulation::restore_map_authority_after_user_load` 跳过 `reset_crates_after_user_load` |
 | `0x48A4F9` | `1005D070` | 负伤害包根据强度选择爆炸 | ported: `detonation_anim::select_with_context` |
 | `0x4B5EB0`, `0x4B5F9E`, `0x4B619F` | `1005C8B0`, `1005C890`, `1005C870` | 在没有武器的情况下掉落吊舱拖车烟雾，报告除以零，未设置时没有 AtmosphereEntry 动画 | 超级武器：DropPod Locomotor（`0x004B5B70`、`0x004B6040`）尚未有端口 |
 | `0x4C6DDB` | `1005CE40` | ARCHIVE 活动不会提供没有存档的销售物品 | ported: `world_commands::execute_archive_event` |
@@ -86,7 +86,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x700E47` | `1005D1C0` | 坠落或扭曲的单位无法部署 | ported: `deploy::can_deploy_slash_unload` |
 | `0x707A47` | `1005D2E0` | LastTarget 到期后清除 | 不适用：VERA 不保留 LastTarget |
 | `0x707B09` | `1005D300` | MindControlledBy 在控制器到期时被清除 | n/a: 悬空指针守卫；捕获管理器的释放清除了 VERA 的 id 链接 |
-| `0x70CBDA` | `1005D260` | Railgun line damage names the firer's house | ported: `railgun` (no test: the receiver already derives it from the live firer) |
+| `0x70CBDA` | `1005D260` | 轨道炮直线伤害写入开火者的阵营 | 移植：`railgun`（无测试：接收方已从存活的开火者推导） |
 | `0x7119D5`, `0x716D98`, `0x717823`, `0x717855` | `1005D350`, `1005D390`, `1005D3C0` | 无初始化构造函数和调色板指针重置 | 不适用：保存/加载管道 |
 | `0x715857` | `1005D380` | 调色板限制 | 早已移植 (`ruleset`) |
 | `0x71810D` | `1005D3E0` | 停用或关闭的传送器拒绝 Move_To | ported: `teleport_movement::teleport_move_to` |
@@ -104,7 +104,7 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x74A884` | `1005D640` | 体素动画反弹：每个对象拥有自己的伤害副本，接下来先阅读，跳过 | 移植：`voxel_anim_effects` |
 | `0x75F46E` | `1005D7A0` | 波浪只能用`Wall=yes`弹头摧毁墙壁 | ported: `Simulation::commit_logic_wave_damage_request` |
 | `0x7BB445` | `1005D7D0` | 在失败的锁上绘制椭圆 | 不适用：表面管道 |
-| `0x7272B5` | `1005E2B0` | A trigger naming an unknown house gets none | equivalent: `map::triggers` resolves a negative index to no house |
+| `0x7272B5` | `1005E2B0` | 触发器指定未知阵营时不获得任何阵营 | 等效：`map::triggers` 把负索引解析为无阵营 |
 | `0x41088D` | `1005E230` | 超过 24 个字符的类型 ID 的消息 | 不适用：诊断 |
 | `0x42461D`, `0x42463A`, `0x48A507`, `0x6CF3CF`, `0x7077EE`, `0x71A922` | — | 3.0 DLL 中缺少 Ares 0.A 钩子 | 不适用：Ares 3.0 中没有 |
 | `0x44A03C`, `0x739956`, `0x519FF8` | — | 0.A hooks 在 3.0 中移出 Bugfixes.cpp | 此处不适用：现在在 `Ext/Techno/Hooks.cpp` 和 `Ext/Infantry/Hooks.Saboteur.cpp` |
@@ -122,8 +122,8 @@ Buffer hooks 通过 ParseList（`1005B340` 及其实例）读取规则类型列�
 | `0x6A9348` | `1005BF00` | 图标工具提示格式为 `_TRUNCATE` | 不适用：缓冲区保护； VERA 将工具提示构建为字符串 |
 | `0x70CAD8` | `1005BF80` | 与地面接触的轨道炮线不再在那里滚动可破坏的悬崖塌陷 | ported: `railgun::line_damage` |
 | `0x489562` | `1005BE20` | DamageArea 在空中接收器之后和展开行走之前滚动冲击单位的可破坏悬崖 (RandomRanged(0,99) < CollapseChance) | ported: `world_receiver::collect_area` |
-| `0x48A634`, `0x5FF86E`, `0x422FCC`, `0x550BCA`, `0x62CEC9`, `0x6D7847`, `0x420F40` | `1005E090`, `1005E190`, `1005E020`, `1005E0B0`, `1005E170`, `1005E1B0`, `1005E000` | Detail effects (warhead flash, spotlights, anims, lasers, particles, pixel sparkles, alpha shapes) stay on while the frame rate meets the game speed's target (`RulesExt::DetailsCurrentlyEnabled` `1002A6C0`: `fps >= 60/clamp(GameSpeed,1,6)` before the Rules hysteresis is asked) | presentation: not ported; `app::presentation::detail::DetailState` has no game-speed input |
-| `0x551A30` | `1005E0D0` | The Ground layer's single adjacent Y-sort pass becomes a full `std::sort` of one fifteenth of the layer per frame (`CurrentFrame % 15`, a quarter chunk overlap, the last window to the end) | n/a: VERA's simulation keeps Ground unordered and its picture sorts the whole layer every frame (`Simulation::ground_draw_order`), which this fix approaches |
+| `0x48A634`, `0x5FF86E`, `0x422FCC`, `0x550BCA`, `0x62CEC9`, `0x6D7847`, `0x420F40` | `1005E090`, `1005E190`, `1005E020`, `1005E0B0`, `1005E170`, `1005E1B0`, `1005E000` | 细节特效（弹头闪光、聚光灯、动画、激光、粒子、像素闪光、alpha 形状）在帧率达到游戏速度目标时保持开启（`RulesExt::DetailsCurrentlyEnabled` `1002A6C0`：询问 Rules 迟滞之前 `fps >= 60/clamp(GameSpeed,1,6)`） | 表现层：未移植；`app::presentation::detail::DetailState` 没有游戏速度输入 |
+| `0x551A30` | `1005E0D0` | 地面层的单次相邻 Y 排序变成每帧对层十五分之一做完整 `std::sort`（`CurrentFrame % 15`，四分之一块重叠，最后一个窗口到末尾） | 不适用：VERA 的模拟让地面层保持无序，其画面每帧排序整层（`Simulation::ground_draw_order`），本修复接近这一做法 |
 | `0x5F6612` | `1005E140` | UnInit 仅在 Limbo 失败时才宣布对象过期； Limbo 自己的 Destroy(1) 广播是唯一成功的 | 残留：VERA 保持广播及其围绕 Limbo 的步骤的顺序；差异仅表明听众以不同的方式对待重复或较早的广播（死建筑动画槽）；独立的生命周期机制 |
 | `0x725A1F` | `1005E040` | `[General] Behind=` 动画的到期不会向动画听众宣布 | 不适用：只有其所有者持有“背后”动画，并且所有者在销毁它之前将其丢弃（`techno_ai` 背后指示器） |
 | `0x6F90F8`, `0x707EEA`, `0x70133E`, `0x458E1E` | `1005E210`, `1005E1D0`, `1005E1F0`, `1005E070` | `max`/`min` 宏不再调用 GetWeaponRange / GetFoundationWidth 两次 | 不适用：相同的结果（`70133E` 的第二次乘客扫描重新计算相同的最小值） |

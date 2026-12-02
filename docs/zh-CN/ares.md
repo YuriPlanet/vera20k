@@ -71,7 +71,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [AttachEffect](ares-attach-effect.md)：地面弹头效果和类型拥有的自身效果、生命周期、动画、速度/火力/装甲/ROF乘数、临时隐身性和强制脱隐。时间和空中受害者收集仍处于该链之外；手动游戏接受仍有待确定。
 - [GenericWarhead](ares-generic-warhead.md)
 - [Kill bounties](../../src/sim/bounty.rs)：`Bounty`、特定等级的`Bounty.Value`覆盖、`GivesBounty`、地图上`BountyEnablers`、签名钱包更改和可选的浮动资金标签。当游戏玩Ares时，他们会跑；其他游戏则保持原版杀戮路径。
-- [HunterSeeker launch and initial target acquisition](ares-hunter-seeker.md)
+- [HunterSeeker 发射与初始目标获取](ares-hunter-seeker.md)
 - [House survival](ares-house-survival.md)
 - [Superweapon building gates](ares-superweapon-building-gates.md)
 - [Superweapon money](ares-superweapon-money.md)
@@ -79,7 +79,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Weapon beam, bolt and wave visuals](ares-weapon-visuals.md)：`Beam.*`、`Bolt.Color1..3`、`Bolt.ParticleSystem`、`Wave.Color`、`Wave.Intensity`、`Wave.IsHouseColor`、`Wave.ReverseAgainst*` 和 `IsDetachedRailgun`。波浪拥有自己的武器，用于射程和单元格伤害。 TS 激光波（`Wave.IsLaser`、`Wave.IsBigLaser`）保留在该链之外。
 - 弹头伤害修正和效果（[reader](../../src/rules/ares_warhead.rs)）：`RelativeDamage.*`、`Culling.*`、`AllowZeroDamage`、`Damage.Deployed`、`DamageAirThreshold`、`CellSpread.MaxAffect`、`PreventScatter`、`Malicious`、`BridgeAbsoluteDestroyer`、`DeathWeapon.Suppress*`、`UnitLost.Suppress`、 `DieSound.Override`、`VoiceDie.Override`、`Flash.Duration`、`IronCurtain.Flash`、`Temporal.HealthFactor`、`Temporal.WarpAway`、`IronCurtain.Duration`/`.Cap` 以及每个类型 `IronCurtain.Modifier` 和 `ForceShield.Modifier`、`MindControl.Permanent`、`DisableWeapons.Duration`、 `Sonar.Duration`、`InfDeathAnim` 和 `IonCannon.*`/`Ripple.Radius` 爆炸。这些影响的空中受害者和`EVA.Lost`大楼的公告仍然在这个链条之外。
 - [Building infiltration and sabotage](ares-infiltration.md)：`SpyEffect.*`、`Saboteur`、`ImmuneToSaboteurs` 和间谍老手。显示所有者的雷达瞄准器和自定义间谍光标仍然位于该链之外。
-- [Cloak, PoweredBy, radar jammers and sensor arrays](ares-cloak-power.md)
+- [隐形、PoweredBy、雷达干扰器与传感器阵列](ares-cloak-power.md)
 - [Superweapon common keys, Battery, Protect and SonarPulse](ares-superweapon-common.md)：充能消耗、`SW.AlwaysGranted`、`SW.Unstoppable`、EVA、消息和侧边栏文本键以及`SidebarPalette`。 DropPod 和原版类型选项（Chronosphere、Dominator、Lightning 等）保持独立。
 - [Veterancy, academies, build time and cloning](ares-veterancy.md)：`Promote.*`、`Experience.*`、`Academy.*`、`BuildTime.*`、`FactoryPlant.Multiplier`、`Cloneable`、`ClonedAt`、`ClonedAs` 和 `CloningFacility`。
 - [Ivan bombs, abductors and weapon extras](ares-ivan-bomb-abductor.md)：`IvanBomb.*`来自安放武器，`Abductor.*`与`ImmuneToAbduction`，`ApplyDamage`，`ProjectileRange`和玩家的引爆（`IvanBomb.CanDetonate*`）。 `Cursor.Attack*` 仍处于该链之外。
@@ -105,10 +105,10 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Sidebar and interface hooks](ares-sidebar-ui-hooks.md)：无图标限制，Ares图标插入和顶行，Shift单击批量生产，额外的字符串表和`NOSTR:`标签。
 - [Radiation types](ares-radiation.md)：Ares 3.0从不加载`[RadiationTypes]`；它的雪地形钩子是唯一的现场辐射钩子。
 - [Random-map generator](ares-rmg.md)：对话框中的群岛和沙漠，城市区域框和让我惊讶，`GenerateUrbanAreas`和`[Urban]`列表，城市区域的道路，建筑物，Foot 和广场，以及桥梁，路端和`Medians`修复。
-- [Hooks skipped on purpose](ares-skipped-hooks.md) 和[remaining work](ares-remaining.md)。
+- [有意跳过的钩子](ares-skipped-hooks.md) 和[残留工作](ares-remaining.md)。
 - [INI Include and inheritance](ini-directives.md)。只读 `asset ini-expand` 探针适用于每个版本。
 - [INI syntax](ares-ini-syntax.md)：`+=` 键、`[Child]:[Base]` 部分以及后来在每个 INI 加载中赢得的重复键，并将包含的文件加载到列出它们的 INI 中。
-- [Extended authored House ally lists](../../tools/input_oracle/ares_allies_reader.md)。
+- [扩展的作者阵营盟友列表](../../tools/input_oracle/ares_allies_reader.md)。
 
 ## VERA20K 移植积分
 

@@ -26,7 +26,7 @@ lang: zh-CN
 | `Parachute.Anim` | 取消设置：现有`[General] Parachute=` / NPSE `VehicleParachute=` 所有者； `none`：`PARACH` | 附顶篷 |
 | `ToolTipColor` | `164,210,255` | 游戏内工具提示文本/边框 |
 | `GraphicalText.Image` + `GraphicalText.Palette` | 未设置：InitGame 的文字 `GRFXTXT.SHP` / `.PAL` | victory/defeat banner (`app::presentation::outcome_banner`) |
-| `CampaignScore.Background` / `.Transition` / `.Animation` / `.Palette` | the side's row of `SideExt::initialize` (Allied `ASCRBKMD/ASCRTMD/ASCRAMD` + `ASCORE.PAL`, Soviet `SSCRBKMD…` + `SSCORE.PAL`, Yuri and later sides `SYCRBKMD…` + `YSCORE.PAL`) | Campaign StandaloneScore art (`render::main_menu_shell_chrome::build_campaign_score_art`) |
+| `CampaignScore.Background` / `.Transition` / `.Animation` / `.Palette` | `SideExt::initialize` 中该阵营的行（盟军 `ASCRBKMD/ASCRTMD/ASCRAMD` + `ASCORE.PAL`，苏军 `SSCRBKMD…` + `SSCORE.PAL`，尤里及更后阵营 `SYCRBKMD…` + `YSCORE.PAL`） | 战役 StandaloneScore 美术（`render::main_menu_shell_chrome::build_campaign_score_art`） |
 | `MultiplayerScore.Background` / `.Palette` | `MPASCRNL.SHP` + `MPASCRN.PAL`, `MPSSCRNL.SHP` + `MPSSCRN.PAL`, `MPYSCRNL.SHP` + `MPYSCRN.PAL` | 遭遇战得分屏幕艺术 (`build_score_art`) |
 | `MultiplayerScore.Bars` | `mpascrnlbar~~.pcx` / `mpsscrnlbar~~.pcx` / `mpyscrnlbar~~.pcx` | 十个分数段；第一个 `~~` 采用两位数的乐队编号 |
 | `CampaignScore.UnderParTheme` / `.OverParTheme` | `SCORE` | 活动对话框`0x103` 主题从`WM_INIT` 开始，通过与排名字符串相同的`0x6C9231` 比较来选择 |

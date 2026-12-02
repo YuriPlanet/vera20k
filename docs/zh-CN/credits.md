@@ -21,7 +21,7 @@ Kratos 支持已移植的部分按 Kratos 源码的行为翻译，保留其署�
 This product includes software developed by the Ares Contributors.
 
 Ares 由 **pd** 于 2007 年发起，现由
-[The Ares Contributors](https://ares-developers.github.io/Ares-docs/credits.html)
+[Ares 贡献者](https://ares-developers.github.io/Ares-docs/credits.html)
 维护：
 
 - 现任开发者：**AlexB**。
@@ -104,7 +104,7 @@ VERA 的 include/inheritance 遍历还改编自 baixiong443 的 ra2-mono `IniFil
 
 技术细节：[Kratos 扩展支持](kratos.md)
 
-This product includes software developed by the Kratos PP author.
+本产品包含 Kratos PP 作者开发的软件。
 
 Kratos PP 是 **DPKratos** 的 C++ 移植版，作者 **双杀步枪（ChrisLv_CN）**，策划
 **艾木魁（M.Kenosis）**，测试 **冲冲冲14782**。它构建在 **Xkein** 的

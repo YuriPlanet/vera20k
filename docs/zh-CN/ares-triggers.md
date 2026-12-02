@@ -34,7 +34,7 @@ POWER=1,146,11,0,0,0,0,0,200 ; House 0 (Value) gains 200 power (token 8)
 | 71, 72 | 71, 72物体被绑架； 72 by a Techno of House Value | 72绑架，关于被绑架者 |
 | 73, 74 | 73, 74该物体绑架了某物； 74 的阵营价值（前业主） | 绑架，关于绑架者 |
 | 75, 76 | 75, 76索引值类型的超级武器已激活 (75) 或停用 (76) | 业主的阵营标签 |
-| 77 | the named superweapon fired within 5 cells of waypoint Value | the owner's House Tags |
+| 77 | 指定超级武器在路径点 Value 的 5 格内开火 | 所有者的阵营标签 |
 | 78 | 78 Trigger's House 对命名类型进行了逆向工程 | 阵营标签民意调查 |
 | 79, 80 | 某些东西 (79) 或命名类型 (80) 被逆向工程 | 研磨机，在其标签上 |
 | 81, 82 | 81, 82触发者之家拥有指定类型的至少 Value (81) 或最多 Value (82) | 阵营标签民意调查 |

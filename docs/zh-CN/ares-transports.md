@@ -40,7 +40,7 @@ Convert.Deploy=DEPLOYED
 
 | 钩子 | Ares.dll | 名称 |状态 |
 |---|---|---|---|
-| `457DB7` | `10016FD0` | BuildingClass_CanBeOccupied_SpecificAssaulters | ported: `passenger::can_dock_occupier_garrison`'s assaulter arm also asks the building type's `Assaulter.Level` (not negative, at most the infantry type's); the stock arm and the assault are in [dormant-stock-rules.md](dormant-stock-rules.md#assaulters) |
+| `457DB7` | `10016FD0` | BuildingClass_CanBeOccupied_SpecificAssaulters | 移植：`passenger::can_dock_occupier_garrison` 的突击者分支还会询问建筑类型的 `Assaulter.Level`（不为负，至多步兵类型的值）；原版分支与突击在 [dormant-stock-rules.md](dormant-stock-rules.md#assaulters) |
 | `728EF0` | `10047DD0` | TunnelLocomotionClass_ILocomotion_Process_Dig | 移植 ([ares-subterranean.md](ares-subterranean.md)) |
 | `7292CF` | `10047DF0` | TunnelLocomotionClass_sub_7291F0_Dig | 移植 ([ares-subterranean.md](ares-subterranean.md)) |
 | `7293DA` | `10047E20` | TunnelLocomotionClass_sub_729370_Dig | 移植：位于 ProcessDiggingIn (0x00729370) 中，没有任何调用 ([ares-subterranean.md](ares-subterranean.md)) |

@@ -20,7 +20,7 @@ lang: zh-CN
 | `ListIndex=` | 下拉位置；领带保持`[Countries]`秩序。负值会隐藏该行。默认 100。 |
 | `RandomSelectionWeight=` | 人类“随机”国家权重。默认 1。 |
 | `AIRandomSelectionWeight=` | AI“随机”国家权重。可选：在读取设置它之前，AI 行使用 `RandomSelectionWeight`。 `ParentCountry` 不会复制它。 |
-| `File.ObserverFlag=`, `File.ObserverBackground=`, `File.ObserverFlagAltPalette=` | Retained observer-strip art. Its only consumers are `StripClass_Draw_DrawObserverBackground @ 0x6AA0CA` and `StripClass_Draw_DrawObserverFlag @ 0x6AA164`; VERA's observer strip (`app::presentation::observer_strip`) does not read it yet. |
+| `File.ObserverFlag=`、`File.ObserverBackground=`、`File.ObserverFlagAltPalette=` | 保留的观察者条带美术。其唯一消费者是 `StripClass_Draw_DrawObserverBackground @ 0x6AA0CA` 与 `StripClass_Draw_DrawObserverFlag @ 0x6AA164`；VERA 的观察者条带（`app::presentation::observer_strip`）尚未读取它。 |
 
 `ParentCountry=` 在主规则块 (`0x1001C770`) 读取子级的 `File.*` 和 `MenuText.Status` 键后运行一次性副本 (`0x1001BDC0`)，因此父级的旗帜、状态、嘲讽和观战者艺术会覆盖它们。只有复制后读取的公共键（`RandomSelectionWeight`、`AIRandomSelectionWeight`、`ListIndex`）覆盖它； `ListIndex` 成为父级 + 1，除非子级设置它。相同的副本适用于加载屏幕字段。
 

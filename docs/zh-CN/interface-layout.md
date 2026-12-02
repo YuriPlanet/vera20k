@@ -263,7 +263,7 @@ Y=0
 |部分|它是什么 |内部|原`X`、`Y`（联盟）|原版`X`、`Y`（苏联，尤里）|
 | --- | --- | --- | --- | --- |
 | `Credits` | The plate behind the money (`credits.shp`) | `Side` | 0, 0 | 0, 0 |
-| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 0, 2 |
+| `Money` | 金钱数字。其 `X` 从底板中部量起 | `Credits` | 0, 2 | 0, 2 |
 | `Top` | The strip behind the two top buttons (`top.shp`) | `Side` | 0, 16 | 0, 16 |
 | `Diplomacy` | 外交按钮(`diplobtn.shp`) | `Top` | 11, 4 | 14, 5 |
 | `Options` | 选项按钮 (`optbtn.shp`) | `Top` | 83, 4 | 86, 5 |
@@ -274,7 +274,7 @@ Y=0
 | `Sell` | 卖出按钮 (`sell.shp`) | `Middle` | 84, 8 | 85, 7 |
 | `Tabs` | 四个选项卡按钮 | `Middle` | 26、39 | 20、39 |
 | `Buildings`, `Defenses`, `Infantry`, `Vehicles` | 每个选项卡按钮（`tab00.shp` 至`tab03.shp`） | `Tabs` | 0, 29, 58, 87 横向，0 向下 | 0, 32, 64, 96 横向，0 向下 |
-| `Cameos` | The build pictures, the rows behind them (`side2.shp`) and the piece under them (`side3.shp`) | `Side` | 0, 227 | 0, 227 |
+| `Cameos` | 建造图标、其后的行（`side2.shp`）及其下的部件（`side3.shp`） | `Side` | 0, 227 | 0, 227 |
 | `ScrollDown`, `ScrollUp` | 两个滚动按钮（`r-dn.shp`、`r-up.shp`），从最后一行底部开始测量 | `Cameos` | 39、7 和 85、7 | 39、7 和 84、7 |
 | `Power` | 电源条。它和一排排建筑图片一样高 | `Side` | 5, 227 | 5, 227 0, 227 |
 
@@ -287,9 +287,9 @@ Y=0
 | `Minimap` | `Width`, `Height` | The size of the map picture | 140, 108 | 140, 108 |
 | `Cameos` | `Columns` | How many build pictures are in a row. 1 to 8 | 2 | 2 |
 | `Cameos` | `CellWidth`, `CellHeight` | The size of one build picture | 60, 48 | 60, 48 |
-| `Cameos` | `CellX`, `CellY` | Where the first build picture sits, measured from the part's top-left corner | 22, 1 | 22, 1 |
+| `Cameos` | `CellX`、`CellY` | 第一个建造图标的位置，从部件的左上角量起 | 22, 1 | 22, 1 |
 | `Cameos` | `ColumnWidth` | 从一列的左边缘到下一列的左边缘 | 63 | 64 |
-| `Cameos` | `RowHeight` | From the top of one row to the top of the next. It also decides how many rows fit in the sidebar. 16 or more | 50 | 50 |
+| `Cameos` | `RowHeight` | 从一行顶部到下一行顶部。它也决定侧边栏能容纳多少行。16 或更多 | 50 | 50 |
 | `Cameos` | `Footer` | 最后一行下方的高度保持自由，用于滚动按钮 | 33 | 25 |
 | `Power` | `Step` | The height of one piece of the bar | 3 | 3 |
 

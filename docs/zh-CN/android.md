@@ -16,7 +16,7 @@ Android 特定的所有内容都位于 `android/` 中：它既是 `vera20k-andro
 
 |路径|它是什么 |
 |---|---|
-| `android/Cargo.toml`, `android/src/lib.rs` | The `vera20k-android` cdylib: `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. Body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. |
+| `android/Cargo.toml`、`android/src/lib.rs` | `vera20k-android` cdylib：`android_main`、工作目录修正，以及移交给 `vera20k::entry::run_with_loop`。主体为 `#![cfg(target_os = "android")]`，因此桌面构建将其编译为空。 |
 | `android/app/` | 唯一的 Gradle 模块：`VeraActivity`、`hasCode="true"`。 |
 | `android/app/src/main/java/org/vera20k/VeraActivity.kt` | 启动系统文件夹选择器并通过Android的`ContentResolver`读取选定的树。 |
 | `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | 拥有进口准入、取消、安全目的地路径和完整副本的原子发布。其文件系统测试在 JVM 上运行。 |

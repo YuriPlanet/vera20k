@@ -45,11 +45,11 @@ lang: zh-CN
 | 炮手时间交换 | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 悬停`DeployToLand`着陆 | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 占用者 + VehicleThief 目的地到期 | `0x4D9A83` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-| The PermaDisguise arm of `InfantryClass::ClearDisguise` has no Rust caller | `0x5227A3` | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
+| `InfantryClass::ClearDisguise` 的 PermaDisguise 分支没有 Rust 调用者 | `0x5227A3` | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
 | `GarrisonedIn` 未保留：一名驻防步兵跳过死亡动画，在 Limbo 和 Unlimbo 上释放 | `0x518434`, `0x51DF38`, `0x51DFFD` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
 | 仍未放置的重新包装的 MCV 会跳过转换尾部 | `0x449FF8` | [ares-bugfixes.md](ares-bugfixes.md) |
 | UnInit仅在Limbo失败时才宣布到期； VERA 保留广播及其顺序 | `0x5F6612` | [ares-bugfixes.md](ares-bugfixes.md) |
-| Expired Flamer/Scorch anims make no SmallFire/LargeFire anims (needs `MapClass::GetRandomCoordsNear`); retail sets neither key | `0x4250C9`, `0x42511B`, `0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
+| 过期的 Flamer/Scorch 动画不生成 SmallFire/LargeFire 动画（需要 `MapClass::GetRandomCoordsNear`）；原版两键都未设置 | `0x4250C9`、`0x42511B`、`0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
 | 原版数据中处于休眠状态：`DeathAnims=` 所有者 Doggie、Mission_Guard 的超级武器大门、ICBM 箱的 Ares Nuke 型、Phobos外的子弹伤害动画的 MakeInfantryOwner | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
 | 超级武器钱：用`Money.Amount`激活充能消耗 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
 | AttachEffect：`TemporalHidesAnim`和空降半程集合 | 无 | [ares-attach-effect.md](ares-attach-effect.md) |

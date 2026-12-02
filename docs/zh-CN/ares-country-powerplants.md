@@ -12,7 +12,7 @@ Ares 取代了电脑阵营在电力不足时选择其拼接发电厂的方式并
 
 |关键|分辨率|
 | --- | --- |
-| `AI.PowerPlants=` | `HouseTypeExt::GetPowerplants @ 0x1001BD20` answers the country's list while it is non-empty, otherwise the side's `[General]` plants: side 0 `GDIPowerPlant=`, side 1 `NodRegularPower=` then `NodAdvancedPower=`, side 2 `ThirdPowerPlant=`, none for a later side. The common country reader `0x1001C5D0` reads it on every pass (`0x1001C60C`), right after the one-shot `ParentCountry=` copy (`0x1001BDC0`), so a child's own list replaces the inherited one and a map can set it. |
+| `AI.PowerPlants=` | 列表非空时由 `HouseTypeExt::GetPowerplants @ 0x1001BD20` 回答该国家的列表，否则用阵营的 `[General]` 电厂：阵营 0 为 `GDIPowerPlant=`，阵营 1 为 `NodRegularPower=` 再 `NodAdvancedPower=`，阵营 2 为 `ThirdPowerPlant=`，更后的阵营没有。通用国家读取器 `0x1001C5D0` 在每一轮（`0x1001C60C`）读取它，紧接一次性的 `ParentCountry=` 复制（`0x1001BDC0`），因此子国自己的列表会替换继承来的列表，地图也可以设置它。 |
 
 消费者是`AI_Choose_Building`的电源接头：安装的DLL在`0x4FE782`（主体`0x1001DDC0`）处为每个阵营修补六个字节，包括原版边索引分支。替换保留 Ares CanBuild (`0x10021B00`) 回答 1 且阵营拥有其先决条件 (`0x10021CA0`) 的候选人，在 Scenario+`0x218` 上绘制一次 `Randomizer(0, count-1)` 并拼接该条目；对于一名幸存者，抽签不会从流中获取任何内容。当没有幸存下来时，它会拼接第一个候选者并记录“回落到第一个”。该选择会移动模拟器的 RNG 流，因此列表会进入 `ares-country-powerplants-v1` 下的状态哈希。
 

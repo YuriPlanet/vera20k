@@ -82,8 +82,8 @@ SuperWeapon=ExampleStrike
 
 实施参考：
 
-- [Ares GenericWarhead documentation](https://ares-developers.github.io/Ares-docs/new/superweapons/types/genericwarhead.html)
-- [Ares GenericWarhead activation](https://github.com/Ares-Developers/Ares/blob/master/src/Misc/SWTypes/GenericWarhead.cpp)
-- [Ares automatic targeting](https://github.com/Ares-Developers/Ares/blob/master/src/Ext/SWType/Hooks.Targeting.cpp)
+- [Ares GenericWarhead 文档](https://ares-developers.github.io/Ares-docs/new/superweapons/types/genericwarhead.html)
+- [Ares GenericWarhead 激活](https://github.com/Ares-Developers/Ares/blob/master/src/Misc/SWTypes/GenericWarhead.cpp)
+- [Ares 自动索敌](https://github.com/Ares-Developers/Ares/blob/master/src/Ext/SWType/Hooks.Targeting.cpp)
 
 该实现结合了贡献者归因的端口、可用的 Ares 源代码阅读和综合 Rust 回归；它不要求进行本机可执行文件比较或原版游戏测试。

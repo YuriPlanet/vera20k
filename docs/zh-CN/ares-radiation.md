@@ -18,6 +18,6 @@ lang: zh-CN
 
 | gamemd 钩子 | Ares.dll | 名称 |状态|
 | --- | --- | --- | --- |
-| `0x65B5FB` | `10056DB0` | RadSiteClass_Radiate_UnhardcodeSnow | ported: `RadSite::activate_light` skips the snow-theater red/blue -128 substitution when the game plays Ares |
+| `0x65B5FB` | `10056DB0` | RadSiteClass_Radiate_UnhardcodeSnow | 移植：游戏以 Ares 模式运行时，`RadSite::activate_light` 跳过雪地场景的红/蓝 -128 替换 |
 
 残留：范围内无残留。列出的键在 Ares 3.0 中无效。
