@@ -30,6 +30,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::{
@@ -63,13 +64,10 @@ pub(crate) fn static_reveal(statics: &ScoreStatics, id: u16) -> Option<PathAReve
 }
 
 /// The heading `0x694` the proc sets (`0x005C9BEC..0x005C9C34`).
-pub(crate) fn score_title_text(
-    score_page: &Option<ScorePage>,
-    process_assets: &ProcessAssets,
-) -> String {
+pub(crate) fn score_title_text(score_page: &Option<ScorePage>, strings: &Strings) -> String {
     score_page
         .as_ref()
-        .map(|page| process_assets.csf_text(page.model.title_key))
+        .map(|page| strings.text(page.model.title_key))
         .unwrap_or_default()
 }
 
@@ -80,6 +78,7 @@ pub(crate) fn render_score_page(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -113,7 +112,7 @@ pub(crate) fn render_score_page(
     // Only Continue has status help; the paging pair has none.
     let mut panel = page_panel_state(
         frontend,
-        process_assets,
+        strings,
         ShellSlideKind::Score,
         true,
         |frontend| {
@@ -200,7 +199,7 @@ pub(crate) fn render_score_page(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             None,
             gui,
             root,
@@ -304,7 +303,7 @@ pub(crate) fn render_score_page(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         encoder,
         destination,

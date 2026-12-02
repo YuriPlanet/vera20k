@@ -26,6 +26,8 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::page::PageEvent;
 use crate::ui::shell::restate::{self, RestateControl};
@@ -46,6 +48,7 @@ pub(crate) fn open(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -63,7 +66,7 @@ pub(crate) fn open(
         return;
     };
     let key = crate::rules::campaign_loading::restate_briefing_key(&selected.ini, &file_name);
-    let text = process_assets.csf_text(&key);
+    let text = strings.text(&key);
     match_state.match_presentation.restate_text = text;
     App::enter_in_game_menu_state(
         platform,
@@ -71,6 +74,7 @@ pub(crate) fn open(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         InGameMenuState::MissionBriefing,
@@ -138,6 +142,7 @@ pub(super) fn pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     down: Option<bool>,
@@ -153,18 +158,25 @@ pub(super) fn pointer(
         return;
     };
     let rect = |id| layout.rect(id);
+    let mut sounds = UiSounds::default();
     let events = DIALOG.route(
         platform,
         renderer,
         frontend,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
+        &mut sounds,
         persistence,
         down,
         restate::spec,
         rect,
         super::dialog_page::no_sync,
+    );
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
     );
     if events.contains(&PageEvent::Activated(RestateControl::Return.id())) {
         // 0x0065F710 writes 0x423 to the result slot; State_Machine then
@@ -175,6 +187,7 @@ pub(super) fn pointer(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             InGameMenuState::Closed,

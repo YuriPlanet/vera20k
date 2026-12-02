@@ -399,8 +399,8 @@ impl MinimapRenderer {
         // The next `set_hd_scale` builds the HD radar for the new surface.
         install_base_picture(
             &mut self.compositor,
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             self.native_radar_terrain.as_ref(),
             &self.base_terrain_rgba,
         );

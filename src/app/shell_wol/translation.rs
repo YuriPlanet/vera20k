@@ -14,7 +14,8 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply, MARKER, without_note};
 use crate::ui::lan_shell::LanChatLine;
 
@@ -79,9 +80,10 @@ pub(super) fn show(
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     line: TranslatedLine,
     target: ChatLanguage,
@@ -110,6 +112,7 @@ pub(super) fn show(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     line,
                 );
             } else if super::lobby::visiting(frontend.wol.as_ref()) {
@@ -118,6 +121,7 @@ pub(super) fn show(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     line,
                     None,
                 );
@@ -133,8 +137,8 @@ pub(super) fn show(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 persistence,
                 &name,
                 &format!("{MARKER}{translated}"),

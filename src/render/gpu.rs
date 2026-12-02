@@ -239,7 +239,9 @@ impl<'a> From<&'a wgpu::AdapterInfo> for GpuAdapterObservation<'a> {
 /// Holds all wgpu state needed for rendering.
 ///
 /// Created once during app initialization when the window becomes available.
-/// Other render modules borrow `device` and `queue` from this struct.
+/// Other render modules borrow its device and queue ([`Self::device`],
+/// [`Self::queue`]); the surface changes only through its operations
+/// ([`Self::resize`], [`Self::set_vsync`]).
 pub struct GpuContext {
     /// The thread frames reach the driver on. First, so it finishes the frame
     /// on its way and ends before the surface and device below drop.
@@ -253,21 +255,21 @@ pub struct GpuContext {
     /// The window a swapchain is made from; `None` for an offscreen context.
     window: Option<Arc<Window>>,
     /// The logical GPU device — used to create buffers, textures, pipelines.
-    pub device: wgpu::Device,
+    device: wgpu::Device,
     /// The command queue — used to submit render commands to the GPU.
-    pub queue: super::frame_handoff::HandoffQueue,
+    queue: super::frame_handoff::HandoffQueue,
     /// Current surface configuration (format, size, present mode).
-    pub config: wgpu::SurfaceConfiguration,
+    config: wgpu::SurfaceConfiguration,
     /// The texture format the surface uses (needed when creating pipelines).
-    pub surface_format: wgpu::TextureFormat,
+    surface_format: wgpu::TextureFormat,
     /// Exact identity returned by the adapter that backs this context.
     adapter_info: wgpu::AdapterInfo,
     capture_target: Option<CaptureTarget>,
     /// The GPU time of each frame, while the Performance Stats panel shows.
-    pub(crate) timer: super::gpu_timer::GpuTimer,
+    timer: super::gpu_timer::GpuTimer,
     /// VERA's whole-viewport colour-vision filter. Every present path shares
     /// it, including the synchronous loading repaints outside the frame loop.
-    pub(crate) color_vision: super::color_vision::ColorVisionFilter,
+    color_vision: super::color_vision::ColorVisionFilter,
     /// Where frames are composed when the surface can only be drawn to: the
     /// browser canvas and the OpenGL compatibility mode. `None` elsewhere.
     web_present: Option<Arc<web_present::WebPresent>>,
@@ -725,6 +727,34 @@ impl GpuContext {
             color_vision: super::color_vision::ColorVisionFilter::new(),
             web_present,
         })
+    }
+
+    /// The logical GPU device, which buffers, textures and pipelines are
+    /// made on.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// The command queue. Each use waits for the frame on its way to the
+    /// driver (`frame_handoff::HandoffQueue`).
+    pub fn queue(&self) -> &super::frame_handoff::HandoffQueue {
+        &self.queue
+    }
+
+    /// The surface's configuration: its size, format and present mode.
+    pub fn config(&self) -> &wgpu::SurfaceConfiguration {
+        &self.config
+    }
+
+    /// The texture format the surface uses, which pipelines that draw to it
+    /// are made for.
+    pub fn surface_format(&self) -> wgpu::TextureFormat {
+        self.surface_format
+    }
+
+    /// The GPU time of each frame, while the Performance Stats panel shows.
+    pub(crate) fn timer(&self) -> &super::gpu_timer::GpuTimer {
+        &self.timer
     }
 
     /// Publish this frame's colour-vision correction; `None` means `Off`.

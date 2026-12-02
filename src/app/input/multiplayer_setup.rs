@@ -7,11 +7,13 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
 use crate::render::gpu::GpuContext;
 use crate::ui::multiplayer_setup::*;
 use crate::ui::shell::controller::DialogController;
-use crate::ui::shell::page::{PageCue, PageEvent};
+use crate::ui::shell::page::PageEvent;
 use crate::util::time::Instant;
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -55,8 +57,15 @@ pub(crate) fn layout(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> MultiplayerSetupLayout {
-    match crate::app::shell_network_setup::view(renderer, frontend, match_state, process_assets) {
+    match crate::app::shell_network_setup::view(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+    ) {
         Some(view) => layout_of(&renderer.gpu, frontend, match_state, &view),
         None => page_layout(&renderer.gpu, frontend, match_state),
     }
@@ -87,6 +96,7 @@ pub(crate) fn update_geometry(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) {
     let layout = page_layout(&renderer.gpu, frontend, match_state);
     let page = crate::app::shell_network_setup::dialog(frontend, match_state)
@@ -123,7 +133,14 @@ pub(crate) fn update_geometry(
     }
     // The widgets on screen follow the session between inputs too: a list
     // whose row moved away closes before it paints, a box opens.
-    synced(renderer, frontend, match_state, process_assets, false);
+    synced(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        false,
+    );
 }
 
 /// The room hides behind the lobby and its dialog goes: its chat draft and
@@ -164,6 +181,7 @@ pub(crate) fn unpark_chat(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) {
     let Some((parked, roster_top)) = frontend
         .multiplayer_setup
@@ -172,7 +190,14 @@ pub(crate) fn unpark_chat(
     else {
         return;
     };
-    let Some((view, _)) = synced(renderer, frontend, match_state, process_assets, true) else {
+    let Some((view, _)) = synced(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        true,
+    ) else {
         return;
     };
     let page = view.page().dialog;
@@ -181,7 +206,14 @@ pub(crate) fn unpark_chat(
         let controller = &mut frontend.shell_controller;
         controller.set_prop(page, ROSTER_SCROLL, vera20k_gui::Prop::Top, top);
         // Its rows' controls follow the place before they take input.
-        synced(renderer, frontend, match_state, process_assets, false);
+        synced(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            false,
+        );
     }
     let controller = &mut frontend.shell_controller;
     if let Some(edit) = controller.control(page, CHAT) {
@@ -245,12 +277,19 @@ fn room_takes_keys(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> bool {
     crate::app::shell_network_setup::verify(frontend.network_setup_protocol.as_ref()).is_none()
         && !crate::app::shell_wol::page::open(frontend.wol.as_ref())
         && !notice_active(frontend)
-        && crate::app::shell_network_setup::view(renderer, frontend, match_state, process_assets)
-            .is_some()
+        && crate::app::shell_network_setup::view(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+        )
+        .is_some()
 }
 
 /// VERA's Esc menu (`app::shell_menu`): the boxes and popups over the room
@@ -260,10 +299,17 @@ pub(crate) fn leaves_escape(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> bool {
-    room_takes_keys(renderer, frontend, match_state, process_assets)
-        && crate::app::shell_network_setup::view(renderer, frontend, match_state, process_assets)
-            .is_some_and(|view| !view.locked)
+    room_takes_keys(renderer, frontend, match_state, process_assets, strings)
+        && crate::app::shell_network_setup::view(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+        )
+        .is_some_and(|view| !view.locked)
         && frontend
             .multiplayer_setup
             .as_ref()
@@ -280,12 +326,13 @@ pub(crate) fn ime_chat_rect(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     let routed = frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
         && frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup
         && frontend.skirmish_shell_state.choose_map_modal.is_none()
         && !shell_transition::blocks_shell_input(frontend)
-        && room_takes_keys(renderer, frontend, match_state, process_assets);
+        && room_takes_keys(renderer, frontend, match_state, process_assets, strings);
     frontend
         .multiplayer_setup
         .as_ref()
@@ -310,7 +357,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
             &mut state.frontend,
             &mut state.platform,
             &mut state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.renderer,
             code,
             text,
@@ -334,6 +381,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
                 &mut state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 true,
             )
         {
@@ -350,6 +398,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
         true,
     ) else {
         return;
@@ -372,10 +421,16 @@ fn synced(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     activate: bool,
 ) -> Option<(SetupView, MultiplayerSetupLayout)> {
-    let view =
-        crate::app::shell_network_setup::view(renderer, frontend, match_state, process_assets)?;
+    let view = crate::app::shell_network_setup::view(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+    )?;
     let layout = layout_of(&renderer.gpu, frontend, match_state, &view);
     let ui = frontend.multiplayer_setup.as_ref()?;
     sync(&mut frontend.shell_controller, ui, &view, &layout, activate)?;
@@ -475,13 +530,16 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
     if state.frontend.multiplayer_setup.is_none() {
         return;
     }
-    for event in App::shell_page_events(
-        &mut state.frontend,
+    let mut sounds = UiSounds::default();
+    let events = App::shell_page_events(&mut state.frontend, &mut sounds, false);
+    play_ui_sounds(
+        &state.frontend,
         &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        false,
-    ) {
+        sounds,
+    );
+    for event in events {
         match event {
             PageEvent::Activated(crate::ui::shell::modal::control::OK) => {
                 crate::app::shell_network_setup::acknowledge_notice(state)
@@ -505,12 +563,12 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
                     .zip(header)
                     .and_then(|(row, header)| Some((row, view.drop_group(row, header)?)));
                 if let Some((row, group)) = group {
-                    App::play_page_cue(
+                    play_ui_sounds(
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
-                        PageCue::Button,
+                        UiSound::GuiMainButton.into(),
                     );
                     crate::app::shell_network_setup::apply_action(
                         state,
@@ -552,7 +610,7 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
 fn hovered_help(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     view: &SetupView,
 ) -> String {
     let (x, y) = match_state.input.cursor_px();
@@ -579,7 +637,7 @@ fn hovered_help(
         crate::app::shell_network_setup::view::player_help(
             &frontend.wol_lobby_globals,
             &match_state.session,
-            process_assets,
+            strings,
             view,
             id,
         )
@@ -589,9 +647,8 @@ fn hovered_help(
             over.or(over_preview.then_some(MAP_PREVIEW))
                 .and_then(|id| tooltip_key(view.dialog, id))
                 .and_then(|key| {
-                    process_assets
-                        .csf
-                        .as_ref()
+                    strings
+                        .table()
                         .and_then(|csf| csf.get(&key))
                         .map(str::to_owned)
                 })
@@ -612,13 +669,20 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
         return;
     }
     if crate::app::shell_wol::page::open(state.frontend.wol.as_ref()) {
+        let mut sounds = UiSounds::default();
         crate::app::shell_wol::page::cursor_moved(
             &mut state.frontend,
             &state.platform.window,
             &state.match_state,
-            &state.process_assets,
             &state.renderer,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
         return;
     }
@@ -627,6 +691,7 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
         true,
     ) else {
         return;
@@ -639,17 +704,12 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
         // VERA's send key has no control id, so it answers its own hint here:
         // the emote button's, whose tile it borrows (`STT:EmoteButton`).
         let send_help = layout
-            .with_touch_send(state.platform.touch_send)
+            .with_touch_send(state.platform.touch_send())
             .chat_send(view.dialog)
             .is_some_and(|key| key.contains(x, y))
-            .then(|| state.process_assets.csf_text("STT:EmoteButton"));
+            .then(|| state.strings.text("STT:EmoteButton"));
         let help = send_help.unwrap_or_else(|| {
-            hovered_help(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
-                &view,
-            )
+            hovered_help(&state.frontend, &state.match_state, &state.strings, &view)
         });
         let Some(ui) = state.frontend.multiplayer_setup.as_mut() else {
             return;
@@ -670,14 +730,22 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
         return;
     }
     if crate::app::shell_wol::page::open(state.frontend.wol.as_ref()) {
+        let mut sounds = UiSounds::default();
         crate::app::shell_wol::page::mouse(
             &mut state.frontend,
             &mut state.platform,
             &mut state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.renderer,
-            &mut state.audio,
+            &mut sounds,
             pressed,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
         );
         return;
     }
@@ -686,13 +754,14 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
         true,
     ) else {
         return;
     };
     let (x, y) = state.match_state.input.cursor_px();
     // The LAN send button submits the chat edit through its Enter handler.
-    let layout = layout.with_touch_send(state.platform.touch_send);
+    let layout = layout.with_touch_send(state.platform.touch_send());
     if pressed
         && layout
             .chat_send(view.dialog)
@@ -759,6 +828,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
         false,
     )?;
     // Another screen's dialog over the room polls its own widgets.
@@ -789,6 +859,7 @@ pub(crate) fn wheel(state: &mut AppState, lines: f32) -> bool {
         &mut state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
         true,
     ) else {
         return false;

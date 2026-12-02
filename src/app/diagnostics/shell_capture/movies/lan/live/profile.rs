@@ -155,6 +155,7 @@ impl SetupComboInput {
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
             )
             .context("presented setup combo")?;
             let open = setup_input::open_list(&state.frontend, &state.match_state);
@@ -214,6 +215,7 @@ impl SetupComboInput {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )
         .context("setup combo view")?;
         let combo = view.combo(control).context("setup combo")?;
@@ -231,6 +233,7 @@ impl SetupComboInput {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         );
         let face = layout.control_rect(control).context("setup combo face")?;
         setup_click(

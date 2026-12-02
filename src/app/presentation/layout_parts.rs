@@ -26,9 +26,9 @@ use crate::app::input::hotkeys::HotkeyCommand;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, HudSpace, Material, NodeDraw, Picture};
@@ -259,10 +259,10 @@ pub(crate) fn value_text(match_state: &MatchState, value: TextValue) -> String {
 }
 
 /// A button's label: its word looked up as every label of the game is
-/// ([`ProcessAssets::csf_label`]), so a word the string table lacks shows as
+/// ([`Strings::label`]), so a word the string table lacks shows as
 /// `MISSING:'word'`, and the word itself stands in while no table is loaded.
-fn label_text(process_assets: &ProcessAssets, label: &str) -> String {
-    process_assets.csf_label(label, label)
+fn label_text(strings: &Strings, label: &str) -> String {
+    strings.label(label, label)
 }
 
 /// Every added part of the local side's layout, where this frame shows it,
@@ -272,7 +272,7 @@ pub(crate) fn placed(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Vec<Placed> {
     let parts = &match_state.match_presentation.added_parts;
@@ -312,7 +312,7 @@ pub(crate) fn placed(
             let written = written.as_ref();
             let label_of = |own: &str| {
                 let label = written.and_then(|w| w.text(Prop::Label)).unwrap_or(own);
-                label_text(process_assets, label)
+                label_text(strings, label)
             };
             // A picture by its name (the module's, else the layout's):
             // frame 0, or frame 1 while held down.
@@ -334,9 +334,9 @@ pub(crate) fn placed(
                 ),
                 AddedKind::Text { shows } => {
                     let text = match (written.and_then(|w| w.text(Prop::Label)), shows) {
-                        (Some(label), _) => label_text(process_assets, label),
+                        (Some(label), _) => label_text(strings, label),
                         (None, TextShows::Value(value)) => value_text(match_state, *value),
-                        (None, TextShows::Label(label)) => label_text(process_assets, label),
+                        (None, TextShows::Label(label)) => label_text(strings, label),
                     };
                     (text, false, None)
                 }
@@ -352,10 +352,7 @@ pub(crate) fn placed(
                 }
                 AddedKind::List => {
                     if let Some(Value::Items(items)) = written.and_then(|w| w.get(Prop::Items)) {
-                        lines = items
-                            .iter()
-                            .map(|item| label_text(process_assets, item))
-                            .collect();
+                        lines = items.iter().map(|item| label_text(strings, item)).collect();
                     }
                     (String::new(), false, None)
                 }
@@ -525,7 +522,8 @@ pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
             &state.diag,
             &mut state.frontend,
             &mut state.match_state,
-            &mut state.process_assets,
+            &state.process_assets,
+            &mut state.strings,
             &mut state.audio,
             &mut state.persistence,
             id,

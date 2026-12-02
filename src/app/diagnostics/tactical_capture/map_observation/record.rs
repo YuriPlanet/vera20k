@@ -674,9 +674,9 @@ impl TacticalCaptureSession {
         let ready = sidebar_drawn
             && !match_state.paused()
             && !frontend.main_menu_dialog_open()
-            && !diag.debug_show_pathgrid
-            && !diag.debug_show_cell_grid
-            && !diag.debug_show_heightmap
+            && !diag.overlays.shows(DebugOverlay::TerrainCosts)
+            && !diag.overlays.shows(DebugOverlay::CellGrid)
+            && !diag.overlays.shows(DebugOverlay::Heightmap)
             && self.focus_violations == 0
             && self.input_violations == 0;
         let static_default_cursor = crate::app::presentation::ui_overlays::static_default_cursor(
@@ -726,7 +726,7 @@ impl TacticalCaptureSession {
         let mut render = json!({"ready": ready, "sidebar_view_present": sidebar_drawn,
             "instance_counts": super::super::super::evidence::RenderInstanceCountEvidence::from_counts(output.instance_counts)?,
             "internal_extent": [renderer.render_width(&frontend.screen), renderer.render_height(&frontend.screen)],
-            "surface_extent": [renderer.gpu.config.width, renderer.gpu.config.height],
+            "surface_extent": [renderer.gpu.config().width, renderer.gpu.config().height],
             "gpu": super::super::super::evidence::GpuAdapterEvidence::from_observation(renderer.gpu.capture_adapter_observation()),
             "unit_atlas": unit_atlas,
             "frame_wall_mean_ms": frame_wall_mean_ms,

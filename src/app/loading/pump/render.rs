@@ -95,7 +95,7 @@ pub(super) fn present_blank(
         return Ok(());
     };
     let mut encoder = gpu
-        .device
+        .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Game Mode Blank"),
         });
@@ -104,8 +104,8 @@ pub(super) fn present_blank(
     // Synchronous repaints present outside the frame loop: the shared filter
     // keeps the loading screen corrected like every other presented frame.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue.submit(std::iter::once(encoder.finish()));
-    output.present(&gpu.queue);
+    gpu.queue().submit(std::iter::once(encoder.finish()));
+    output.present(gpu.queue());
     Ok(())
 }
 
@@ -131,13 +131,13 @@ pub(super) fn encode_native_loading_frame(
         &native.progress,
         native.backing_rgb,
         native.text_rgb,
-        [renderer.gpu.config.width, renderer.gpu.config.height],
+        [renderer.gpu.config().width, renderer.gpu.config().height],
         scale,
     );
     encode_native_loading_plan(
         &renderer.gpu,
         &renderer.shell_surface_presenter,
-        &renderer.depth_view,
+        renderer.depth_target.view(),
         &renderer.batch_renderer,
         &renderer.bit_font,
         atlas,
@@ -793,7 +793,7 @@ pub(super) fn present_native_loading(
         return Ok(());
     };
     let mut encoder = gpu
-        .device
+        .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Native Loading Repaint"),
         });
@@ -825,8 +825,8 @@ pub(super) fn present_native_loading(
     // Synchronous repaints present outside the frame loop: the shared filter
     // keeps the loading screen corrected like every other presented frame.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue.submit(std::iter::once(encoder.finish()));
-    output.present(&gpu.queue);
+    gpu.queue().submit(std::iter::once(encoder.finish()));
+    output.present(gpu.queue());
     Ok(())
 }
 
@@ -849,8 +849,8 @@ fn encode_native_loading_plan(
     let text_draws = frame_plan.text_draws;
     batch.update_camera(
         gpu,
-        gpu.config.width as f32,
-        gpu.config.height as f32,
+        gpu.config().width as f32,
+        gpu.config().height as f32,
         0.0,
         0.0,
         1.0,
@@ -908,7 +908,7 @@ fn encode_native_loading_plan(
         {
             // Backings use their own measured rectangle, not the previous
             // text draw's scissor. Only glyphs use the supplied text clip.
-            pass.set_scissor_rect(0, 0, gpu.config.width, gpu.config.height);
+            pass.set_scissor_rect(0, 0, gpu.config().width, gpu.config().height);
             if let Some((buffer, count)) = backing_buffer.as_ref() {
                 batch.draw_with_buffer_passthrough(&mut pass, &atlas.texture, buffer, *count);
             }
@@ -918,14 +918,14 @@ fn encode_native_loading_plan(
             let Some(scissor) = draw
                 .text
                 .scissor
-                .within(gpu.config.width, gpu.config.height)
+                .within(gpu.config().width, gpu.config().height)
             else {
                 continue;
             };
             pass.set_scissor_rect(scissor.x, scissor.y, scissor.w, scissor.h);
             batch.draw_with_buffer_passthrough(&mut pass, font.atlas(), buffer, *count);
         }
-        pass.set_scissor_rect(0, 0, gpu.config.width, gpu.config.height);
+        pass.set_scissor_rect(0, 0, gpu.config().width, gpu.config().height);
     }
 
     presenter.encode_present(encoder, destination);

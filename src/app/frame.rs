@@ -3,7 +3,7 @@
 //! Simulation admission, draw composition, submit/present, transition commits,
 //! captures, and loading-after-present remain in their original source order.
 
-use super::diagnostics::state::DiagnosticsState;
+use super::diagnostics::state::DebugFrameStep;
 use super::frontend::state::FrontendState;
 use super::input::precedence::{ModalPage, ScreenPage};
 use super::loading::transitions;
@@ -12,12 +12,13 @@ use super::match_runtime::redraw_gate::ProbeVerdict;
 use super::match_runtime::state::MatchState;
 use super::persistence::PersistenceState;
 use super::presentation::state::MatchPresentationState;
-use super::process_assets::ProcessAssets;
 use super::renderer_state::RendererState;
+use super::strings::Strings;
 use super::{
     ActiveEventLoop, App, AppState, GameScreen, Instant, PlatformState, Result,
     frontend::startup_splash, render, sim_tick,
 };
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 fn match_screen_runs_while_hidden(
     screen: &GameScreen,
@@ -163,7 +164,7 @@ fn apply_screen_shake(
         persistence,
         target,
     );
-    let device = &renderer.gpu.device;
+    let device = renderer.gpu.device();
     renderer
         .screen_presentation
         .apply_offset_px(device, encoder, target, central_rect, offset_px);
@@ -195,7 +196,7 @@ impl App {
             return;
         }
         sim_tick::finish_threaded_frame(state);
-        state.platform.window_events_held = false;
+        state.platform.release_window_events();
         for (window, event) in std::mem::take(&mut self.held_window_events) {
             winit::application::ApplicationHandler::window_event(self, event_loop, window, event);
         }
@@ -303,6 +304,7 @@ impl App {
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
             );
@@ -421,7 +423,7 @@ impl App {
                 let frame = session.binary_frame();
                 let inputs = crate::app::match_runtime::sim_tick::online_pacing_inputs(
                     &state.platform,
-                    &state.diag,
+                    &state.diag.frame_step,
                     &state.match_state,
                     frame,
                     crate::app::match_runtime::frame_pacer::wall_clock_ms(),
@@ -570,6 +572,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
             ) {
                 // A stopped frame has no suspended native frame to finish and
                 // its world must not run again: Stop goes straight to the shell.
@@ -586,6 +589,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         scenario_now_ms,
@@ -645,6 +649,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &state.persistence,
                     scenario_now_ms,
@@ -671,6 +676,7 @@ impl App {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
             scenario_now_ms,
@@ -790,6 +796,7 @@ impl App {
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
             scenario_now_ms,
@@ -834,18 +841,26 @@ impl App {
             let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
             // Wait_For_Players runs inside the frame's network service, ahead
             // of the frame it holds back.
-            if crate::app::match_runtime::network_match::service_wait(
+            let mut sounds = UiSounds::default();
+            let pass = crate::app::match_runtime::network_match::service_wait(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
+                &state.strings,
+                &mut sounds,
                 &state.persistence,
                 now_ms,
-            ) == crate::app::match_runtime::network_match::WaitPass::Leave
-            {
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            if pass == crate::app::match_runtime::network_match::WaitPass::Leave {
                 Self::leave_network_wait_to_main_menu(state);
                 return RuntimeServiceResult {
                     main_tick_admitted,
@@ -876,6 +891,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 now_ms,
@@ -909,15 +925,15 @@ impl App {
     /// no player input, and skipping its draws changes no simulation state.
     pub(super) fn next_online_render_frame(
         platform: &PlatformState,
-        diag: &DiagnosticsState,
+        frame_step: &DebugFrameStep,
         frontend: &FrontendState,
         match_state: &MatchState,
     ) -> Option<(u32, u32)> {
         if frontend.screen != GameScreen::InGame
-            || platform.window_hidden
+            || platform.focus.window_hidden()
             || crate::app::state::focus_freeze_active(platform, match_state)
             || match_state.paused()
-            || diag.debug_frame_step_requested
+            || frame_step.requested()
             || frontend.keyboard_dialog.is_some()
             || frontend.shell_message_box.is_some()
             || frontend.quit_cascade.is_some()
@@ -947,7 +963,7 @@ impl App {
         if let Some((timing, recovering)) =
             crate::app::match_runtime::sim_tick::online_pacing_inputs(
                 platform,
-                diag,
+                frame_step,
                 match_state,
                 frame,
                 crate::app::match_runtime::frame_pacer::wall_clock_ms(),
@@ -971,7 +987,7 @@ impl App {
         platform: &PlatformState,
         match_state: &MatchState,
     ) -> bool {
-        platform.window_hidden
+        platform.focus.window_hidden()
             && match_state.live_network.is_none()
             && crate::app::lan_service::has_online_relay_route(match_state)
     }
@@ -1002,7 +1018,7 @@ impl App {
         renderer: &mut RendererState,
         frontend: &FrontendState,
         match_state: &mut MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         persistence: &PersistenceState,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
@@ -1018,7 +1034,7 @@ impl App {
                     renderer,
                     frontend,
                     match_state,
-                    process_assets,
+                    strings,
                     persistence,
                     encoder,
                     destination,
@@ -1030,7 +1046,7 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 persistence,
                 encoder,
                 destination,
@@ -1040,7 +1056,7 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 persistence,
                 encoder,
                 destination,
@@ -1050,7 +1066,7 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 persistence,
                 encoder,
                 destination,
@@ -1061,7 +1077,7 @@ impl App {
                     renderer,
                     frontend,
                     match_state,
-                    process_assets,
+                    strings,
                     persistence,
                     encoder,
                     destination,
@@ -1073,7 +1089,7 @@ impl App {
                     renderer,
                     frontend,
                     match_state,
-                    process_assets,
+                    strings,
                     persistence,
                     encoder,
                     destination,
@@ -1108,7 +1124,7 @@ impl App {
     ) {
         let status_screen_drawn = std::mem::take(&mut frontend.status_screen_drawn);
         let arrow = !platform.owns_pointer()
-            || if platform.cursor_confined {
+            || if platform.pointer.confined() {
                 // Confined: the game owns the pointer through its
                 // software cursor, so keep the OS cursor hidden everywhere the game
                 // draws one of its own — that leaves a single (software) cursor and
@@ -1185,7 +1201,7 @@ impl App {
         state
             .renderer
             .bit_font
-            .begin_frame(&state.renderer.gpu.device, &state.renderer.batch_renderer);
+            .begin_frame(state.renderer.gpu.device(), &state.renderer.batch_renderer);
         state.platform.hardware_cursor.set_frames_read_back(
             shell_capture.is_some()
                 || hidden_run.is_some()
@@ -1214,7 +1230,7 @@ impl App {
             // wgpu dispatches completed submission callbacks at poll/submit.
             // Observe already-finished work before this pass's CPU rendering;
             // Poll never waits for GPU completion and the callback keeps now.
-            let _ = state.renderer.gpu.device.poll(wgpu::PollType::Poll);
+            let _ = state.renderer.gpu.device().poll(wgpu::PollType::Poll);
         }
         state.platform.frame_pacer.clear_render_continuation();
         // A slow PC's planned picture cost is paid every pass, drawn or not: a
@@ -1250,7 +1266,7 @@ impl App {
             &state.diag,
             &state.frontend,
             &mut state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
         );
         // `Init_Game` plays the startup logo (`0x0052C5E2`) before it presents
@@ -1274,7 +1290,7 @@ impl App {
                 &state.renderer.gpu,
                 &state.renderer.batch_renderer,
                 &state.renderer.shell_surface_presenter,
-                &state.renderer.depth_view,
+                state.renderer.depth_target.view(),
                 &state.renderer.performance_overlay,
                 &state.renderer.bit_font,
                 Some(splash),
@@ -1299,6 +1315,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &state.persistence,
                 );
@@ -1467,7 +1484,7 @@ impl App {
             .then(|| {
                 Self::next_online_render_frame(
                     &state.platform,
-                    &state.diag,
+                    &state.diag.frame_step,
                     &state.frontend,
                     &state.match_state,
                 )
@@ -1510,6 +1527,7 @@ impl App {
             &mut state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio.sfx_player,
             Instant::now(),
         );
@@ -1541,6 +1559,7 @@ impl App {
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
             );
@@ -1552,7 +1571,7 @@ impl App {
             state
                 .renderer
                 .gpu
-                .device
+                .device()
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("Frame"),
                 });
@@ -1561,14 +1580,14 @@ impl App {
         if state.renderer.gpu.device_lost().is_some() {
             return Ok(FrameRenderOutcome::Unavailable);
         }
-        state.renderer.gpu.timer.begin_frame(&mut encoder);
+        state.renderer.gpu.timer().begin_frame(&mut encoder);
         state.renderer.window_ui.begin_frame();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if state.match_state.input.retail_screenshot_requested {
             state
                 .renderer
                 .retail_screenshot_frame_cache
-                .retain_presented(&state.renderer.gpu.device, &mut encoder);
+                .retain_presented(state.renderer.gpu.device(), &mut encoder);
         }
         use crate::app::diagnostics::shell_capture::PresentedShell;
         let mut presented_shell = PresentedShell::Other;
@@ -1580,6 +1599,7 @@ impl App {
                 &state.frontend,
                 &state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence,
             )?,
             None => false,
@@ -1630,11 +1650,12 @@ impl App {
         match &state.frontend.screen {
             _ if page == Some(ModalPage::ShellError) => {
                 Self::render_shell_error(
-                    state.platform.game_config.as_ref(),
+                    state.platform.game_config(),
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state.input,
                     &state.process_assets,
+                    &state.strings,
                     &mut encoder,
                     &view,
                 )?;
@@ -1646,6 +1667,7 @@ impl App {
                     &mut state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence,
                     &mut encoder,
                     &output.texture,
@@ -1666,7 +1688,7 @@ impl App {
                     &mut state.renderer,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &state.persistence,
                     &mut encoder,
                     &output.texture,
@@ -1678,7 +1700,7 @@ impl App {
                     &mut state.renderer,
                     &mut state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &state.persistence,
                     &mut encoder,
                     &output.texture,
@@ -1715,8 +1737,6 @@ impl App {
             _ if screen_page == ScreenPage::CreditsRoll => {
                 let step = Self::advance_credits_roll(
                     &mut state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
                     &mut state.audio,
                     &mut state.persistence.options_profile,
                 );
@@ -1725,7 +1745,7 @@ impl App {
                 }
                 if state.frontend.credits_roll.is_some() {
                     crate::app::frontend::movies_credits_render::render_credits_roll(
-                        state.platform.window_active,
+                        state.platform.focus.window_active(),
                         &state.renderer,
                         &mut state.frontend.credits_roll,
                         &mut encoder,
@@ -1755,6 +1775,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         encoder,
                         texture,
@@ -1766,6 +1787,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         encoder,
                         texture,
@@ -1777,6 +1799,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         encoder,
                         texture,
@@ -1788,7 +1811,7 @@ impl App {
                             &mut state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
-                            &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                             encoder,
                             texture,
@@ -1810,6 +1833,7 @@ impl App {
                                 &mut state.frontend,
                                 &mut state.match_state,
                                 &state.process_assets,
+                                &state.strings,
                                 &state.persistence,
                                 encoder,
                                 texture,
@@ -1823,6 +1847,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         &state.audio,
                         encoder,
@@ -1836,6 +1861,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                             encoder,
                             texture,
@@ -1848,7 +1874,7 @@ impl App {
                             &mut state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
-                            &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                             encoder,
                             texture,
@@ -1870,6 +1896,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                             encoder,
                             &output.texture,
@@ -1890,6 +1917,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         encoder,
                         texture,
@@ -1905,11 +1933,12 @@ impl App {
                     Some(_) if state.frontend.shell_first_paint_slide.is_some() => {}
                     Some(shell) => presented_shell = shell,
                     None => Self::render_shell_error(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state.input,
                         &state.process_assets,
+                        &state.strings,
                         encoder,
                         &view,
                     )?,
@@ -1920,7 +1949,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         encoder,
                         texture,
@@ -1943,7 +1972,7 @@ impl App {
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state.input,
-                            &state.process_assets,
+                            &state.strings,
                             &mut encoder,
                             &view,
                             &crate::i18n::tr("VERA:Loading"),
@@ -1976,7 +2005,7 @@ impl App {
                     &mut state.renderer,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                     &state.persistence,
                     &mut encoder,
                     &output.texture,
@@ -1992,7 +2021,7 @@ impl App {
                     &state.renderer,
                     &mut state.frontend,
                     &state.match_state.input,
-                    &state.process_assets,
+                    &state.strings,
                     &mut encoder,
                     &view,
                     &crate::i18n::tr(if abort {
@@ -2072,8 +2101,8 @@ impl App {
                 Self::drain_radar_terrain_marks(&mut state.match_state);
                 #[cfg(feature = "video")]
                 let (hide_ui, hide_cursor) = (
-                    state.renderer.video_hide_ui,
-                    state.renderer.video_hide_cursor,
+                    state.renderer.video.hides_ui(),
+                    state.renderer.video.hides_cursor(),
                 );
                 #[cfg(not(feature = "video"))]
                 let (hide_ui, hide_cursor) = (false, false);
@@ -2083,9 +2112,9 @@ impl App {
                     // depth (`docs/zoom-one-pass.md`), which the zoom pass
                     // then puts between the bars.
                     let game_depth = up.depth_view().clone();
-                    let saved_depth = std::mem::replace(&mut state.renderer.depth_view, game_depth);
+                    state.renderer.depth_target.begin_zoomed_frame(game_depth);
                     let result = render::render_game(state, &mut encoder, times, cadence);
-                    state.renderer.depth_view = saved_depth;
+                    state.renderer.depth_target.end_zoomed_frame();
                     let render_output = result?;
                     let renderer = &state.renderer;
                     renderer.upscale_pass.as_ref().unwrap().present(
@@ -2145,6 +2174,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                             &mut encoder,
                             &output.texture,
@@ -2157,6 +2187,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                             &mut encoder,
                             &output.texture,
@@ -2169,6 +2200,7 @@ impl App {
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             &state.persistence,
                             &mut encoder,
                             &output.texture,
@@ -2183,7 +2215,7 @@ impl App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state.input,
-                        &state.process_assets,
+                        &state.strings,
                         &mut encoder,
                         &view,
                         &title,
@@ -2247,12 +2279,12 @@ impl App {
         let pending_entry_sequence = if entry_sequence_identity.is_some() {
             Some(
                 crate::render::frame_readback::PendingTextureReadback::encode(
-                    &state.renderer.gpu.device,
+                    state.renderer.gpu.device(),
                     &mut encoder,
                     &output.texture,
-                    state.renderer.gpu.config.format,
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height,
+                    state.renderer.gpu.config().format,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
                 )?,
             )
         } else {
@@ -2286,12 +2318,12 @@ impl App {
         let pending_capture = if capture_current_frame {
             Some(
                 crate::render::frame_readback::PendingTextureReadback::encode(
-                    &state.renderer.gpu.device,
+                    state.renderer.gpu.device(),
                     &mut encoder,
                     &output.texture,
-                    state.renderer.gpu.config.format,
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height,
+                    state.renderer.gpu.config().format,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
                 )?,
             )
         } else {
@@ -2300,12 +2332,12 @@ impl App {
         let pending_gate_audit = if state.platform.redraw_gate.auditing() {
             Some(
                 crate::render::frame_readback::PendingTextureReadback::encode(
-                    &state.renderer.gpu.device,
+                    state.renderer.gpu.device(),
                     &mut encoder,
                     &output.texture,
-                    state.renderer.gpu.config.format,
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height,
+                    state.renderer.gpu.config().format,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
                 )?,
             )
         } else {
@@ -2339,11 +2371,11 @@ impl App {
             .previous_composition(
                 retail_screenshot_current_frame,
                 window_text,
-                &state.renderer.gpu.device,
+                state.renderer.gpu.device(),
                 &mut encoder,
-                state.renderer.gpu.config.format,
-                state.renderer.gpu.config.width,
-                state.renderer.gpu.config.height,
+                state.renderer.gpu.config().format,
+                state.renderer.gpu.config().width,
+                state.renderer.gpu.config().height,
                 state.renderer.upscale_pass.as_ref(),
             )?;
         if let Some(copy) = previous_composition
@@ -2360,9 +2392,9 @@ impl App {
         let pending_retail_screenshot = previous_composition
             .map(|previous| {
                 previous.read_back(
-                    &state.renderer.gpu.device,
+                    state.renderer.gpu.device(),
                     &mut encoder,
-                    state.renderer.gpu.config.format,
+                    state.renderer.gpu.config().format,
                     &mut state.renderer.screen_presentation,
                     screenshot_central_rect,
                 )
@@ -2389,7 +2421,7 @@ impl App {
             .as_ref()
             .and_then(|output| output.phases)
             .map(|phases| (phases, Instant::now()));
-        state.renderer.gpu.timer.end_frame(&mut encoder);
+        state.renderer.gpu.timer().end_frame(&mut encoder);
         // VERA's colour-vision filter is the last draw of every presented
         // frame, so the world, sidebar, menus, overlays and software cursor
         // are all covered. Every screenshot and capture readback above is
@@ -2423,7 +2455,7 @@ impl App {
                 cost.battlefield_presented(
                     presented_at,
                     &state.match_state.match_presentation.unit_motion,
-                    state.renderer.vxl_pose_frame_cache.borrow().buffered_draws,
+                    state.renderer.unit_frame.buffered_draws(),
                     || {
                         let frame = state.match_state.sim_runtime.frame()?;
                         Some(
@@ -2455,49 +2487,21 @@ impl App {
                 + presented_at.duration_since(handoff_started)
                 + handoff_waited;
             #[cfg(feature = "telemetry-dashboard")]
-            state.diag.render_timing.record(phases);
+            state.diag.telemetry_publisher.record_render(phases);
             state
                 .renderer
                 .performance_overlay
                 .record_render_phases(phases);
             #[cfg(feature = "perf")]
             {
-                use crate::app::diagnostics::perf_recorder::PerfRow;
-                // The SIM fields come from the snapshot captured at the last
-                // committed tick's tail, not from `home_runtime()` — while a
-                // tick is lent to the SIM thread the runtime is away, and
-                // reading it here left ~99% of rows blank under load. The
-                // snapshot persists across all draws of that tick instead.
-                // It is the most recent tick, not a sum of the ticks this
-                // picture spans: a "where the frame went" diagnostic, not a
-                // billing ledger.
-                let tick_snapshot = state.diag.perf_last_tick;
-                let (tick, binary_frame, objects, houses, sim, path) = match tick_snapshot {
-                    Some(snap) => (
-                        snap.tick,
-                        snap.binary_frame,
-                        snap.objects,
-                        snap.houses,
-                        snap.sim,
-                        snap.path,
-                    ),
-                    None => (0, 0, 0, 0, None, None),
-                };
                 let wall_ms = presented_at.duration_since(draw_started).as_secs_f64() * 1000.0;
                 // The GPU read is destructive and windowed (lags a few frames);
                 // in a perf build it steals the panel's sample if both show.
-                let gpu_ms = state.renderer.gpu.timer.take_frame_ms();
-                state.diag.perf_recorder.record(PerfRow {
-                    tick,
-                    binary_frame,
-                    wall_ms,
-                    objects,
-                    houses,
-                    sim,
-                    render: Some(phases),
-                    path,
-                    gpu_ms,
-                });
+                let gpu_ms = state.renderer.gpu.timer().take_frame_ms();
+                state
+                    .diag
+                    .perf_recorder
+                    .record_frame(wall_ms, phases, gpu_ms);
             }
         }
         let battlefield = state.frontend.screen == GameScreen::InGame;
@@ -2520,7 +2524,7 @@ impl App {
             // Diagnostic callback is an upper bound on this submitted frame's
             // GPU completion; reaching the queue waits for the frame's hand-off,
             // so it covers this frame. It never waits or enters simulation state.
-            state.renderer.gpu.queue.on_submitted_work_done(move || {
+            state.renderer.gpu.queue().on_submitted_work_done(move || {
                 *completed.lock().unwrap_or_else(|error| error.into_inner()) =
                     Some(crate::app::match_diagnostics::ObservationTime::now());
             });
@@ -2593,7 +2597,7 @@ impl App {
             .record_presented(still, draw_started, limits);
         if let Some(readback) = pending_gate_audit {
             let pixels = readback.finish(
-                &state.renderer.gpu.device,
+                state.renderer.gpu.device(),
                 submission.index(),
                 crate::render::screenshot::READBACK_TIMEOUT,
             )?;
@@ -2617,11 +2621,11 @@ impl App {
         }
         if let Some(pending_capture) = pending_capture {
             let pixels = pending_capture.finish(
-                &state.renderer.gpu.device,
+                state.renderer.gpu.device(),
                 submission.index(),
                 capture_timeout.expect("capture timeout exists with pending readback"),
             )?;
-            let surface_format = state.renderer.gpu.config.format;
+            let surface_format = state.renderer.gpu.config().format;
             let capture_terminal = if replay_capture_current_frame {
                 let runtime = state
                     .match_state
@@ -2633,8 +2637,8 @@ impl App {
                     .match_diagnostics
                     .complete_playback_capture(
                         runtime,
-                        state.renderer.gpu.config.width,
-                        state.renderer.gpu.config.height,
+                        state.renderer.gpu.config().width,
+                        state.renderer.gpu.config().height,
                         &pixels,
                     )?;
                 true
@@ -2648,6 +2652,7 @@ impl App {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.audio.sfx_player,
                     &state.persistence,
                     surface_format,
@@ -2674,14 +2679,14 @@ impl App {
         }
         if let Some(pending_screenshot) = pending_retail_screenshot {
             match pending_screenshot.finish(
-                &state.renderer.gpu.device,
+                state.renderer.gpu.device(),
                 submission.index(),
                 crate::render::screenshot::READBACK_TIMEOUT,
             ) {
                 Ok(pixels) => match crate::render::screenshot::write_retail_screenshot(
-                    state.renderer.gpu.config.width,
-                    state.renderer.gpu.config.height,
-                    state.renderer.gpu.config.format,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
+                    state.renderer.gpu.config().format,
                     &pixels,
                 ) {
                     Ok(path) => log::info!("Saved screenshot {}", path.display()),

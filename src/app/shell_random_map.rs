@@ -8,6 +8,8 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::map::skirmish_scenarios::{RANDMAP_PREVIEW, RANDMAP_SED};
 use crate::sim::rng::MainRng;
 use crate::ui::skirmish_shell::SkirmishShellState;
@@ -1628,7 +1630,7 @@ impl App {
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
     ) {
-        let dir = Self::random_map_dir(platform.game_config.as_ref());
+        let dir = Self::random_map_dir(platform.game_config());
         let options = {
             accept_random_map_setup_owners(
                 &mut frontend.multiplayer_shell_runtime,
@@ -1710,7 +1712,7 @@ impl App {
         process_assets: &ProcessAssets,
         options: &crate::map::rmg::RmgOptions,
     ) -> anyhow::Result<()> {
-        let dir = Self::random_map_dir(platform.game_config.as_ref())
+        let dir = Self::random_map_dir(platform.game_config())
             .ok_or_else(|| anyhow::anyhow!("no game config; cannot locate VERA's Maps folder"))?;
         let ares = process_assets.reads_ares_way();
         crate::util::file_system::create_dir_all(&dir)?;
@@ -1760,7 +1762,7 @@ impl App {
                 return Ok(());
             }
             Self::commit_choose_map_use(
-                platform.game_config.as_ref(),
+                platform.game_config(),
                 frontend,
                 match_state,
                 process_assets,
@@ -1770,15 +1772,14 @@ impl App {
         Ok(())
     }
 
-    /// The pointer on `0x105`'s widgets: their cues play; the button the
-    /// user activated.
+    /// The pointer on `0x105`'s widgets: their cues' sounds go in `sounds`;
+    /// the button the user activated.
     fn random_map_pointer(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         at: Pointer,
     ) -> Option<crate::ui::skirmish_shell::RandomMapSetupControl> {
         let layout = random_map_setup_layout(renderer, frontend);
@@ -1795,7 +1796,7 @@ impl App {
             x,
             y,
         );
-        Self::play_cues(frontend, match_state, process_assets, sfx_player, cues);
+        sounds.extend(cues.into_iter().map(UiSound::from));
         window.request_redraw();
         activated
     }
@@ -1805,8 +1806,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
     ) -> bool {
         use crate::app::frontend::preview_zoom;
         let preview = preview_zoom::over_box(
@@ -1830,8 +1830,7 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                sounds,
                 Pointer::Down,
             );
         }
@@ -1843,19 +1842,18 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        strings: &Strings,
+        sounds: &mut UiSounds,
     ) {
         Self::random_map_pointer(
             window,
             renderer,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             Pointer::Move,
         );
-        Self::update_random_map_status_help(window, frontend, process_assets);
+        Self::update_random_map_status_help(window, frontend, strings);
     }
 
     /// `0x105`'s proc runs the common handler first (`0x0059631A`): every move
@@ -1868,7 +1866,7 @@ impl App {
     fn update_random_map_status_help(
         window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
     ) {
         use crate::ui::skirmish_shell::random_map_page;
         let controller = &frontend.shell_controller;
@@ -1884,7 +1882,7 @@ impl App {
             .flatten()
             // The preview static hovers with no help of its own.
             .filter(|key| !key.is_empty())
-            .map(|key| process_assets.csf_label(key, ""))
+            .map(|key| strings.label(key, ""))
             .unwrap_or_default();
         if let Some(setup) = random_map_dialog(&mut frontend.skirmish_shell_state)
             && setup
@@ -1899,12 +1897,13 @@ impl App {
     /// OK and Cancel take are returned, in order.
     #[must_use]
     pub(super) fn handle_random_map_setup_mouse_up(
-        platform: &PlatformState,
+        platform: &mut PlatformState,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        strings: &Strings,
+        sounds: &mut UiSounds,
     ) -> Vec<ClientStep> {
         use crate::ui::skirmish_shell::RandomMapSetupControl as Control;
 
@@ -1921,12 +1920,11 @@ impl App {
             renderer,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             Pointer::Up,
         );
         if held {
-            Self::update_random_map_status_help(&platform.window, frontend, process_assets);
+            Self::update_random_map_status_help(&platform.window, frontend, strings);
         }
         let Some(released) = released else {
             return Vec::new();
@@ -1938,9 +1936,9 @@ impl App {
             .map(crate::map::rmg::RmgSettings::load)
             .unwrap_or_default();
         let description =
-            process_assets.csf_label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
+            strings.label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
         // VERA: where the Extras view keeps the player's own presets.
-        let preset_dir = Self::random_map_dir(platform.game_config.as_ref());
+        let preset_dir = Self::random_map_dir(platform.game_config());
         let Some(modal) = frontend
             .skirmish_shell_state
             .random_map_setup_modal
@@ -1985,7 +1983,9 @@ impl App {
                 let mut regenerate = false;
                 modal.extras_note = match modal.release_extras_row(row) {
                     Some(ExtrasOutcome::Tool(ExtrasAction::CopyCode)) => Some(
-                        if crate::app::os_clipboard::set_text(&modal.options.share_code(modal.ares))
+                        if platform
+                            .clipboard
+                            .copy_text(&modal.options.share_code(modal.ares))
                         {
                             ("VERA:RandomMapExtraCodeCopied", "Code copied")
                         } else {
@@ -1994,7 +1994,7 @@ impl App {
                     ),
                     Some(ExtrasOutcome::Tool(ExtrasAction::PasteCode)) => {
                         use crate::map::rmg::options::ShareVersion;
-                        Some(match crate::app::os_clipboard::text() {
+                        Some(match platform.clipboard.text() {
                             Some(text) => match modal.adopt_share_code(&text) {
                                 Some(made_by) => {
                                     regenerate = true;
@@ -2091,10 +2091,10 @@ impl App {
 
         if let Some(mode) = open_browser {
             Self::open_saved_seed_browser(
-                platform.game_config.as_ref(),
+                platform.game_config(),
                 renderer,
                 frontend,
-                process_assets,
+                strings,
                 mode,
             );
             return Vec::new();
@@ -2164,10 +2164,7 @@ impl App {
             leaves.push(ClientStep::Leave(
                 slide,
                 Box::new(|state: &mut AppState| {
-                    App::cancel_random_map_setup(
-                        state.platform.game_config.as_ref(),
-                        &mut state.frontend,
-                    )
+                    App::cancel_random_map_setup(state.platform.game_config(), &mut state.frontend)
                 }),
             ));
         }

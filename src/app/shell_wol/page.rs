@@ -12,7 +12,6 @@ use super::leaf::{self, Pointer};
 use super::service::WolServiceRequest;
 use crate::app::App;
 use crate::app::PlatformState;
-use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -20,7 +19,8 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolVisit;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::ui::lan_shell::{LanChatLine, append_wrapped};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
@@ -28,7 +28,7 @@ use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::modal::{
     WolPageLayout, WolPageReceivedLayout, wol_page_layout, wol_page_received_layout,
 };
-use crate::ui::shell::page::{PageCue, PageEvent};
+use crate::ui::shell::page::PageEvent;
 use crate::ui::wol_chat::{self, WolChatLine};
 use crate::ui::wol_page::*;
 use vera20k_gui::{NodeId, Prop, Value};
@@ -37,12 +37,12 @@ use vera20k_gui::{NodeId, Prop, Value};
 const REPLY_COLOR: u32 = 0xF0F0;
 
 pub(crate) fn page_layout(renderer: &RendererState) -> WolPageLayout {
-    let config = &renderer.gpu.config;
+    let config = renderer.gpu.config();
     wol_page_layout(config.width as i32, config.height as i32)
 }
 
 pub(crate) fn received_layout(renderer: &RendererState) -> WolPageReceivedLayout {
-    let config = &renderer.gpu.config;
+    let config = renderer.gpu.config();
     wol_page_received_layout(config.width as i32, config.height as i32)
 }
 
@@ -167,7 +167,7 @@ pub(crate) fn open_page_dialog(
     frontend: &mut FrontendState,
     platform: &mut PlatformState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     recipient: Option<&str>,
 ) {
@@ -186,14 +186,7 @@ pub(crate) fn open_page_dialog(
     if let Some(visit) = frontend.wol.as_mut() {
         visit.page_dialog = Some(Box::new(page));
     }
-    apply(
-        frontend,
-        platform,
-        match_state,
-        process_assets,
-        renderer,
-        actions,
-    );
+    apply(frontend, platform, match_state, strings, renderer, actions);
 }
 
 /// Close the shell pager before returning to the lobby or entering a match.
@@ -285,9 +278,10 @@ pub(super) fn current_window_line(
     platform: &PlatformState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     line: LanChatLine,
 ) -> bool {
@@ -309,8 +303,8 @@ pub(super) fn current_window_line(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             &text,
         );
@@ -319,7 +313,14 @@ pub(super) fn current_window_line(
     if frontend.shell_route == ShellRoute::NetworkSetup
         || App::wol_page_is_lobby(frontend.wol.as_ref())
     {
-        crate::app::shell_lan::append_chat(renderer, frontend, match_state, process_assets, line);
+        crate::app::shell_lan::append_chat(
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            strings,
+            line,
+        );
         return true;
     }
     false
@@ -381,7 +382,7 @@ fn open_received(frontend: &mut FrontendState, renderer: &RendererState, modal: 
 pub(super) fn located(
     mut wol: Option<&mut WolVisit>,
     window: &crate::app::state::PlatformWindow,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     result: &Result<crate::ui::wol_lobby::WolChannel, u32>,
 ) -> bool {
     if page_dialog(wol.as_deref()).is_none() {
@@ -392,7 +393,7 @@ pub(super) fn located(
             let text = match channel.lobby_number().filter(|_| channel.kind == 0) {
                 Some(number) => crate::ui::wol_lobby::WolLobbyRow::joined_name(
                     number,
-                    &super::lobby::base_names(wol.as_deref(), process_assets),
+                    &super::lobby::base_names(wol.as_deref(), strings),
                 ),
                 None => channel.name.clone(),
             };
@@ -402,11 +403,7 @@ pub(super) fn located(
         Err(0x0004_0132) => "TXT_FINDPAGE_FIND_DISABLED",
         Err(_) => "TXT_FINDPAGE_NOT_ONLINE",
     };
-    set_status(
-        wol.as_deref_mut(),
-        window,
-        process_assets.csf_label(key, key),
-    )
+    set_status(wol.as_deref_mut(), window, strings.label(key, key))
 }
 
 fn set_status(
@@ -476,7 +473,7 @@ fn apply(
     frontend: &mut FrontendState,
     platform: &mut PlatformState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     actions: Vec<WolPageAction>,
 ) {
@@ -489,7 +486,7 @@ fn apply(
                     continue;
                 }
                 if observer_cannot_page(match_state, &name) {
-                    notice(frontend, renderer, process_assets, "TXT_OBSERVER_CANT_PAGE");
+                    notice(frontend, renderer, strings, "TXT_OBSERVER_CANT_PAGE");
                     continue;
                 }
                 send_page(
@@ -501,7 +498,7 @@ fn apply(
                     wol_chat::SAY_COLOR,
                 );
             }
-            WolPageAction::Notice(key) => notice(frontend, renderer, process_assets, key),
+            WolPageAction::Notice(key) => notice(frontend, renderer, strings, key),
             WolPageAction::Close => close_page_dialog(frontend),
         }
     }
@@ -509,13 +506,8 @@ fn apply(
 }
 
 /// A white (-1) CSF line through `0x005E2790`.
-fn notice(
-    frontend: &mut FrontendState,
-    renderer: &RendererState,
-    process_assets: &ProcessAssets,
-    key: &str,
-) {
-    let text = process_assets.csf_label(key, key).encode_utf16().collect();
+fn notice(frontend: &mut FrontendState, renderer: &RendererState, strings: &Strings, key: &str) {
+    let text = strings.label(key, key).encode_utf16().collect();
     append_page_line(
         frontend,
         renderer,
@@ -573,22 +565,14 @@ pub(crate) fn cursor_moved(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     if let Some(dialog) = top(frontend.wol.as_ref())
         && sync(frontend, renderer, dialog).is_some()
     {
         // The boxes' hit tests leave the status line under them alone.
-        leaf::pointer_quiet(
-            frontend,
-            window,
-            match_state,
-            process_assets,
-            sfx_player,
-            Pointer::Move,
-        );
+        leaf::pointer_quiet(frontend, window, match_state, sounds, Pointer::Move);
     }
 }
 
@@ -599,9 +583,9 @@ pub(crate) fn mouse(
     frontend: &mut FrontendState,
     platform: &mut PlatformState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
-    audio: &mut AppAudioRuntime,
+    sounds: &mut UiSounds,
     pressed: bool,
 ) {
     let Some(dialog) = top(frontend.wol.as_ref()) else {
@@ -615,8 +599,7 @@ pub(crate) fn mouse(
         frontend,
         &platform.window,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
+        sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
     // Android: a press that lands on one of the page's edits arms the keyboard
@@ -645,7 +628,7 @@ pub(crate) fn mouse(
             frontend,
             platform,
             match_state,
-            process_assets,
+            strings,
             renderer,
             actions.unwrap_or_default(),
         );
@@ -661,13 +644,7 @@ pub(crate) fn mouse(
             _ => None,
         });
         if matches!(event, PageEvent::Selected(..)) {
-            App::play_page_cue(
-                frontend,
-                match_state,
-                process_assets,
-                &mut audio.sfx_player,
-                PageCue::ListClick,
-            );
+            sounds.push(UiSound::GenericClick);
         }
         apply_received(frontend, &platform.window, renderer, action.flatten());
     }
@@ -677,12 +654,12 @@ pub(crate) fn key_press(
     frontend: &mut FrontendState,
     platform: &mut PlatformState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     code: Option<KeyCode>,
     text: Option<&str>,
 ) {
-    let shift = platform.live_modifiers.shift_key();
+    let shift = platform.modifiers.live().shift_key();
     let event = crate::ui::shell::controller::gui_input(code, shift, text);
     let (Some(dialog), Some(event)) = (top(frontend.wol.as_ref()), event) else {
         return;
@@ -699,7 +676,7 @@ pub(crate) fn key_press(
         frontend,
         platform,
         match_state,
-        process_assets,
+        strings,
         renderer,
         actions.unwrap_or_default(),
     );

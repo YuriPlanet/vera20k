@@ -6,6 +6,8 @@
 use super::*;
 use crate::app::App;
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::campaign_shell::CampaignSide;
 use serde_json::{Value, json};
 
@@ -432,6 +434,7 @@ impl MoviesCapture {
                     &state.renderer,
                     &mut state.frontend,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence.options_profile,
                 );
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -503,7 +506,7 @@ impl MoviesCapture {
     }
 
     pub(super) fn restore_neutral_pointer(gpu: &GpuContext, input: &mut MatchInputState) {
-        let config = &gpu.config;
+        let config = gpu.config();
         // A scaled window (VERA's room's capture) rests it at its centre.
         let (x, y) = match (config.width, config.height) {
             (EXPECTED_WIDTH, EXPECTED_HEIGHT) | (640, 480) => {
@@ -570,17 +573,25 @@ impl MoviesCapture {
                 .context("initial save control has no local player")?;
             // The ordinary Options producer queues this before the admitted
             // frame. The automatic file must contain its consumed value.
+            let mut sounds = UiSounds::default();
             crate::app::input::commands::schedule_command(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
+                &state.strings,
+                &mut sounds,
                 &state.persistence,
                 &owner,
                 crate::sim::command::Command::SetGameSpeed { speed: 2 },
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
             crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
             self.route.push(
@@ -676,17 +687,17 @@ impl MoviesCapture {
                 // Play_Movie5BED40 accepts only the ordinary bare Escape release.
                 // Present one actual frame before taking that handler.
                 ensure!(
-                    state.platform.live_modifiers.is_empty(),
+                    state.platform.modifiers.live().is_empty(),
                     "movie skip requires bare Escape"
                 );
                 App::fullscreen_movie_key(
-                    state.platform.live_modifiers,
+                    state.platform.modifiers.live(),
                     &mut state.frontend.fullscreen_movie,
                     winit::keyboard::KeyCode::Escape,
                     true,
                 );
                 App::fullscreen_movie_key(
-                    state.platform.live_modifiers,
+                    state.platform.modifiers.live(),
                     &mut state.frontend.fullscreen_movie,
                     winit::keyboard::KeyCode::Escape,
                     false,
@@ -780,7 +791,7 @@ impl MoviesCapture {
                 )
                 .scaled_as_reference();
                 let window_cursor = self.target.captures_client_catalog(&state.process_assets)
-                    && state.platform.os_cursor_visible == Some(true);
+                    && state.platform.pointer.os_cursor_visible() == Some(true);
                 if main_menu_capture_ready(snapshot, false, window_cursor)? {
                     let exit_phase = match self.target {
                         MoviesTarget::ExitConfirm => Some(Phase::Exit),
@@ -1543,14 +1554,21 @@ impl MoviesCapture {
                     // The list's pointer handler, its step applied at the call
                     // as the routing applies it.
                     let list_mouse = |state: &mut AppState, down: Option<bool>| {
+                        let mut sounds = UiSounds::default();
                         let step = App::handle_movie_list_mouse(
                             &state.renderer.gpu,
                             &mut state.frontend,
                             &state.match_state,
-                            &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &mut sounds,
                             state.persistence.options_profile.wide_main_menu,
                             down,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
                         );
                         if let Some(step) = step {
                             App::apply_step(state, step);
@@ -1737,7 +1755,7 @@ impl MoviesCapture {
                 match press {
                     WolPress::MyInformation => {
                         ensure!(
-                            wol_api_missing_shown(&state.frontend.wol, &state.process_assets),
+                            wol_api_missing_shown(&state.frontend.wol, &state.strings),
                             "the WOL action did not show TXT_APIMISSING"
                         );
                         Self::restore_neutral_pointer(
@@ -1927,6 +1945,7 @@ impl MoviesCapture {
         frontend: &FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         persistence: &PersistenceState,
     ) -> Result<bool> {
         if matches!(
@@ -1976,7 +1995,7 @@ impl MoviesCapture {
             {
                 initial_save_receipt(
                     match_state,
-                    process_assets,
+                    strings,
                     &persistence.repository,
                     &self.restart_save_directory,
                 )?;
@@ -2179,7 +2198,7 @@ impl MoviesCapture {
             MoviesTarget::WolWelcome {
                 press: WolPress::MyInformation,
                 ..
-            } => wol_api_missing_shown(&frontend.wol, process_assets),
+            } => wol_api_missing_shown(&frontend.wol, strings),
             MoviesTarget::WolWelcome { entry_tick, .. } => {
                 frontend.shell_route == ShellRoute::Wol
                     && entry_tick.is_none_or(|target| {
@@ -2264,6 +2283,7 @@ impl MoviesCapture {
         frontend: &FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         sfx_player: &Option<SfxPlayer>,
         persistence: &PersistenceState,
     ) -> Result<Value> {
@@ -2281,7 +2301,7 @@ impl MoviesCapture {
         if self.target.captures_client_catalog(process_assets) {
             // A window-system arrow is outside the texture readback. The game
             // can also hide its pointer in a mission's opening sequence.
-            let policy = if platform.os_cursor_visible == Some(true) {
+            let policy = if platform.pointer.os_cursor_visible() == Some(true) {
                 "system-cursor-outside-readback"
             } else if crate::app::state::use_software_cursor(
                 platform,
@@ -2447,7 +2467,7 @@ impl MoviesCapture {
             if target == CampaignStartTarget::InitialSaved {
                 manifest["initial_save"] = initial_save_receipt(
                     match_state,
-                    process_assets,
+                    strings,
                     &persistence.repository,
                     &self.restart_save_directory,
                 )?;
@@ -2497,7 +2517,7 @@ impl MoviesCapture {
             manifest["lan"] = lan.receipt(frontend, match_state)?;
         }
         if let Some(wol) = self.wol.as_ref() {
-            manifest["wol"] = wol.receipt(&platform.game_config, frontend);
+            manifest["wol"] = wol.receipt(platform.game_config(), frontend);
         }
         Ok(manifest)
     }
@@ -2552,8 +2572,8 @@ impl MoviesCapture {
 }
 
 /// The visit shows `0xD0` with `TXT_APIMISSING` over the backdrop.
-fn wol_api_missing_shown(wol: &Option<WolVisit>, process_assets: &ProcessAssets) -> bool {
-    let expected = process_assets.csf_label("TXT_APIMISSING", "TXT_APIMISSING");
+fn wol_api_missing_shown(wol: &Option<WolVisit>, strings: &Strings) -> bool {
+    let expected = strings.label("TXT_APIMISSING", "TXT_APIMISSING");
     wol.as_ref()
         .and_then(|visit| visit.message())
         .is_some_and(|message| message.body == expected)
@@ -2621,6 +2641,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
             InGameMenuState::Closed,
@@ -2643,9 +2664,9 @@ fn set_window_pointer_to_rect_center(
 ) -> [i32; 2] {
     let point = [rect.x + rect.w / 2, rect.y + rect.h / 2];
     input.cursor_x =
-        point[0] as f32 * renderer.render_width(screen) as f32 / renderer.gpu.config.width as f32;
-    input.cursor_y =
-        point[1] as f32 * renderer.render_height(screen) as f32 / renderer.gpu.config.height as f32;
+        point[0] as f32 * renderer.render_width(screen) as f32 / renderer.gpu.config().width as f32;
+    input.cursor_y = point[1] as f32 * renderer.render_height(screen) as f32
+        / renderer.gpu.config().height as f32;
     point
 }
 
@@ -2813,7 +2834,7 @@ fn campaign_runtime_receipt(
 
 fn initial_save_receipt(
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     repository: &SaveRepository,
     directory: &Path,
 ) -> Result<Value> {
@@ -2853,7 +2874,7 @@ fn initial_save_receipt(
     );
     let browser = App::open_saved_game_rows(
         match_state,
-        process_assets,
+        strings,
         repository,
         crate::ui::skirmish_shell::SavedSeedMode::Save,
         8,

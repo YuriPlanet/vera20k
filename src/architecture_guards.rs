@@ -1420,7 +1420,7 @@ fn bare_and_aliased_app_imports_cannot_evade_the_scan() {
     assert!(!group_contains_root("use crate::{apple, ui::x};\n", "app"));
 }
 
-/// AppState holds exactly eight named owners; unrelated flat state must not return.
+/// AppState holds exactly its named owners; unrelated flat state must not return.
 #[test]
 fn app_state_contains_only_named_owners() {
     let state_rs = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/state.rs");
@@ -1466,15 +1466,16 @@ fn app_state_contains_only_named_owners() {
         "frontend",
         "match_state",
         "process_assets",
+        "strings",
         "audio",
         "persistence",
     ];
     assert_eq!(
         fields, expected,
-        "AppState must contain exactly the eight F12 owners. A new per-match \
-         fact belongs in MatchState (or one of its owners); a new process fact \
-         belongs in the platform/process/renderer/audio/frontend/persistence/\
-         diagnostics owner it is scoped to."
+        "AppState must contain exactly the owners listed here, in this order. A \
+         new per-match fact belongs in MatchState (or one of its owners); a new \
+         process fact belongs in the platform/renderer/diagnostics/frontend/\
+         process-assets/strings/audio/persistence owner it is scoped to."
     );
 }
 
@@ -1540,7 +1541,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 812;
+const KNOT_COUNT: usize = 796;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -4053,3 +4054,6 @@ mod shared_state;
 
 // Panic guards for the readers of outside data.
 mod outside_data;
+
+// Ratchets that keep the client's ownership from getting worse while it is untangled.
+mod client_owners;

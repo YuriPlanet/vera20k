@@ -14,9 +14,9 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::connection::DIALOG;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::ui::shell::connection::{CONNECTION_ROWS, ConnectionControl, PAINT_ORDER};
 use crate::ui::shell::paging;
 
@@ -48,7 +48,7 @@ pub(crate) fn render_connection_shell(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -60,7 +60,7 @@ pub(crate) fn render_connection_shell(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         &DIALOG,
         |paint, ui| {
@@ -85,7 +85,7 @@ pub(crate) fn render_connection_shell(
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 ui,
                 &[paging::PREVIOUS, paging::NEXT, paging::COUNTER],
                 style,
@@ -98,7 +98,7 @@ pub(crate) fn render_connection_shell(
                     }
                     ConnectionControl::Countdown => Some(match &page.countdown {
                         Some(countdown) => countdown.clone(),
-                        None => process_assets.csf_label("GUI:TimeRemaining", "Time Remaining:"),
+                        None => strings.label("GUI:TimeRemaining", "Time Remaining:"),
                     }),
                     _ => None,
                 }
@@ -128,7 +128,7 @@ pub(crate) fn render_connection_shell(
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 ui,
                 &PAINT_ORDER,
                 style,

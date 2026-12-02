@@ -153,7 +153,7 @@ pub(crate) fn center_at_launch(
     displays: &[MonitorChoice],
     target: &DisplayTarget,
 ) {
-    let window = crate::app::state::PlatformWindow::Winit(std::sync::Arc::clone(window));
+    let window = crate::app::state::PlatformWindow::from_winit(std::sync::Arc::clone(window));
     let window = &window;
     if let Some(monitor) = home_screen(window, displays, target) {
         window.set_outer_position(centered_outer_position(window, &monitor));

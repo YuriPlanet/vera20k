@@ -421,12 +421,13 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
         [0.0; 2],
         1.0,
     );
-    let color = lights.composition_texture();
+    // An owned handle: the replay below draws the lights through `&mut`.
+    let color = lights.composition_texture().clone();
     let cv = lights.composition_view();
     let depth = gpu.target(SIZE, wgpu::TextureFormat::Depth32Float);
     let dv = depth.create_view(&Default::default());
     let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-    terrain.prepare(&gpu.device, color, &dv, batch.camera_uniform());
+    terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
     terrain.begin_surface_lines();
     let viewport = SurfaceLineViewport {
         camera: [0; 2],
@@ -476,7 +477,7 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
             }),
         );
         gpu.queue.submit([encoder.finish()]);
-        terrain.prepare(&gpu.device, color, &dv, batch.camera_uniform());
+        terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         draw_native_object_pass(
             &mut encoder,
@@ -495,11 +496,11 @@ fn effects_between_sprites_replay_in_fixed_passes_with_strict_order_pixels() {
             None,
             batch.default_zshape_bind_group(),
             None,
-            Some(&lights),
+            Some(&mut lights),
         );
         SERIAL.set(false);
         let reads = [
-            gpu.read(&mut encoder, color),
+            gpu.read(&mut encoder, &color),
             gpu.read(&mut encoder, &depth),
         ];
         let passes = terrain.closed_passes();

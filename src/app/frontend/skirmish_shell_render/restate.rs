@@ -11,9 +11,9 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::restate::DIALOG;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::ui::shell::restate::RestateControl;
 
 pub(crate) fn render_restate_shell(
@@ -21,7 +21,7 @@ pub(crate) fn render_restate_shell(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -33,7 +33,7 @@ pub(crate) fn render_restate_shell(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         &DIALOG,
         |paint, ui| {
@@ -46,7 +46,7 @@ pub(crate) fn render_restate_shell(
                 bit_font,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 ui,
                 &[content],
                 GuiStyle::default(),

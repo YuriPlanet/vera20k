@@ -541,6 +541,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &state.persistence,
         ) {
             Ok(presented) => presented,
@@ -568,7 +569,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
         crate::app::App::finish_load_saved_game_from_menu(
             &mut state.frontend,
             &mut state.match_state.match_presentation,
-            &state.process_assets,
+            &state.strings,
             path,
             result,
         );
@@ -579,6 +580,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             &mut state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &mut state.persistence,
             path,
@@ -607,6 +609,7 @@ pub(crate) fn try_load_save_file(
         &mut state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.persistence,
     ) {
         log::warn!("Saved-game loading dialog presentation failed: {error:#}");

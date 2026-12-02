@@ -108,7 +108,7 @@ impl InitializationStep {
             wake.request_redraw();
         });
         Ok(Self::Pending(InitializationJob {
-            window: super::state::PlatformWindow::Winit(window),
+            window: super::state::PlatformWindow::from_winit(window),
             resume: Box::new(move || {
                 resume(
                     result
@@ -748,7 +748,7 @@ impl App {
             ),
         );
         let platform_window = match window {
-            Some(window) => super::state::PlatformWindow::Winit(window),
+            Some(window) => super::state::PlatformWindow::from_winit(window),
             None => super::state::PlatformWindow::headless(PhysicalSize::new(
                 window_width,
                 window_height,
@@ -872,8 +872,8 @@ impl App {
             .as_ref()
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
         let bit_font = match startup_fnt.as_ref() {
-            Some(fnt) => BitFont::from_fnt(&gpu.device, &gpu.queue, &batch_renderer, fnt),
-            None => BitFont::without_fnt(&gpu.device, &gpu.queue, &batch_renderer),
+            Some(fnt) => BitFont::from_fnt(gpu.device(), gpu.queue(), &batch_renderer, fnt),
+            None => BitFont::without_fnt(gpu.device(), gpu.queue(), &batch_renderer),
         };
         let outcome_banner_art = startup_asset_manager.as_ref().and_then(|assets| {
             crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
@@ -900,8 +900,8 @@ impl App {
                     assets,
                     startup_csf.as_ref(),
                     &bit_font,
-                    gpu.config.width,
-                    gpu.config.height,
+                    gpu.config().width,
+                    gpu.config().height,
                     options_profile.plays_yr_original_style(),
                 )
                 .map_err(|err| log::warn!("Could not build retail startup splash: {err:#}"))
@@ -964,7 +964,7 @@ impl App {
             .with_ares_setting(ares_setting)
             .with_kratos_setting(kratos_setting)
             .with_npatch_setting(npatch_setting);
-            process_assets.csf = startup_csf;
+            let strings = crate::app::strings::Strings::new(startup_csf);
             let (startup_rules, startup_rules_projection) = startup_asset_manager
                 .as_ref()
                 .and_then(|assets| {
@@ -1008,7 +1008,7 @@ impl App {
                             scenario_sources::list_skirmish_scenario_records_with_assets(
                                 &config.paths.ra2_dir,
                                 assets,
-                                process_assets.csf.as_ref(),
+                                strings.table(),
                             )
                         }
                         _ => Ok(Vec::new()),
@@ -1177,12 +1177,6 @@ impl App {
                     .initialize_sfx_output
                     .then(|| SfxPlayer::on_output(&options_profile.audio_output))
                     .flatten();
-                let launcher_audio_available =
-                    crate::app::audio_runtime::derive_launcher_audio_available(
-                        startup_options.audio_enabled,
-                        music_player.is_some(),
-                        sfx_player.is_some(),
-                    );
                 // Player-supplied in-match music: read once at startup from
                 // <settings>/musics/music.ini. Any absence or error keeps the
                 // retail playlist; this is a VERA-only, data-gated extension.
@@ -1191,19 +1185,13 @@ impl App {
                     .and_then(|config| crate::audio::custom_music::load(&config.paths.musics_dir()));
                 let mut startup_theme = crate::audio::theme::ThemeRuntime::default();
                 startup_theme.set_custom_music(custom_music);
-                let mut startup_audio_runtime = crate::app::audio_runtime::AppAudioRuntime {
-                    theme: startup_theme,
-                    service_clock: crate::audio::arbiter::AudioServiceClock::default(),
+                let mut startup_audio_runtime = crate::app::audio_runtime::AppAudioRuntime::new(
+                    startup_theme,
                     music_player,
                     sfx_player,
-                    launcher_audio_available,
-                    theme_startup_suppressed: startup_options.theme_and_eva_quiet,
-                    master_groups: Default::default(),
-                    restore_muted: false,
-                };
-                if let Some(sfx) = startup_audio_runtime.sfx_player.as_mut() {
-                    sfx.set_eva_quiet(startup_options.theme_and_eva_quiet);
-                }
+                    startup_options.audio_enabled,
+                    startup_options.theme_and_eva_quiet,
+                );
                 if let Some(assets) = startup_asset_manager.as_ref() {
                     startup_audio_runtime.initialize_theme(assets);
                 }
@@ -1461,7 +1449,6 @@ impl App {
                 map_library: Default::default(),
                 login_info: Default::default(),
                 map_pictures: Default::default(),
-                language_files: Default::default(),
                 mods,
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 updater: Default::default(),
@@ -1552,6 +1539,7 @@ impl App {
                 outcome_banner_art,
             ),
             process_assets,
+            strings,
             audio: startup_audio_runtime,
             persistence: crate::app::persistence::PersistenceState::new(options_profile),
             diag: crate::app::diagnostics::state::DiagnosticsState::new(
@@ -1571,7 +1559,10 @@ impl App {
         };
 
                 // The saved cursor-lock choice; the first focus applies it.
-                state.platform.cursor_confined = state.persistence.options_profile.lock_cursor;
+                state
+                    .platform
+                    .pointer
+                    .restore_lock(state.persistence.options_profile.lock_cursor);
                 // Project all three retained profile gains before any player can start
                 // an audible source. Score also initializes Theme's native +0xC gate,
                 // even without a music device. The profile keeps native negative values

@@ -701,6 +701,7 @@ pub(crate) use shroud_refresh::trigger_reveal_at_waypoint;
 #[cfg(test)]
 pub(crate) use shroud_refresh::update_object_sight_in_view;
 pub(crate) use shroud_refresh::update_object_sight_with_context;
+pub(crate) use sim_combat_commit::commit_fired_wave;
 pub(crate) use sim_combat_commit::dispatch_unit_lost_events;
 pub(crate) use sim_combat_commit::notify_house_under_attack;
 pub(crate) use sim_combat_commit::receive_own_health_c4;

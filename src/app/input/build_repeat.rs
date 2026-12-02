@@ -17,9 +17,9 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::sim::production::{BuildQueueState, ProductionCategory, QueueItemView};
 
 /// Copies of a repeated type kept in its strip: the running build plus one
@@ -126,8 +126,8 @@ pub(crate) fn top_up(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if match_state.input.build_repeat.types.is_empty() {
@@ -158,8 +158,8 @@ pub(crate) fn top_up(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             &type_id,
             1,

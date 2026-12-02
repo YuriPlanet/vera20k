@@ -12,6 +12,8 @@ use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::shell_lan::{self as lobby, LanJoinAcceptance, LanServiceEvent, LanServiceRequest};
 use crate::app::shell_network_setup::{self as setup, NetworkSetupEvent, NetworkSetupRequest};
 use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::skirmish_launch::*;
 use crate::ui::lan_shell::{LanChatLine, LanGameRow, LanPlayerRow};
 use crate::ui::shell::geom::RectPx;
@@ -676,7 +678,7 @@ impl LanCapture {
                 vacancies,
                 map_metadata: if self.target == LanTarget::CoopGuest {
                     setup::local_map_metadata(
-                        state.platform.game_config.as_ref(),
+                        state.platform.game_config(),
                         &state.frontend.scenario_catalog,
                         &state.process_assets,
                         COOP_MAP,
@@ -829,6 +831,7 @@ impl LanCapture {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         frame: u32,
     ) -> Result<()> {
         let mode_id = cooperative_mode(&frontend.skirmish_modes)?.id;
@@ -855,7 +858,8 @@ impl LanCapture {
             text.starts_with("C0,1,0,"),
             "C0 names another campaign: {text}"
         );
-        let view = setup::view(renderer, frontend, match_state, process_assets).context("BC")?;
+        let view =
+            setup::view(renderer, frontend, match_state, process_assets, strings).context("BC")?;
         ensure!(
             view.cooperative && view.cooperative_description.is_some(),
             "BC lacks the campaign description"
@@ -922,11 +926,10 @@ impl LanCapture {
             &state.frontend,
             &state.match_state,
             &state.process_assets,
+            &state.strings,
         )
         .context("BD")?;
-        let expected = state
-            .process_assets
-            .csf_label("NAME:COOPDESC21", "NAME:COOPDESC21");
+        let expected = state.strings.label("NAME:COOPDESC21", "NAME:COOPDESC21");
         ensure!(
             view.cooperative && view.cooperative_description.as_deref() == Some(expected.as_str()),
             "BD lacks the received campaign's description"
@@ -993,8 +996,8 @@ impl LanCapture {
         Self::marked_root(assets.ra2_dir())
     }
 
-    pub(super) fn isolated_settings_root(game_config: &Option<GameConfig>) -> Result<PathBuf> {
-        let config = game_config.as_ref().context("capture game config")?;
+    pub(super) fn isolated_settings_root(game_config: Option<&GameConfig>) -> Result<PathBuf> {
+        let config = game_config.context("capture game config")?;
         Self::marked_root(config.paths.settings_dir())
     }
 
@@ -1238,6 +1241,7 @@ impl LanCapture {
                             &mut state.frontend,
                             &state.match_state,
                             &state.process_assets,
+                            &state.strings,
                             LanChatLine {
                                 text: incoming.clone(),
                                 color: 0x0000_F0F0,
@@ -1259,17 +1263,26 @@ impl LanCapture {
                         self.settle(state);
                     }
                     target if target.guest() || target == LanTarget::Discovery => {
+                        let mut sounds = UiSounds::default();
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &state.strings,
+                            &mut sounds,
                             LanServiceEvent::Games(vec![LanGameRow {
                                 id: 1,
                                 name: self.human(true)?.name,
                                 open: true,
                             }]),
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
                         );
                         // The second row: 26 pixels down at 800x600.
                         let layout =
@@ -1277,12 +1290,14 @@ impl LanCapture {
                         let rect = layout.rect(crate::ui::lan_shell::GAMES).unwrap_or_default();
                         let down = (26.0 * layout.page.scale.factor()).round() as i32;
                         lobby_click(state, RectPx::new(rect.x + 8, rect.y + down, 4, 4));
+                        let mut sounds = UiSounds::default();
                         lobby::service_event(
                             &state.renderer,
                             &mut state.frontend,
                             &mut state.match_state,
                             &state.process_assets,
-                            &mut state.audio.sfx_player,
+                            &state.strings,
+                            &mut sounds,
                             LanServiceEvent::Players {
                                 game_id: Some(1),
                                 players: vec![LanPlayerRow {
@@ -1293,6 +1308,13 @@ impl LanCapture {
                                     accepted: true,
                                 }],
                             },
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
+                            &state.process_assets,
+                            &mut state.audio.sfx_player,
+                            sounds,
                         );
                         ensure!(
                             state
@@ -1352,16 +1374,25 @@ impl LanCapture {
                     self.target,
                     LanTarget::JoinDenied | LanTarget::JoinDeniedReturn
                 ) {
+                    let mut sounds = UiSounds::default();
                     lobby::service_event(
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &state.strings,
+                        &mut sounds,
                         LanServiceEvent::JoinDenied {
                             game_id: 1,
                             reason: 1,
                         },
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                     self.event(frame, "controlled type8 reason1 after real Join");
                     self.phase = LanPhase::JoinDenied;
@@ -1518,6 +1549,7 @@ impl LanCapture {
                             &state.frontend,
                             &state.match_state,
                             &state.process_assets,
+                            &state.strings,
                         );
                         let icon = crate::ui::skirmish_shell::checkbox_icon_rect(
                             layout.checkboxes[0],
@@ -1588,7 +1620,7 @@ impl LanCapture {
                                 .position(|map| map.player_capacity >= 3)
                                 .context("a map for three players")?;
                             crate::app::shell_network_setup::commit_map_selection(
-                                state.platform.game_config.as_ref(),
+                                state.platform.game_config(),
                                 &mut state.frontend,
                                 &mut state.match_state,
                                 &state.process_assets,
@@ -1715,6 +1747,7 @@ impl LanCapture {
                                 &state.frontend,
                                 &state.match_state,
                                 &state.process_assets,
+                                &state.strings,
                             )
                             .context("BC projection after departure")?;
                             ensure!(
@@ -1856,6 +1889,7 @@ impl LanCapture {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 )
                 .context("BC settings view")?;
                 let layout = setup_input::layout(
@@ -1863,6 +1897,7 @@ impl LanCapture {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 );
                 ensure!(!view.locked, "settings driver encountered locked BC");
                 if step <= 4 {
@@ -2064,6 +2099,7 @@ impl LanCapture {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 )
                 .context("presented settings popup")?;
                 let open = setup_input::open_list(&state.frontend, &state.match_state);
@@ -2198,7 +2234,8 @@ impl LanCapture {
                             &state.renderer,
                             &state.frontend,
                             &state.match_state,
-                            &state.process_assets
+                            &state.process_assets,
+                            &state.strings
                         )
                         .context("configured guest view")?
                         .accept_enabled
@@ -2225,6 +2262,7 @@ impl LanCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )
                     .context("prompted BD")?;
                     ensure!(
@@ -2234,8 +2272,8 @@ impl LanCapture {
                         "host Start prompt changed readiness or omitted the eligible button prompt"
                     );
                     let expected = state
-                        .process_assets
-                        .csf_label("GUI:HostGameStartJoiner", "GUI:HostGameStartJoiner");
+                        .strings
+                        .label("GUI:HostGameStartJoiner", "GUI:HostGameStartJoiner");
                     let actual = state
                         .frontend
                         .multiplayer_setup
@@ -2300,6 +2338,7 @@ impl LanCapture {
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                 )
                 .context("presented prompt")?;
                 ensure!(
@@ -2321,6 +2360,7 @@ impl LanCapture {
                         &state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                     )
                     .context("accepted BD")?;
                     ensure!(
@@ -2483,25 +2523,41 @@ impl LanCapture {
                 } else {
                     state.match_state.input.cursor_x = 720.;
                     state.match_state.input.cursor_y = 556.;
+                    let mut sounds = UiSounds::default();
                     let (pressed, step) = App::handle_choose_map_modal_mouse_down(
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
+                        &state.strings,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
+                        sounds,
                     );
                     if let Some(step) = step {
                         App::apply_step(state, step);
                     }
                     ensure!(pressed, "chooser Cancel press rejected");
+                    let mut sounds = UiSounds::default();
                     let step = App::handle_choose_map_modal_mouse_up(
                         &state.platform,
                         &state.renderer,
                         &mut state.frontend,
                         &state.match_state,
+                        &state.strings,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
                         &state.process_assets,
                         &mut state.audio.sfx_player,
+                        sounds,
                     );
                     if let Some(step) = step {
                         App::apply_step(state, step);
@@ -2532,6 +2588,7 @@ impl LanCapture {
                         &mut state.frontend,
                         &state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         frame,
                     )?;
                     self.cooperative_committed = true;
@@ -2553,7 +2610,7 @@ impl LanCapture {
                 ensure!(bb.games.is_empty(), "returned BB retained old games");
                 if self.target == LanTarget::ModernHostLeft {
                     let key = "VERA:HostLeftRoomClosed";
-                    let expected = state.process_assets.csf_label(key, key);
+                    let expected = state.strings.label(key, key);
                     let text: Vec<_> = bb
                         .chat
                         .lines
@@ -2691,8 +2748,8 @@ impl LanCapture {
                         "timeout did not flag only the mapped remote House before first simulation tick"
                     );
                     let template = state
-                        .process_assets
-                        .csf_label("TXT_CONNECTION_LOST", "TXT_CONNECTION_LOST");
+                        .strings
+                        .label("TXT_CONNECTION_LOST", "TXT_CONNECTION_LOST");
                     let text = crate::assets::csf_file::format_csf(
                         &template,
                         &[crate::assets::csf_file::CsfArg::Str(
@@ -2827,7 +2884,7 @@ impl LanCapture {
                     let view = crate::app::input::diplomacy::view(
                         &state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                     );
                     let names: Vec<String> = view
                         .rows
@@ -2912,8 +2969,8 @@ impl LanCapture {
                     // MPlayer_Defeated's local line (4FC271..4FC2DB) names the
                     // House by its own +0x1602A, the host's handle.
                     let template = state
-                        .process_assets
-                        .csf_label("TXT_PLAYER_DEFEATED", "TXT_PLAYER_DEFEATED");
+                        .strings
+                        .label("TXT_PLAYER_DEFEATED", "TXT_PLAYER_DEFEATED");
                     let line = crate::assets::csf_file::format_csf(
                         &template,
                         &[crate::assets::csf_file::CsfArg::Str(
@@ -3003,9 +3060,7 @@ impl LanCapture {
                     state.match_state.session.network_connected_source_indices() == [0],
                     "the peer's connection was not dropped"
                 );
-                let template = state
-                    .process_assets
-                    .csf_label("TXT_LEFT_GAME", "TXT_LEFT_GAME");
+                let template = state.strings.label("TXT_LEFT_GAME", "TXT_LEFT_GAME");
                 let line = crate::assets::csf_file::format_csf(
                     &template,
                     &[crate::assets::csf_file::CsfArg::Str(peer_name)],
@@ -3027,7 +3082,7 @@ impl LanCapture {
                 let view = crate::app::input::diplomacy::view(
                     &state.frontend,
                     &state.match_state,
-                    &state.process_assets,
+                    &state.strings,
                 );
                 let peer_row = view
                     .rows
@@ -3124,12 +3179,20 @@ impl LanCapture {
                             &mut state.match_state.input,
                             rect,
                         );
+                        let mut sounds = UiSounds::default();
                         crate::app::input::coop_score::cursor_moved(
                             &state.renderer,
                             &mut state.frontend,
                             &state.match_state,
+                            &state.strings,
+                            &mut sounds,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
+                            sounds,
                         );
                         crate::app::input::coop_score::mouse(state, MouseButton::Left, true);
                         crate::app::input::coop_score::mouse(state, MouseButton::Left, false);
@@ -3309,8 +3372,7 @@ impl LanCapture {
                     .clone();
                 let root = &state
                     .platform
-                    .game_config
-                    .as_ref()
+                    .game_config()
                     .context("retail root")?
                     .paths
                     .ra2_dir;
@@ -3368,7 +3430,7 @@ impl LanCapture {
             ))
         };
         let row = |state: &AppState| {
-            diplomacy::view(&state.frontend, &state.match_state, &state.process_assets).rows[1]
+            diplomacy::view(&state.frontend, &state.match_state, &state.strings).rows[1]
                 .as_ref()
                 .and_then(|row| row.allies)
         };
@@ -3433,14 +3495,12 @@ impl LanCapture {
                     crate::app::presentation::house_ui::house_ui_name(
                         &state.frontend,
                         &state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         order[index],
                     )
                     .unwrap_or_default()
                 };
-                let template = state
-                    .process_assets
-                    .csf_label("TXT_HAS_ALLIED", "TXT_HAS_ALLIED");
+                let template = state.strings.label("TXT_HAS_ALLIED", "TXT_HAS_ALLIED");
                 let line = |a: usize, b: usize| {
                     crate::assets::csf_file::format_csf(
                         &template,
@@ -3513,18 +3573,26 @@ impl LanCapture {
                     .and_then(|launch| launch.humans.get(1))
                     .map(|human| i32::from(human.slot.color_index))
                     .context("the peer's colour")?;
+                let mut sounds = UiSounds::default();
                 crate::app::input::chat::receive_packet(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &state.strings,
+                    &mut sounds,
                     &state.persistence,
                     &peer,
                     color,
                     "gg",
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
                 let received = format!("{peer}:gg");
                 ensure!(
@@ -3547,11 +3615,10 @@ impl LanCapture {
                 )
                 .context("0x73 has no hit geometry")?;
                 let checked = |state: &AppState| {
-                    diplomacy::view(&state.frontend, &state.match_state, &state.process_assets).rows
-                        [1]
-                    .as_ref()
-                    .and_then(|row| row.chat)
-                    .map(|chat| chat.checked)
+                    diplomacy::view(&state.frontend, &state.match_state, &state.strings).rows[1]
+                        .as_ref()
+                        .and_then(|row| row.chat)
+                        .map(|chat| chat.checked)
                 };
                 ensure!(checked(state) == Some(true), "peer chat box not checked");
                 let point = click_in_game(state, layout.control_rect(DiplomacyControl::Chat(1)));
@@ -3586,7 +3653,7 @@ impl LanCapture {
                     }
                 };
                 let prefix = crate::assets::csf_file::format_csf(
-                    &state.process_assets.csf_label("TXT_FROM", "TXT_FROM"),
+                    &state.strings.label("TXT_FROM", "TXT_FROM"),
                     &[crate::assets::csf_file::CsfArg::Str(&host)],
                 );
                 // Enter: the chat-mask set, now empty of connected peers.
@@ -3738,8 +3805,7 @@ impl LanCapture {
             }
             2 => {
                 ensure!(
-                    diplomacy::view(&state.frontend, &state.match_state, &state.process_assets)
-                        .taunts
+                    diplomacy::view(&state.frontend, &state.match_state, &state.strings).taunts
                         == Some(true),
                     "TauntsOn is not shown checked"
                 );
@@ -3755,8 +3821,7 @@ impl LanCapture {
                 let rect = layout.control_rect(DiplomacyControl::Taunts);
                 click_in_game(state, RectPx::new(rect.x + 40, rect.y, rect.w - 40, rect.h));
                 ensure!(
-                    diplomacy::view(&state.frontend, &state.match_state, &state.process_assets)
-                        .taunts
+                    diplomacy::view(&state.frontend, &state.match_state, &state.strings).taunts
                         == Some(true),
                     "a caption press toggled TauntsOn"
                 );
@@ -3768,8 +3833,7 @@ impl LanCapture {
                     ),
                 );
                 ensure!(
-                    diplomacy::view(&state.frontend, &state.match_state, &state.process_assets)
-                        .taunts
+                    diplomacy::view(&state.frontend, &state.match_state, &state.strings).taunts
                         == Some(false),
                     "the TauntsOn icon press left it checked"
                 );
@@ -4187,44 +4251,68 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
     state.match_state.input.cursor_y = point.1 as f32;
     App::handle_skirmish_shell_mouse_move(state);
     if chooser {
+        let mut sounds = UiSounds::default();
         let (_, step) = App::handle_choose_map_modal_mouse_down(
             &state.platform,
             &state.renderer,
             &mut state.frontend,
             &state.match_state,
+            &state.strings,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
             &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
         if let Some(step) = step {
             App::apply_step(state, step);
         }
+        let mut sounds = UiSounds::default();
         let step = App::handle_choose_map_modal_mouse_up(
             &state.platform,
             &state.renderer,
             &mut state.frontend,
             &state.match_state,
+            &state.strings,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
             &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
         if let Some(step) = step {
             App::apply_step(state, step);
         }
     } else {
+        let mut sounds = UiSounds::default();
         App::handle_random_map_setup_mouse_down(
             &state.platform.window,
             &state.renderer,
             &mut state.frontend,
             &state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &mut sounds,
         );
         let steps = App::handle_random_map_setup_mouse_up(
-            &state.platform,
+            &mut state.platform,
             &state.renderer,
             &mut state.frontend,
             &mut state.match_state,
             &mut state.process_assets,
+            &state.strings,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
             &mut state.audio.sfx_player,
+            sounds,
         );
         for step in steps {
             App::apply_step(state, step);
@@ -4287,6 +4375,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
         &state.frontend,
         &state.match_state,
         &state.process_assets,
+        &state.strings,
     )
     .control_rect(id)
     .context("setup button")?;

@@ -12,6 +12,7 @@ use crate::sim::aircraft::carryall::carryall_carry_cargo;
 use crate::sim::aircraft::emit_aircraft_trailer;
 use crate::sim::aircraft::remove_aircraft_off_map;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_firestorm::ares_foot_firestorm;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::entity_store::EntityStore;
@@ -1869,12 +1870,18 @@ impl Simulation {
                 )
             })
         {
-            outcome.bridge_state_changed |= sim.ares_foot_firestorm(
+            ares_foot_firestorm(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.map,
+                &sim.ares_firestorm,
                 stable_id,
                 rules,
-                overlay_registry,
-                &mut object_ctx.effects,
+                overlay_registry.is_some(),
             );
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             ares_foot_tiberium_heal(
                 &mut sim.substrate.entities,
                 &sim.interner,

@@ -14,6 +14,8 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::pause_menu::{AbortConfirmAction, resolve_abort_action};
 use crate::ui::shell::abort::{self, AbortButton, AbortLayout, AbortSecondary, abort_layout};
 use crate::ui::shell::page::PageEvent;
@@ -129,6 +131,7 @@ pub(super) fn pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     down: Option<bool>,
@@ -138,18 +141,25 @@ pub(super) fn pointer(
         return;
     };
     let nodes = || abort::spec(layout.secondary_kind);
+    let mut sounds = UiSounds::default();
     let events = DIALOG.route(
         platform,
         renderer,
         frontend,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
+        &mut sounds,
         persistence,
         down,
         nodes,
         |id| layout.rect(id),
         super::dialog_page::no_sync,
+    );
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
     );
     for event in events {
         if let PageEvent::Activated(id) = event
@@ -162,6 +172,7 @@ pub(super) fn pointer(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 button,
@@ -179,6 +190,7 @@ pub(crate) fn activate(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     button: AbortButton,
@@ -202,6 +214,7 @@ pub(crate) fn activate(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         resolve_abort_action(action),

@@ -146,7 +146,7 @@ pub(crate) fn restore_tactical_view(
         return;
     };
     // A loaded game keeps its saved zoom, HD art or not.
-    renderer.hd_art_zoom_pending = false;
+    renderer.hd_art_zoom.keep_match_zoom();
     let viewport = tactical_centring_size(
         platform,
         renderer,
@@ -2004,14 +2004,14 @@ pub(crate) fn spawn_pointer_world_point(
 ) -> Option<(f32, f32)> {
     let pointer = match_state.input.pointer_in_window()?;
     // A tap supplies window coordinates even when the hardware mouse is outside.
-    if !(platform.pointer_in_client || touch_owns_pointer(&match_state.input))
+    if !(platform.pointer.in_client() || touch_owns_pointer(&match_state.input))
         || !cursor_over_battlefield(platform, renderer, screen, match_state, persistence)
     {
         return None;
     }
     if let Some(zoom) = renderer.tactical_zoom(screen) {
         let (width, height) = zoom.frame_size();
-        if !platform.pointer_held
+        if !platform.pointer.held()
             && !viewport_contains((zoom.origin.0, zoom.origin.1, width, height), pointer)
         {
             return None;
@@ -2638,7 +2638,7 @@ fn constrain_zoom_to_texture(
     // Native1x is unaffected: the render target itself already fits this limit.
     let texture_floor = extent_zoom_floor(
         [sw, sh],
-        renderer.gpu.device.limits().max_texture_dimension_2d,
+        renderer.gpu.device().limits().max_texture_dimension_2d,
     );
     #[cfg(feature = "video")]
     let minimum_zoom = input
@@ -2677,7 +2677,7 @@ fn clamp_camera_point_for_state(
 ) -> (f32, f32) {
     // VERA-only: a map picture puts the camera where a map's own preview
     // shows, which can reach rows past the playable area's edges.
-    if platform.capture_presentation.map_picture {
+    if platform.capture.map_picture() {
         return point;
     }
     let (frame_w, frame_h) = (sw.max(0.0) as u32, sh.max(0.0) as u32);

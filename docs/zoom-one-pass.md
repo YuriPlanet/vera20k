@@ -155,11 +155,12 @@ world camera's zoom is not 1 (which today's magnified world pass never is).
   `one_pass_zoom::active(z, window_copy, hd_art_on)` leaves
   `world_zoom_pass` `None` and skips `set_native_world_resolution`: the world
   camera keeps the frame's size and zoom `z`. With no world pass every world
-  draw already takes the frame-sized `depth_view`, the frame's tactical rect
-  as its scissor and the composition as its target; the composite, the HD art
-  and `picture_zoom`'s redraw (`prepare` clears without a world pass) do not
-  run. The same frame calls `SpriteAtlas::bind_one_pass_hd(.., one_pass)`
-  right after `begin_model_frame`.
+  draw already takes the frame-sized depth (`DepthTarget::view`), the frame's
+  tactical rect as its scissor and the composition as its target; the
+  composite, the HD art and `picture_zoom`'s redraw (`prepare` clears without
+  a world pass) do not run. The same frame calls
+  `SpriteAtlas::bind_one_pass_hd(.., one_pass)` right after
+  `begin_model_frame`.
 - `tactical_world_view` without a world pass divides the frame's
   battlefield by the zoom (`world_pixels`, the `WorldZoomPass::world_clip`
   rounding), so object admission, Z seeds and the action/rally stores keep

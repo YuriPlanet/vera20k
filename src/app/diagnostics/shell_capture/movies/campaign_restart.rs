@@ -514,7 +514,7 @@ impl RestartCapture {
             "the 0xF2 tab did not open the restate briefing"
         );
         // ALL01UMD.MAP's MISSIONMD Briefing key.
-        let expected = state.process_assets.csf_text("Brief:ALL01md");
+        let expected = state.strings.text("Brief:ALL01md");
         ensure!(
             presentation.restate_text == expected,
             "the restate briefing did not resolve Brief:ALL01md"
@@ -606,13 +606,13 @@ impl RestartCapture {
                 }
             }
             App::fullscreen_movie_key(
-                state.platform.live_modifiers,
+                state.platform.modifiers.live(),
                 &mut state.frontend.fullscreen_movie,
                 winit::keyboard::KeyCode::Escape,
                 true,
             );
             App::fullscreen_movie_key(
-                state.platform.live_modifiers,
+                state.platform.modifiers.live(),
                 &mut state.frontend.fullscreen_movie,
                 winit::keyboard::KeyCode::Escape,
                 false,
@@ -652,9 +652,7 @@ impl RestartCapture {
             }
             Step::Settling(_) | Step::Done => {}
             Step::AwaitObjective => {
-                let expected = state
-                    .process_assets
-                    .csf_label("MISSION:Sov2Obj2", "MISSION:Sov2Obj2");
+                let expected = state.strings.label("MISSION:Sov2Obj2", "MISSION:Sov2Obj2");
                 let row = state
                     .match_state
                     .match_presentation
@@ -829,7 +827,7 @@ impl RestartCapture {
                         crate::app::frontend::state::ShellMessageBoxPurpose::CampaignVictory(_)
                     )
                 {
-                    let expected = state.process_assets.csf_text("MSG:UnableMapSelect");
+                    let expected = state.strings.text("MSG:UnableMapSelect");
                     ensure!(
                         message.shell_box.body == expected,
                         "MapSelect notice has wrong text"
@@ -969,8 +967,15 @@ impl RestartCapture {
                                 "release/unrelated key answered the replay box"
                             );
                         }
-                        let modifiers = state.platform.live_modifiers;
-                        state.platform.live_modifiers = winit::keyboard::ModifiersState::ALT;
+                        // Hold Alt through the modifier-key owner, as a player's
+                        // key edge does; `paused` leaves gameplay's admission
+                        // snapshot as it was.
+                        state.platform.modifiers.record_key(
+                            &mut state.match_state.input.hotkey_modifiers,
+                            winit::keyboard::KeyCode::AltLeft,
+                            true,
+                            true,
+                        );
                         for modified in [
                             winit::keyboard::KeyCode::Enter,
                             winit::keyboard::KeyCode::NumpadEnter,
@@ -985,7 +990,12 @@ impl RestartCapture {
                                 );
                             }
                         }
-                        state.platform.live_modifiers = modifiers;
+                        state.platform.modifiers.record_key(
+                            &mut state.match_state.input.hotkey_modifiers,
+                            winit::keyboard::KeyCode::AltLeft,
+                            false,
+                            true,
+                        );
                         ensure!(App::handle_main_menu_dialog_key(state, key, true, repeat));
                         ensure!(
                             state.frontend.shell_message_box.is_none(),
@@ -999,8 +1009,8 @@ impl RestartCapture {
                         let answer_no = self.target == RestartTarget::DefeatReturned;
                         let layout = crate::ui::shell::modal::menu_message_box(
                             2,
-                            state.renderer.gpu.config.width as i32,
-                            state.renderer.gpu.config.height as i32,
+                            state.renderer.gpu.config().width as i32,
+                            state.renderer.gpu.config().height as i32,
                         );
                         let point = set_window_pointer_to_rect_center(
                             &state.renderer,

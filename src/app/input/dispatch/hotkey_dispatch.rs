@@ -36,8 +36,9 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::types::OrderMode;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::ui::sidebar::{SidebarAction, SidebarTab};
 use winit::event::ElementState;
 
@@ -59,8 +60,8 @@ pub(crate) fn handle_type_select_key_edge(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     resolution: HotkeyResolution,
     physical_code: winit::keyboard::KeyCode,
@@ -96,8 +97,8 @@ pub(crate) fn handle_type_select_key_edge(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
         );
     }
@@ -110,8 +111,8 @@ fn execute_type_select_tap(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     // `TypeSelectCommand::ExecuteTap @ 0x00732950` does nothing at all while
@@ -166,8 +167,8 @@ fn execute_type_select_tap(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
+        strings,
+        sounds,
         persistence,
         result.mutation,
         TYPE_SELECT_TAP_VOICE_POLICY,
@@ -182,7 +183,7 @@ fn execute_type_select_tap(
         diag,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         outcome.csf_key(),
     );
@@ -224,7 +225,8 @@ fn handle_hotkey_pressed_inner(
             &state.diag,
             &mut state.frontend,
             &mut state.match_state,
-            &mut state.process_assets,
+            &state.process_assets,
+            &mut state.strings,
             &mut state.audio,
             &mut state.persistence,
             command,
@@ -236,6 +238,7 @@ fn handle_hotkey_pressed_inner(
                 &mut state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
                 crate::app::input::diplomacy::DiplomacyRequest::Hotkey,
@@ -266,6 +269,7 @@ fn handle_hotkey_pressed_inner(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
     );
@@ -286,8 +290,8 @@ fn select_sidebar_tab_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     index: i32,
 ) {
@@ -310,8 +314,8 @@ fn select_sidebar_tab_command(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             tab,
         );
@@ -332,8 +336,8 @@ pub(crate) fn place_ready_building_for_tab(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     tab: SidebarTab,
 ) {
@@ -388,8 +392,8 @@ pub(crate) fn place_ready_building_for_tab(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             Vec::new(),
             false,
@@ -454,11 +458,13 @@ fn dispatch_retail_hotkey(
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &mut ProcessAssets,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     command: HotkeyCommand,
 ) {
+    let mut sounds = UiSounds::default();
     match command {
         // Held camera commands are sampled by queue_keyboard_scroll.
         HotkeyCommand::CameraUp
@@ -471,8 +477,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             crate::app::types::CategoryNavigationKind::Health,
         ),
@@ -482,8 +488,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
         ),
         HotkeyCommand::NextObject => selection_navigation::execute_object_navigation(
@@ -492,8 +498,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             selection_navigation::ObjectDirection::Next,
         ),
@@ -503,8 +509,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             selection_navigation::ObjectDirection::Previous,
         ),
@@ -518,8 +524,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
         ),
         HotkeyCommand::DeployObject => queue_deploy_undeploy_for_selected(
@@ -528,8 +534,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
         ),
         HotkeyCommand::GuardObject => queue_guard_for_selected(
@@ -538,8 +544,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
         ),
         // Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute
@@ -551,8 +557,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             0,
         ),
@@ -562,8 +568,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             1,
         ),
@@ -573,8 +579,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             2,
         ),
@@ -584,8 +590,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             3,
         ),
@@ -598,6 +604,7 @@ fn dispatch_retail_hotkey(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             SidebarAction::ToggleRepairMode,
@@ -609,6 +616,7 @@ fn dispatch_retail_hotkey(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             SidebarAction::ToggleSellMode,
@@ -672,8 +680,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             slot,
             GroupPress::Key,
@@ -684,8 +692,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             slot,
             GroupPress::Fixed(GroupPressAction::AddToSelection),
@@ -696,8 +704,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             slot,
             GroupPress::Fixed(GroupPressAction::Assign),
@@ -708,8 +716,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             slot,
             GroupPress::Fixed(GroupPressAction::Center),
@@ -745,6 +753,7 @@ fn dispatch_retail_hotkey(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
             )
@@ -755,6 +764,7 @@ fn dispatch_retail_hotkey(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         ),
@@ -774,7 +784,7 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
             false,
         ),
@@ -790,8 +800,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
         ),
         HotkeyCommand::AllToCheer => queue_house_cheer(match_state),
@@ -801,8 +811,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
             crate::app::types::CategoryNavigationKind::Veterancy,
         ),
@@ -825,8 +835,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
         ),
         #[cfg(feature = "phobos")]
@@ -839,18 +849,26 @@ fn dispatch_retail_hotkey(
                 )
             {
                 let type_id = entry.type_id.clone();
+                let mut sounds = UiSounds::default();
                 press_super_weapon(
                     platform,
                     renderer,
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    &mut audio.sfx_player,
+                    strings,
+                    &mut sounds,
                     persistence,
                     &type_id,
                     false,
                     false,
+                );
+                play_ui_sounds(
+                    frontend,
+                    match_state,
+                    process_assets,
+                    &mut audio.sfx_player,
+                    sounds,
                 );
             }
         }
@@ -860,11 +878,12 @@ fn dispatch_retail_hotkey(
                 .is_some_and(|rules| rules.sw_sidebar.toggle_key_enabled)
                 && crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation)
             {
-                crate::app::input::chrome_input::play_gui_main_button_sound(
+                play_ui_sounds(
                     frontend,
                     match_state,
                     process_assets,
                     &mut audio.sfx_player,
+                    UiSound::GuiMainButton.into(),
                 );
                 crate::app::presentation::sidebar_render::refresh_sidebar_projection(
                     platform,
@@ -873,6 +892,7 @@ fn dispatch_retail_hotkey(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                 );
@@ -884,8 +904,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
         ),
         HotkeyCommand::FpsCounter => {
@@ -897,8 +917,8 @@ fn dispatch_retail_hotkey(
             diag,
             frontend,
             match_state,
-            process_assets,
-            &mut audio.sfx_player,
+            strings,
+            &mut sounds,
             persistence,
         ),
         // A chord runs in the window owner before this dispatch; a binding on
@@ -912,7 +932,7 @@ fn dispatch_retail_hotkey(
             &mut renderer.performance_overlay,
             frontend,
             match_state,
-            process_assets,
+            strings,
             &persistence.options_profile,
             command,
         ),
@@ -925,6 +945,7 @@ fn dispatch_retail_hotkey(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         ),
@@ -964,15 +985,23 @@ fn dispatch_retail_hotkey(
         // A held key: `input::keyboard::in_game_key_edge` tracks it.
         HotkeyCommand::FormationLine => {}
         HotkeyCommand::FormationLock => {
+            let mut sounds = UiSounds::default();
             crate::app::input::context_order::toggle_formation_lock(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
+                strings,
+                &mut sounds,
+                persistence,
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
                 process_assets,
                 &mut audio.sfx_player,
-                persistence,
+                sounds,
             );
         }
         // VERA: the next left click names the drop spot.
@@ -981,15 +1010,23 @@ fn dispatch_retail_hotkey(
         HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(match_state),
         // VERA: the selected factories take turns being primary.
         HotkeyCommand::RotatePrimary => {
+            let mut sounds = UiSounds::default();
             crate::app::input::primary_rotation::hotkey_pressed(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
+                strings,
+                &mut sounds,
+                persistence,
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
                 process_assets,
                 &mut audio.sfx_player,
-                persistence,
+                sounds,
             );
         }
         // VERA: toggle relation colours — recolour the world's units and
@@ -1017,16 +1054,24 @@ fn dispatch_retail_hotkey(
             // Without an HD art pack there is nothing to show: say what it
             // needs and change nothing.
             if !crate::render::hd_art::pack_available() {
+                let mut sounds = UiSounds::default();
                 crate::app::input::messages::post_hd_art(
                     platform,
                     renderer,
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    &mut audio.sfx_player,
+                    strings,
+                    &mut sounds,
                     persistence,
                     None,
+                );
+                play_ui_sounds(
+                    frontend,
+                    match_state,
+                    process_assets,
+                    &mut audio.sfx_player,
+                    sounds,
                 );
                 return;
             }
@@ -1036,16 +1081,24 @@ fn dispatch_retail_hotkey(
                 platform,
                 &persistence.options_profile,
             );
+            let mut sounds = UiSounds::default();
             crate::app::input::messages::post_hd_art(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                &mut audio.sfx_player,
+                strings,
+                &mut sounds,
                 persistence,
                 Some(on),
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
+                process_assets,
+                &mut audio.sfx_player,
+                sounds,
             );
             log::info!("HD art: {}", if on { "on" } else { "off" });
         }
@@ -1084,6 +1137,13 @@ fn dispatch_retail_hotkey(
             );
         }
     }
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
+    );
 }
 
 /// The Performance Stats boxes follow the panel the keys showed or hid.
@@ -1115,14 +1175,14 @@ pub(crate) fn run_window_command(
     performance_overlay: &mut PerformanceOverlay,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     options_profile: &RetailOptionsProfile,
     command: HotkeyCommand,
 ) {
     match command {
-        HotkeyCommand::LockCursor => crate::app::input::cursor::toggle_cursor_confinement(platform),
+        HotkeyCommand::LockCursor => platform.toggle_cursor_confinement(),
         // A capture keeps its fixed surface.
-        HotkeyCommand::FullScreen if platform.capture_client_size.is_none() => {
+        HotkeyCommand::FullScreen if !platform.capture.running() => {
             let full_screen = platform.window.fullscreen().is_none();
             crate::app::App::set_full_screen(platform, options_profile, full_screen);
         }
@@ -1144,7 +1204,7 @@ pub(crate) fn run_window_command(
             &platform.window,
             frontend,
             match_state,
-            process_assets,
+            strings,
         ),
         _ => return,
     }
@@ -1160,8 +1220,8 @@ pub(super) fn press_super_weapon(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     section: &str,
     right: bool,
@@ -1188,13 +1248,7 @@ pub(super) fn press_super_weapon(
         right,
     );
     if gui_sound && click.gui_sound() {
-        crate::app::App::play_shell_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            |rules| rules.general.gui_build_sound.as_deref(),
-        );
+        sounds.push(UiSound::GuiBuild);
     }
     match click {
         super::superweapon_cameo::SuperWeaponClick::Refused
@@ -1225,8 +1279,8 @@ pub(super) fn press_super_weapon(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 persistence,
                 Vec::new(),
                 false,
@@ -1275,8 +1329,8 @@ pub(super) fn press_super_weapon(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             section,
             refusal,
@@ -1293,7 +1347,8 @@ pub(crate) fn dispatch_command_bar(
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
-    process_assets: &mut ProcessAssets,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     command: usize,
@@ -1309,30 +1364,46 @@ pub(crate) fn dispatch_command_bar(
                 queue_control_group_assignment(&mut match_state.sim_runtime, group, Vec::new());
                 return;
             }
+            let mut sounds = UiSounds::default();
             handle_control_group_command(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                &mut audio.sfx_player,
+                strings,
+                &mut sounds,
                 persistence,
                 group,
                 GroupPress::CommandBar,
             );
+            play_ui_sounds(
+                frontend,
+                match_state,
+                process_assets,
+                &mut audio.sfx_player,
+                sounds,
+            );
             return;
         }
         3 => {
+            let mut sounds = UiSounds::default();
             execute_type_select_tap(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
+                strings,
+                &mut sounds,
+                persistence,
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
                 process_assets,
                 &mut audio.sfx_player,
-                persistence,
+                sounds,
             );
             return;
         }
@@ -1345,15 +1416,23 @@ pub(crate) fn dispatch_command_bar(
         // TabClass::Action6D0742 calls Enter_Beacon_Placement_Mode731A30
         // directly, without the key's GameMode gate.
         7 => {
+            let mut sounds = UiSounds::default();
             crate::app::input::beacon::enter_placement_mode(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
+                strings,
+                &mut sounds,
+                persistence,
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
                 process_assets,
                 &mut audio.sfx_player,
-                persistence,
+                sounds,
             );
             return;
         }
@@ -1365,7 +1444,7 @@ pub(crate) fn dispatch_command_bar(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 persistence,
                 true,
             );
@@ -1381,6 +1460,7 @@ pub(crate) fn dispatch_command_bar(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         action,
@@ -1403,7 +1483,8 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
         &state.diag,
         &mut state.frontend,
         &mut state.match_state,
-        &mut state.process_assets,
+        &state.process_assets,
+        &mut state.strings,
         &mut state.audio,
         &mut state.persistence,
         command,
@@ -1417,15 +1498,23 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
+    let mut sounds = UiSounds::default();
     execute_type_select_tap(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        &state.strings,
+        &mut sounds,
+        &state.persistence,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        &state.persistence,
+        sounds,
     );
 }
 
@@ -1437,6 +1526,7 @@ pub(super) fn open_pause_menu(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -1458,6 +1548,7 @@ pub(super) fn open_pause_menu(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             crate::ui::pause_menu::InGameMenuState::Menu,
@@ -1477,6 +1568,7 @@ fn handle_options_hotkey(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -1498,6 +1590,7 @@ fn handle_options_hotkey(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );

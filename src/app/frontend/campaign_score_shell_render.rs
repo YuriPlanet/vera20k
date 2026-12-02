@@ -27,6 +27,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::{
@@ -46,6 +47,7 @@ pub(crate) fn render_campaign_score_page(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -136,7 +138,7 @@ pub(crate) fn render_campaign_score_page(
     let status = hovered
         .and_then(|id| dialog.control(id))
         .and_then(|control| control.tooltip_key)
-        .map(|key| process_assets.csf_text(key))
+        .map(|key| strings.text(key))
         .unwrap_or_default();
 
     {
@@ -209,7 +211,7 @@ pub(crate) fn render_campaign_score_page(
             &renderer.bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             None,
             gui,
             root,
@@ -309,7 +311,7 @@ pub(crate) fn render_campaign_score_page(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         encoder,
         destination,

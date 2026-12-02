@@ -10,7 +10,7 @@ use super::wol_lobby::{WolLobbyPaint, row_rgb};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
 use crate::render::main_menu_shell_chrome::WolPageArt;
@@ -22,7 +22,7 @@ pub(crate) fn paint_wol_buddy_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     ui: &WolBuddyPage,
     layout: &WolBuddyLayout,
     art: Option<&WolPageArt>,
@@ -73,7 +73,7 @@ pub(crate) fn paint_wol_buddy_children(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             gui,
             *child,
             scale,
@@ -115,7 +115,7 @@ pub(crate) fn paint_wol_buddy_children(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         gui,
         list,
         scale,

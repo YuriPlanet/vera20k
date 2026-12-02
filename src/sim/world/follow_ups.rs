@@ -724,6 +724,81 @@ pub(crate) enum CallFollowUp {
     /// `0x004CFA70`, from `0x004CE43C`). `registry`: whether the step read
     /// the overlay types.
     FlyStepTail { id: u64, registry: bool },
+    /// `BuildingClass::Sell_Back @ 0x00447110` (vt+0x1A0,
+    /// [`crate::sim::production::sell_back`]) of the building `id` with
+    /// `order`, which its callee made as its last act once it answered it
+    /// ([`crate::sim::production::leave_sell_back`]): the player's undeploy,
+    /// or the computer's low-credit sale, after which UpdateRepairAndPower
+    /// falls into its repair step (`0x0045080D` -> `0x00450813`,
+    /// `then_repair`). `registry`: whether the caller read the overlay
+    /// types.
+    SellBack {
+        id: u64,
+        order: crate::sim::production::SellOrder,
+        registry: bool,
+        then_repair: bool,
+    },
+    /// The end of `FactoryClass::AbandonProduction @ 0x004C9FF0`
+    /// (`0x004CA0E3..0x004CA109`) for `holder`'s factory, which
+    /// [`crate::sim::production::settle_abandoned`] makes as its last act:
+    /// inside a ScenarioInit bracket, the held `entity`'s scalar destructor
+    /// (`vt+0x20(1)`, [`Simulation::discard_constructed_limbo`]) and the
+    /// factory's held=NULL (`0x004CA0FF`).
+    AbandonTail {
+        holder: crate::sim::production::FactoryHolder,
+        entity: Option<u64>,
+    },
+    /// `HouseClass::Begin_Production @ 0x004FA350` with force
+    /// ([`crate::sim::production::enqueue_selected`]) of the type
+    /// `FactoryClass::StartNext @ 0x004CA5A0` popped from `owner`'s queue,
+    /// its last act (`0x004CA60A`), whose answer it does not read.
+    BeginProduction {
+        owner: InternedId,
+        selection: crate::sim::production::ProductionSelection,
+    },
+    /// Ares SetFirestormState (`10022590`,
+    /// [`Simulation::ares_set_firestorm_state`]) of `house` to `active`,
+    /// the last act of trigger actions 92/93 (TActionExt::Execute
+    /// `100396C0`) and, with `house`'s tech-tree recheck (House+0x1FC)
+    /// behind it when `recheck`, of SW_Firewall's Activate (`0x100715C0`)
+    /// and Deactivate (`0x100715F0`). `registry`: whether the caller passed
+    /// the overlay types.
+    FirestormState {
+        house: InternedId,
+        active: bool,
+        registry: bool,
+        recheck: bool,
+    },
+    /// Ares ImmolateVictim (destroy true,
+    /// [`Simulation::ares_immolate_victim`]) of `victim` by `owner`'s wall,
+    /// the last act of FootClass_Update's firestorm arm (`10014BA0`, hook
+    /// `0x4DA53E`).
+    ImmolateVictim {
+        owner: InternedId,
+        victim: u64,
+        registry: bool,
+    },
+    /// The FootClass passes of Ares trigger action 147
+    /// ([`Simulation::ares_kill_tagged_drivers`]) for the live trigger
+    /// `live`, giving each driver-killed Foot to `owner`: the action's last
+    /// act, which it answered at once.
+    KillDrivers {
+        live: usize,
+        owner: InternedId,
+        registry: bool,
+    },
+    /// `TechnoExt::KillDriver 100456D0` ([`Simulation::ares_replace_driver`])
+    /// of `target` for `invoker`, to `owner`, which applyKillDriver
+    /// (`10052B40`) makes as its last act, followed by the rest of the warhead
+    /// aftermath (`1004AB50`, `tail`).
+    KillDriver {
+        target: u64,
+        invoker: u64,
+        owner: InternedId,
+        remove_veterancy: bool,
+        registry: bool,
+        tail: crate::sim::vehicle_theft::AftermathTail,
+    },
 }
 
 /// A call that ends an object's life, which a callee leaves for its world
@@ -749,6 +824,11 @@ pub(crate) enum Teardown {
     /// 0x004CD5E8`, [`Simulation::fly_retreat_teardown`]): its passengers'
     /// and its own teardown.
     FlyRetreat { id: u64 },
+    /// The UnInit of a Bullet or Wave its constructor or flight retires
+    /// ([`Simulation::retire_non_entity_object`]): an Inviso bullet an Ares
+    /// firestorm burns (`0x468A3F`), a Wave's short-distance abort or
+    /// terminal first update.
+    Retire { id: u64 },
 }
 
 impl Teardown {
@@ -760,7 +840,8 @@ impl Teardown {
             Self::UnInit { id, .. } | Self::FlyRetreat { id } => Some((id, None)),
             Self::DestroyBullet { .. }
             | Self::RetireParticleSystem { .. }
-            | Self::DeleteParticleSystem { .. } => None,
+            | Self::DeleteParticleSystem { .. }
+            | Self::Retire { .. } => None,
         }
     }
 }
@@ -782,6 +863,11 @@ pub(crate) enum DamageNote {
         affects_tiberium: bool,
         origin: (u64, Option<InternedId>, InternedId),
     },
+    /// One receiver of a non-combat area hit, checked live as the area's
+    /// record walk checks it ([`Simulation::commit_noncombat_aoe_receivers`]):
+    /// a dropped object's crush (`JumpjetLocomotionClass::State5_Crash`,
+    /// `0x0054CDB5`).
+    Receiver(crate::sim::combat::combat_aoe::AreaDamageReceiver),
 }
 
 /// What a stop's self-destruct writes on the owner's locomotor after the
@@ -914,7 +1000,10 @@ impl CallFollowUp {
             | Self::ChangeOwner { id, .. }
             | Self::TeamAdd { id, .. }
             | Self::TeamJoin { id, .. }
-            | Self::CloakFieldEntry { id, .. } => Some((id, None)),
+            | Self::CloakFieldEntry { id, .. }
+            | Self::SellBack { id, .. }
+            | Self::ImmolateVictim { victim: id, .. }
+            | Self::KillDriver { target: id, .. } => Some((id, None)),
             Self::Teardown(note) => note.acted_on(),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
             Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
@@ -951,7 +1040,11 @@ impl CallFollowUp {
             | Self::Discovery(_)
             | Self::ModuleOffer { .. }
             | Self::HouseEva { .. }
-            | Self::FlyStepTail { .. } => None,
+            | Self::FlyStepTail { .. }
+            | Self::AbandonTail { .. }
+            | Self::BeginProduction { .. }
+            | Self::FirestormState { .. }
+            | Self::KillDrivers { .. } => None,
         }
     }
 }
@@ -1477,12 +1570,16 @@ impl Simulation {
                     abandoned,
                 } => {
                     crate::sim::production::settle_abandoned(
-                        self,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &mut self.production,
+                        &self.session,
+                        &mut self.houses,
                         rules,
                         owner,
                         holder,
                         abandoned,
-                        frame_effects,
                     );
                 }
                 CallFollowUp::DeleteFactory { holder } => {
@@ -1666,6 +1763,135 @@ impl Simulation {
                         frame_effects,
                     );
                 }
+                CallFollowUp::SellBack {
+                    id,
+                    order,
+                    registry,
+                    then_repair,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = crate::sim::production::sell_back(
+                        self,
+                        rules,
+                        id,
+                        order,
+                        registry,
+                        frame_effects,
+                    );
+                    if then_repair {
+                        crate::sim::production::repair_step(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.building_upgrade_art_names,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.fog,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.houses,
+                            &mut self.expiry_listeners,
+                            &mut self.map.resolved_terrain,
+                            &self.map.shared_cell_dummy,
+                            &mut self.map.overlay_grid,
+                            &mut self.map.smudge_grid,
+                            &mut self.dirty_cells,
+                            &self.power_states,
+                            &mut self.alpha_shapes,
+                            rules,
+                            id,
+                        );
+                    }
+                }
+                CallFollowUp::AbandonTail { holder, entity } => {
+                    // 4CA0E3..4CA109 brackets the scalar destructor and the
+                    // final held=NULL. The factory stays registered and holding
+                    // through the nested CanBuild/expiry callbacks; nothing
+                    // rewinds a constructor or the RNG here.
+                    let bracket = self.object_placement_scope.open();
+                    if let Some(entity) = entity {
+                        let discarded =
+                            self.discard_constructed_limbo(entity, rules, frame_effects);
+                        debug_assert!(
+                            discarded,
+                            "AbandonProduction destroys the held limbo object"
+                        );
+                    }
+                    self.production.finish_abandon(holder);
+                    self.object_placement_scope.close(bracket);
+                }
+                CallFollowUp::BeginProduction { owner, selection } => {
+                    let _ = crate::sim::production::enqueue_selected(
+                        self,
+                        rules,
+                        owner,
+                        selection,
+                        frame_effects,
+                        true,
+                    );
+                }
+                CallFollowUp::FirestormState {
+                    house,
+                    active,
+                    registry,
+                    recheck,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    self.ares_set_firestorm_state(house, active, rules, registry, frame_effects);
+                    if recheck {
+                        self.houses.request_house_tech_tree_recheck(house);
+                    }
+                }
+                CallFollowUp::ImmolateVictim {
+                    owner,
+                    victim,
+                    registry,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ =
+                        self.ares_immolate_victim(owner, victim, rules, registry, frame_effects);
+                }
+                CallFollowUp::KillDrivers {
+                    live,
+                    owner,
+                    registry,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    self.ares_kill_tagged_drivers(live, owner, rules, registry, frame_effects);
+                }
+                CallFollowUp::KillDriver {
+                    target,
+                    invoker,
+                    owner,
+                    remove_veterancy,
+                    registry,
+                    tail,
+                } => {
+                    let registry = registry.then(|| rules.overlay_registry());
+                    let _ = self.ares_replace_driver(
+                        target,
+                        Some(invoker),
+                        owner,
+                        remove_veterancy,
+                        rules,
+                        registry,
+                        frame_effects,
+                    );
+                    tail.apply(
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.substrate,
+                        target,
+                    );
+                }
             }
             self.substrate
                 .call_follow_ups
@@ -1708,6 +1934,10 @@ impl Simulation {
                 super::UninitContext::new(rules).with_effects(frame_effects),
             ),
             Teardown::FlyRetreat { id } => self.fly_retreat_teardown(id, rules, frame_effects),
+            Teardown::Retire { id } => {
+                let retired = self.retire_non_entity_object(id, super::UninitContext::new(rules));
+                debug_assert!(retired);
+            }
         }
     }
 
@@ -1745,6 +1975,14 @@ impl Simulation {
                         frame_effects,
                     );
                 }
+            }
+            DamageNote::Receiver(receiver) => {
+                let _ = self.commit_noncombat_aoe_receivers(
+                    rules,
+                    registry,
+                    &[receiver],
+                    frame_effects,
+                );
             }
         }
     }

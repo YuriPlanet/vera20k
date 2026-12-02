@@ -191,7 +191,7 @@ therefore lives in a process of its own.
    takes its arguments, ends itself after the same time limit
    (`map_picture::watch_lifetime`), and runs the same session — real
    renderer, the map's own preview place, start markers — into an offscreen GPU
-   frame (`GpuContext::new_offscreen`, `PlatformWindow::Headless`) instead of a
+   frame (`GpuContext::new_offscreen`, `PlatformWindow::headless`) instead of a
    window, and the process is killed when it finishes so the next picture starts
    from a clean map.
 4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`) and
@@ -376,7 +376,7 @@ A guest also needs the host's map in its own map library.
 - **A service, not an activity, for map pictures.** The hidden run needs a live
   GPU and the engine's asset pipeline, so it cannot be a bare executable. An
   activity would pause the game while it ran; a service does not, and the run
-  renders offscreen (`PlatformWindow::Headless`, `GpuContext::new_offscreen`)
+  renders offscreen (`PlatformWindow::headless`, `GpuContext::new_offscreen`)
   instead of needing a window. The process loads its own library, the client
   without the shell features it never uses, and the menus talk to it through a
   file rather than an Intent extra.

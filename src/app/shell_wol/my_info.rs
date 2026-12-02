@@ -18,8 +18,9 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::PageEvent;
@@ -51,7 +52,7 @@ fn auto_login_names(frontend: &FrontendState, game_config: Option<&GameConfig>) 
 fn country_rows(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Vec<MyInfoRow> {
     let items = crate::app::state::active_rules(frontend, match_state)
         .map(crate::ui::skirmish_shell::country_choices)
@@ -63,12 +64,12 @@ fn country_rows(
                 crate::app::frontend::skirmish_shell_render::combo_item_label(
                     frontend,
                     match_state,
-                    process_assets,
+                    strings,
                     item,
                 ),
                 crate::app::frontend::skirmish_shell_render::side_item_data_for_country(country),
             ),
-            _ => MyInfoRow::text(process_assets.csf_text("GUI:RandomEx"), -2),
+            _ => MyInfoRow::text(strings.text("GUI:RandomEx"), -2),
         })
         .collect()
 }
@@ -79,7 +80,7 @@ fn country_rows(
 fn color_rows(
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
 ) -> Vec<MyInfoRow> {
     crate::ui::skirmish_shell::available_color_choices(
         crate::app::state::lobby_colors(frontend, match_state),
@@ -97,7 +98,7 @@ fn color_rows(
             crate::app::frontend::skirmish_shell_render::combo_item_label(
                 frontend,
                 match_state,
-                process_assets,
+                strings,
                 item,
             ),
             -2,
@@ -115,22 +116,18 @@ pub(super) fn open(
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
     let nickname = frontend.wol_account.nickname.clone();
-    let persona = super::persona::load(
-        frontend.wol.as_ref(),
-        game_config,
-        process_assets,
-        &nickname,
-    );
-    let texts = super::persona::profile_texts(process_assets, &nickname, &persona);
+    let persona = super::persona::load(frontend.wol.as_ref(), game_config, strings, &nickname);
+    let texts = super::persona::profile_texts(strings, &nickname, &persona);
     let auto_login = auto_login_names(frontend, game_config);
-    let default_text = process_assets.csf_text(DEFAULT_KEY);
-    let unknown = process_assets.csf_text(UNKNOWN_STATS_KEY);
-    let countries = country_rows(frontend, match_state, process_assets);
-    let colors = color_rows(frontend, match_state, process_assets);
+    let default_text = strings.text(DEFAULT_KEY);
+    let unknown = strings.text(UNKNOWN_STATS_KEY);
+    let countries = country_rows(frontend, match_state, strings);
+    let colors = color_rows(frontend, match_state, strings);
     let Some(visit) = frontend.wol.as_ref() else {
         return;
     };
@@ -180,23 +177,15 @@ pub(super) fn open(
 pub(super) fn locale_count(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     count: i32,
 ) {
     let nickname = frontend.wol_account.nickname.clone();
-    let persona = super::persona::load(
-        frontend.wol.as_ref(),
-        game_config,
-        process_assets,
-        &nickname,
+    let persona = super::persona::load(frontend.wol.as_ref(), game_config, strings, &nickname);
+    let rows = crate::ui::wol_persona::locale_rows(
+        (0..count.max(0)).map(|locale| (locale, strings.text(&format!("WOL:Locale{locale:02}")))),
     );
-    let rows = crate::ui::wol_persona::locale_rows((0..count.max(0)).map(|locale| {
-        (
-            locale,
-            process_assets.csf_text(&format!("WOL:Locale{locale:02}")),
-        )
-    }));
     let rows = (rows.into_iter())
         .map(|row| MyInfoRow::text(row.text, row.locale))
         .collect();
@@ -266,16 +255,16 @@ pub(crate) fn drop_down(
 fn apply(
     frontend: &mut FrontendState,
     game_config: Option<&GameConfig>,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     action: MyInfoAction,
 ) -> Option<ClientStep> {
     let nickname = frontend.wol_account.nickname.clone();
     // LoadRecord, the setter, then SaveProfileToINI (dirty only).
     let write = |wol: Option<&WolVisit>, set: &dyn Fn(&mut WolPersona)| {
-        let mut record = super::persona::load(wol, game_config, process_assets, &nickname);
+        let mut record = super::persona::load(wol, game_config, strings, &nickname);
         set(&mut record);
-        super::persona::save(wol, game_config, process_assets, &mut record, &nickname);
+        super::persona::save(wol, game_config, strings, &mut record, &nickname);
     };
     match action {
         MyInfoAction::Nickname { slot } => {
@@ -297,9 +286,8 @@ fn apply(
             let account = &mut frontend.wol_account;
             account.nickname = name.clone();
             account.nickname_allocated = slot != -1 && !name.is_empty();
-            let persona =
-                super::persona::load(frontend.wol.as_ref(), game_config, process_assets, &name);
-            let texts = super::persona::profile_texts(process_assets, &name, &persona);
+            let persona = super::persona::load(frontend.wol.as_ref(), game_config, strings, &name);
+            let texts = super::persona::profile_texts(strings, &name, &persona);
             let auto_login = auto_login_names(frontend, game_config);
             let persona = view(&persona);
             with_page(frontend, renderer, |page, gui, root| {
@@ -359,9 +347,8 @@ fn apply(
             }
             // 0x77A8D0's clear is repainted at once by the default record
             // (0x00778710) through 0x77A9F0 with no name.
-            let default =
-                super::persona::load(frontend.wol.as_ref(), game_config, process_assets, "");
-            let texts = super::persona::profile_texts(process_assets, "", &default);
+            let default = super::persona::load(frontend.wol.as_ref(), game_config, strings, "");
+            let texts = super::persona::profile_texts(strings, "", &default);
             let default = view(&default);
             with_page(frontend, renderer, |page, gui, root| {
                 page.refresh(gui, root, &default, texts)
@@ -416,33 +403,33 @@ pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     sync(&mut frontend.shell_controller, renderer);
-    leaf::pointer(
-        frontend,
-        window,
-        match_state,
-        process_assets,
-        sfx_player,
-        Pointer::Move,
-    );
+    leaf::pointer(frontend, window, match_state, sounds, Pointer::Move);
 }
 
 pub(super) fn mouse(state: &mut AppState, pressed: bool) {
     if sync(&mut state.frontend.shell_controller, &state.renderer).is_none() {
         return;
     }
-    for event in leaf::pointer(
+    let mut sounds = UiSounds::default();
+    let events = leaf::pointer(
         &mut state.frontend,
         &state.platform.window,
         &state.match_state,
+        &mut sounds,
+        if pressed { Pointer::Down } else { Pointer::Up },
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
-        if pressed { Pointer::Down } else { Pointer::Up },
-    ) {
+        sounds,
+    );
+    for event in events {
         // CBN_SELCHANGE, a box's BS_AUTOCHECKBOX flip, a released button.
         let action = with_page(
             &mut state.frontend,
@@ -460,8 +447,8 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
             Some(Some(action)) => {
                 let step = apply(
                     &mut state.frontend,
-                    state.platform.game_config.as_ref(),
-                    &state.process_assets,
+                    state.platform.game_config(),
+                    &state.strings,
                     &state.renderer,
                     action,
                 );

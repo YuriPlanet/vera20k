@@ -10,6 +10,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::{AppState, PlatformState};
 use crate::sim::replay::{ReplayLog, ScenarioPauseInput, ScenarioServiceInput};
 use crate::sim::scenario_session::ScenarioPauseChange;
@@ -147,6 +148,7 @@ pub(crate) fn poll(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     wall_ms: u64,
@@ -168,6 +170,7 @@ pub(crate) fn poll(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             ScenarioPauseInput::ExpireTimedPause,
@@ -186,6 +189,7 @@ pub(crate) fn apply_pause_service(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     input: ScenarioPauseInput,
@@ -214,6 +218,7 @@ pub(crate) fn apply_pause_service(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                     true,
@@ -230,6 +235,7 @@ pub(crate) fn apply_pause_service(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                     false,

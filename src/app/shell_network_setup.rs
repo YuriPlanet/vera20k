@@ -32,9 +32,9 @@ pub(crate) use actions::{
 pub(crate) use view::view;
 pub(crate) use wol::{
     WolStartUser, balance_teams, guest_users_listed, kicked_key, local_left, map_status,
-    play_player_left, player_choices, player_ready, resident_seed, send_first_choices, user_joined,
-    user_kicked, user_left, verify, verify_layout, verify_mismatch_parts, verify_pointer,
-    verify_poll_scroll, verify_sync,
+    player_choices, player_ready, resident_seed, send_first_choices, user_joined, user_kicked,
+    user_left, verify, verify_layout, verify_mismatch_parts, verify_pointer, verify_poll_scroll,
+    verify_sync,
 };
 
 use super::{App, AppState};
@@ -48,6 +48,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::scenario_catalog::ScenarioCatalog;
+use crate::app::strings::Strings;
 use crate::skirmish_launch::{SkirmishHumanSlot, SkirmishLaunchSession};
 use crate::ui::multiplayer_setup::{MultiplayerSetupState, SetupDialog, SetupFlavor};
 use crate::ui::wol_chat::WolChatLine;
@@ -693,11 +694,19 @@ fn chat_notice(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     key: &str,
     args: &[crate::assets::csf_file::CsfArg],
 ) {
-    let text = crate::assets::csf_file::format_csf(&process_assets.csf_label(key, key), args);
-    room_notice(renderer, frontend, match_state, process_assets, &text);
+    let text = crate::assets::csf_file::format_csf(&strings.label(key, key), args);
+    room_notice(
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        &text,
+    );
 }
 
 fn room_notice(
@@ -705,6 +714,7 @@ fn room_notice(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     text: &str,
 ) {
     crate::app::shell_lan::append_room_chat(
@@ -712,6 +722,7 @@ fn room_notice(
         frontend,
         match_state,
         process_assets,
+        strings,
         crate::ui::lan_shell::LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -767,6 +778,7 @@ fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
             &mut state.frontend,
             &mut state.match_state,
             &mut state.process_assets,
+            &state.strings,
             &mut state.audio.sfx_player,
             &mut state.persistence.options_profile,
         );
@@ -860,7 +872,7 @@ impl App {
         // later chain; LAN BC runs them here.
         if !dialog.wol()
             && let Err(error) = cooperative::host_opened(
-                state.platform.game_config.as_ref(),
+                state.platform.game_config(),
                 &mut state.frontend,
                 &mut state.match_state.session,
                 &state.process_assets,
@@ -1044,7 +1056,7 @@ fn install_setup(
             .and_then(|launch| launch.selected_map_file.clone())
         {
             let metadata = local_map_metadata(
-                platform.game_config.as_ref(),
+                platform.game_config(),
                 &frontend.scenario_catalog,
                 process_assets,
                 &file,
@@ -1068,7 +1080,7 @@ fn install_setup(
     frontend.multiplayer_setup = Some(setup_ui);
     let mut protocol = NetworkSetupProtocol::new(dialog, quick_match);
     if dialog.modern && !quick_match {
-        protocol.campaign_catalog = campaign_room::discover(platform.game_config.as_ref());
+        protocol.campaign_catalog = campaign_room::discover(platform.game_config());
     }
     // VERA's online room publishes its host's Watching from Create Game,
     // also when it comes back after a match; Quick Match's lobby decides.
@@ -1116,11 +1128,12 @@ pub(crate) fn show_statics(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) {
-    let Some(view) = view(renderer, frontend, match_state, process_assets) else {
+    let Some(view) = view(renderer, frontend, match_state, process_assets, strings) else {
         return;
     };
-    let heading = process_assets.csf_label(view.page().title_key, view.page().title_key);
+    let heading = strings.label(view.page().title_key, view.page().title_key);
     if let Some(ui) = frontend.multiplayer_setup.as_mut() {
         ui.statics
             .show(&heading, &view.mode_label, &view.map_label, Instant::now());
@@ -1239,6 +1252,7 @@ pub(crate) fn show_room(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
 ) {
     let dialog = dialog(frontend, match_state);
     show_dialog(window, frontend, dialog);
@@ -1247,6 +1261,7 @@ pub(crate) fn show_room(
         frontend,
         match_state,
         process_assets,
+        strings,
     );
 }
 

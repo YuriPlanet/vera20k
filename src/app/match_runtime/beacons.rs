@@ -21,6 +21,7 @@
 //! [`crate::app::presentation::beacon_labels`].
 
 use crate::app::match_runtime::session::SessionMode;
+use crate::app::ui_sound::UiSounds;
 use crate::net::lan_messages::ingame::BeaconRecord;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
 
@@ -378,8 +379,8 @@ pub(crate) fn place_beacon(
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    strings: &crate::app::strings::Strings,
+    sounds: &mut UiSounds,
     persistence: &crate::app::persistence::PersistenceState,
     house: usize,
     coord: [i32; 3],
@@ -419,8 +420,8 @@ pub(crate) fn place_beacon(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 persistence,
                 HudMessage::BeaconHelp("TXT_BEACON_HELP1"),
             );
@@ -430,8 +431,8 @@ pub(crate) fn place_beacon(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 persistence,
                 HudMessage::BeaconHelp("TXT_BEACON_HELP2"),
             );
@@ -614,8 +615,8 @@ pub(crate) fn local_player_defeated(
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    strings: &crate::app::strings::Strings,
+    sounds: &mut UiSounds,
     persistence: &crate::app::persistence::PersistenceState,
 ) {
     if let Some(local) = local_house_index(&match_state.sim_runtime) {
@@ -627,8 +628,8 @@ pub(crate) fn local_player_defeated(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
+        strings,
+        sounds,
         persistence,
         crate::app::input::beacon::BeaconModeRequest::Off,
     );
@@ -643,8 +644,8 @@ pub(crate) fn receive(
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    strings: &crate::app::strings::Strings,
+    sounds: &mut UiSounds,
     persistence: &crate::app::persistence::PersistenceState,
     record: BeaconRecord,
 ) {
@@ -660,8 +661,8 @@ pub(crate) fn receive(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     persistence,
                     house,
                     coord,

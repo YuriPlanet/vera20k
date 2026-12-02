@@ -279,7 +279,7 @@ pub(crate) fn append_online_records(
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) {
-    let Some(config) = platform.game_config.as_ref() else {
+    let Some(config) = platform.game_config() else {
         return;
     };
     if frontend.map_library.maps.is_empty() {
@@ -422,6 +422,7 @@ pub(crate) fn briefing(
     platform: &crate::app::PlatformState,
     frontend: &crate::app::frontend::state::FrontendState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     record_index: usize,
 ) -> Option<String> {
     let record = frontend.scenario_catalog.records().get(record_index)?;
@@ -431,11 +432,11 @@ pub(crate) fn briefing(
         }
         SkirmishScenarioSource::Bundled => crate::map::basic::briefing_text_with_csf(
             catalog_header(frontend, record_index)?,
-            process_assets.csf.as_ref(),
+            strings.table(),
         ),
         SkirmishScenarioSource::ArchiveMap => crate::map::basic::briefing_text_with_csf(
             process_assets.manager()?.get_ref(&record.file_name)?,
-            process_assets.csf.as_ref(),
+            strings.table(),
         ),
         SkirmishScenarioSource::LooseMap(_) => {
             let path = crate::map::source::local_map_path(
@@ -444,7 +445,7 @@ pub(crate) fn briefing(
             )
             .ok()?;
             let bytes = crate::util::file_system::read(path).ok()?;
-            crate::map::basic::briefing_text_with_csf(&bytes, process_assets.csf.as_ref())
+            crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
         }
         _ => None,
     }
@@ -519,8 +520,7 @@ fn save_favorites(
 
 fn favorites_path(platform: &crate::app::PlatformState) -> Option<std::path::PathBuf> {
     platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.settings_dir().join(FAVORITES_FILE))
 }
 
@@ -751,8 +751,7 @@ fn keep_map_and_list(
     bytes: &[u8],
 ) -> Result<(std::path::PathBuf, usize)> {
     let (ra2_dir, maps_dir) = platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| {
             (
                 config.paths.ra2_dir.clone(),
@@ -900,8 +899,7 @@ fn list_kept_file(
 /// Reads the catalog in the background.
 fn start_catalog(platform: &crate::app::PlatformState) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
     let cache = platform
-        .game_config
-        .as_ref()
+        .game_config()
         .map(|config| config.paths.settings_dir().to_path_buf())?;
     crate::app::worker::spawn(
         "vera-map-library",

@@ -15,6 +15,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::app::sidebar_projection::SidebarViewInputs;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::sim::production;
 use crate::ui::sidebar::{self, ArtKey, SidebarPart, SidebarView};
 
@@ -29,6 +30,7 @@ use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::ui::game_screen::GameScreen;
 
 // ---------------------------------------------------------------------------
@@ -181,6 +183,7 @@ pub(crate) fn refresh_sidebar_projection(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -191,6 +194,7 @@ pub(crate) fn refresh_sidebar_projection(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         false,
@@ -207,6 +211,7 @@ pub(crate) fn republish_sidebar_projection(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -217,6 +222,7 @@ pub(crate) fn republish_sidebar_projection(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         true,
@@ -236,7 +242,7 @@ pub(crate) fn sidebar_layout_spec(
     let theme = current_sidebar_theme(frontend, match_state);
     // VERA-only: a map picture is taken with the original interface, whose
     // battlefield its tiles are cut for.
-    let map_picture = platform.capture_presentation.map_picture;
+    let map_picture = platform.capture.map_picture();
     let mut spec = crate::ui::sidebar::SidebarChromeLayoutSpec::for_theme_and_positions(
         theme,
         gdi_positions(frontend, match_state),
@@ -257,7 +263,7 @@ pub(crate) fn sidebar_layout_spec(
     // VERA's own: the player's cameo columns, laid inside the width the
     // layout leaves. After the layout, so the player's choice draws; a
     // capture keeps the original's two so its pictures stay reproducible.
-    let columns = if platform.capture_client_size.is_some() {
+    let columns = if platform.capture.running() {
         2
     } else {
         persistence.options_profile.sidebar_columns.count()
@@ -359,7 +365,7 @@ pub(crate) fn refresh_added_parts(
     frontend: &FrontendState,
     match_state: &mut MatchState,
 ) {
-    let map_picture = platform.capture_presentation.map_picture;
+    let map_picture = platform.capture.map_picture();
     let added = side_layout(frontend, match_state)
         .filter(|_| !map_picture)
         .map(|layout| layout.added().clone());
@@ -394,6 +400,7 @@ fn refresh_projection(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     reuse_sim_inputs: bool,
@@ -405,6 +412,7 @@ fn refresh_projection(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
     );
@@ -493,7 +501,7 @@ fn refresh_projection(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
         owner,
         &inputs.sw_views,
@@ -520,7 +528,7 @@ fn refresh_projection(
         .cameo_candidates(
             sim,
             rules,
-            process_assets.csf.as_ref(),
+            strings.table(),
             owner,
             &inputs,
             &right_sw_views,
@@ -569,15 +577,23 @@ fn refresh_projection(
             &mut match_state.match_audio,
             crate::app::input::sidebar_eva::EVA_NEW_CONSTRUCTION_OPTIONS,
         );
+        let mut sounds = UiSounds::default();
         crate::app::input::messages::post_eva_new_construction(
             platform,
             renderer,
             diag,
             frontend,
             match_state,
+            strings,
+            &mut sounds,
+            persistence,
+        );
+        play_ui_sounds(
+            frontend,
+            match_state,
             process_assets,
             &mut audio.sfx_player,
-            persistence,
+            sounds,
         );
     }
 
@@ -660,7 +676,7 @@ fn refresh_projection(
         .sidebar_projection
         .view_holds_for(&view_inputs);
     if !holds || crate::sim::live_read_check_enabled() {
-        let view = build_view(frontend, match_state, process_assets, &view_inputs, owner);
+        let view = build_view(frontend, match_state, strings, &view_inputs, owner);
         let projection = &mut match_state.match_presentation.sidebar_projection;
         if holds {
             assert_eq!(
@@ -684,7 +700,7 @@ fn refresh_projection(
 fn build_view(
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     inputs: &SidebarViewInputs,
     owner: crate::sim::intern::InternedId,
 ) -> SidebarView {
@@ -760,7 +776,7 @@ fn build_view(
         let entries = crate::app::presentation::observer_strip::observer_entries(
             frontend,
             match_state,
-            process_assets,
+            strings,
             sim,
             houses,
         );
@@ -1355,7 +1371,7 @@ pub(crate) fn prepare_smooth_sidebar(
     match_state: &mut MatchState,
     persistence: &PersistenceState,
 ) {
-    let scale = (persistence.smooth_sidebar(platform.capture_choices())
+    let scale = (persistence.smooth_sidebar(platform.capture.choices())
         || crate::app::state::hd_art_on(persistence).0)
         .then(|| {
             crate::app::state::sidebar_frame(
@@ -1464,6 +1480,7 @@ fn refresh_radar_animation_source(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -1476,6 +1493,7 @@ fn refresh_radar_animation_source(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             wall_ms,
@@ -1507,8 +1525,8 @@ fn refresh_radar_animation_source(
     let presentation = &mut match_state.match_presentation;
     if let Some(radar) = presentation.radar_anim.as_mut() {
         if !radar.replace_frames(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             &renderer.batch_renderer,
             frames,
             width,
@@ -1518,8 +1536,8 @@ fn refresh_radar_animation_source(
         }
     } else {
         presentation.radar_anim = crate::render::radar::anim::RadarAnimState::new(
-            &renderer.gpu.device,
-            &renderer.gpu.queue,
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
             &renderer.batch_renderer,
             frames,
             width,
@@ -1547,6 +1565,7 @@ fn refresh_radar_animation_source(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             wall_ms,

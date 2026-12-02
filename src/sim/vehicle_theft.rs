@@ -17,7 +17,9 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::entity_object_type;
 use crate::sim::{mission::MissionType, world::Simulation};
+pub(crate) use driver_kill::AftermathTail;
 pub(crate) use driver_kill::ares_can_kill_driver;
+pub(crate) use driver_kill::ares_driver_kill_aftermath;
 pub(crate) use driver_kill::update_ares_driver_killed_mission;
 
 mod driver_kill;

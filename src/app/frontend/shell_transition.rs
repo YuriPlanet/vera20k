@@ -26,6 +26,7 @@ use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::menu_page::MenuPageSpec;
 
 use crate::app::frontend::state::FrontendState;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use crate::render::gpu::GpuContext;
 pub(crate) use crate::ui::shell::slide::{
     ColumnDraw, PanelArt, ShellFrameWave, SlideColumn, WaveDirection,
@@ -194,7 +195,7 @@ fn new_wave(
     // `right_panel_rects(window)` to reach the same count. Retail 640/800
     // keep the live window's own rows, but for Options where they are too
     // few for its column: that page is fitted there too.
-    let config = &gpu.config;
+    let config = gpu.config();
     let (width, height) = (config.width as i32, config.height as i32);
     let fitted = crate::app::frontend::shell_layout::fills_window(gpu)
         || (kind == ShellSlideKind::MainMenu
@@ -417,6 +418,7 @@ pub(crate) fn drive_shell_entry(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     now: Instant,
 ) -> Option<ShellSlideKind> {
@@ -433,11 +435,16 @@ pub(crate) fn drive_shell_entry(
             frontend.shell_status_line.reset();
             let wave = new_wave(&renderer.gpu, frontend, kind, WaveDirection::SlideIn);
             frontend.shell_first_paint_slide = Some(wave);
-            crate::app::App::play_shell_slide_in_sound(
+            // The first-paint slide-in cue ([AudioVisual] GUIMoveInSound,
+            // stock `MenuSlideIn`), once at the start of each allow-listed
+            // shell dialog's controls-reveal slide; silent while the key is
+            // empty or unset.
+            play_ui_sounds(
                 frontend,
                 match_state,
                 process_assets,
                 sfx_player,
+                UiSound::GuiMoveIn.into(),
             );
         }
     }
@@ -448,18 +455,24 @@ pub(crate) fn drive_shell_entry(
         return None;
     }
     frontend.shell_first_paint_slide = None;
-    // The slide-in's end cue precedes its SHOW completion (`0x00607F59`).
-    crate::app::App::play_shell_slide_completion_sound(
+    // The slide-in's end cue precedes its SHOW completion (`0x00607F59`):
+    // `ShellButtonSlideSound`, which the slide engine `0x006071E0` plays as
+    // a slide-in ends, before the dialog's SHOW completion `0x4EC`
+    // (`0x00607F46..0x00607F9B`); a slide-out ends with `0x4ED` and no
+    // sound. Stock rules leave the key empty, so this is silent there.
+    play_ui_sounds(
         frontend,
         match_state,
         process_assets,
         sfx_player,
+        UiSound::ShellButtonSlide.into(),
     );
     show_completion(
         renderer,
         frontend,
         match_state,
         process_assets,
+        strings,
         sfx_player,
         kind,
         now,
@@ -474,6 +487,7 @@ fn show_completion(
     frontend: &mut FrontendState,
     match_state: &MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     kind: ShellSlideKind,
     now: Instant,
@@ -488,13 +502,13 @@ fn show_completion(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
             );
         }
         ShellSlideKind::Skirmish => {
             let (title, game_type, map_label) =
                 crate::app::frontend::skirmish_shell_render::skirmish_right_panel_label_strings(
-                    frontend,
-                    process_assets,
+                    frontend, strings,
                 );
             let statics = &mut frontend.skirmish_shell_state.statics;
             return statics.show(&title, &game_type, &map_label, now);
@@ -502,7 +516,7 @@ fn show_completion(
         // Choose Map `0x6B`, whose statics outlive the random-map dialog, and
         // `0x105`, whose statics outlive the seed browser.
         ShellSlideKind::ChooseMap | ShellSlideKind::RandomMap => {
-            let title = active_page_title_text(frontend, process_assets, kind);
+            let title = active_page_title_text(frontend, strings, kind);
             let shell = &mut frontend.skirmish_shell_state;
             let statics = if kind == ShellSlideKind::ChooseMap {
                 shell
@@ -553,14 +567,13 @@ fn show_completion(
             }
             crate::app::frontend::score_shell_render::score_title_text(
                 &frontend.score_page,
-                process_assets,
+                strings,
             )
         }
         ShellSlideKind::MainMenu => {
-            crate::app::frontend::main_menu_shell_render::main_menu_title_text(process_assets)
-                .into_owned()
+            crate::app::frontend::main_menu_shell_render::main_menu_title_text(strings).into_owned()
         }
-        _ => active_page_title_text(frontend, process_assets, kind),
+        _ => active_page_title_text(frontend, strings, kind),
     };
     // The family pages' heading 0x694 and status line 0x695.
     frontend.shell_page_title.set_text(&heading, now);

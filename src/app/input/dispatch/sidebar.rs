@@ -21,7 +21,8 @@ use crate::app::persistence::PersistenceState;
 use crate::app::presentation::sidebar_render::current_sidebar_view;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
 use crate::ui::game_screen::GameScreen;
@@ -178,8 +179,8 @@ fn sidebar_cameo_press(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     type_id: &str,
     press: sidebar_eva::CameoPress,
@@ -249,13 +250,7 @@ fn sidebar_cameo_press(
         && super::build_repeat::repeats(category);
     let repeat = &mut match_state.input.build_repeat;
     if ctrl_repeat && repeat.stop(type_id) {
-        crate::app::App::play_shell_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            |rules| rules.general.gui_build_sound.as_deref(),
-        );
+        sounds.push(UiSound::GuiBuild);
         return;
     }
     match click.order {
@@ -274,13 +269,7 @@ fn sidebar_cameo_press(
         match_state.input.cancel_building_placement();
     }
     if click.sound {
-        crate::app::App::play_shell_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
-            sfx_player,
-            |rules| rules.general.gui_build_sound.as_deref(),
-        );
+        sounds.push(UiSound::GuiBuild);
     }
     if let Some(line) = click.eva {
         push_local_eva(&mut match_state.match_audio, line);
@@ -293,8 +282,8 @@ fn sidebar_cameo_press(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             line,
             type_id,
@@ -309,8 +298,8 @@ fn sidebar_cameo_press(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 persistence,
                 type_id,
                 sidebar_eva::is_structure_strip(category),
@@ -405,8 +394,8 @@ fn sidebar_cameo_press(
                             diag,
                             frontend,
                             match_state,
-                            process_assets,
-                            sfx_player,
+                            strings,
+                            sounds,
                             persistence,
                             queued,
                             false,
@@ -418,8 +407,8 @@ fn sidebar_cameo_press(
                         diag,
                         frontend,
                         match_state,
-                        process_assets,
-                        sfx_player,
+                        strings,
+                        sounds,
                         persistence,
                         type_id,
                         copies,
@@ -431,8 +420,8 @@ fn sidebar_cameo_press(
                             diag,
                             frontend,
                             match_state,
-                            process_assets,
-                            sfx_player,
+                            strings,
+                            sounds,
                             persistence,
                             queued,
                             1,
@@ -445,8 +434,8 @@ fn sidebar_cameo_press(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     persistence,
                     type_id,
                     repeat,
@@ -460,28 +449,22 @@ fn sidebar_cameo_press(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 persistence,
                 type_id,
             );
             // Select6AB1D4 plays GUIBuildSound again before this ABANDON.
             if let Some(all) = click.then_abandon {
-                crate::app::App::play_shell_rules_sound(
-                    frontend,
-                    match_state,
-                    process_assets,
-                    sfx_player,
-                    |rules| rules.general.gui_build_sound.as_deref(),
-                );
+                sounds.push(UiSound::GuiBuild);
                 cancel_build_by_type(
                     platform,
                     renderer,
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     persistence,
                     type_id,
                     all,
@@ -495,8 +478,8 @@ fn sidebar_cameo_press(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
+                strings,
+                sounds,
                 persistence,
                 type_id,
                 all,
@@ -534,8 +517,8 @@ fn sidebar_cameo_press(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     persistence,
                     type_id,
                     false,
@@ -572,8 +555,8 @@ fn sidebar_cameo_press(
                         diag,
                         frontend,
                         match_state,
-                        process_assets,
-                        sfx_player,
+                        strings,
+                        sounds,
                         persistence,
                         &owner,
                         Command::SynchronizedRecord { record },
@@ -604,8 +587,8 @@ fn sidebar_cameo_press(
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    strings,
+                    sounds,
                     persistence,
                     Vec::new(),
                     false,
@@ -646,6 +629,7 @@ pub(crate) fn apply_sidebar_action(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     action: SidebarAction,
@@ -657,6 +641,7 @@ pub(crate) fn apply_sidebar_action(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         action,
@@ -671,6 +656,7 @@ fn apply_sidebar_action_inner(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     action: SidebarAction,
@@ -689,6 +675,7 @@ fn apply_sidebar_action_inner(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         ),
@@ -698,6 +685,7 @@ fn apply_sidebar_action_inner(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             crate::app::input::diplomacy::DiplomacyRequest::SidebarButton,
@@ -717,34 +705,50 @@ fn apply_sidebar_action_inner(
             } else {
                 sidebar_eva::CameoPress::Left
             };
+            let mut sounds = UiSounds::default();
             sidebar_cameo_press(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                &mut audio.sfx_player,
+                strings,
+                &mut sounds,
                 persistence,
                 &type_id,
                 press,
                 at_build_limit,
                 shift,
             );
+            play_ui_sounds(
+                frontend,
+                match_state,
+                process_assets,
+                &mut audio.sfx_player,
+                sounds,
+            );
         }
         SidebarAction::SuperWeaponPress { section, right } => {
+            let mut sounds = UiSounds::default();
             press_super_weapon(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                &mut audio.sfx_player,
+                strings,
+                &mut sounds,
                 persistence,
                 &section,
                 right,
                 true,
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
+                process_assets,
+                &mut audio.sfx_player,
+                sounds,
             );
         }
         SidebarAction::ToggleRepairMode | SidebarAction::ToggleSellMode => {
@@ -773,30 +777,46 @@ fn apply_sidebar_action_inner(
                     match_state.input.targeting_mode = None;
                     match_state.input.building_placement_preview = None;
                 }
+                let mut sounds = UiSounds::default();
                 queue_selection_snapshot_command(
                     platform,
                     renderer,
                     diag,
                     frontend,
                     match_state,
-                    process_assets,
-                    &mut audio.sfx_player,
+                    strings,
+                    &mut sounds,
                     persistence,
                     Vec::new(),
                     false,
                 );
+                play_ui_sounds(
+                    frontend,
+                    match_state,
+                    process_assets,
+                    &mut audio.sfx_player,
+                    sounds,
+                );
             }
         }
         SidebarAction::Deploy => {
+            let mut sounds = UiSounds::default();
             queue_deploy_undeploy_for_selected(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
+                strings,
+                &mut sounds,
+                persistence,
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
                 process_assets,
                 &mut audio.sfx_player,
-                persistence,
+                sounds,
             );
         }
     }

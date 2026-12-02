@@ -11,7 +11,7 @@ use super::wol_lobby::POPUP_DEPTHS;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::Material;
@@ -29,7 +29,7 @@ pub(super) fn push_game_options_box(
     bit_font: &BitFont,
     frontend: &mut FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
     layout: &GameOptionsLayout,
 ) {
@@ -55,7 +55,7 @@ pub(super) fn push_game_options_box(
         scale,
         POPUP_DEPTHS,
     ));
-    let text_of = |id: i32| (id == ok_id).then(|| process_assets.csf_label("GUI:OK", "OK"));
+    let text_of = |id: i32| (id == ok_id).then(|| strings.label("GUI:OK", "OK"));
     let pressed_of = |id: i32| (id == ok_id).then_some(ok_pressed);
     let ok_style = GuiStyle {
         buttons: ButtonArt::Modal,
@@ -70,7 +70,7 @@ pub(super) fn push_game_options_box(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             atlas,
             gui,
             ok,
@@ -86,7 +86,7 @@ pub(super) fn push_game_options_box(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         atlas,
         gui,
         root,

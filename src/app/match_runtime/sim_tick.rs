@@ -24,8 +24,10 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 
 use crate::app::types::SIM_TICK_MS;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::map::terrain;
 use crate::sim::production;
 use crate::sim::replay::ReplayLog;
@@ -299,6 +301,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         wall_ms,
@@ -339,16 +342,24 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // 0x0055D0C5: the router runs the mode's +0xA0 before GameExit.
     let cooperative = crate::app::cooperative_round::applies(&state.match_state);
     if cooperative {
+        let mut sounds = UiSounds::default();
         crate::app::cooperative_round::mission_ended(
             &state.platform,
             &state.renderer,
             &state.diag,
             &mut state.frontend,
             &mut state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &state.strings,
+            &mut sounds,
             &state.persistence,
             elapsed_score_ticks,
+        );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
         );
     }
     // The match's own verdict presentation (`[EndGameScreens]`): the country's
@@ -364,7 +375,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // A custom country's entry still holds even if it has no picture.
     let custom_banner = state.persistence.options_profile.custom_end_game_banner && entry.is_some();
     let visible_skirmish = state.match_state.session_mode() == SessionMode::Skirmish
-        && !state.platform.window_hidden
+        && !state.platform.focus.window_hidden()
         && crate::app::presentation::outcome_banner::visible_verdict(&state.match_state)
             == Some(outcome);
     let hold_banner = state
@@ -407,6 +418,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
                 build_campaign_score_screen_model(
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence.options_profile,
                     elapsed_score_ticks,
                 )
@@ -416,6 +428,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
                     &state.frontend,
                     &state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &state.persistence.options_profile,
                     elapsed_seconds,
                     false,
@@ -547,6 +560,7 @@ pub(crate) fn play_outcome_eva(
 fn build_campaign_score_screen_model(
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     profile: &RetailOptionsProfile,
     elapsed_score_ticks: i32,
 ) -> crate::ui::campaign_score_shell::CampaignScoreScreenModel {
@@ -590,7 +604,7 @@ fn build_campaign_score_screen_model(
         &match_state.map_ranking,
         houses.unwrap_or_default(),
         side,
-        |key| resolve_campaign_score_label(process_assets, key),
+        |key| resolve_campaign_score_label(strings, key),
     );
     model.theme = process_assets
         .side_score_theme(
@@ -646,8 +660,8 @@ fn build_campaign_score_screen_model_from_sources(
     model
 }
 
-fn resolve_campaign_score_label(process_assets: &ProcessAssets, native_key: &str) -> String {
-    process_assets.csf_text(native_key)
+fn resolve_campaign_score_label(strings: &Strings, native_key: &str) -> String {
+    strings.text(native_key)
 }
 
 fn format_campaign_score_time(total_seconds: i32) -> String {
@@ -752,6 +766,7 @@ fn build_score_screen_model(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     options_profile: &RetailOptionsProfile,
     elapsed_seconds: i32,
     aborted: bool,
@@ -775,21 +790,21 @@ fn build_score_screen_model(
         snapshot.clone()
     };
     let raw_snapshot = &snapshot;
-    let computer = process_assets.csf_text("TXT_COMPUTER");
+    let computer = strings.text("TXT_COMPUTER");
     let rows = resolve_score_rows(
         sim,
         raw_snapshot,
         &crate::app::presentation::house_ui::HouseUiSources::from_state(
             frontend,
             match_state,
-            &process_assets.csf,
+            strings.table(),
             &computer,
         ),
         |country| {
             crate::app::presentation::house_ui::country_display_name(
                 frontend,
                 match_state,
-                &process_assets.csf,
+                strings.table(),
                 sim,
                 country,
             )
@@ -902,6 +917,7 @@ pub(crate) fn build_aborted_score_screen_model(
     frontend: &FrontendState,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     options_profile: &RetailOptionsProfile,
     elapsed_seconds: i32,
 ) -> crate::ui::score_shell::ScoreScreenModel {
@@ -909,6 +925,7 @@ pub(crate) fn build_aborted_score_screen_model(
         frontend,
         match_state,
         process_assets,
+        strings,
         options_profile,
         elapsed_seconds,
         true,
@@ -1379,19 +1396,27 @@ fn advance_in_game_runtime_mode(
         return false;
     }
     if !replaying {
+        let mut sounds = UiSounds::default();
         crate::app::input::build_repeat::top_up(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
+            &state.strings,
+            &mut sounds,
             &state.persistence,
         );
+        play_ui_sounds(
+            &state.frontend,
+            &state.match_state,
+            &state.process_assets,
+            &mut state.audio.sfx_player,
+            sounds,
+        );
     }
-    let frame_stepping = matches!(mode, RuntimeAdvanceMode::WallClock { .. })
-        && state.diag.debug_frame_step_requested;
+    let frame_stepping =
+        matches!(mode, RuntimeAdvanceMode::WallClock { .. }) && state.diag.frame_step.requested();
     let resume_wait = state
         .match_state
         .sim_runtime
@@ -1415,7 +1440,7 @@ fn advance_in_game_runtime_mode(
                     let frame = runtime.simulation.session().binary_frame();
                     let inputs = online_pacing_inputs(
                         &state.platform,
-                        &state.diag,
+                        &state.diag.frame_step,
                         &state.match_state,
                         frame,
                         now_ms,
@@ -1457,6 +1482,7 @@ fn advance_in_game_runtime_mode(
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
             wall_ms,
@@ -1503,7 +1529,7 @@ fn advance_in_game_runtime_mode(
     }
     let mut decision = decide_runtime_pass(RuntimePassInputs {
         exact_step: matches!(mode, RuntimeAdvanceMode::ExactOneStep),
-        window_active: state.platform.window_active,
+        window_active: state.platform.focus.window_active(),
         focus_frozen: crate::app::state::focus_freeze_active(&state.platform, &state.match_state),
         startup_admitted,
         frame_stepping,
@@ -1535,12 +1561,12 @@ fn advance_in_game_runtime_mode(
         decision.frames_running &= can_advance;
         decision.tactical_mutation = false;
         // Camera remains available when the last recorded frame is frozen.
-        decision.scroll_input = state.platform.window_active
+        decision.scroll_input = state.platform.focus.window_active()
             && !crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
         decision.camera_scroll = decision.scroll_input;
     }
     if frame_stepping {
-        state.diag.debug_frame_step_requested = false;
+        state.diag.frame_step.consume();
         if let RuntimeAdvanceMode::WallClock { now_ms } = mode {
             state.platform.frame_pacer.reanchor(now_ms);
         }
@@ -1615,7 +1641,7 @@ fn advance_in_game_runtime_mode(
                     live.committed_frontier(),
                     online_pacing_inputs(
                         &state.platform,
-                        &state.diag,
+                        &state.diag.frame_step,
                         &state.match_state,
                         next_frame,
                         wall_ms,
@@ -1706,6 +1732,7 @@ fn advance_in_game_runtime_mode(
                 &state.frontend,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 frame_committed,
@@ -1728,6 +1755,7 @@ fn advance_in_game_runtime_mode(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         decision,
@@ -1745,6 +1773,7 @@ fn after_frame(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     frame_committed: bool,
@@ -1789,6 +1818,7 @@ fn after_frame(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
             );
@@ -1821,6 +1851,7 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &state.persistence,
         frame_committed,
@@ -1870,6 +1901,7 @@ pub(crate) fn service_beside_tick(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -1883,7 +1915,7 @@ pub(crate) fn service_beside_tick(
         .is_some_and(|rt| rt.simulation.session().scenario_paused());
     let decision = decide_runtime_pass(RuntimePassInputs {
         exact_step: false,
-        window_active: platform.window_active,
+        window_active: platform.focus.window_active(),
         focus_frozen: crate::app::state::focus_freeze_active(platform, match_state),
         startup_admitted: match_state.startup.admits_ordinary_tick(),
         frame_stepping: false,
@@ -1921,7 +1953,7 @@ pub(crate) fn service_beside_tick(
     }
     // A held key release has not reached the keys yet: an arrow it lets go
     // must not keep scrolling until the tick is back.
-    let keyboard_steps = if platform.window_events_held {
+    let keyboard_steps = if platform.window_events_held() {
         crate::app::input::camera::ScrollSteps::None
     } else {
         scroll_steps
@@ -1933,6 +1965,7 @@ pub(crate) fn service_beside_tick(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         decision,
@@ -1962,6 +1995,7 @@ fn after_simulation_pass(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     decision: RuntimePassDecision,
@@ -2021,6 +2055,7 @@ fn after_simulation_pass(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
@@ -2029,7 +2064,7 @@ fn after_simulation_pass(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
         );
     }
@@ -2049,7 +2084,8 @@ fn after_simulation_pass(
     // belongs to the in-game frame.
     #[cfg(feature = "video")]
     let music_now_ms = renderer
-        .video_audio_clock_ms
+        .video
+        .audio_clock_ms()
         .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms);
     #[cfg(not(feature = "video"))]
     let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -2173,7 +2209,7 @@ pub(crate) fn local_pacing_inputs(match_state: &MatchState) -> (u8, Option<u16>)
 /// this; each keeps its own policy for a terminal network error.
 pub(crate) fn online_pacing_inputs(
     platform: &crate::app::PlatformState,
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    frame_step: &crate::app::diagnostics::state::DebugFrameStep,
     match_state: &MatchState,
     frame: u32,
     now_ms: u64,
@@ -2184,7 +2220,7 @@ pub(crate) fn online_pacing_inputs(
         || crate::app::state::focus_freeze_active(platform, match_state)
         || session.scenario_paused()
         || match_state.match_diagnostics.is_replay_playback()
-        || diag.debug_frame_step_requested
+        || frame_step.requested()
     {
         return None;
     }
@@ -2593,7 +2629,7 @@ fn advance_one_simulation_frame(
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
         );
         state
@@ -3055,16 +3091,24 @@ fn finish_simulation_frame(
                     deferred.apply(&mut state.match_state, &mut state.audio.sfx_player);
                 }
                 for message in hud_messages {
+                    let mut sounds = UiSounds::default();
                     crate::app::input::messages::post_hud_message(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
-                        &mut state.audio.sfx_player,
+                        &state.strings,
+                        &mut sounds,
                         &state.persistence,
                         message,
+                    );
+                    play_ui_sounds(
+                        &state.frontend,
+                        &state.match_state,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                        sounds,
                     );
                 }
                 return false;
@@ -3078,19 +3122,7 @@ fn finish_simulation_frame(
                 // at present time, when the runtime may be lent to the SIM
                 // thread and `home_runtime()` is None.
                 #[cfg(feature = "perf")]
-                {
-                    use crate::app::diagnostics::perf_recorder::PerfTickSnapshot;
-                    let sim = rt.simulation.frame_profile().last_frame();
-                    let path = rt.simulation.path_batch_stats();
-                    state.diag.perf_last_tick = Some(PerfTickSnapshot {
-                        tick: rt.simulation.session().tick(),
-                        binary_frame: rt.simulation.session().binary_frame(),
-                        objects: rt.simulation.entities().len(),
-                        houses: rt.simulation.houses().len(),
-                        sim,
-                        path,
-                    });
-                }
+                state.diag.perf_recorder.note_committed_tick(&rt.simulation);
                 state.match_state.network_quality.record_tick(tick_ms);
                 // The relay's pace reports carry the simulation's own cost.
                 if let Some(live) = state.match_state.live_network.as_mut() {
@@ -3122,13 +3154,9 @@ fn finish_simulation_frame(
                             .rate(crate::util::time::Instant::now());
                         let mut point = rt.simulation.report_point();
                         point.timing = Some(timing);
-                        point.render = state.diag.render_timing.report();
-                        if let Some(report) = point.render {
-                            state.diag.render_report_cache = Some(report);
-                        }
+                        point.render = state.diag.telemetry_publisher.close_report_window();
                         state.match_state.report_history.push(point);
                         rt.simulation.reset_frame_profile();
-                        state.diag.render_timing = Default::default();
                     }
                 }
             }
@@ -3190,15 +3218,8 @@ fn finish_simulation_frame(
             // Parity capture, if requested. The sim has already finalized all
             // authoritative animation and particle work, so this observes the
             // exact state covered by the returned frame hash.
-            if tick_result.frame_committed
-                && let Some(sink) = state.diag.parity_digest_sink.as_mut()
-            {
-                let digest = sim.parity_digest();
-                if let Err(error) = sink.write(&digest) {
-                    // A failing diagnostic must never take the game down with it.
-                    log::error!("parity digest write failed, disabling capture: {error}");
-                    state.diag.parity_digest_sink = None;
-                }
+            if tick_result.frame_committed {
+                state.diag.capture_parity_digest(|| sim.parity_digest());
             }
             census_tick = tick_result.frame_committed.then_some(tick_result.tick);
             drained_lifecycle_outputs = frame_lifecycle_outputs;
@@ -3386,6 +3407,7 @@ fn finish_simulation_frame(
                         &mut state.frontend,
                         &mut state.match_state,
                         &state.process_assets,
+                        &state.strings,
                         &mut state.audio,
                         &mut state.persistence,
                         crate::ui::pause_menu::InGameMenuState::Menu,
@@ -3415,7 +3437,7 @@ fn finish_simulation_frame(
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         Some(owner) == local_house,
                         message,
@@ -3429,7 +3451,7 @@ fn finish_simulation_frame(
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
-                        &state.process_assets,
+                        &state.strings,
                         &state.persistence,
                         Some(owner) == local_house,
                         message,
@@ -3446,15 +3468,23 @@ fn finish_simulation_frame(
                     match_decided,
                 } => {
                     if Some(owner) == local_house {
+                        let mut sounds = UiSounds::default();
                         super::beacons::local_player_defeated(
                             &state.platform,
                             &state.renderer,
                             &state.diag,
                             &state.frontend,
                             &mut state.match_state,
+                            &state.strings,
+                            &mut sounds,
+                            &state.persistence,
+                        );
+                        play_ui_sounds(
+                            &state.frontend,
+                            &state.match_state,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
-                            &state.persistence,
+                            sounds,
                         );
                         let presentation = &mut state.match_state.match_presentation;
                         presentation
@@ -3565,15 +3595,23 @@ fn finish_simulation_frame(
         // Main_Tick runs PlanMgr_Process_Frame after the frame's events
         // (0x0055DEA4); its input tail follows their lifecycle outputs.
         if frame_committed {
+            let mut sounds = UiSounds::default();
             crate::app::input::planning_mode::frame_pass(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                &state.strings,
+                &mut sounds,
+                &state.persistence,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                &state.persistence,
+                sounds,
             );
             // VERA ferry: the routes' orders, as ordinary input for a later
             // frame.
@@ -3602,16 +3640,24 @@ fn finish_simulation_frame(
         }
 
         for message in hud_messages {
+            let mut sounds = UiSounds::default();
             crate::app::input::messages::post_hud_message(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
+                &state.strings,
+                &mut sounds,
                 &state.persistence,
                 message,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
             );
         }
 
@@ -3859,6 +3905,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     &state.frontend,
                     &mut state.match_state,
                     &state.process_assets,
+                    &state.strings,
                     &mut state.audio,
                     &state.persistence,
                     *locked,
@@ -3883,49 +3930,73 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 }
             }
             TriggerEffect::LocalizedMessage { csf_label } => {
+                let mut sounds = UiSounds::default();
                 crate::app::input::messages::post_trigger_message(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &state.strings,
+                    &mut sounds,
                     &state.persistence,
                     csf_label,
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             TriggerEffect::ExtModuleStopped { reason } => {
                 let text = crate::i18n::tr_fill("VERA:ModuleStopped", &[("reason", reason)]);
                 let name = crate::i18n::tr("VERA:ModuleSender");
+                let mut sounds = UiSounds::default();
                 crate::app::input::messages::post_chat_line(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &state.strings,
+                    &mut sounds,
                     &state.persistence,
                     &name,
                     &text,
                     [1.0, 0.4, 0.4],
                 );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
             }
             TriggerEffect::ExtModuleNotice { text } => {
                 let name = crate::i18n::tr("VERA:ModuleSender");
+                let mut sounds = UiSounds::default();
                 crate::app::input::messages::post_chat_line(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
+                    &state.strings,
+                    &mut sounds,
                     &state.persistence,
                     &name,
                     text,
                     [1.0, 0.8, 0.4],
+                );
+                play_ui_sounds(
+                    &state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
                 );
             }
             TriggerEffect::SelectSidebarTab { index } => {
@@ -3972,6 +4043,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             &state.frontend,
             &mut state.match_state,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
             &state.persistence,
         );
@@ -4166,7 +4238,7 @@ pub(crate) fn refresh_entity_atlases(
         asset_manager,
         Some(&rt.resources.rules),
         Some(rt.simulation.interner()),
-        renderer.gpu.device.limits().max_texture_dimension_2d,
+        renderer.gpu.device().limits().max_texture_dimension_2d,
     );
     let house_colors = presentation
         .relation_color_map
@@ -4180,7 +4252,7 @@ pub(crate) fn refresh_entity_atlases(
             house_colors,
             theater_name: &presentation.theater_name,
             theater_ext: &presentation.theater_ext,
-            max_texture_dimension_2d: renderer.gpu.device.limits().max_texture_dimension_2d,
+            max_texture_dimension_2d: renderer.gpu.device().limits().max_texture_dimension_2d,
         },
         presentation.sprite_atlas.as_ref(),
     );
@@ -4204,8 +4276,8 @@ pub(crate) fn publish_entity_atlas_growth(
         let gpu = &renderer.gpu;
         let presentation = &mut match_state.match_presentation;
         if !presentation.atlas_growth.publish(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             &renderer.batch_renderer,
             &mut presentation.sprite_atlas,
             wait,

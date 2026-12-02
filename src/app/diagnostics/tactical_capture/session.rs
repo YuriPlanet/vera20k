@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::app::AppState;
 use crate::app::PlatformState;
+use crate::app::diagnostics::debug_overlays::{DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::evidence::{
     ArtifactEvidence, BitmapFontEvidence, BitmapFontSourceEvidence, FinalFingerprint,
@@ -201,7 +202,7 @@ impl TacticalCaptureSession {
                     "generated capture requires the normal accepted RandMap.Sed record"
                 );
                 let path = crate::map::source::random_map_dir(
-                    &state.platform.game_config.as_ref().unwrap().paths.ra2_dir,
+                    &state.platform.game_config().unwrap().paths.ra2_dir,
                 )
                 .join(seed_name);
                 let bytes = std::fs::read(&path).context("read capture setup seed")?;
@@ -241,26 +242,26 @@ impl TacticalCaptureSession {
         profile.check_roster_mode(&state.frontend.skirmish_modes)?;
         let capture = &profile.capture;
         ensure!(
-            state.renderer.gpu.config.width == capture.output_width
-                && state.renderer.gpu.config.height == capture.output_height,
+            state.renderer.gpu.config().width == capture.output_width
+                && state.renderer.gpu.config().height == capture.output_height,
             "tactical surface is {}x{}, expected {}x{}",
-            state.renderer.gpu.config.width,
-            state.renderer.gpu.config.height,
+            state.renderer.gpu.config().width,
+            state.renderer.gpu.config().height,
             capture.output_width,
             capture.output_height
         );
         ensure!(
             capture
                 .surface_formats
-                .contains(&format!("{:?}", state.renderer.gpu.config.format)),
+                .contains(&format!("{:?}", state.renderer.gpu.config().format)),
             "tactical surface format {:?} is outside the sealed profile",
-            state.renderer.gpu.config.format
+            state.renderer.gpu.config().format
         );
         ensure!(
             state
                 .renderer
                 .gpu
-                .config
+                .config()
                 .usage
                 .contains(wgpu::TextureUsages::COPY_SRC),
             "tactical swapchain lacks COPY_SRC readback usage"
@@ -273,8 +274,7 @@ impl TacticalCaptureSession {
 
         let config = state
             .platform
-            .game_config
-            .as_ref()
+            .game_config()
             .context("tactical capture requires a loaded config.toml")?;
         ensure!(
             config.graphics.extra_animations == capture.extra_animations,
@@ -1073,7 +1073,7 @@ impl TacticalCaptureSession {
             self.render_readiness(
                 platform,
                 renderer,
-                diag,
+                &diag.overlays,
                 frontend,
                 match_state,
                 persistence,
@@ -1107,7 +1107,7 @@ impl TacticalCaptureSession {
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
-        diag: &DiagnosticsState,
+        overlays: &DebugOverlays,
         frontend: &FrontendState,
         match_state: &MatchState,
         persistence: &PersistenceState,
@@ -1208,9 +1208,9 @@ impl TacticalCaptureSession {
         let bound_structures_ready = self.bound_structures_ready(&match_state.sim_runtime)?;
         let no_modal_or_debug = !match_state.paused()
             && !frontend.main_menu_dialog_open()
-            && !diag.debug_show_pathgrid
-            && !diag.debug_show_cell_grid
-            && !diag.debug_show_heightmap
+            && !overlays.shows(DebugOverlay::TerrainCosts)
+            && !overlays.shows(DebugOverlay::CellGrid)
+            && !overlays.shows(DebugOverlay::Heightmap)
             && match_state.input.targeting_mode.is_none()
             && match_state.input.building_placement_preview.is_none()
             && match_state
@@ -1596,8 +1596,8 @@ impl TacticalCaptureSession {
         let graphics = GraphicsEvidence::from_observations(
             renderer.gpu.capture_adapter_observation(),
             platform.window.scale_factor(),
-            format!("{:?}", renderer.gpu.config.format),
-            [renderer.gpu.config.width, renderer.gpu.config.height],
+            format!("{:?}", renderer.gpu.config().format),
+            [renderer.gpu.config().width, renderer.gpu.config().height],
             bitmap_font,
         )?;
         let script = self

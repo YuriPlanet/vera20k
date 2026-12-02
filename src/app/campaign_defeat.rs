@@ -61,6 +61,7 @@ impl App {
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
+                &state.strings,
                 &state.persistence.options_profile,
                 defeat,
             ),
@@ -73,10 +74,11 @@ impl App {
         renderer: &crate::app::renderer_state::RendererState,
         frontend: &mut crate::app::frontend::state::FrontendState,
         process_assets: &crate::app::process_assets::ProcessAssets,
+        strings: &crate::app::strings::Strings,
         options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
         defeat: CampaignDefeat,
     ) {
-        let csf = |key: &str, fallback: &str| process_assets.csf_label(key, fallback);
+        let csf = |key: &str, fallback: &str| strings.label(key, fallback);
         let shell_box = crate::ui::main_menu_dialogs::campaign_replay(&csf);
         Self::destroy_current_shell_dialog(frontend);
         frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;

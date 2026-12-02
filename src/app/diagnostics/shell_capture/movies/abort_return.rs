@@ -109,7 +109,7 @@ impl AbortReturnInput {
         // Ordinary world Escape resolves the actual binding before
         // Options enters B5, exactly as the window handler does.
         ensure!(
-            state.platform.live_modifiers.is_empty(),
+            state.platform.modifiers.live().is_empty(),
             "pause menu requires bare Escape"
         );
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);

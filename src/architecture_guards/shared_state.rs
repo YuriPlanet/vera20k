@@ -248,12 +248,17 @@ fn count_identifier_prefix(code: &str, prefix: &str) -> usize {
         .count()
 }
 
-/// Uses of `std::cell::Cell`: a `Cell` followed by `<` or by `::` and a
-/// lowercase item (`Cell::new`, `Cell::get`), a `Cell` named by a `cell::`
-/// path, or one in a `cell::{..}` import group. A `TargetKind::Cell(..)`
-/// variant, or `Cell::Real` through an alias of `NativeCellIdentity`, is none
-/// of these.
+/// How many [`std_cell_uses`] `code` has.
 fn std_cell_count(code: &str) -> usize {
+    std_cell_uses(code).len()
+}
+
+/// Where each use of `std::cell::Cell` starts in `code`: a `Cell` followed
+/// by `<` or by `::` and a lowercase item (`Cell::new`, `Cell::get`), a
+/// `Cell` named by a `cell::` path, or one in a `cell::{..}` import group. A
+/// `TargetKind::Cell(..)` variant, or `Cell::Real` through an alias of
+/// `NativeCellIdentity`, is none of these.
+pub(super) fn std_cell_uses(code: &str) -> Vec<usize> {
     let bytes = code.as_bytes();
     let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     let groups: Vec<(usize, usize)> = code
@@ -264,7 +269,8 @@ fn std_cell_count(code: &str) -> usize {
         })
         .collect();
     code.match_indices("Cell")
-        .filter(|&(at, _)| {
+        .map(|(at, _)| at)
+        .filter(|&at| {
             let end = at + "Cell".len();
             if (at > 0 && is_ident(bytes[at - 1])) || bytes.get(end).is_some_and(|&b| is_ident(b)) {
                 return false;
@@ -276,7 +282,7 @@ fn std_cell_count(code: &str) -> usize {
                 || code[..at].trim_end().ends_with("cell::")
                 || groups.iter().any(|&(open, close)| open < at && at < close)
         })
-        .count()
+        .collect()
 }
 
 /// Every production use in simulation state code (`sim/`, `rules/`, `map/`)

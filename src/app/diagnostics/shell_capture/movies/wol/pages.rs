@@ -240,7 +240,7 @@ impl WolCapture {
             .iter()
             .map(|line| String::from_utf16_lossy(&line.text))
             .collect();
-        let csf = |key: &str| state.process_assets.csf_label(key, key);
+        let csf = |key: &str| state.strings.label(key, key);
         let done = match self.target {
             WolTarget::PageFindStatus => page.status == csf("TXT_FINDPAGE_NOT_ONLINE"),
             WolTarget::PageUserGone => texts.contains(&csf("TXT_PAGEUSERGONE")),
@@ -428,7 +428,7 @@ impl WolCapture {
         let help = crate::app::shell_wol::lobby::status_help(
             &state.frontend,
             &state.match_state.input,
-            &state.process_assets,
+            &state.strings,
         );
         let (size, seats, limit, capacity_key) = if watch {
             (2, 1, 8, "VERA:LobbyWatchCapacity")

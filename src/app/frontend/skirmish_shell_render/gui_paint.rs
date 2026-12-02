@@ -42,7 +42,7 @@ use super::{
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material, rgba_tint};
@@ -521,13 +521,9 @@ impl GuiStyle<'_> {
 
 /// A node's caption: `Label` is a string key (shown as the key when
 /// missing), `Text` a literal (borrowed, not copied).
-fn label_of<'g>(
-    process_assets: &ProcessAssets,
-    gui: &'g Gui,
-    node: NodeId,
-) -> Option<Cow<'g, str>> {
+fn label_of<'g>(strings: &Strings, gui: &'g Gui, node: NodeId) -> Option<Cow<'g, str>> {
     match gui.get(node, Prop::Label).ok().flatten() {
-        Some(Value::Text(key)) => Some(Cow::Owned(process_assets.csf_label(key, key))),
+        Some(Value::Text(key)) => Some(Cow::Owned(strings.label(key, key))),
         _ => match gui.get(node, Prop::Text).ok().flatten() {
             Some(Value::Text(text)) => Some(Cow::Borrowed(text.as_str())),
             _ => None,
@@ -616,7 +612,7 @@ pub(crate) fn paint_gui_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     scale: ShellScale,
@@ -626,7 +622,7 @@ pub(crate) fn paint_gui_children(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         gui,
         root,
         scale,
@@ -644,7 +640,7 @@ pub(crate) fn paint_gui_styled(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     scale: ShellScale,
@@ -658,7 +654,7 @@ pub(crate) fn paint_gui_styled(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         gui,
         root,
         scale,
@@ -676,7 +672,7 @@ pub(crate) fn paint_gui_styled_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     scale: ShellScale,
@@ -690,7 +686,7 @@ pub(crate) fn paint_gui_styled_into(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             Some(atlas),
             gui,
             root,
@@ -709,7 +705,7 @@ pub(crate) fn paint_gui_ids(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     ids: impl IntoIterator<Item = u16>,
@@ -723,7 +719,7 @@ pub(crate) fn paint_gui_ids(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         gui,
         root,
         ids,
@@ -740,7 +736,7 @@ pub(crate) fn paint_gui_ids_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     gui: &Gui,
     root: NodeId,
     ids: impl IntoIterator<Item = u16>,
@@ -757,7 +753,7 @@ pub(crate) fn paint_gui_ids_into(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             gui,
             node,
             scale,
@@ -774,7 +770,7 @@ pub(crate) fn paint_gui_with(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: &SkirmishShellChromeAtlas,
     gui: &Gui,
     root: NodeId,
@@ -789,7 +785,7 @@ pub(crate) fn paint_gui_with(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         Some(atlas),
         gui,
         root,
@@ -813,7 +809,7 @@ pub(crate) fn paint_gui_into(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     atlas: Option<&SkirmishShellChromeAtlas>,
     gui: &Gui,
     root: NodeId,
@@ -843,7 +839,7 @@ pub(crate) fn paint_gui_into(
         .and_then(|(text_of, id)| text_of(id))
     {
         Some(text) => Some(Cow::Owned(text)),
-        None => label_of(process_assets, gui, node),
+        None => label_of(strings, gui, node),
     };
     // Each visible node in paint order, its sprites before its text.
     gui.tree().walk_visible(root, |node| {

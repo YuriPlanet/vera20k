@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::app::AppState;
 use crate::app::input::hotkeys::HotkeyCommand;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::{SidebarAction, SidebarTab};
 
@@ -374,7 +375,8 @@ fn apply(state: &mut AppState, command: Command) {
                     &state.diag,
                     &mut state.frontend,
                     &mut state.match_state,
-                    &mut state.process_assets,
+                    &state.process_assets,
+                    &mut state.strings,
                     &mut state.audio,
                     &mut state.persistence,
                     bar,
@@ -409,15 +411,23 @@ fn apply(state: &mut AppState, command: Command) {
             let input = &mut state.match_state.input;
             input.queued_order_mode = crate::app::types::OrderMode::Move;
             input.touch_force_fire = false;
+            let mut sounds = UiSounds::default();
             crate::app::input::dispatch::unselect_all(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                &state.strings,
+                &mut sounds,
+                &state.persistence,
+            );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
                 &state.process_assets,
                 &mut state.audio.sfx_player,
-                &state.persistence,
+                sounds,
             );
         }
         Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
@@ -468,6 +478,7 @@ fn sidebar(state: &mut AppState, action: SidebarAction) {
         &mut state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &mut state.audio,
         &mut state.persistence,
         action,
@@ -508,33 +519,49 @@ fn select_type(state: &mut AppState, type_name: &str) {
     if keep.is_empty() {
         return;
     }
+    let mut sounds = UiSounds::default();
     crate::app::input::dispatch::queue_selection_snapshot_command(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
-        &mut state.audio.sfx_player,
+        &state.strings,
+        &mut sounds,
         &state.persistence,
         keep,
         false,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        sounds,
     );
 }
 
 /// Replace the selection with `ids`.
 fn select(state: &mut AppState, ids: Vec<u64>) {
+    let mut sounds = UiSounds::default();
     crate::app::input::dispatch::queue_selection_snapshot_command(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
-        &mut state.audio.sfx_player,
+        &state.strings,
+        &mut sounds,
         &state.persistence,
         ids,
         false,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        sounds,
     );
 }
 
@@ -639,17 +666,25 @@ fn building_order(state: &mut AppState, action: &str) {
     else {
         return;
     };
+    let mut sounds = UiSounds::default();
     crate::app::input::commands::schedule_command(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
-        &mut state.audio.sfx_player,
+        &state.strings,
+        &mut sounds,
         &state.persistence,
         &owner,
         payload,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        sounds,
     );
 }
 
@@ -887,7 +922,7 @@ fn snapshot(state: &mut AppState) -> Value {
     let match_state = &state.match_state;
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
-    let csf = state.process_assets.csf.as_ref();
+    let csf = state.strings.table();
 
     let aim = input.targeting_mode.as_ref().map(|mode| match mode {
         crate::app::types::TargetingMode::BuildingPlacement(_) => "building",

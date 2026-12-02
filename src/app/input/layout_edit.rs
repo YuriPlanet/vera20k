@@ -34,7 +34,8 @@ use crate::app::presentation::text_hud::{self, TextHud};
 use crate::app::presentation::{field_parts, layout_parts, sidebar_render};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::render::batch::SpriteInstance;
 use crate::ui::added_parts::{AddedKind, Holder};
 use crate::ui::field_layout::{Along, FieldPart, Hold};
@@ -134,6 +135,7 @@ pub(crate) fn toggle(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -145,20 +147,29 @@ pub(crate) fn toggle(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             false,
         );
     } else {
+        let mut sounds = UiSounds::default();
         start(
             platform,
             renderer,
             diag,
             frontend,
             match_state,
+            strings,
+            &mut sounds,
+            persistence,
+        );
+        play_ui_sounds(
+            frontend,
+            match_state,
             process_assets,
             &mut audio.sfx_player,
-            persistence,
+            sounds,
         );
     }
 }
@@ -171,8 +182,8 @@ pub(crate) fn start(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     if frontend.screen != crate::ui::game_screen::GameScreen::InGame
@@ -199,8 +210,8 @@ pub(crate) fn start(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
+        strings,
+        sounds,
         persistence,
         crate::app::input::messages::LayoutEditLine::On,
     );
@@ -214,6 +225,7 @@ pub(crate) fn cancel(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -224,6 +236,7 @@ pub(crate) fn cancel(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         false,
@@ -239,6 +252,7 @@ fn finish(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     save: bool,
@@ -260,24 +274,33 @@ fn finish(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
     }
+    let mut sounds = UiSounds::default();
     crate::app::input::messages::post_layout_edit(
         platform,
         renderer,
         diag,
         frontend,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
+        strings,
+        &mut sounds,
         persistence,
         if save {
             crate::app::input::messages::LayoutEditLine::Saved
         } else {
             crate::app::input::messages::LayoutEditLine::Cancelled
         },
+    );
+    play_ui_sounds(
+        frontend,
+        match_state,
+        process_assets,
+        &mut audio.sfx_player,
+        sounds,
     );
 }
 
@@ -290,6 +313,7 @@ fn reset(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -312,6 +336,7 @@ fn reset(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
     );
@@ -326,6 +351,7 @@ fn relayout(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -343,6 +369,7 @@ fn relayout(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
     );
@@ -368,7 +395,7 @@ pub(crate) fn targets(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Vec<Target> {
     let presentation = &match_state.match_presentation;
@@ -482,7 +509,7 @@ pub(crate) fn targets(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     );
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
@@ -577,7 +604,7 @@ fn sync_nodes(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Vec<Target> {
     let targets = targets(
@@ -585,7 +612,7 @@ fn sync_nodes(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     );
     let buttons = buttons(
@@ -652,6 +679,7 @@ pub(crate) fn mouse(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     button: winit::event::MouseButton,
@@ -667,7 +695,7 @@ pub(crate) fn mouse(
             renderer,
             frontend,
             match_state,
-            process_assets,
+            strings,
             persistence,
         );
         let ui = &mut match_state.match_presentation.dialog_ui;
@@ -712,6 +740,7 @@ pub(crate) fn mouse(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             true,
@@ -723,6 +752,7 @@ pub(crate) fn mouse(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         ),
@@ -738,6 +768,7 @@ pub(crate) fn cursor_moved(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -777,6 +808,7 @@ pub(crate) fn cursor_moved(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
     );
@@ -821,7 +853,7 @@ pub(crate) fn instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
     hud: &mut TextHud,
 ) -> (
@@ -835,7 +867,7 @@ pub(crate) fn instances(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     );
     draw_pieces(&renderer.bit_font, &pieces, camera, hud)
@@ -858,7 +890,7 @@ fn pieces(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     persistence: &PersistenceState,
 ) -> Vec<EditPiece> {
     let Some(edit) = &match_state.match_presentation.layout_edit else {
@@ -889,7 +921,7 @@ fn pieces(
         renderer,
         frontend,
         match_state,
-        process_assets,
+        strings,
         persistence,
     ) {
         let rect = target.rect.map(|v| v as f32);

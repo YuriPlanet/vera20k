@@ -12,7 +12,7 @@ use super::{SHELL_CONTROL_DEPTH, SHELL_LABEL_TEXT_RGB};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -99,7 +99,7 @@ pub(crate) fn paint_wol_lobby_children(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     ui: &WolLobbyState,
     layout: &WolLobbyLayout,
     art: Option<&WolPageArt>,
@@ -214,7 +214,7 @@ pub(crate) fn paint_wol_lobby_children(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             ui.gui(),
             node,
             scale,
@@ -379,7 +379,7 @@ pub(crate) fn paint_wol_lobby_popup(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     ui: &WolLobbyState,
     width: i32,
     height: i32,
@@ -418,7 +418,7 @@ pub(crate) fn paint_wol_lobby_popup(
         STATUS => Some(status.to_owned()),
         CREATE_WATCHING if modern => {
             let key = popup.watching()?.label_key();
-            Some(process_assets.csf_label(key, key))
+            Some(strings.label(key, key))
         }
         id if modern && titled(id.into()).is_some_and(|((control, _), _)| *control == id) => {
             let key = if ui.popup_checked(id) {
@@ -426,7 +426,7 @@ pub(crate) fn paint_wol_lobby_popup(
             } else {
                 "GUI:No"
             };
-            Some(process_assets.csf_label(key, key))
+            Some(strings.label(key, key))
         }
         _ => None,
     };
@@ -474,7 +474,7 @@ pub(crate) fn paint_wol_lobby_popup(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             ui.gui(),
             popup.root,
             ids,
@@ -498,7 +498,7 @@ pub(crate) fn paint_wol_player_card(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     view: &crate::app::shell_wol::player_card::PlayerCardView,
     scale: ShellScale,
 ) -> WolLobbyPaint {
@@ -532,7 +532,7 @@ pub(crate) fn paint_wol_player_card(
                     bit_font,
                     frontend,
                     match_state,
-                    process_assets,
+                    strings,
                     Some(atlas),
                     gui,
                     node,
@@ -565,7 +565,7 @@ pub(crate) fn paint_wol_player_card(
             bit_font,
             frontend,
             match_state,
-            process_assets,
+            strings,
             lobby.ui.gui(),
             node,
             scale,
@@ -587,7 +587,7 @@ pub(crate) fn paint_wol_card_countries(
     bit_font: &BitFont,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     scale: ShellScale,
 ) -> WolLobbyPaint {
     let lobby = frontend.wol.as_ref().and_then(|visit| visit.lobby());
@@ -605,7 +605,7 @@ pub(crate) fn paint_wol_card_countries(
         bit_font,
         frontend,
         match_state,
-        process_assets,
+        strings,
         ui.gui(),
         node,
         scale,

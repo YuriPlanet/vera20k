@@ -16,7 +16,8 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::ui::main_menu_dialogs::OptionsDialogState;
 use crate::ui::main_menu_dialogs::options::shell::{IN_GAME_KEYBOARD_HELP, LauncherOptionsLayout};
 use crate::ui::main_menu_dialogs::options::{
@@ -116,6 +117,7 @@ fn refit_match(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
 ) {
@@ -127,6 +129,7 @@ fn refit_match(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
     );
@@ -226,7 +229,7 @@ pub(crate) fn options_page_layout(
             menu.internet.is_some(),
             page.game_speed_shown,
             menu.button(PauseMenuButton::Keyboard).is_none(),
-            (renderer.gpu.config.width, renderer.gpu.config.height),
+            (renderer.gpu.config().width, renderer.gpu.config().height),
         )
         .with_battle_frame((battle.src_width, battle.src_height)),
     )
@@ -241,6 +244,7 @@ fn run_options_page(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -283,6 +287,7 @@ fn run_options_page(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         output.cues,
@@ -296,12 +301,13 @@ fn run_options_page(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
     }
     if language {
-        let labels = App::launcher_options_labels(frontend.shell_route, process_assets);
+        let labels = App::launcher_options_labels(frontend.shell_route, strings);
         if let Some(page) = match_state.match_presentation.options_page.as_mut() {
             page.dialog.set_labels(labels);
         }
@@ -315,6 +321,7 @@ fn run_options_page(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             crate::ui::shell::keyboard::KeyboardParent::GameControls,
@@ -325,6 +332,7 @@ fn run_options_page(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         ),
@@ -340,19 +348,28 @@ fn run_options_page(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             PauseMenuButton::Resume,
         );
+        let mut sounds = UiSounds::default();
         crate::app::input::layout_edit::start(
             platform,
             renderer,
             diag,
             frontend,
             match_state,
+            strings,
+            &mut sounds,
+            persistence,
+        );
+        play_ui_sounds(
+            frontend,
+            match_state,
             process_assets,
             &mut audio.sfx_player,
-            persistence,
+            sounds,
         );
     }
 }
@@ -367,6 +384,7 @@ fn options_page_pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     pressed: Option<bool>,
@@ -398,6 +416,7 @@ fn options_page_pointer(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
     );
@@ -425,6 +444,7 @@ pub(crate) fn close_options_list(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) -> bool {
@@ -441,6 +461,7 @@ pub(crate) fn close_options_list(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
         );
@@ -556,8 +577,8 @@ pub(crate) fn chat_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
     want: bool,
 ) {
@@ -572,8 +593,8 @@ pub(crate) fn chat_command(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             &crate::i18n::tr(label),
         );
@@ -595,7 +616,7 @@ pub(crate) fn on_open(
     performance_overlay: &PerformanceOverlay,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
+    strings: &Strings,
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -617,7 +638,7 @@ pub(crate) fn on_open(
     let options = &match_state.match_presentation.in_game_options;
     let (context, game_speed_shown) = (options.speed_context, !options.game_speed_hidden);
     let speed_position = u8::try_from(options.game_speed_position()).unwrap_or(0);
-    let label = |key: &str, fallback: &str| process_assets.csf_label(key, fallback);
+    let label = |key: &str, fallback: &str| strings.label(key, fallback);
     let speed_names = (0..=options.game_speed_fastest as i32)
         .map(|position| label(context.label_key(context.stored_speed(position)), ""))
         .collect();
@@ -627,7 +648,7 @@ pub(crate) fn on_open(
         platform,
         performance_overlay,
         frontend.shell_route,
-        process_assets,
+        strings,
         launcher_audio_available,
         options_profile,
     );
@@ -652,6 +673,7 @@ pub(crate) fn on_close(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -661,6 +683,7 @@ pub(crate) fn on_close(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         true,
@@ -677,6 +700,7 @@ pub(crate) fn on_match_end(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
@@ -686,6 +710,7 @@ pub(crate) fn on_match_end(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         false,
@@ -698,6 +723,7 @@ fn close_page(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     apply_speed: bool,
@@ -735,6 +761,7 @@ fn close_page(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             page.dialog,
@@ -877,6 +904,7 @@ pub(super) fn pointer(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     down: Option<bool>,
@@ -892,6 +920,7 @@ pub(super) fn pointer(
         frontend,
         match_state,
         process_assets,
+        strings,
         audio,
         persistence,
         down,
@@ -926,13 +955,16 @@ pub(super) fn pointer(
     );
     // Owner-draw button-down: GUIMainButtonSound (Rules+0x188,
     // 0x0061374B..0x00613771).
-    for event in super::dialog_page::play_cues(
+    let mut sounds = UiSounds::default();
+    let events = super::dialog_page::take_cues(&mut sounds, events);
+    play_ui_sounds(
         frontend,
         match_state,
         process_assets,
         &mut audio.sfx_player,
-        events,
-    ) {
+        sounds,
+    );
+    for event in events {
         match event {
             PageEvent::Activated(id) => {
                 if let Some(button) = template.button(id) {
@@ -943,6 +975,7 @@ pub(super) fn pointer(
                         frontend,
                         match_state,
                         process_assets,
+                        strings,
                         audio,
                         persistence,
                         button,
@@ -961,12 +994,12 @@ pub(super) fn pointer(
                         .internet_pause
                         .set(slider, value)
                 {
-                    App::play_page_cue(
+                    play_ui_sounds(
                         frontend,
                         match_state,
                         process_assets,
                         &mut audio.sfx_player,
-                        crate::ui::shell::page::PageCue::ListClick,
+                        UiSound::GenericClick.into(),
                     );
                 }
             }
@@ -982,6 +1015,7 @@ fn activate(
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
     button: PauseMenuButton,
@@ -995,15 +1029,23 @@ fn activate(
             }
         }
         PauseMenuButton::Resume => {
+            let mut sounds = UiSounds::default();
             resume_internet_events(
                 platform,
                 renderer,
                 diag,
                 frontend,
                 match_state,
+                strings,
+                &mut sounds,
+                persistence,
+            );
+            play_ui_sounds(
+                frontend,
+                match_state,
                 process_assets,
                 &mut audio.sfx_player,
-                persistence,
+                sounds,
             );
             App::enter_in_game_menu_state(
                 platform,
@@ -1011,6 +1053,7 @@ fn activate(
                 frontend,
                 match_state,
                 process_assets,
+                strings,
                 audio,
                 persistence,
                 InGameMenuState::Closed,
@@ -1031,6 +1074,7 @@ fn activate(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                 );
@@ -1041,6 +1085,7 @@ fn activate(
                     frontend,
                     match_state,
                     process_assets,
+                    strings,
                     audio,
                     persistence,
                     InGameMenuState::AbortConfirm,
@@ -1053,6 +1098,7 @@ fn activate(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             SavedSeedMode::Load,
@@ -1063,6 +1109,7 @@ fn activate(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             SavedSeedMode::Save,
@@ -1073,6 +1120,7 @@ fn activate(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             SavedSeedMode::Delete,
@@ -1087,6 +1135,7 @@ fn activate(
             frontend,
             match_state,
             process_assets,
+            strings,
             audio,
             persistence,
             crate::ui::shell::keyboard::KeyboardParent::GameControls,
@@ -1154,8 +1203,8 @@ fn resume_internet_events(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     persistence: &PersistenceState,
 ) {
     let local_defeated = match_state
@@ -1196,8 +1245,8 @@ fn resume_internet_events(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             &owner,
             crate::sim::command::Command::SetLatencyFudge { value },
@@ -1210,8 +1259,8 @@ fn resume_internet_events(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
+            strings,
+            sounds,
             persistence,
             &owner,
             crate::sim::command::Command::LiveGameSpeed { speed: speed as u8 },

@@ -5,6 +5,8 @@
 use super::*;
 use crate::app::match_runtime::network_match;
 use crate::app::match_runtime::sim_host::SimWrite;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::net::live_commands::{LiveWaitInfo, LiveWaitKind};
 use crate::sim::command::{Command, CommandRecord, EXIT_OPCODE, REMOVE_PLAYER_OPCODE};
 use crate::sim::rng::SimRngLogicalState;
@@ -102,7 +104,7 @@ impl FailureCapture {
         &mut self,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
     ) -> Result<()> {
         let live = match_state
             .live_network
@@ -121,7 +123,7 @@ impl FailureCapture {
         self.peer_name = crate::app::presentation::house_ui::house_ui_name(
             frontend,
             match_state,
-            process_assets,
+            strings,
             owner,
         )
         .context("failure peer UI name")?;
@@ -153,16 +155,24 @@ impl FailureCapture {
         route: &mut Vec<Value>,
     ) -> Result<bool> {
         if self.mode == Mode::Desync {
-            return self.observe_checksum(
+            let mut sounds = UiSounds::default();
+            let observed = self.observe_checksum(
                 &state.platform,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio.sfx_player,
+                &mut sounds,
                 render,
                 route,
             );
+            play_ui_sounds(
+                &state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            return observed;
         }
         let now = (crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32) >> 4;
         if self.quit.is_some() {
@@ -195,7 +205,7 @@ impl FailureCapture {
             return self.observe_recovery(
                 &state.frontend,
                 &state.match_state,
-                &state.process_assets,
+                &state.strings,
                 render,
                 now,
                 route,
@@ -393,7 +403,7 @@ impl FailureCapture {
         &mut self,
         frontend: &FrontendState,
         match_state: &MatchState,
-        process_assets: &ProcessAssets,
+        strings: &Strings,
         render: u32,
         now: u32,
         route: &mut Vec<Value>,
@@ -429,7 +439,7 @@ impl FailureCapture {
             "removed peer retains private connection"
         );
         let lost_line = crate::assets::csf_file::format_csf(
-            &process_assets.csf_label("TXT_CONNECTION_LOST", "TXT_CONNECTION_LOST"),
+            &strings.label("TXT_CONNECTION_LOST", "TXT_CONNECTION_LOST"),
             &[crate::assets::csf_file::CsfArg::Str(&self.peer_name)],
         );
         let lost_count = match_state
@@ -509,8 +519,7 @@ impl FailureCapture {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
-        process_assets: &ProcessAssets,
-        sfx_player: &mut Option<SfxPlayer>,
+        sounds: &mut UiSounds,
         render: u32,
         route: &mut Vec<Value>,
     ) -> Result<bool> {
@@ -580,22 +589,14 @@ impl FailureCapture {
                 &mut match_state.input,
                 rect,
             );
-            network_failure::cursor_moved(
-                platform,
-                renderer,
-                frontend,
-                match_state,
-                process_assets,
-                sfx_player,
-            );
+            network_failure::cursor_moved(platform, renderer, frontend, match_state, sounds);
             if held.pressed_render.is_none() {
                 network_failure::mouse(
                     platform,
                     renderer,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    sounds,
                     MouseButton::Left,
                     true,
                 );
@@ -607,8 +608,7 @@ impl FailureCapture {
                     renderer,
                     frontend,
                     match_state,
-                    process_assets,
-                    sfx_player,
+                    sounds,
                     MouseButton::Left,
                     false,
                 );

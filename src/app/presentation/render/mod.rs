@@ -25,6 +25,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::presentation::state::MatchPresentationState;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 #[cfg(all(test, tests_app_presentation_render))]
 mod anim_translucency_gpu_tests;
@@ -257,7 +258,7 @@ impl FramePassLog {
         overlay.set_startup_probe(probing);
         // The panel takes its own sample while it shows.
         let gpu_ms = (probing && !overlay.is_visible())
-            .then(|| gpu.timer.take_frame_ms())
+            .then(|| gpu.timer().take_frame_ms())
             .flatten();
         let slower = gpu_ms.is_some_and(|ms| ms > self.slowest_gpu_ms);
         let now = Instant::now();
@@ -373,13 +374,13 @@ pub(crate) fn render_game(
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
-    state.renderer.hd_voxels_seen |= zooms_in;
-    crate::render::vxl_raster::set_hd_voxels(state.renderer.hd_voxels_seen);
+    let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in);
+    crate::render::vxl_raster::set_hd_voxels(hd_voxels);
     crate::render::hd_art::set_active(hd_art_on);
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
         state.match_state.input.zoom_level = zoom;
         state.match_state.input.zoom_target = zoom;
-    } else if std::mem::take(&mut state.renderer.hd_art_zoom_pending)
+    } else if state.renderer.hd_art_zoom.take_first_frame_ease()
         && hd_art_on
         && state.persistence.options_profile.mouse_wheel_zoom
         && state.match_state.input.zoom_target < crate::render::hd_switch::EASE_BELOW
@@ -424,7 +425,7 @@ pub(crate) fn render_game(
     let frame_scale = state.renderer.frame_scale(&state.frontend.screen);
     let (target_width, target_height) = state.renderer.composition_size(&state.frontend.screen);
     state.renderer.batch_renderer.update_match_camera(
-        &state.renderer.gpu.queue,
+        state.renderer.gpu.queue(),
         [target_width as f32, target_height as f32],
         [
             state.match_state.input.camera_x,
@@ -514,12 +515,12 @@ pub(crate) fn render_game(
     // HD art's pictures of voxel units.
     crate::app::presentation::instances::load_hd_voxels(state, world_camera.zoom, hd_art_on);
     let presentation = &mut state.match_state.match_presentation;
-    let (device, batch) = (&state.renderer.gpu.device, &state.renderer.batch_renderer);
+    let (device, batch) = (state.renderer.gpu.device(), &state.renderer.batch_renderer);
     // VERA's HD art (`render::hd_switch`) is sampled inside the ordinary
     // blitters while the camera zooms in with it on.
     crate::render::hd_art::bind_hd_twins(
         device,
-        &state.renderer.gpu.queue,
+        state.renderer.gpu.queue(),
         batch,
         presentation.sprite_atlas.as_mut(),
         presentation.tile_atlas.as_mut(),
@@ -536,7 +537,7 @@ pub(crate) fn render_game(
         warm_factory_products(sprites, runtime.view().simulation());
     }
     if let Some(sprites) = presentation.sprite_atlas.as_mut() {
-        sprites.stream_pictures(device, &state.renderer.gpu.queue, batch, world_camera.zoom);
+        sprites.stream_pictures(device, state.renderer.gpu.queue(), batch, world_camera.zoom);
     }
     let mut world = build_instances::build_world_instances(
         &state.platform,
@@ -545,6 +546,7 @@ pub(crate) fn render_game(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.persistence,
         vsw,
         vsh,
@@ -558,7 +560,7 @@ pub(crate) fn render_game(
         .match_presentation
         .zshape_skips
         .borrow_mut()
-        .upload(&state.renderer.batch_renderer, &state.renderer.gpu.queue);
+        .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
     for layer in &mut world.object_layers {
         object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
     }
@@ -566,7 +568,7 @@ pub(crate) fn render_game(
 
     // Phase 2: Build debug overlay instances (pathgrid, cell grid, heightmap).
     let debug = build_instances::build_debug_instances(
-        &state.diag,
+        &state.diag.overlays,
         &state.match_state,
         &state.renderer.bit_font,
         vsw,
@@ -613,8 +615,8 @@ pub(crate) fn render_game(
             },
         ));
         shroud_buf.rebuild_if_needed(
-            &state.renderer.gpu.device,
-            &state.renderer.gpu.queue,
+            state.renderer.gpu.device(),
+            state.renderer.gpu.queue(),
             encoder,
             view.fog(),
             owner_id,
@@ -637,11 +639,11 @@ pub(crate) fn render_game(
     state
         .renderer
         .batch_renderer
-        .bind_shroud(&state.renderer.gpu.device, shroud);
+        .bind_shroud(state.renderer.gpu.device(), shroud);
     state
         .renderer
         .terrain_draw_renderer
-        .bind_surface_line_a(&state.renderer.gpu.device, shroud);
+        .bind_surface_line_a(state.renderer.gpu.device(), shroud);
     let after_shroud = render_started.map(|_| Instant::now());
 
     // One tactical composite per Main_Tick (`tactical_composite`): the
@@ -716,7 +718,7 @@ pub(crate) fn render_game(
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &state.persistence,
     );
     let after_sidebar = render_started.map(|_| Instant::now());
@@ -748,7 +750,7 @@ pub(crate) fn render_game(
     let persistent_lights = persistent_light_start..combat_lights.len();
     if let Some(runtime) = state.match_state.sim_runtime.presentation() {
         state.renderer.combat_light_renderer.set_spotlight_radius(
-            &state.renderer.gpu.queue,
+            state.renderer.gpu.queue(),
             runtime.resources.rules.general.spotlight.radius,
         );
     }
@@ -776,23 +778,23 @@ pub(crate) fn render_game(
     let renderer = &mut state.renderer;
     let gpu = &renderer.gpu;
     if let Some(surface) = renderer.sidebar_surface.as_mut() {
-        surface.set_frame(&gpu.device, &gpu.queue, sidebar_frame);
+        surface.set_frame(gpu.device(), gpu.queue(), sidebar_frame);
     }
     let surface = renderer.sidebar_surface.get_or_insert_with(|| {
         crate::app::presentation::sidebar_surface::SidebarSurface::new(
-            &gpu.device,
-            &gpu.queue,
-            gpu.surface_format,
+            gpu.device(),
+            gpu.queue(),
+            gpu.surface_format(),
             &renderer.batch_renderer,
             sidebar_frame,
         )
     });
-    surface.write_cameras(&gpu.queue, renderer.batch_renderer.ui_camera_uniform());
-    surface.prepare_packed(&gpu.device, &renderer.terrain_draw_renderer);
+    surface.write_cameras(gpu.queue(), renderer.batch_renderer.ui_camera_uniform());
+    surface.prepare_packed(gpu.device(), &renderer.terrain_draw_renderer);
     state.renderer.terrain_draw_renderer.prepare(
-        &state.renderer.gpu.device,
+        state.renderer.gpu.device(),
         state.renderer.combat_light_renderer.composition_texture(),
-        &state.renderer.depth_view,
+        state.renderer.depth_target.view(),
         state.renderer.batch_renderer.camera_uniform(),
     );
     let effects_started = render_started.map(|_| Instant::now());
@@ -978,8 +980,8 @@ pub(crate) fn render_game(
         .draws()
         .filter(|draw| !effect_hidden(draw.to.x, draw.to.y));
     let surface_effects = terrain.prepare_surface_lines(
-        &gpu.device,
-        &gpu.queue,
+        gpu.device(),
+        gpu.queue(),
         laser_draws,
         bolt_lines
             .iter()
@@ -1002,8 +1004,8 @@ pub(crate) fn render_game(
         },
     );
     let tactical_lines = terrain.prepare_surface_lines(
-        &gpu.device,
-        &gpu.queue,
+        gpu.device(),
+        gpu.queue(),
         std::iter::empty(),
         tactical_draws.iter().copied(),
         &[],
@@ -1018,8 +1020,8 @@ pub(crate) fn render_game(
             .iter()
             .map(|lines| {
                 terrain.prepare_surface_lines(
-                    &gpu.device,
-                    &gpu.queue,
+                    gpu.device(),
+                    gpu.queue(),
                     std::iter::empty(),
                     lines.iter().copied(),
                     &[],
@@ -1035,8 +1037,8 @@ pub(crate) fn render_game(
         for run in &mut layer.extras_runs {
             if let draw_plan_lowering::ObjectExtrasRun::Lines { lines, batch, .. } = run {
                 *batch = terrain.prepare_surface_lines(
-                    &gpu.device,
-                    &gpu.queue,
+                    gpu.device(),
+                    gpu.queue(),
                     std::iter::empty(),
                     layer.extras_lines[lines.clone()]
                         .iter()
@@ -1060,8 +1062,8 @@ pub(crate) fn render_game(
         &state.persistence,
     );
     state.renderer.terrain_draw_renderer.prepare_ion_blasts(
-        &state.renderer.gpu.device,
-        &state.renderer.gpu.queue,
+        state.renderer.gpu.device(),
+        state.renderer.gpu.queue(),
         &ion_blasts,
         world_camera.zoom,
     );
@@ -1074,6 +1076,7 @@ pub(crate) fn render_game(
         &state.frontend,
         &mut state.match_state,
         &state.process_assets,
+        &state.strings,
         &state.persistence,
         encoder,
         &composition_view,
@@ -1188,7 +1191,7 @@ fn update_native_z_origin(
     ]);
     renderer
         .batch_renderer
-        .update_native_z_origin(&renderer.gpu.queue, origin_y, pan);
+        .update_native_z_origin(renderer.gpu.queue(), origin_y, pan);
 }
 
 /// The tactical surface object-layer DSurface stores address: logical
@@ -1286,12 +1289,19 @@ fn upload_to_gpu(
     if state.frontend.screen == crate::ui::game_screen::GameScreen::InGame {
         crate::app::input::messages::maybe_post_chat_hint(state);
     }
+    let mut sounds = UiSounds::default();
     crate::app::input::messages::advance_messages(
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        &mut sounds,
+    );
+    play_ui_sounds(
+        &state.frontend,
+        &state.match_state,
         &state.process_assets,
         &mut state.audio.sfx_player,
+        sounds,
     );
     let mut message_hud = std::mem::take(&mut state.match_state.match_presentation.message_hud);
     let (message_fill, message_text) = crate::app::input::messages::build_message_instances(
@@ -1311,7 +1321,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend.screen,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
             kind,
             &mut banner_huds,
@@ -1347,7 +1357,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
             &mut edit_hud,
         );
@@ -1366,7 +1376,7 @@ fn upload_to_gpu(
         &state.diag,
         &state.frontend,
         &mut state.match_state,
-        &state.process_assets,
+        &state.strings,
         &state.persistence,
     );
     let mut timer_hud = std::mem::take(&mut state.match_state.match_presentation.super_timer_hud);
@@ -1388,7 +1398,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
         );
         super_timer_fill.extend(boxes);
@@ -1407,7 +1417,7 @@ fn upload_to_gpu(
             &state.renderer,
             &state.frontend,
             &state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.persistence,
         );
         let layout_parts = &mut state.match_state.match_presentation.added_part_huds.field;
@@ -1534,7 +1544,7 @@ fn upload_to_gpu(
     let renderer = &mut state.renderer;
     let mut pool = renderer
         .instance_pool
-        .record_uploads(&renderer.gpu.device, encoder);
+        .record_uploads(renderer.gpu.device(), encoder);
 
     // Debug overlays
     pool.upload("debug_pathgrid", &debug.pathgrid);

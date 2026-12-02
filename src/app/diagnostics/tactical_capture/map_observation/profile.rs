@@ -128,13 +128,15 @@ impl MapPresentationProfile {
         options_profile: &RetailOptionsProfile,
     ) {
         use crate::ui::main_menu_dialogs::options::{SidebarSize, Zoom};
-        platform.capture_presentation = crate::app::state::CapturePresentation {
-            zoom: Zoom::from_ini_value(self.zoom),
-            sidebar: SidebarSize::from_ini_value(self.sidebar),
-            hd_radar: self.hd_radar,
-            smooth_sidebar: self.smooth_sidebar,
-            map_picture: false,
-        };
+        platform
+            .capture
+            .choose_presentation(crate::app::state::CapturePresentation {
+                zoom: Zoom::from_ini_value(self.zoom),
+                sidebar: SidebarSize::from_ini_value(self.sidebar),
+                hd_radar: self.hd_radar,
+                smooth_sidebar: self.smooth_sidebar,
+                map_picture: false,
+            });
         crate::app::App::sync_zoom_pass(platform, renderer, options_profile);
     }
 }
@@ -333,14 +335,9 @@ pub(super) fn literal_modifier_edges(
     pressed: bool,
 ) {
     let mut edge = |code| {
-        crate::app::input::hotkeys::record_modifier_key(
-            &mut platform.held_modifier_keys,
-            &mut platform.live_modifiers,
-            &mut input.hotkey_modifiers,
-            code,
-            pressed,
-            false,
-        );
+        platform
+            .modifiers
+            .record_key(&mut input.hotkey_modifiers, code, pressed, false);
     };
     if pressed {
         codes.iter().copied().for_each(&mut edge);

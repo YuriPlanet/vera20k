@@ -168,7 +168,7 @@ impl VoxelDrawer {
 
 /// What a part draw needs to render outside the selected model's atlas style.
 pub(crate) struct DepthTestedImages<'a> {
-    /// The owner's cell (`RendererState::vxl_pose_frame_cache`).
+    /// The owner's cell (`UnitFrameCaches::poses`).
     pub pose_cache: &'a std::cell::RefCell<crate::render::unit_pose_cache::VxlPoseFrameCache>,
     pub assets: &'a crate::assets::asset_manager::AssetManager,
     pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
@@ -1313,7 +1313,7 @@ pub(crate) fn unit_visitor<'a>(
                         key.clone(),
                     );
                     if let Some((entry, texture_source)) = voxel_part_entry(
-                        &renderer.vxl_pose_frame_cache,
+                        renderer.unit_frame.poses(),
                         frontend,
                         match_state,
                         process_assets,
@@ -1340,7 +1340,7 @@ pub(crate) fn unit_visitor<'a>(
                         ) as f32;
                         let native_shadow = !matches!(texture_source, UnitTextureSource::Pose(_))
                             && prepare_unit_shadow(
-                                &renderer.vxl_pose_frame_cache,
+                                renderer.unit_frame.poses(),
                                 &match_state.match_presentation,
                                 atlas,
                                 entity,
@@ -1454,7 +1454,7 @@ pub(crate) fn unit_visitor<'a>(
                 // A declared model draws its own shadow (`model_units`).
                 if declared_model.is_none() {
                     emit_lifted_unit_shadow(
-                        &renderer.vxl_pose_frame_cache,
+                        renderer.unit_frame.poses(),
                         frontend,
                         match_state,
                         atlas,
@@ -2136,7 +2136,7 @@ fn emit_pose_sprite(
 ) {
     use crate::render::unit_pose_cache::LivePage;
     let Some(live) = DepthTestedImages::of(
-        &renderer.vxl_pose_frame_cache,
+        renderer.unit_frame.poses(),
         frontend,
         match_state,
         process_assets,
@@ -2150,7 +2150,7 @@ fn emit_pose_sprite(
         || images.part_style(drawer.use_buffer),
         |stored| stored.depth_tested,
     );
-    let Some(clean) = renderer.vxl_pose_frame_cache.borrow_mut().render(
+    let Some(clean) = renderer.unit_frame.poses().borrow_mut().render(
         live.assets,
         crate::app::state::active_rules(frontend, match_state),
         key,
@@ -3353,7 +3353,7 @@ fn emit_turret_unit_sprites(
         .is_none()
         .then(|| VoxelImageKey::new(VoxelCache::Body, body_key.clone()));
     let body_entry_opt = voxel_part_entry(
-        &renderer.vxl_pose_frame_cache,
+        renderer.unit_frame.poses(),
         frontend,
         match_state,
         process_assets,
@@ -3387,7 +3387,7 @@ fn emit_turret_unit_sprites(
     )
     .map(|(key, image, offset)| {
         voxel_part_entry(
-            &renderer.vxl_pose_frame_cache,
+            renderer.unit_frame.poses(),
             frontend,
             match_state,
             process_assets,
@@ -3404,7 +3404,7 @@ fn emit_turret_unit_sprites(
         .is_some_and(|(_, source)| !matches!(source, UnitTextureSource::Pose(_)))
         && turret_layers().all(|(_, source, _)| !matches!(source, UnitTextureSource::Pose(_)))
         && prepare_unit_shadow(
-            &renderer.vxl_pose_frame_cache,
+            renderer.unit_frame.poses(),
             &match_state.match_presentation,
             atlas,
             entity,

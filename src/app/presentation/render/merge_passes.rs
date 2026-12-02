@@ -74,7 +74,7 @@ pub(super) fn draw_native_object_pass<'a>(
         &'a wgpu::Buffer,
         Option<&'a crate::render::batch::BatchTexture>,
     )>,
-    lights: Option<&'a crate::render::combat_light::CombatLightRenderer>,
+    mut lights: Option<&mut crate::render::combat_light::CombatLightRenderer>,
 ) -> TerrainBatchStats {
     let mut stats = TerrainBatchStats::default();
     assert_eq!(
@@ -142,7 +142,6 @@ pub(super) fn draw_native_object_pass<'a>(
         palette_set,
         zshape,
         extras,
-        lights,
     };
     let mut stages =
         ObjectStages::new([camera.screen_size[0] as u32, camera.screen_size[1] as u32]);
@@ -164,7 +163,9 @@ pub(super) fn draw_native_object_pass<'a>(
                 continue;
             }
             ObjectTexture::CombatLight(index) => {
-                let lights = lights.expect("a System light has this frame's prepared renderer");
+                let lights = lights
+                    .as_deref()
+                    .expect("a System light has this frame's prepared renderer");
                 let record = ground.light_record_base + index;
                 if let Some(rect) = lights.footprint(record, tactical) {
                     stages.push(StageKind::Light, rect, StageItem::Light(record));
@@ -177,7 +178,12 @@ pub(super) fn draw_native_object_pass<'a>(
                 if extras.is_none() {
                     // Without an overlay or buffer no status store draws.
                 } else if super::object_extras::has_pulse_marker(status, &ground.extras_instances) {
-                    stats.accumulate(replay.draw(encoder, terrain, stages.take()));
+                    stats.accumulate(replay.draw(
+                        encoder,
+                        terrain,
+                        lights.as_deref_mut(),
+                        stages.take(),
+                    ));
                     super::object_extras::draw_status_runs(
                         encoder,
                         color,
@@ -313,7 +319,7 @@ pub(super) fn draw_native_object_pass<'a>(
         }
         cursor += 1;
     }
-    stats.accumulate(replay.draw(encoder, terrain, stages.take()));
+    stats.accumulate(replay.draw(encoder, terrain, lights, stages.take()));
     stats
 }
 
@@ -355,14 +361,15 @@ struct StageReplay<'a> {
         &'a wgpu::Buffer,
         Option<&'a crate::render::batch::BatchTexture>,
     )>,
-    lights: Option<&'a crate::render::combat_light::CombatLightRenderer>,
 }
 
 impl StageReplay<'_> {
+    /// Replay `stages`; `lights` edits the light stages' records.
     fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         terrain: &mut TerrainDrawRenderer,
+        mut lights: Option<&mut crate::render::combat_light::CombatLightRenderer>,
         stages: Vec<(StageKind, Vec<StageItem<'_>>)>,
     ) -> TerrainBatchStats {
         let mut stats = TerrainBatchStats::default();
@@ -504,7 +511,9 @@ impl StageReplay<'_> {
                             _ => unreachable!("a light stage holds light records"),
                         })
                         .collect();
-                    let lights = self.lights.expect("a planned light has its renderer");
+                    let lights = lights
+                        .as_deref_mut()
+                        .expect("a planned light has its renderer");
                     let passes = lights.draw_records(encoder, self.tactical, &records);
                     terrain.note_external_passes(encoder, passes);
                 }

@@ -114,7 +114,7 @@ impl WolCapture {
                 );
                 ensure!(
                     state.frontend.wol_preferences == live
-                        && read_settings(&state.platform.game_config)?
+                        && read_settings(state.platform.game_config())?
                             == self.options_before.clone().context("before")?.0,
                     "the preview changed a preference"
                 );
@@ -165,7 +165,7 @@ impl WolCapture {
         use crate::ui::shell::sound::SHELL_SOUND_SLIDERS;
         use crate::ui::wol_options::{CANCEL, MUSIC, OK, SOUND_OPTIONS};
         self.options_before = Some((
-            read_settings(&state.platform.game_config)?,
+            read_settings(state.platform.game_config())?,
             state.frontend.wol_preferences,
         ));
         let layout = options::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
@@ -185,7 +185,7 @@ impl WolCapture {
                 && state.audio.theme.saved_slots()[1] == crate::audio::theme::THEME_HOLD,
             "Play Music did not apply in place"
         );
-        if state.audio.launcher_audio_available {
+        if state.audio.launcher_audio_available() {
             let mut expected =
                 crate::app::input::sound::volume_positions(&state.persistence.options_profile);
             for (index, id) in SHELL_SOUND_SLIDERS.into_iter().enumerate() {
@@ -243,7 +243,7 @@ impl WolCapture {
             "the clicks did not pick the settings: {translate:?}"
         );
         let saved =
-            read_settings(&state.platform.game_config)?.context("VERA.INI before Previous")?;
+            read_settings(state.platform.game_config())?.context("VERA.INI before Previous")?;
         let ini = crate::rules::ini_parser::IniFile::from_bytes(&saved)?;
         let wonline = ini.section_or_empty("WOnline");
         let vera = ini.section_or_empty("VERA");
@@ -253,7 +253,7 @@ impl WolCapture {
                 && !vera.read_bool("TranslateMatches", true),
             "the active options did not save before Previous"
         );
-        if state.audio.launcher_audio_available {
+        if state.audio.launcher_audio_available() {
             let audio = ini.section_or_empty("Audio");
             for (key, expected) in [
                 ("ScoreVolume", 0.0),
@@ -287,7 +287,7 @@ impl WolCapture {
             chat == translated_lobby_only(),
             "Previous did not keep the settings: {chat:?}"
         );
-        let saved = read_settings(&state.platform.game_config)?.context("VERA.INI")?;
+        let saved = read_settings(state.platform.game_config())?.context("VERA.INI")?;
         let saved = String::from_utf8_lossy(&saved);
         ensure!(
             saved.contains("TranslateChat=zh-Hans") && saved.contains("TranslateMatches=no"),
@@ -313,7 +313,7 @@ impl WolCapture {
             }),
             "the reopened page does not show the saved settings"
         );
-        if state.audio.launcher_audio_available {
+        if state.audio.launcher_audio_available() {
             ensure!(
                 crate::app::shell_wol::options::sound_positions(&state.frontend)
                     == Some([0, 10, 0]),
@@ -323,7 +323,7 @@ impl WolCapture {
         self.event(frame, "reopened with the saved settings");
         // The capture's isolated profile goes back as it was.
         let (bytes, _) = self.options_before.clone().context("saved VERA.INI")?;
-        restore_settings(&state.platform.game_config, bytes)?;
+        restore_settings(state.platform.game_config(), bytes)?;
         if self.target == WolTarget::ModernOptionsTranslationList {
             welcome_click(state, translate_list_arrow(&layout)?);
             let row = crate::app::shell_wol::options::translate_popup(&state.frontend)
@@ -378,7 +378,7 @@ impl WolCapture {
             ensure!(
                 live == before
                     && state.persistence.options_profile.wol_preferences == before
-                    && read_settings(&state.platform.game_config)? == bytes,
+                    && read_settings(state.platform.game_config())? == bytes,
                 "Cancel changed the preferences"
             );
             self.event(frame, "0x113 again: Cancel applied the unchanged values");
@@ -394,7 +394,7 @@ impl WolCapture {
             live == expected && state.persistence.options_profile.wol_preferences == expected,
             "OK did not commit the staged values: {live:?}"
         );
-        let saved = read_settings(&state.platform.game_config)?.context("VERA.INI after OK")?;
+        let saved = read_settings(state.platform.game_config())?.context("VERA.INI after OK")?;
         let text = String::from_utf8_lossy(&saved).into_owned();
         let ini = crate::rules::ini_parser::IniFile::from_bytes(&saved)
             .context("parse VERA.INI after OK")?;

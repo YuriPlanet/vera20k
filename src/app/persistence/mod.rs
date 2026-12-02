@@ -117,7 +117,7 @@ impl PersistenceState {
     }
 
     /// Whether VERA's HD radar is on (`[VERA] HdRadar=`); a capture takes its
-    /// profile's choice (`PlatformState::capture_choices`).
+    /// profile's choice (`CaptureRun::choices`).
     pub(crate) fn hd_radar(
         &self,
         capture: Option<&crate::app::state::CapturePresentation>,
