@@ -20,8 +20,8 @@ Everything Android-specific lives in `android/`: it is both the
 | `android/lib_main/` | The `vera20k-android` cdylib (`libvera20k_android.so`): `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity, the Wi-Fi binding and the map-picture start — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. `build.rs` links `-Wl,--wrap=pthread_create`, which raises the game's threads to an 8 MiB stack. |
 | `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` off, so it does not embed the fallback fonts, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
 | `android/app/` | The only Gradle module: `VeraActivity`, `hasCode="true"`. |
-| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker and reads the selected tree through Android's `ContentResolver`. It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
-| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths and atomic publication of the completed copy. Its filesystem tests run on the JVM. |
+| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker, or the file picker for a ZIP, and reads the pick through Android's `ContentResolver` ([Importing the game files](#importing-the-game-files)). It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
+| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths, unpacking a ZIP, atomic publication of the completed copy and removing what a killed import left. Its filesystem tests run on the JVM. |
 | `android/app/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
 | `src/app/input/android_back.rs` | BACK's press queue and the in-match flag. A press is stored, never dropped, and wakes the event loop through its proxy, so an idle shell page answers on its next frame; the flag only decides whether the activity leaves the system's edge gestures alone. |
 | `src/app/handler.rs` (BACK router) | `App::android_back`: the boxes first (the VERA dialogs, the network room's Game Options, Start Game's verify), then the shell's own message box, the in-match Escape edge, then the screen's page (`App::android_back_page`). Each mapping runs the same owner its on-screen control runs, so BACK and the button cannot drift apart. |
@@ -121,6 +121,49 @@ Reclaiming space: delete `target/owned-worktrees/<hash>` for a retired checkout,
 `target/aarch64-linux-android` (the `cargo ndk` default target, regenerated on
 the next native build) and `target/debug`; the `fast` profile used for device
 builds stays small.
+
+## Importing the game files
+
+Without an installation, the startup card offers **Import Game Files**
+(`ui::asset_import`). Its dialog takes the Yuri's Revenge folder the player
+copied from a PC in one of two ways:
+
+- **Choose Folder** opens `ACTION_OPEN_DOCUMENT_TREE`
+  (`VeraActivity.startFolderPicker`). A tree without `ra2md.mix` and `ra2.mix`
+  at its top is refused before anything is copied.
+- **Choose ZIP** opens `ACTION_OPEN_DOCUMENT` for one ZIP of that folder
+  (`startZipPicker`). A file can come from any provider, Google Drive too,
+  where no folder tree can be picked, so the player does not unpack the ZIP
+  with a file manager first. `AssetImportJob.unzip` streams its entries into
+  the import's folder. An absolute entry or one with a `..` step refuses the
+  whole ZIP, and a name without the ZIP's UTF-8 flag is read as Latin-1, so a
+  folder named in a Windows code page cannot stop the import. The game is the
+  one folder nearest the ZIP's top that holds the archives: its root, or
+  usually the zipped folder itself. The config names that folder, and anything
+  beside it (macOS's `__MACOSX`) stays unused in the copy. Two such folders at
+  the same depth refuse the ZIP. A stream reaches the ZIP's own list of
+  entries only at its end, so the archives are checked once every entry is
+  out, still before anything is published. A damaged or cut-off ZIP is
+  refused with what the reader found. So is an uncompressed entry whose size
+  follows its data, which some streaming zippers write and Java's
+  `ZipInputStream` cannot read; the player zips the folder again.
+  A cloud provider such as Google Drive may fetch the whole ZIP before its
+  first byte arrives: the card shows 0 MB until then, and Cancel passes a
+  `CancellationSignal` to the provider so it can stop the fetch.
+
+Both routes need the same free space and copy into a new
+`files/ra2-staging-*` folder while the old installation stays selected
+(`AssetImportJob.run`). The card counts the copied megabytes, reported in
+16 MB steps; Cancel waits until the partial copy is removed. Only a complete
+copy is renamed to `files/ra2-import-*` and then named in `config.toml`.
+A process killed mid-import never removes its staging folder, so each import
+first deletes any `ra2-staging-*` folder (`removeAbandoned`), before it
+checks the free space; an installation never has that name. A folder a kill
+left under an older version is named like an installation and stays, as do
+earlier installations. The picked folder or ZIP is never changed. The
+activity tells the two answers apart by their URI
+(`DocumentsContract.isTreeUri`), so both come back through the same
+`nativeOnFolderPicked` call.
 
 ## HD map previews
 
@@ -337,13 +380,15 @@ A guest also needs the host's map in its own map library.
   instead of needing a window. The process loads its own library, the client
   without the shell features it never uses, and the menus talk to it through a
   file rather than an Intent extra.
-- **System folder picker.** The importer requests read access to the selected
-  tree and writes only to app-private storage. It needs no all-files permission.
+- **System pickers.** The importer reads only the tree or ZIP the player picks
+  and writes only to app-private storage. It needs no all-files permission.
 - **Import before switching installations.** Each copy goes into a new
   app-private directory. Only a successful copy updates the game path through
   the Rust configuration owner, preserving other settings and the previous
   installation. Cancelling waits for the worker to stop and clean up before
-  another attempt can start.
+  another attempt can start. The cleanup a killed process misses happens at
+  the next import, not at start-up: a sweep at start-up would have to hold
+  the import's admission, and an import begun meanwhile would not start.
 
 Run the import regression tests with `./android/gradlew -p android :app:testDebugUnitTest`
 (`android\\gradlew.bat -p android :app:testDebugUnitTest` on Windows).
@@ -356,17 +401,22 @@ Run the import regression tests with `./android/gradlew -p android :app:testDebu
    device testing before treating it as a release.
 2. **Live import progress.** The dialog shows the copy's step and the folder it
    landed in, and the copy refuses a folder without `ra2md.mix`/`ra2.mix` before
-   touching anything, but the byte counter is wired and unexercised: the copy
-   reports every 16 MB and the card renders `Copying: N MB` only if a frame draws
-   between two reports, which a fast local copy can skip entirely.
-3. **Portrait, not landscape.** The manifest asks for `sensorLandscape`, but
+   touching anything (a ZIP once it is unpacked, before publishing), but the
+   byte counter is wired and unexercised: the copy reports every 16 MB and the
+   card renders `Copying: N MB` only if a frame draws between two reports, which
+   a fast local copy can skip entirely.
+3. **ZIP import on a device.** Choose ZIP's entry paths, archive check and game
+   folder have JVM tests, but the route has not run on a device yet, from local
+   storage or from Google Drive. Whether Drive stops a fetch when Cancel
+   signals it is untested.
+4. **Portrait, not landscape.** The manifest asks for `sensorLandscape`, but
    Android 16 ignores manifest orientation on large screens: the surface came up
    2400x3392 in portrait (log below). Rotation and a portrait-capable layout are
    P4/P6 work, not a manifest fix.
-4. **No on-device error surface.** `system_dialog` has no Android branch, so a
+5. **No on-device error surface.** `system_dialog` has no Android branch, so a
    fatal start-up error here is only visible in `files/logs/ra2.log`. A
    `Toast`/`AlertDialog` via JNI is still open.
-5. **One process, one game.** Exiting from the menu ends the process on purpose:
+6. **One process, one game.** Exiting from the menu ends the process on purpose:
    winit cannot build a second event loop, so a cached process would serve the
    launcher's next tap nothing but a splash. A future multi-activity design would
    have to rework the entry around that constraint. The `:mappic` helper is the
