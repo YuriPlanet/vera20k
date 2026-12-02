@@ -26,7 +26,7 @@ Diese 72 Ares 3.0-Hooks stammen von `Ext/Rules/Hooks.CameoList.cpp`, `Ext/Rules/
 
 ## Dispositionen
 
-| Haken | Ares.dll | Name | Quelle | Disposition | Grund oder Motorort |
+| Haken | Ares.dll | Name | Quelle | Disposition | Grund oder Engine-Ort |
 |---|---|---|---|---|---|
 | `0x6A4EA5` | `1002C1C0` | SidebarClass_CTOR_InitCameosList | `Ext/Rules/Hooks.CameoList.cpp` | Äquivalent | `CameoStrips::default()` is the constructor state (6A4E60); Ares only resets its vectors |
 | `0x6A4FD8` | `1002C1C0` | SidebarClass_Load_InitCameosList | `Ext/Rules/Hooks.CameoList.cpp` | Äquivalent | eine Ladung ersetzt die Streifen (`prepare_saved_order`, `src/app/sidebar_projection.rs`); Ares setzt nur seine Vektoren zurück |
@@ -96,7 +96,7 @@ Diese 72 Ares 3.0-Hooks stammen von `Ext/Rules/Hooks.CameoList.cpp`, `Ext/Rules/
 | `0x60378B` | `10066970` | CampaignMenu_ChooseButtonPalette | `Misc/Interface.cpp` | Rest | R1: `CampaignN.Palette` für die Embleme (Standardeinstellungen FSALG.PAL, FSSLG.PAL, FSBCLG.PAL) |
 | `0x603A2E` | `10066910` | CampaignMenu_ChooseButtonImage | `Misc/Interface.cpp` | Rest | R1: `CampaignN.Image` für die Embleme (Standardeinstellungen FSALG.SHP, FSSLG.SHP) |
 | `0x6041ED` | `10066F20` | DialogFunc_SubText_CampaignIconA | `Misc/Interface.cpp` | Äquivalent | emblem tooltip defaults to its Subline, as `CampaignSide::caption_key`; `CampaignN.Tooltip` is R1 |
-| `0x6041F5` | `10066F10` | DialogFunc_CampaignMenu_CampaignIconB | `Misc/Interface.cpp` | Nicht anwendbar | überspringt gamemds eigenen Kampagnensymbol-Tooltip nach 6041ED; kein Motorgegenstück |
+| `0x6041F5` | `10066F10` | DialogFunc_CampaignMenu_CampaignIconB | `Misc/Interface.cpp` | Nicht anwendbar | überspringt gamemds eigenen Kampagnensymbol-Tooltip nach 6041ED; kein Engine-Gegenstück |
 | `0x60A90A` | `10066B60` | CampaignMenu_StaticButtonImage | `Misc/Interface.cpp` | Rest | R1: Hintergrundbild für jeden Kampagnen-Button |
 | `0x62267F` | `10066F90` | Dialog_Show_GetTemplate | `Misc/Interface.cpp` | Nicht anwendbar | Win32-Dialogvorlagen-ID-Cache; die Engine öffnet ihre eigenen Shell-Seiten |
 | `0x6226EE` | `10066FA0` | Dialog_Show_UpdateControls | `Misc/Interface.cpp` | Nicht anwendbar | Win32 `updateMenu` nach der Dialogerstellung (Steuerelemente werden verschoben und ausgeblendet); der Kampagnen-Layout-Teil ist R1, die Hauptmenü-Schaltflächenaktionen gehören zu Interface.Buttons |

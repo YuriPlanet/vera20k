@@ -95,7 +95,7 @@ Zwei weitere Bedingungen ergeben sich aus dem Spiel:
 - **Ein Build, ein Funktionssatz** ([build check](Networking.md#build-check)). Das APK ist mit `--no-default-features` erstellt, daher muss es auch ein Desktop-Peer sein. Das Spiel des Hosts wird in der Liste angezeigt, aber der Host lehnt die Teilnahme ab: Der Gast sieht die Meldung „Anfrage abgelehnt“ und „VERA20k-Build oder aktivierte Gameplay-Funktionen unterscheiden sich.“
 - **Spielernamen sind die LAN-Identität** und ein Konflikt sieht so aus, als ob „der andere Spieler nicht existiert“. Ein Spieler verwirft Werbung, deren Name mit seinem eigenen übereinstimmt, sodass zwei Peers, die auf der Standardeinstellung `[New Player]` belassen wurden, niemals die Spiele des anderen sehen. Android verfügt noch über keine Texteingabe, daher fügt die Aktivität die letzten drei Hexadezimalziffern der Android-ID hinzu: Eine Neuinstallation gelangt als `[New Player]-1A2` (`util::device_identity`) in die Lobby. Die ID übersteht eine Neuinstallation und das Löschen von App-Daten und ändert sich nur bei einem Zurücksetzen auf die Werkseinstellungen. Jede andere Plattform behält den Originalnamen.
 
-Ein Gast benötigt außerdem die Karte des Gastgebers in seiner eigenen Kartenbibliothek.
+Ein Gast benötigt außerdem die Karte des Hosts in seiner eigenen Kartenbibliothek.
 
 ## Bewusste Entscheidungen
 

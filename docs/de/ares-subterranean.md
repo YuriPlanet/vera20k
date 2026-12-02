@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Keine Ausgrabungen vom Typ „Yuri's Revenge“ im Retail, aber `gamemd.exe` trägt immer noch Tiberian Suns unterirdischen Motor, `TunnelLocomotionClass`. VERA20K portiert es in jedem Build, sodass ein Mod es auswählen kann:
+Keine Ausgrabungen vom Typ „Yuri's Revenge“ im Retail, aber `gamemd.exe` trägt immer noch Tiberian Suns unterirdischen Locomotor, `TunnelLocomotionClass`. VERA20K portiert es in jedem Build, sodass ein Mod es auswählen kann:
 
 ```ini
 [DIGGER]                                              ; rulesmd.ini VehicleType

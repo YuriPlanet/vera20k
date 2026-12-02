@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Explosionen können den Boden beschädigen, wie bei Tiberian Sun. Es ist standardmäßig deaktiviert. Drücken Sie im Gefechtsbildschirm **Spieloptionen** und aktivieren Sie **Geländeverformung**; jedes spätere Spiel spielt es, und eine Atombombe hinterlässt dann auch einen Krater. Ein LAN- oder Online-Raum spielt die Einstellungen seines Gastgebers ab, die der Gastgeber in den Spieloptionen des Raums ändern kann, und beim Speichern bleiben die Regeln erhalten, mit denen er gestartet wurde. Quick Match spielt das Originalspiel, ohne es.
+Explosionen können den Boden beschädigen, wie bei Tiberian Sun. Es ist standardmäßig deaktiviert. Drücken Sie im Gefechtsbildschirm **Spieloptionen** und aktivieren Sie **Geländeverformung**; jedes spätere Spiel spielt es, und eine Atombombe hinterlässt dann auch einen Krater. Ein LAN- oder Online-Raum spielt die Einstellungen seines Hosts ab, die der Host in den Spieloptionen des Raums ändern kann, und beim Speichern bleiben die Regeln erhalten, mit denen er gestartet wurde. Quick Match spielt das Originalspiel, ohne es.
 
 Die Box schaltet bei jedem neuen Spiel `TerrainDeformation=` ein. Ein Mod oder eine Karte kann diese Schlüssel ebenfalls festlegen, und eine Karte kann die Verformung für ihr eigenes Spiel ausschalten:
 

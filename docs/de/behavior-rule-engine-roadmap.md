@@ -257,7 +257,7 @@ Die Bedingungen werden zum Zeitpunkt des Ladens in einen flachen booleschen Kurz
 
 ### 3.1 Platzierung in `master_frame.rs`
 
-Der Motor wird in einer festen Befehl an [master_frame.rs](../../src/sim/world/master_frame.rs) angeschlossen, ohne die relative Befehl des Lagerbestands `LOGIC_STEPS` zu ändern:
+Die Engine wird in einer festen Befehl an [master_frame.rs](../../src/sim/world/master_frame.rs) angeschlossen, ohne die relative Befehl des Lagerbestands `LOGIC_STEPS` zu ändern:
 
 ```mermaid
 flowchart TD
@@ -516,9 +516,9 @@ Paintball.Intensity=0.4
 
 ### 5.1 Phobos `[AttachEffectTypes]` in die Unified Runtime kompilieren
 
-`rules::phobos_ae_compiler` senkt [attach_effect.rs](../../src/rules/attach_effect.rs)-Definitionen zur Ladezeit in die Motor-IR ab:
+`rules::phobos_ae_compiler` senkt [attach_effect.rs](../../src/rules/attach_effect.rs)-Definitionen zur Ladezeit in die Engine-IR ab:
 
-| Phobos-Schlüssel | Motorziel | Notizen |
+| Phobos-Schlüssel | Engine-Ziel | Notizen |
 |---|---|---|
 | `Duration`, `Duration.ApplyFirepowerMult`, `Duration.ApplyArmorMultOnTarget` | `BehaviorDef.duration` + Skalierung anhängen | Löst die endgültige Ganzzahldauer zum Zeitpunkt des Anhängens auf |
 | `Cumulative`, `Cumulative.MaxCount`, `AttachEffect.CumulativeSourceMaxCount`, `CumulativeRefreshAll*`, `ReplaceLongerDuration` | `BehaviorDef.cumulative` + `RefreshTimerPolicy` | Behält globale/Quell-Stack-Obergrenzen und Aktualisierungsfilterung bei |

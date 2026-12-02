@@ -111,7 +111,7 @@ Scrollt durch die Zeile `WheelStep`, wenn Sie auf einem schwebenden `List` lande
 - `Enter`: Das Fokusbearbeitungsfeld sendet zuerst `Submitted` und aktiviert dann die erste `Default`-Schaltfläche in der Dialogbaumsequenz (muss aktiviert sein, kann ausgeblendet werden). `Multiline` Das Bearbeitungsfeld fügt zuerst CRLF hinzu, und wenn der Text nur CR/LF ist, stoppt Enter hier (WOL-Paging-Antwortfeld `0x11E`).
 - `Escape`: Das Fokusbearbeitungsfeld sendet zuerst `Cancelled` und aktiviert dann die Schaltfläche `Cancel`.
 - `Tab` / `BackTab`: Vom Fokus-Bearbeitungsfeld oder dem Nicht-Bearbeitungsfeld-Stopppunkt, an dem der letzte Tab gestoppt wurde, vorwärts/rückwärts in Baumreihenfolge zwischen den sichtbaren und aktivierten Stopps im oberen Dialogfeld und Schleife (GetNextDlgTabItem); wenn keines verfügbar ist, fahren Sie zum ersten Haltepunkt. Der Fokus verlässt das Bearbeitungsfeld, wenn er an einer anderen Stelle als `Edit` angehalten wird, und der nächste Tab wird vom Andockpunkt aus fortgesetzt. Der Host vergisst es, wenn er den Fokus setzt. Die Registerkarte bewegt sich nicht, wenn das fokussierte Bearbeitungsfeld selbst kein Dock ist. Senden Sie `FocusMoved { from, to }`.
-- Tastatur für das Dropdown-Fenster (vom Gastgeber ausgewählt): `key_popup(key, now)`: Hotline nach oben und unten bewegen, Enter zum Auswählen, Esc zum Schließen (`ComboClosed` senden).
+- Tastatur für das Dropdown-Fenster (vom Host ausgewählt): `key_popup(key, now)`: Hotline nach oben und unten bewegen, Enter zum Auswählen, Esc zum Schließen (`ComboClosed` senden).
 - Verbrauch: Der vom Bearbeitungsfeld akzeptierte Schlüssel, die Schaltfläche wird aktiviert, der Fokus wird verschoben oder die Oberseite des Stapels ist `Modal`.
 
 ### 4.4 Fokus und Cursor
@@ -126,7 +126,7 @@ Das horizontale Scrollen des Bearbeitungsfelds (NewEdit `scroll_to_caret`, `0x00
 
 Ereignisse, die nicht entfernt wurden, werden zusammengeführt (`append_events`, das `DialogController` der Engine wird auch beim Sammeln verwendet): Der nicht entfernte Eintritts-Hover wird beim Verlassen ausgeglichen; das `Scrolled` neben demselben Knoten behält nur den neuesten (die erste Zeile wird vom Knoten gelesen). Andere Ereignisse werden nicht zusammengeführt.
 
-## 6. Lese- und Gastgeberunterstützung
+## 6. Lese- und Host-Unterstützung
 
 - Status: `pressed`, `hovered`, `pressed_in`, `hovered_in`, `dragging`, `drag`, `shows_pressed`, `popup`.
 - Liste: `list_view` (`ListView { rows, top, selected, pressed }`), `list_geometry`, `list_row_at`, `selected_rows` / `set_selected_rows`, `log_rows(node, rows, dropped)` (Chat-Protokoll: neue Zeile am Ende folgen, andernfalls weiterhin dieselbe Zeile anzeigen), `ensure_row_visible(node, row)` (die gesamte Zeile mit minimalem Scrollen anzeigen: über der ersten Zeile wird die erste Zeile, unter der letzten sichtbaren Zeile wird die letzte Zeile; die erste Zeile ist auf den Scrollbereich beschränkt;
@@ -135,7 +135,7 @@ Ereignisse, die nicht entfernt wurden, werden zusammengeführt (`append_events`,
 - Bearbeitungsfeld: `edit_state(node)` (`NewEdit`: Text, Cursor, `Top`, Maske, ob der obere Fokus des Stapels gehalten werden soll), `set_edit_state(node, &NewEdit)` (Text zurückschreiben, Cursor, `Top`, kein Ereignis).
 - Drücken Sie: `hit_at(root, x, y, press)`, damit der Host Hover- und Statuszeilen-Beurteilungen unterhalb des Dropdown-Fensters vornehmen kann.
 
-## 7. Motorseitiger Zugang (vera20k)
+## 7. Engine-seitiger Zugang (vera20k)
 
 - `ui::shell::controller::DialogController` Beim Erstellen von `Gui` legen Sie `set_base_scale(RETAIL_SCALE)` fest, ordnen Sie die Dialog-ID der Engine dem Dialogstapel von `Gui` zu und geben Sie `push`, `push_modal`, `push_overlay`, `reset_to`, `ensure_active`, `on_input`, `poll`, read an und schreiben Sie Eigenschaften und Fokus nach Steuer-ID.
 - Nur Tastaturadapter: `controller::gui_key(KeyCode, shift)` und `gui_input(code, shift, text)`. System-Doppelklick-Zeit und -Bereich (`set_double_click`s Eingabe): `controller::host_double_click_limits`.

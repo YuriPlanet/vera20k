@@ -103,13 +103,13 @@ Setze `NetworkDiplomacyBriefing=Yes`, um die Mission sowie die schreibgeschützt
 
 Lege die Serie unter `campaigns/<Serie>/` im Spielordner oder im aktiven Mod ab. Alle Spieler brauchen denselben Spielbuild, dieselben Regeln und dieselben Kampagnendateien. Behalte den Ordneraufbau bei, einschließlich aller von den Karten eingebundenen Dateien. Enthalten beide Orte eine Serie mit demselben Namen, liefert der aktive Mod sie.
 
-1. Erstelle einen LAN-Raum. Wähle die Kampagne in der Modusliste über ihren Titel. **Standard-Mehrspieler** führt zu den üblichen Spielmodi zurück. Die Kampagnenliste erscheint, wenn der Gastgeber mindestens eine lesbare `campaign.ini` hat.
+1. Erstelle einen LAN-Raum. Wähle die Kampagne in der Modusliste über ihren Titel. **Standard-Mehrspieler** führt zu den üblichen Spielmodi zurück. Die Kampagnenliste erscheint, wenn der Host mindestens eine lesbare `campaign.ini` hat.
 2. Wähle eine Mission und einen Schwierigkeitsgrad. Listet die Mission Rollen, weise in der Spalte **Rolle** jedem Spieler eine zu. Zwei verschiedene Rollen können dieselbe Fraktion verwenden. Eine Mission ohne Rollenliste verwendet `[Basic] Player` und belegt einen Spielerplatz.
 3. Starte, wenn der Raum bereit ist. Eine fehlende Rolle, abweichende Dateien oder eine Spielerzahl außerhalb der Missionsgrenzen verhindern den Start.
 
 Interneträume brauchen eine WOL-Lobby, die `campaign_rooms` bewirbt und die Kampagnenoptionen bei der Aufnahme, beim Start und an Zuschauer weitergibt. Verwende LAN, wenn die Internetlobby meldet, dass Kampagnenräume nicht verfügbar sind. [Netzwerk-Referenz](../Networking.md#multiplayer-campaign-rooms)
 
-Eine Rolle kann taktische Befugnis über andere Fraktionen erwerben. Ein Autor kann der Schaltfläche **Diplomatie** im Spiel ein schreibgeschütztes Briefing und eine Rollenübersicht hinzufügen. Die Spalte **Rolle** ist für Spieler. Zuschauer auf Verbindungsebene haben keine Rolle und zählen nicht gegen die Missionskapazität. Hat der Gastgeber Zuschauer in den normalen Lobbyzeilen platziert, räume diese Zeilen vor dem Start der Kampagne. Verwende die Aktion **Beobachten** der Lobby, wo sie verfügbar ist.
+Eine Rolle kann taktische Befugnis über andere Fraktionen erwerben. Ein Autor kann der Schaltfläche **Diplomatie** im Spiel ein schreibgeschütztes Briefing und eine Rollenübersicht hinzufügen. Die Spalte **Rolle** ist für Spieler. Zuschauer auf Verbindungsebene haben keine Rolle und zählen nicht gegen die Missionskapazität. Hat der Host Zuschauer in den normalen Lobbyzeilen platziert, räume diese Zeilen vor dem Start der Kampagne. Verwende die Aktion **Beobachten** der Lobby, wo sie verfügbar ist.
 
 Eine Zwischensequenz im Spiel kann das Match anhalten, bis alle Spieler denselben Punkt erreichen. Am Ergebnisbildschirm startet **Wiederholen** die Mission aus ihrem Eintrittsdatensatz. **Andere Route** wechselt durch die verfügbaren Ziele. **Fortsetzen** stimmt für das angezeigte Ziel und übernimmt den gewählten Zustand der ausgehenden Mission. Jeder Spieler bei der Ergebnisabstimmung muss dieselbe Aktion wählen. Zuschauer dürfen während der Abstimmung gehen.
 

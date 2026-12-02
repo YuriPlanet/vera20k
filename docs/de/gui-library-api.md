@@ -401,7 +401,7 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 | Eigenschaften | Beschreibung |
 |---|---|
 | `Tab` | `Building`, `Defense`, `Infantry`, `Vehicle`。`Items` wird von der game-seitigen Gebäudeliste gefüllt |
-| `Items` | Vom Gastgeber festgelegt; Spieler können es nicht über die Schnittstelle ändern (§7.1) |
+| `Items` | Vom Host festgelegt; Spieler können es nicht über die Schnittstelle ändern (§7.1) |
 | `Columns`（Int）, `GridRows` | Anzahl Spalten 1..8, Anzahl Zeilen 1..60 |
 | `CellSize` (Int) | Seitenlänge des Symbols (Quadrat). INIs `CellWidth`, `CellHeight` werden bereits vom Layout-Reader (`Cameos` in der Seitenleiste unterstützt), die API für diesen Entwurf ist immer noch nur `CellSize` |
 | `Scroll` | Aktueller Zeilenoffset |
@@ -482,7 +482,7 @@ pub enum Side { Left, Right, Above, Below }
 - `pop_dialog` Direkt schließen, keine Taste erforderlich.
 - Besetztzustand (z. B. Verbindung): Der Host drückt ein `Modal`, der Inhalt ist ein `Text`, es gibt keine Schaltfläche, `escape = Ignore`. Nach Abschluss ruft der Host `pop_dialog` auf. Andere modale Boxen können über die Busy-Box verschoben werden; die darunter liegenden Ebenen ignorieren Eingaben (§6.4).
 - `EscapePolicy` und `auto_close` werden beim Drücken behoben. Um sie zu ändern, schließt der Host den Dialog und drückt erneut.
-- Es gibt kein separates Ereignis für das Öffnen des Bildschirms: Der Rückgabewert von `push_dialog` ist, dass das Öffnen abgeschlossen ist. Arbeiten, die nach der Eröffnung erledigt werden müssen, werden vom Gastgeber nach dem Aufruf durchgeführt.
+- Es gibt kein separates Ereignis für das Öffnen des Bildschirms: Der Rückgabewert von `push_dialog` ist, dass das Öffnen abgeschlossen ist. Arbeiten, die nach der Eröffnung erledigt werden müssen, werden vom Host nach dem Aufruf durchgeführt.
 - Alle Schaltflächen des Meldungsfelds (§6.5) haben `Result` und `AutoClose` ist 1.
 
 ### 6.3 `DialogClosed` und Werteschnappschuss
