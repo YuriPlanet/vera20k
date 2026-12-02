@@ -37,22 +37,22 @@ lang: zh-CN
 
 ```mermaid
 flowchart LR
-    ; 配置加载层 (rules/ + map/)"]
-        ; 扩展 INI ([VeraBehaviors] / [VeraRules] / ...)"]
-        PhobosINI["Phobos INI ([AttachEffectTypes] / AttachEffect.*)"]
+    subgraph INI["配置加载层（rules/ + map/）"]
+        VeraINI["扩展 INI（[VeraBehaviors] / [VeraRules] / ...）"]
+        PhobosINI["Phobos INI（[AttachEffectTypes] / AttachEffect.*）"]
         Compiler["phobos_ae_compiler + behavior_catalog"]
-        ; 地图规则与区域绑定)"]
+        MapBind["map::rule_bindings（地图规则与空间区域）"]
         VeraINI --> Compiler
         PhobosINI --> Compiler
         VeraINI --> MapBind
     end
 
-    ; 模拟内核 (vera20k-core::sim)"]
-        ; 事件分发 + TimingWheel + OccupancyGrid"]
-        ; 行为实例 / 规则 / VarStore / Recorder)"]
-        ; 算子求值 + ExclusiveSlot + ExternalImpulseTrack"]
-        ; 缓存 (不进存档)"]
-        ; 互通接口 + ScenarioDirector"]
+    subgraph Sim["模拟内核（vera20k-core::sim）"]
+        Bus["事件分发 + TimingWheel + OccupancyGrid"]
+        Store["BehaviorWorld（行为 / 规则 / VarStore / Recorder）"]
+        Pipeline["算子求值 + ExclusiveSlot + ExternalImpulseTrack"]
+        Cache["ComputedStatBlock 缓存（serde skip）"]
+        Bridge["TriggerRuntime 桥接 + ScenarioDirector"]
         Compiler --> Store
         MapBind --> Store
         Bus --> Store --> Pipeline --> Cache
@@ -60,9 +60,9 @@ flowchart LR
         Store --> Bridge
     end
 
-    ; 输入与表现 (sim::command + app/ui)"]
-        Lockstep["VERA_BEHAVIOR_BUTTON_OPCODE (>= 0x34) + ControlAuthority"]
-        Pres["PresentationEffect (Info / ShowCSF / ShowButton / Paintball / Anim / Audio)"]
+    subgraph IO["输入与表现层（sim::command + app/ui）"]
+        Lockstep["VERA_BEHAVIOR_BUTTON_OPCODE（>= 0x34）+ ControlAuthority"]
+        Pres["PresentationEffect（Info / ShowCSF / ShowButton / Paintball / Anim / Audio）"]
         Lockstep --> Bus
         Store --> Pres
     end
@@ -114,15 +114,15 @@ flowchart LR
 
 ```text
 EventContext
- ├── event_kind: EventKind                        ; 事件编号)
- ├── host: HostScope                              ; 当前规则宿主)
- ├── actor: Option<EntityId>                      ; 事件主体：如受击者、开火者、进格单位)
- ├── target_or_other: Option<TargetRef>           ; 互动对象：Entity / Cell / Coord)
- ├── source: Option<EntityId>                     ; 攻击者 / 生产者 / 效果来源)
- ├── source_house: Option<HouseId>                ; 来源所属阵营或触发锁存阵营)
- ├── projectile: Option<EntityId>                 ; 关联抛射体)
- ├── location: Option<(i16, i16, MovementLayer)>  ; 发生格坐标与高度层：地面/桥面/空中)
- └── payload: EventPayload                        ; 各事件专用参数)
+ ├── event_kind: EventKind                        （触发类型 ID）
+ ├── host: HostScope                              （所附规则的宿主）
+ ├── actor: Option<EntityId>                      （事件主体：受击单位、开火者、移动者）
+ ├── target_or_other: Option<TargetRef>           （互动对象：Entity / Cell / Coord）
+ ├── source: Option<EntityId>                     （攻击者 / 生产者 / 行为施放者）
+ ├── source_house: Option<HouseId>                （来源阵营，或锁存的进入方阵营）
+ ├── projectile: Option<EntityId>                 （关联抛射体）
+ ├── location: Option<(i16, i16, MovementLayer)>  （格坐标与地面/桥面/空中层）
+ └── payload: EventPayload                        （按事件类型区分的取值）
 ```
 
 为了保证跨平台联机结果一致并且不拖慢热循环，模拟内所有数值全部采用 **`SimFixed`（`I16F16`，见 [fixed_math.rs](../../src/util/fixed_math.rs)）或整数**，可为空的数字用 `Option<u16>` / `Option<i32>`，不确定的目标用 `TargetRef::Entity | Cell | Coord`，名字一律转成 `InternedId`（[intern.rs](../../src/sim/intern.rs)）。
@@ -196,7 +196,7 @@ EventContext
 | 范围检索 | `SearchArea` | 搜索指定范围格、抛射体或单位并贴上行为或执行子效果。必须走 [occupancy.rs](../../src/sim/occupancy.rs) 的空间网格过滤，禁止遍历全局实体列表 |
 | 所属与状态改写 | `TechModifier`、`TransferOwnership`、`ClearMindControl`、`AmmoModifier`、`PassengerModifier` | `TechModifier` 修改阵营科技树权限；`TransferOwnership` 提供三种既有行为来源处理选项（`KeepInvoker` 保留原施放者 / `RetargetNewOwner` 转成新阵营 / `TransferOnlyIfMarked` 仅转移带指定标签的）；`ClearMindControl` 解除心控恢复原所属；`AmmoModifier` 与 `PassengerModifier` 增减弹药和乘客 |
 | 音频输出 | `PlayAudio` | 写入只读 `PresentationEffect` 队列，不直接放音、不影响哈希 |
-| 剧本与互通扩展 | `EnableRule`、`DisableRule`、`ForceRule`、`AttachToGroup`、`DetachFromGroup`、`DestroyGroup`、`SetVar`、`ControlTimer`、`SetDiplomacy`、`SpawnTeam`、`EndMatch`、`BridgeLegacyTrigger` | 负责开关或强触规则、管理组、读写全局变量与倒计时、外交、路径点刷小队、胜负判定以及调用原版触发器 |
+| 剧本与互通扩展 | `EnableRule`、`DisableRule`、`ForceRule`、`AttachToGroup`、`DetachFromGroup`、`DestroyGroup`、`SetVar`、`ControlTimer`、`SetDiplomacy`、`SpawnTeam`、`EndMatch`、`BridgeLegacyTrigger` | 负责开关或强触规则、管理组、读写全局变量与倒计时、外交、路径点刷小队、胜负判定以及调用原版 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) |
 
 #### B. 持续状态（21 项 + `Mark`）
 
@@ -262,12 +262,12 @@ EventContext
 
 ```mermaid
 flowchart TD
-    ; 命令解码与权限检查 (解码 VERA_BEHAVIOR_BUTTON_OPCODE -> ControlAuthority 校验 -> 派发 OnButtonClick)"]
-    ; 执行原版 TriggerRuntime -> 通过互通接口同步读取或写回 Global/Local 变量)"]
-    ; 开关开启时执行: 步进 TimingWheel 触发 OnTimer/OnBehavior -> 到期清理并触发 OnBehaviorExpire -> 处理非单位规则 -> 重算标脏的 ComputedStatBlock)"]
-    ; 与战斗 (各系统在伤害/开火/入格/乘降/死亡点推事件; 移动前在 ExternalImpulseTrack 积分 Force 受力)"]
-    ; 与 Houses (生产交付触发 OnBirth -> 经济与电力变动触发 OnPlayerMoney/OnPlayerPower)"]
-    ; 帧末提交与清理 (在 PendingDelete 统一清除 Dying 宿主残留的行为与 Recorder -> 导出只读 PresentationEffect -> 计算 state_hash)"]
+    S0["1. 命令入口与准入（解码 VERA_BEHAVIOR_BUTTON_OPCODE -> ControlAuthority 校验 -> 派发 OnButtonClick）"]
+    S1["2. 触发器（运行原版 TriggerRuntime -> 经桥接同步读写 Global/Local 变量）"]
+    S2["3. BehaviorRulesTick（仅当 vera_behaviors 打开：步进 TimingWheel -> 到期清理并触发 OnBehaviorExpire -> 处理非单位规则 -> 重算标脏的 ComputedStatBlock）"]
+    S3["4. 逻辑向量与战斗（单位 AI / 移动 / 开火 / 伤害 / 载货 / 占领推事件；移动前由 ExternalImpulseTrack 积分 Force 速度）"]
+    S4["5. 工厂与阵营（交付触发 OnBirth；经济与电力重算触发 OnPlayerMoney / OnPlayerPower）"]
+    S5["6. 帧末提交与 PendingDelete（清理 Dying 宿主残留的行为与 Recorder -> 导出 PresentationEffect -> 计算 state_hash）"]
 
     S0 --> S1 --> S2 --> S3 --> S4 --> S5
 ```
@@ -532,7 +532,7 @@ Paintball.Intensity=0.4
 | `ExpireWeapon*`、`RevengeWeapon*`、`ReflectDamage*` | 编译成内嵌 `RuleDef` | 分别挂在 `OnBehaviorExpire`、`OnKilled` 和 `OnTakeDamage/OnHitBy` 执行 `LaunchWeapon` |
 | 武器门控 `AttachEffect.Required*` / `Disallowed*` | 编译为挂载在武器上的 `ConditionDef` | 在 [fire_error.rs](../../src/sim/combat/fire_error.rs) 走同一检查接口 |
 
-`LaserTrail.Type` 按 [phobos-attach-effect.md](../../docs/phobos-attach-effect.md) 现状保持只读字段，等以后有 Trail 所有者后再接；现有 Phobos AE 测试在新内核上全部双跑校验通过后，用一个独立 PR 删掉旧的 `sim/attach_effect.rs` 并把 AE 从 `cfg(feature = "phobos")` 中解放出来。
+`LaserTrail.Type` 按 [phobos-attach-effect.md](phobos-attach-effect.md) 现状保持只读字段，等以后有 Trail 所有者后再接；现有 Phobos AE 测试在新内核上全部双跑校验通过后，用一个独立 PR 删掉旧的 `sim/attach_effect.rs` 并把 AE 从 `cfg(feature = "phobos")` 中解放出来。
 
 ### 5.2 与原版触发器的三个互通点
 
@@ -554,13 +554,13 @@ Paintball.Intensity=0.4
 
 ```mermaid
 flowchart LR
-    ; 目录、数据开关与快照骨架 (B01-B03)"]
-    ; 单单位 Behavior 生命周期与基础状态 (B04-B06)"]
-    ; 事件分发、24 项动作、Force 与 SearchArea (B07-B09)"]
-    ; 五域宿主、AllOf 锁存、Recorder 与算子 (B10-B12)"]
-    ; 表现投影与按钮锁步协议 (B13-B15)"]
-    ; 编译 Phobos AE 并删除旧运行时 (B16-B18)"]
-    ; 桥接原版触发器与 20k 性能压测 (B19-B20)"]
+    P0["阶段 0：目录、数据开关与快照骨架（B01-B03）"]
+    P1["阶段 1：单单位行为生命周期与基础状态（B04-B06）"]
+    P2["阶段 2：事件分发、24 项效果、Force 与 SearchArea（B07-B09）"]
+    P3["阶段 3：五域宿主、AllOf 锁存、Recorder 与算子（B10-B12）"]
+    P4["阶段 4：表现层 UI 与按钮锁步协议（B13-B15）"]
+    P5["阶段 5：编译 Phobos AE 并退役旧运行时（B16-B18）"]
+    P6["阶段 6：桥接 TriggerRuntime 与 20k 压测验证（B19-B20）"]
 
     P0 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6
 ```
@@ -595,10 +595,10 @@ flowchart LR
 | **B14** | 上线 `ShowButton` 投影、按钮锁步指令 `VERA_BEHAVIOR_BUTTON_OPCODE`（`>= 0x34` 避开 `0x33 TARGET_HOUSE_OPCODE`）、`ControlAuthority` 鉴权与 `OnButtonClick`。 | [command.rs](../../src/sim/command.rs)、[world_commands.rs](../../src/sim/world/world_commands.rs)、`app/input/` | `B13` | 不允许绕过权限校验触发其他玩家按钮。 | 双端锁步测试：非法发包被拒，合法点击同一帧扣减 `Credits` 并触发一致后效。 |
 | **B15** | 把新操作码与能力协商写入 `MultiplayerAgreement` 与 [联机规范](../Networking.md)，验证混版本与回滚提示。 | `net`、[Networking.md](../Networking.md) | `B14` | 不允许改了协议不测混版本表现。 | 新老客户端组房给出清晰本地化提示，不卡死、不掉步。 |
 | **B16** | 实现 `rules::phobos_ae_compiler`，覆盖 18 项 `DiscardOn`、`ExpireWeapon`、`RevengeWeapon`、`ReflectDamage`、`ArmorMultiplier` 条件动画与武器门控。 | `rules::phobos_ae_compiler` | `B15` | 不修改 Phobos INI 原本容错语法。 | 全部现有 Phobos AE 单元测试在新内核上对照双跑通过。 |
-| **B17** | 切换全部战斗与实体消费点到 `BehaviorWorld`，删除旧 `src/sim/attach_effect.rs`（`6,087` 行）及 `game_entity/attach_effect.rs` 重复状态机。 | `sim::behavior_engine`、[world_receiver.rs](../../src/sim/combat/world_receiver.rs) | `B16` | 全仓不留两套并存的 AE 实现。 | 所有旧引用清理干净，`snapshot-layout` 正常，回归全绿。 |
-| **B18** | 移除遗留在 AE 上的 `#[cfg(feature = "phobos")]`，改由 [phobos_switch.rs](../../src/rules/phobos_switch.rs) 数据探测打开；更新 [phobos-attach-effect.md](../../docs/phobos-attach-effect.md)。 | [ruleset.rs](../../src/rules/ruleset.rs)、[phobos_switch.rs](../../src/rules/phobos_switch.rs) | `B17` | 原版数据不得误开启 Phobos AE。 | 不带 `--features phobos` 的默认构建跑通全量 AE 测试。 |
+| **B17** | 切换全部战斗与实体消费点到 `BehaviorWorld`，删除旧 `src/sim/attach_effect.rs`（`6,087` 行）及 `game_entity/attach_effect.rs` 重复状态机。 | `sim::behavior_engine`、[world_receiver.rs](../../src/sim/combat/world_receiver.rs) | `B16` | 全仓不留两套并存的 AE 实现。 | 所有旧引用清理干净，[snapshot-layout.rs](../../src/bin/snapshot-layout.rs) 正常，回归全绿。 |
+| **B18** | 移除遗留在 AE 上的 `#[cfg(feature = "phobos")]`，改由 [phobos_switch.rs](../../src/rules/phobos_switch.rs) 数据探测打开；更新 [phobos-attach-effect.md](phobos-attach-effect.md)。 | [ruleset.rs](../../src/rules/ruleset.rs)、[phobos_switch.rs](../../src/rules/phobos_switch.rs) | `B17` | 原版数据不得误开启 Phobos AE。 | 不带 `--features phobos` 的默认构建跑通全量 AE 测试。 |
 | **B19** | 落地 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) 三点互通（事件点、`globals_set`/`locals_set`、`BridgeLegacyTrigger`），并接入 `MatchSpec` / `RulePolicy` 与 `ScenarioDirector` 后端。 | `sim::behavior_engine::bridge`、[trigger_runtime.rs](../../src/sim/trigger_runtime.rs) | `B18` | 不得破坏现有原版战役与遭遇战回归。 | 原版写 `Global` 触发新规则、新规则反手 `Force` 原版触发，以及模式清单通过 `ScenarioDirector` 启停规则全通。 |
-| **B20** | 补充无头 INI 环路诊断到 [headless_scenario.rs](../../src/headless_scenario.rs)；完成 20k × 30 `--release` 压测、[.github/workflows/wasm.yml](../../.github/workflows/wasm.yml) 检查与原版 INI 测试。 | 全仓集成 | `B19` | 不得放过任何 `SKIPPED` 的原版测试。 | 第 7 章全部指标与约束达标。 |
+| **B20** | 补充无头 INI 环路诊断到 [headless_scenario.rs](../../src/headless_scenario.rs)；完成 20k × 30 `--release` [sim-bench.rs](../../src/bin/sim-bench.rs) 压测、[.github/workflows/wasm.yml](../../.github/workflows/wasm.yml) 检查与原版 INI 测试。 | 全仓集成 | `B19` | 不得放过任何 `SKIPPED` 的原版测试。 | 第 7 章全部指标与约束达标。 |
 
 ---
 
