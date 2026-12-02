@@ -186,6 +186,9 @@ fn issue_at_rank(
     // stands against the obstacle while its intent holds the layer off for the
     // whole term. Refused here it is re-decided next frame instead.
     if let Some(cell) = goal_cell(&goal)
+        // The force-fire cell may be a nonwalkable wall overlay. A legal
+        // firing position, not walking onto the wall, is the native task.
+        && !matches!(goal, Goal::AttackCell { .. })
         && !reachable(rules, obs, unit, cell)
     {
         // The refusal is kept. A walk the map will not take is not "nothing

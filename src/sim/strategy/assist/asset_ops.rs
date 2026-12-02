@@ -133,10 +133,27 @@ fn joint_security_priority(value:Value,income:bool,distance_sq:i32,local:usize)-
         (local>=3).then_some(value.score()+if income{35}else{0}))
 }
 
+/// Distance is an opportunity cost, not a verdict that a distant yard has
+/// no strategic value.  The *real* ground/ferry route, incoming guns and
+/// native capture admission remain hard feasibility checks elsewhere.
+/// Close local public prizes stay cheap; remote capital assets retain a
+/// useful score once reachable without pretending they are automatically safe.
+fn capture_travel_penalty(value:Option<Value>,distance:i32)->i32 {
+    let d=distance.max(0);
+    let (near,far)=match value {
+        Some(Value::Yard)=>(110i32,45i32),
+        Some(Value::Factory)=>(115,60),
+        _=>(120,120),
+    };
+    d.min(40).saturating_mul(near)
+        .saturating_add(d.saturating_sub(40).saturating_mul(far))
+}
+
 pub(super) fn capture_priority(rules:&RuleSet,obs:&Observation<'_>,
     target:&EnemyEntity,from:(u16,u16),short_income:bool)->i32 {
     let Some(ty)=obs.object_type(rules,target.type_id) else {return i32::MIN;};
-    let value=value_of(rules,ty).map_or(10,Value::score);
+    let strategic=value_of(rules,ty);
+    let value=strategic.map_or(10,Value::score);
     let public=orders::strategic_public_asset(ty);
     let hostile=obs.is_hostile(target.entity_id);
     let distance=super::advance::cell_distance(from,target.cell);
@@ -160,7 +177,7 @@ pub(super) fn capture_priority(rules:&RuleSet,obs:&Observation<'_>,
         + if recurring>0 {3000+recurring.min(4000)}else{0}
         + if ty.hospital || ty.unit_repair {1500}else{0}
         + if !hostile {1800}else{0}
-        - distance.saturating_mul(120)
+        - capture_travel_penalty(strategic,distance)
 }
 
 pub(super) fn capture_opportunity(brain:&AssistBrain,rules:&RuleSet,
@@ -279,7 +296,14 @@ impl Director {
             let from=nearest.unwrap_or(home);
             let priority=joint_security_priority(site.value,ty.produce_cash_amount>0
                 ||ty.resource_destination,distance,local)
-                .or_else(||(local>0).then_some(site.value.score()))?;
+                .or_else(||(local>0).then_some(site.value.score()))
+                // A visible, strategically useful public facility already
+                // within attainable distance of the active front may earn a
+                // real expedition, not only those inside the home 28-cell ring.
+                .or_else(|| (front.iter().any(|at|super::advance::cell_distance(*at,site.cell)<=44)
+                    && (ty.produce_cash_amount>0 || ty.hospital || ty.unit_repair
+                        ||super::capture_access::visible_wall_near(rules,obs,*id)))
+                    .then_some(site.value.score()))?;
             let e=EnemyEntity{entity_id:*id,type_id:site.type_id,cell:site.cell};
             let score=capture_priority(rules,obs,&e,from,false)
                 +priority*50-distance/24;
@@ -446,7 +470,8 @@ impl Director {
                 }
             } else if site.phase == Phase::Cooldown {
                 if now >= site.retry_after {
-                    site.phase = if super::site_risk::capture_site_safe(census,rules,obs,*id,&threats) {
+                    site.phase = if super::site_risk::capture_site_safe(census,rules,obs,*id,&threats)
+                        &&!super::capture_access::looks_walled(rules,obs,*id,census){
                         Phase::Ready
                     } else { Phase::Secure };
                 }
@@ -454,7 +479,8 @@ impl Director {
                 // Grade the actual prospective asset. A passive unit or
                 // nominal AA weapon is not automatically a lethal approach.
                 // The claimant's route is checked again by the order owner.
-                site.phase = if !super::site_risk::capture_site_safe(census,rules,obs,*id,&threats) {
+                site.phase = if !super::site_risk::capture_site_safe(census,rules,obs,*id,&threats)
+                    ||super::capture_access::looks_walled(rules,obs,*id,census) {
                     Phase::Secure
                 } else { Phase::Ready };
             }
@@ -464,6 +490,25 @@ impl Director {
             else {site.retry_after!=u64::MAX});
 
         if now % 600 == 0 && !self.sites.is_empty() {
+            // Diagnose high-value land capture opportunities separately from
+            // the ordinary building-attack count. This is only *visible*
+            // information; being near the shore never implies a ferry.
+            for (id,site) in self.sites.iter().filter(|(_,site)|
+                site.value==Value::Yard
+                    && obs.is_cell_visible(site.cell.0,site.cell.1)).take(3)
+            {
+                let from=census.base_cell.unwrap_or(site.cell);
+                let target=EnemyEntity{entity_id:*id,type_id:site.type_id,cell:site.cell};
+                let connected=census.units.iter().any(|u|u.traits.engineer
+                    &&u.controllable()&&!u.in_service()
+                    &&obs.can_take_building(rules,u.entity_id,*id)
+                    &&obs.entity_type(rules,u.entity_id).is_some_and(|ty|
+                        orders::building_perimeter_reachable(rules,obs,
+                            ty.movement_zone,u.cell,*id)));
+                log::info!("auto play: rc12_yard_capture_opportunity tick={now} target={id} phase={:?} score={} hostile={} local_fighters={} live_land_engineer_route={connected}",
+                    site.phase,capture_priority(rules,obs,&target,from,false),
+                    site.hostile,census.near_controllable_combat(site.cell,24));
+            }
             let count = |phase| self.sites.values()
                 .filter(|site| site.phase == phase).count();
             log::info!(
@@ -662,6 +707,19 @@ impl Director {
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strategic_yard_retains_value_at_realistic_reachable_land_distances() {
+        assert_eq!(capture_travel_penalty(Some(Value::Yard),0),0);
+        assert!(capture_travel_penalty(Some(Value::Yard),80)
+            <capture_travel_penalty(Some(Value::Public),80));
+        assert!(capture_travel_penalty(Some(Value::Factory),80)
+            <capture_travel_penalty(Some(Value::Public),80));
+        assert_eq!(capture_travel_penalty(Some(Value::Public),40),4800);
+        assert!(capture_travel_penalty(Some(Value::Yard),100)
+            >capture_travel_penalty(Some(Value::Yard),70),
+            "distance still has a cost; the yard is not a map-wide magnet");
+    }
 
     #[test]
     fn strategic_assets_rank_above_another_public_building() {

@@ -25,9 +25,17 @@ pub(super) struct Director {
     pub(super) unexplained:BTreeMap<Cell,(Cell,u64)>,
     own_hull_hp:BTreeMap<u64,i32>,
     pub(super) tasks:BTreeMap<u64,(u64,Cell)>,
+    /// Native-queued same-target attacks may remain active through rearm;
+    /// a planning pass is not license to restart Mission_Attack every 15f.
+    pub(super) attack_lease:BTreeMap<u64,(u64,u64)>,
+    pub(super) repeat_suppressed:u64,
     pub(super) next_buy:u64,
     pub(super) cursor:usize,
     observed_at:Option<u64>,
+}
+
+pub(super) fn same_target_lease(lease:Option<&(u64,u64)>,target:u64,now:u64)->bool{
+    lease.is_some_and(|(old,at)|*old==target&&now.saturating_sub(*at)<180)
 }
 
 pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>) {
@@ -82,6 +90,9 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         age<=5400 && (age<=180 || !obs.naval_contact_sensed_at(c.cell))
     });
     brain.maritime.tasks.retain(|id,_|obs.owns_object(*id)&&!obs.owned_by_hand(*id));
+    brain.maritime.attack_lease.retain(|id,(target,at)|
+        obs.owns_object(*id)&&!obs.owned_by_hand(*id)
+            &&now.saturating_sub(*at)<=240 &&obs.visible_enemy_contains(*target));
 }
 
 pub(super) fn live_fire(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
@@ -169,7 +180,7 @@ pub(super) fn landing_threats(brain:&AssistBrain,rules:&RuleSet,obs:&Observation
         &&!obs.visible_enemy_invulnerable(e.entity_id)
         &&obs.object_type(rules,e.type_id).is_some_and(|ty|
             !ty.naval&&!ty.underwater&&!crate::rules::combat_capability::UnitProfile::of(ty).airborne_type)
-        &&!orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e))
+        &&!orders::active_capture_prize(brain,rules,obs,*e))
         .collect()
 }
 
@@ -188,7 +199,7 @@ pub(super) fn landing_support(brain:&AssistBrain,rules:&RuleSet,obs:&Observation
             if cell_distance(e.cell,drop)>18||!obs.naval_contact_visible(e.entity_id)
                 ||!obs.can_hurt(rules,unit.entity_id,e.entity_id)
                 ||obs.visible_enemy_invulnerable(e.entity_id)
-                ||orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+                ||orders::active_capture_prize(brain,rules,obs,*e)
             {return None;}
             let reach=super::tactics::actual_threat_reach(rules,obs,unit.entity_id,e.entity_id);
             (reach>0).then_some((e.cell,reach.saturating_add(2)))
@@ -288,7 +299,7 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
         let mut objectives:Vec<_>=obs.visible_enemy_entities().filter(|e|
             obs.naval_contact_visible(e.entity_id)&&!obs.visible_enemy_invulnerable(e.entity_id)
             &&obs.object_type(rules,e.type_id).is_some_and(|t|t.category==ObjectCategory::Building)
-            &&!orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+            &&!orders::active_capture_prize(brain,rules,obs,*e)
             &&!water_posts(obs,e.cell).is_empty()).collect();
         objectives.sort_by_key(|e|(cell_distance(home,e.cell),e.entity_id));
         let n=objectives.len();
@@ -527,5 +538,19 @@ mod tests {
         assert!(fire.indirect);
         assert_eq!(fire.reach_cells,8);
         assert_eq!(fire.output90_milli,75_000);
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+mod rc12_tests {
+    use super::*;
+    #[test]
+    fn same_shot_has_a_bounded_lease_and_other_target_is_free(){
+        let lease=(41u64,100u64);
+        assert!(same_target_lease(Some(&lease),41,115));
+        assert!(same_target_lease(Some(&lease),41,279));
+        assert!(!same_target_lease(Some(&lease),41,280));
+        assert!(!same_target_lease(Some(&lease),42,115));
+        assert!(!same_target_lease(None,41,115));
     }
 }

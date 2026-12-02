@@ -61,7 +61,7 @@ pub(super) fn filter(brain: &mut AssistBrain, tick: u64, out: &mut Outbox) {
     let pending = &brain.census.factory_handoffs;
     if pending.is_empty() { return; }
     let mut vetoed = BTreeSet::new();
-    out.orders.retain(|o| {
+    out.review_retain_orders(|o| {
         if pending.contains_key(&o.actor) { vetoed.insert(o.actor); false } else { true }
     });
     out.attachments.retain(|a| {

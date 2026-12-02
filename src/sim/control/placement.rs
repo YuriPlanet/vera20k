@@ -16,7 +16,7 @@
 //! retail game never needs this path because a human clicks. The `attempt`
 //! parameter is how the caller moves on after the receiver refuses a cell.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -105,6 +105,55 @@ fn rect_distance(cell: (u16, u16), origin: (u16, u16), foundation: (u16, u16)) -
         0
     };
     dx.max(dy)
+}
+
+/// A bounded counterfactual: can the presently open perimeter of a factory,
+/// refinery or yard still reach open terrain beyond its immediate surroundings?
+/// Unlike a single-cell exit count, this catches a foundation placed *two or
+/// three cells away* that seals the only surviving corridor. The passability
+/// function includes all existing map obstacles and optionally the proposed
+/// foundation. A house with no open route BEFORE this build is not blamed for
+/// a blockage the new foundation did not cause.
+///
+/// Four-neighbour paths are intentionally conservative here: a diagonal
+/// squeeze between two building corners is not a dependable vehicle exit.
+fn local_escape_connected(origin:(u16,u16), foundation:(u16,u16),
+    radius:i32, passable:impl Fn((u16,u16))->bool) -> bool
+{
+    let (ox,oy)=(i32::from(origin.0),i32::from(origin.1));
+    let (w,h)=(i32::from(foundation.0.max(1)),i32::from(foundation.1.max(1)));
+    let min_x=ox-radius;let max_x=ox+w-1+radius;
+    let min_y=oy-radius;let max_y=oy+h-1+radius;
+    let mut queue=VecDeque::new();
+    let mut visited=BTreeSet::new();
+    for side in 0..4 {
+        let len=if side<2{w}else{h};
+        for step in 0..len {
+            let (x,y)=match side {
+                0=>(ox+step,oy-1), 1=>(ox+step,oy+h),
+                2=>(ox-1,oy+step),_=>(ox+w,oy+step),
+            };
+            let (Ok(x),Ok(y))=(u16::try_from(x),u16::try_from(y))else{continue;};
+            if passable((x,y))&&visited.insert((x,y)){
+                queue.push_back((x,y));
+            }
+        }
+    }
+    while let Some((x,y))=queue.pop_front(){
+        let (px,py)=(i32::from(x),i32::from(y));
+        if px<=min_x||px>=max_x||py<=min_y||py>=max_y{
+            return true;
+        }
+        for (dx,dy) in [(0,-1),(1,0),(0,1),(-1,0)] {
+            let (nx,ny)=(px+dx,py+dy);
+            if nx<min_x||nx>max_x||ny<min_y||ny>max_y{continue;}
+            let (Ok(nx),Ok(ny))=(u16::try_from(nx),u16::try_from(ny))else{continue;};
+            if visited.insert((nx,ny))&&passable((nx,ny)){
+                queue.push_back((nx,ny));
+            }
+        }
+    }
+    false
 }
 
 /// The sectors the base grows into around its first anchor: eight, so a house
@@ -410,6 +459,63 @@ impl<'a, 'b> Placement<'a, 'b> {
         false
     }
 
+    /// Prevent a new foundation from sealing the last known ground exit
+    /// around an existing refinery, factory or Construction Yard. Only the
+    /// immediately local perimeter is inspected, with already-known terrain.
+    /// Expensive checks are run on at most 64 highest-ranked candidates.
+    fn seals_production_exit(&self,cell:(u16,u16),foundation:(u16,u16))->bool{
+        let footprint_contains=|point:(u16,u16)| {
+            i32::from(point.0)>=i32::from(cell.0)
+                &&i32::from(point.0)<i32::from(cell.0)+i32::from(foundation.0.max(1))
+                &&i32::from(point.1)>=i32::from(cell.1)
+                &&i32::from(point.1)<i32::from(cell.1)+i32::from(foundation.1.max(1))
+        };
+        for site in self.obs.own_entities(){
+            let Some(ty)=self.obs.object_type(self.rules,site.type_id)else{continue;};
+            if ty.category!=ObjectCategory::Building
+                ||!(ty.weapons_factory||ty.resource_destination||ty.construction_yard)
+                ||cell_distance(site.cell,cell)>12 {continue;}
+            let (w,h)=ty.foundation.dimensions();
+            let (w,h)=(i32::from(w.max(1)),i32::from(h.max(1)));
+            let (ox,oy)=(i32::from(site.cell.0),i32::from(site.cell.1));
+            let mut had=false;
+            let mut remains=false;
+            for side in 0..4 {
+                let mut before=false;
+                let mut after=false;
+                let len=if side<2{w}else{h};
+                for step in 0..len {
+                    let (x,y)=match side {
+                        0=>(ox+step,oy-1),1=>(ox+step,oy+h),
+                        2=>(ox-1,oy+step),_=>(ox+w,oy+step)
+                    };
+                    let (Ok(x),Ok(y))=(u16::try_from(x),u16::try_from(y))else{continue;};
+                    if !self.obs.is_ground_walkable(x,y){continue;}
+                    before=true;
+                    if !footprint_contains((x,y)){after=true;}
+                }
+                had|=before;
+                remains|=after;
+            }
+            if had&&!remains{return true;}
+            // A foundation does not have to cover the door tile to block
+            // the last useful route: a second-ring building can close the
+            // narrow corridor the factory or miner used to reach open land.
+            // Evaluate *both* counterfactuals with exactly the same observed
+            // ground, so a pre-existing blockade is not blamed on the new
+            // construction.
+            let route=|new_building:bool|{
+                local_escape_connected(site.cell, (w as u16,h as u16), 6, |point|{
+                    self.obs.is_cell_in_playfield(point.0,point.1)
+                        &&self.obs.is_ground_walkable(point.0,point.1)
+                        &&(!new_building||!footprint_contains(point))
+                })
+            };
+            if route(false)&&!route(true){return true;}
+        }
+        false
+    }
+
     /// The `attempt`-th *different* site that meets the native gate.
     ///
     /// The native search is allowed only on attempt zero: it frequently
@@ -444,6 +550,8 @@ impl<'a, 'b> Placement<'a, 'b> {
             allowed(cell)
                 && self.preferred.is_none_or(|anchor| cell_distance(cell, anchor) <= PLACEMENT_SCAN_RADIUS)
                 && self.obs.placement_admits(self.rules, ty, cell.0, cell.1)
+                && (ty.wall || !self.covers_reserved(cell,foundation))
+                && (ty.wall || !self.seals_production_exit(cell,foundation))
                 && (ty.wall || !self.too_close(cell, foundation, &crowd))
         });
         if attempt == 0 {
@@ -478,8 +586,9 @@ impl<'a, 'b> Placement<'a, 'b> {
         allowed:impl Fn((u16,u16))->bool)->bool {
         let Some(ty)=self.obs.object_type(self.rules,type_id)else{return false;};
         let foundation=ty.foundation.dimensions();
-        allowed(cell)&&!self.covers_reserved(cell,foundation)
-            &&!self.too_close(cell,foundation,&self.crowd())
+        allowed(cell)&&(ty.wall || !self.covers_reserved(cell,foundation))
+            &&(ty.wall || !self.seals_production_exit(cell,foundation))
+            &&(ty.wall || !self.too_close(cell,foundation,&self.crowd()))
             &&self.obs.placement_admits(self.rules,ty,cell.0,cell.1)
     }
 
@@ -517,6 +626,8 @@ impl<'a, 'b> Placement<'a, 'b> {
                         if !allowed((rx, ry))
                             || self.preferred.is_some_and(|anchor| cell_distance((rx, ry), anchor) > PLACEMENT_SCAN_RADIUS)
                             || self.too_close((rx, ry), (width, height), &crowd)
+                            || self.covers_reserved((rx,ry),(width,height))
+                            || self.seals_production_exit((rx,ry),(width,height))
                         {
                             continue;
                         }
@@ -727,6 +838,20 @@ impl<'a, 'b> Placement<'a, 'b> {
                 .then(a.cell.1.cmp(&b.cell.1))
                 .then(a.cell.0.cmp(&b.cell.0))
         });
+        // All candidates already passed the original native legality gate.
+        // Re-rank only the bounded number that a caller can actually try;
+        // retaining the original ordinal is deterministic and preserves
+        // mining/defense/spatial preferences when the exit risk is equal.
+        // If the first 64 nearest sites would all sever a route, look at
+        // the next 64 *already native-legal* candidates before accepting a
+        // bad fallback. Still bounded to one building-placement decision.
+        let limit=((PLACEMENT_ATTEMPTS as usize)*2).min(admitted.len());
+        let mut ranked:Vec<_>=admitted.drain(..limit).enumerate()
+            .map(|(ordinal,site)|(
+                self.seals_production_exit(site.cell,foundation),ordinal,site))
+            .collect();
+        ranked.sort_by_key(|(risk,index,_)|(*risk,*index));
+        admitted.splice(0..0,ranked.into_iter().map(|(_,_,site)|site));
         let index = usize::try_from(attempt).ok()?;
         admitted.get(index).map(|candidate| {
             // The one line a play test needs to replay a layout: what was
@@ -1046,5 +1171,34 @@ mod v28_known_resource_placement_tests {
         assert!(known_ore_coverage((38, 40), &patches, 14)
             > known_ore_coverage((12, 10), &patches, 14));
         assert_eq!(known_ore_coverage((80, 80), &patches, 14), 0);
+    }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod rc12_corridor_preservation_tests {
+    use super::local_escape_connected;
+
+    #[test]
+    fn a_second_ring_blocker_can_seal_a_factory_without_covering_its_door() {
+        // The 2x2 factory occupies (9..10,9..10). Only the east-side
+        // corridor leading from (11,9) to (15,9) is walkable.
+        let pass = |cell:(u16,u16)|cell.1==9 && (11..=15).contains(&cell.0);
+        assert!(local_escape_connected((9,9),(2,2),5,pass));
+        assert!(!local_escape_connected((9,9),(2,2),5,|cell|
+            pass(cell) && cell!=(13,9)));
+    }
+
+    #[test]
+    fn an_already_closed_factory_does_not_claim_the_new_building_blocked_it() {
+        let blocked = |cell:(u16,u16)|cell==(11,9);
+        assert!(!local_escape_connected((9,9),(2,2),5,blocked));
+    }
+
+    #[test]
+    fn an_alternative_exit_keeps_the_factory_connected() {
+        let pass = |cell:(u16,u16)|cell.1==9&&(11..=15).contains(&cell.0)
+            ||cell.0==11&&(10..=15).contains(&cell.1);
+        assert!(local_escape_connected((9,9),(2,2),5,|cell|
+            pass(cell)&&cell!=(13,9)));
     }
 }

@@ -439,6 +439,7 @@ impl ControlBoard {
         self.managed_tick = tick;
         let mut asked: Vec<Intent> = Vec::new();
         let mut refused_intents: Vec<Intent> = Vec::new();
+        let mut waiting_intents: Vec<Intent> = Vec::new();
         for intent in out.intents {
             // The same request again inside one term is the brain asking for a
             // state it has already asked for: the yard is already making that
@@ -449,15 +450,26 @@ impl ControlBoard {
                 continue;
             }
             let command = intent.clone().command();
-            if self.admit(sim, rules, &owner_name, command, &mut issued) {
-                asked.push(intent);
-            } else {
-                refused_intents.push(intent);
+            match self.admit_receipt(sim,rules,&owner_name,command,&mut issued){
+                OrderAdmission::Queued => asked.push(intent),
+                OrderAdmission::Waiting(_) | OrderAdmission::Deferred => {
+                    if matches!(intent,Intent::LaunchSuperWeapon{..}) {
+                        waiting_intents.push(intent);
+                    }else{
+                        // Other house intents keep the historical callback
+                        // semantics until their owners gain typed receipts.
+                        refused_intents.push(intent);
+                    }
+                },
+                OrderAdmission::Refused(_) => refused_intents.push(intent),
+                // House intents have no persistent actor whose native
+                // mission can independently prove Standing.
+                OrderAdmission::Standing => asked.push(intent),
             }
         }
-        if !refused_intents.is_empty() {
-            self.brain.intents_refused(&refused_intents);
-        }
+        if !waiting_intents.is_empty(){self.brain.intents_waiting(&waiting_intents);}
+        if !refused_intents.is_empty(){self.brain.intents_refused(&refused_intents);}
+        if !asked.is_empty(){self.brain.intents_queued(&asked);}
         for intent in asked {
             self.recent_intents.push((intent, tick));
         }

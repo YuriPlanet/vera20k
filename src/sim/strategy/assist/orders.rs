@@ -478,7 +478,7 @@ pub(super) fn captures(
                 .filter(|(site,_)|!engineer_claimed(rules,obs,&brain.census,&brain.tracked,*site))
                 .max_by_key(|(site, value)| (
                     obs.spy_uniform_matches_visible_enemy(unit.entity_id,site.entity_id),
-                    spy_target_score(brain,rules,obs,site,*value,tick),
+                    spy_target_score(brain,rules,obs,site,*value,tick,unit.cell),
                     -squared_distance(unit.cell,site.cell)));
             // A spy can change uniform *before* the dog discovers a refinery.
             // Requiring a currently visible Spyable building to fire the
@@ -567,7 +567,7 @@ pub(super) fn captures(
                     &&spy_capture_route_safe(rules,obs,unit.entity_id,
                         unit.cell,target.entity_id,None,&spy_guns))
                 .max_by_key(|(target, value)| (spy_target_score(
-                    brain, rules, obs, target, *value, tick),
+                    brain, rules, obs, target, *value, tick, unit.cell),
                     -squared_distance(unit.cell, target.cell)))
                 .map(|(target, _)| *target))
         } else {
@@ -709,7 +709,7 @@ pub(super) fn captures(
                         && brain.specialist_risk_after.get(&(id,site.entity_id))
                             .is_none_or(|end|tick>=*end)).collect();
                     sites.sort_by_key(|(site,value)|(std::cmp::Reverse(spy_target_score(
-                        brain,rules,obs,site,*value,tick)),squared_distance(unit.cell,site.cell),site.entity_id));
+                        brain,rules,obs,site,*value,tick,unit.cell)),squared_distance(unit.cell,site.cell),site.entity_id));
                     if let Some((target,post))=sites.into_iter().take(4).find_map(|(site,_)|
                         specialist_detour(rules,obs,unit.cell,site.entity_id,ty.movement_zone,
                             |from,to|spy_leg_safe(&spy_guns,from,to,false)
@@ -1051,7 +1051,7 @@ fn v92_public_oil_fire_veto_does_not_depend_on_house_flags() {
     brain.rebuild_census(&rules,&obs);
     for goal in [Goal::Attack{target:oil},Goal::AttackCell{cell:(at.0+1,at.1+1)}] {
         let mut out=Outbox::default();
-        out.orders.push(crate::sim::control::intent::Order{actor:tank,goal});
+        out.review_push_order(crate::sim::control::intent::Order{actor:tank,goal});
         review_capture_prizes(&mut brain,&rules,&obs,&mut out);
         assert!(!out.orders.iter().any(|o|o.actor==tank && o.goal==goal));
     }
@@ -1091,13 +1091,13 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
     // also protect a just-captured building from an obsolete native attack.
     for e in obs.neutral_structures().filter(|e|obs.is_cell_visible(e.cell.0,e.cell.1)) {
         if protected_neutral(rules,obs,e.entity_id)
-            || reclamation_reserved(rules,obs,&brain.census,&brain.tracked,e)
+            || active_capture_prize(brain,rules,obs,e)
             || brain.cover_detail.contains_key(&e.entity_id) {
             protected.insert(e.entity_id,e.cell);
         }
     }
     for e in &visible {
-        if reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+        if active_capture_prize(brain,rules,obs,*e)
             || protected_neutral(rules,obs,e.entity_id) {
             protected.insert(e.entity_id,e.cell);
             if obs.object_type(rules,e.type_id).is_some_and(public_capture_asset)
@@ -1114,7 +1114,7 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
     // Same-frame Capture orders may not yet be reflected in the ledger.
     for order in &out.orders {
         if let Goal::Capture{target}=order.goal {
-            if obs.entity_type(rules,order.actor).is_some_and(|ty|ty.engineer)
+            if obs.entity_type(rules,order.actor).is_some_and(|ty|ty.engineer||ty.agent)
                 && obs.entity_type(rules,target).is_some_and(|ty|ty.category==ObjectCategory::Building)
             {
                 if let Some(cell)=obs.observed_object_cell(target) {
@@ -1124,15 +1124,15 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
             }
         }
     }
-    let active_engineer_targets:BTreeSet<_>=brain.census.units.iter()
-        .filter(|u|u.traits.engineer && u.controllable()
+    let active_specialist_targets:BTreeSet<_>=brain.census.units.iter()
+        .filter(|u|(u.traits.engineer||u.traits.spy) && u.controllable()
             && u.mission.known()==Some(MissionType::Capture))
         .filter_map(|u|obs.own_destination_object(u.entity_id)).collect();
     let unsafe_attack=|actor:u64,goal:Goal| {
         let (target,at)=match goal {
             Goal::Attack{target}=>{
                 if obs.can_disarm_own_bomb(rules,actor,target){return false;}
-                if protected.contains_key(&target) || active_engineer_targets.contains(&target)
+                if protected.contains_key(&target) || active_specialist_targets.contains(&target)
                     || protected_neutral(rules,obs,target) {
                     return true;
                 }
@@ -1181,7 +1181,7 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
             && (spread>0 || target.is_none()))
     };
     let mut blocked=BTreeSet::new();
-    out.orders.retain(|order|{
+    out.review_retain_orders(|order|{
         if obs.owned_by_hand(order.actor) || !unsafe_attack(order.actor,order.goal) {return true;}
         blocked.insert(order.actor);false
     });
@@ -1195,8 +1195,12 @@ pub(super) fn review_capture_prizes(brain:&mut AssistBrain,rules:&RuleSet,
             && obs.attack_target(id).is_some_and(|target|unsafe_attack(id,Goal::Attack{target})) {
             blocked.insert(id);
             ordered.insert(id);
-            out.orders.push(crate::sim::control::intent::Order{actor:id,goal:Goal::Stop});
+            out.review_push_order(crate::sim::control::intent::Order{actor:id,goal:Goal::Stop});
         }
+    }
+    if !blocked.is_empty() && obs.tick()%600==0 {
+        log::info!("auto play: rc12_prize_coordination tick={} joint_prize={:?} protected={} vetoed_attackers={}",
+            obs.tick(),brain.joint_ops.prize(),protected.len(),blocked.len());
     }
     for id in blocked {
         brain.tracked.void(id,TrackedKind::Attack);
@@ -2483,12 +2487,21 @@ fn spy_open_breach(
         })
 }
 
+/// An effect worth a longer walk can win, but its value must not erase
+/// actual travel cost.  This is a deterministic *ranking*, not a probability
+/// or a machine-learned win estimate.
+fn spy_opportunity_rank(effect:i32,distance:i32)->i32 {
+    effect.saturating_mul(100)
+        .saturating_sub(distance.max(0).min(160).saturating_mul(3))
+}
+
 fn spy_target_score(
     brain: &AssistBrain, rules: &RuleSet, obs: &Observation<'_>,
-    target: &EnemyEntity, base: u8, tick: u64,
+    target: &EnemyEntity, base: u8, tick: u64, from:(u16,u16),
 ) -> i32 {
+    let distance=super::advance::cell_distance(from,target.cell);
     let Some(ty) = obs.object_type(rules, target.type_id) else {
-        return i32::from(base);
+        return spy_opportunity_rank(i32::from(base),distance);
     };
     let purpose = spy_purpose(rules, ty);
     // The power plant is valuable during an actual battery siege, not just
@@ -2510,9 +2523,9 @@ fn spy_target_score(
     });
     let open_breach = (1..=5).contains(&purpose)
         && spy_open_breach(brain, rules, obs, target.cell);
-    spy_context_value(base, purpose,
+    spy_opportunity_rank(spy_context_value(base, purpose,
         brain.spy_kind_recent.get(&purpose).copied(), tick,
-        open_breach, needed_blackout)
+        open_breach, needed_blackout),distance)
 }
 
 /// The cells of the house's own buildings: the yard, the plants, the factories,
@@ -2738,6 +2751,111 @@ pub(super) fn engineer_claimed(
     })
 }
 
+/// A spy's *actual* infiltration is also a preserve-whole objective. It
+/// is not an engineer ownership claim: a spy receives an infiltration effect
+/// without transferring the building to our house. Only an alive, controllable
+/// spy with an observed native Capture or a live specialist job has a claim.
+/// A promising spyable building by itself cannot freeze the attack army.
+fn spy_claim_matches(job:Option<u64>,native:Option<u64>,
+    primary:Option<u64>,target:u64,can_take:bool)->bool {
+    (job==Some(target)&&can_take)
+        || (native==Some(target)&&primary==Some(target))
+}
+
+fn spy_infiltration_reserved(rules:&RuleSet,obs:&Observation<'_>,
+    census:&super::census::Census,tracked:&super::tracked::Tracker,
+    target:EnemyEntity)->bool {
+    if !obs.is_cell_visible(target.cell.0,target.cell.1)
+        || !obs.object_type(rules,target.type_id).is_some_and(|ty|
+            ty.category==ObjectCategory::Building && !obs.owns_object(target.entity_id))
+    {return false;}
+    census.units.iter().filter(|unit|unit.traits.spy&&unit.controllable())
+        .any(|unit|{
+            let job=tracked.tasks.get(unit.entity_id)
+                .filter(|job|job.kind==JobKind::Spy)
+                .and_then(|job|job.target);
+            let native=(unit.mission.known()==Some(MissionType::Capture))
+                .then(||obs.own_destination_object(unit.entity_id)).flatten();
+            let primary=match tracked.primary_goal(unit.entity_id){
+                Some(Goal::Capture{target})=>Some(target),_=>None,
+            };
+            // The bare native mission may persist after a stalled agent's
+            // tracker job was explicitly released. Only a matching live
+            // job or matching tracked primary can hold the prize intact.
+            spy_claim_matches(job,native,primary,target.entity_id,
+                obs.can_take_building(rules,unit.entity_id,target.entity_id))
+        })
+}
+
+/// A *live* joint clearance/breach/screen keeps its selected prize intact
+/// until the operation succeeds or releases its members. The joint director
+/// owns its deadline; this is a read-only veto for unrelated attack issuers.
+/// Once it withdraws, normal offensive selectors can use the same target.
+fn specialist_detour_live(now:u64,progress:u64,deadline:u64)->bool {
+    now<deadline&&now.saturating_sub(progress)<300
+}
+
+fn joint_prize_matches(prize:Option<u64>,target:u64,visible:bool,
+    capturable:bool,owned:bool)->bool {
+    prize==Some(target)&&visible&&capturable&&!owned
+}
+
+pub(super) fn active_capture_prize(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,target:EnemyEntity)->bool {
+    if reclamation_reserved(rules,obs,&brain.census,&brain.tracked,target) {
+        return true;
+    }
+    // A bounded detour is already a real specialist approach, even before
+    // the native Capture mission becomes available. It must not be blown up
+    // by our other guns while the engineer/spy walks around visible danger.
+    // One unmoving or invalid specialist cannot create an eternal ceasefire.
+    let approaching=obs.is_cell_visible(target.cell.0,target.cell.1)
+        &&brain.specialist_waypoints.iter().any(|(&actor,&(site,_,_,progress,end))|
+            site==target.entity_id &&specialist_detour_live(obs.tick(),progress,end)
+                &&brain.census.unit(actor).is_some_and(|u|
+                    u.controllable()&&(u.traits.engineer||u.traits.spy))
+                &&obs.can_take_building(rules,actor,target.entity_id));
+    approaching || joint_prize_matches(brain.joint_ops.prize(),target.entity_id,
+        obs.is_cell_visible(target.cell.0,target.cell.1),
+        obs.object_type(rules,target.type_id).is_some_and(|ty|
+            ty.category==ObjectCategory::Building&&ty.capturable),
+        obs.owns_object(target.entity_id))
+}
+
+
+#[cfg(all(test, tests_sim_p_s))]
+#[test]
+fn rc12_r4_joint_prize_hold_requires_live_visible_unowned_capture_site() {
+    assert!(joint_prize_matches(Some(42),42,true,true,false));
+    assert!(!joint_prize_matches(None,42,true,true,false));
+    assert!(!joint_prize_matches(Some(42),43,true,true,false));
+    assert!(!joint_prize_matches(Some(42),42,false,true,false));
+    assert!(!joint_prize_matches(Some(42),42,true,false,false));
+    assert!(!joint_prize_matches(Some(42),42,true,true,true));
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+#[test]
+fn rc12_r4_spy_infiltration_reservation_requires_a_real_current_claim() {
+    assert!(spy_claim_matches(Some(10),None,None,10,true));
+    assert!(spy_claim_matches(None,Some(10),Some(10),10,false));
+    assert!(!spy_claim_matches(Some(11),None,None,10,true));
+    assert!(!spy_claim_matches(Some(10),None,None,10,false));
+    assert!(!spy_claim_matches(None,Some(10),None,10,true));
+    assert!(!spy_claim_matches(None,None,None,10,true));
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+#[test]
+fn rc12_r4_specialist_waypoint_cannot_hold_building_after_stall_or_expiry() {
+    assert!(specialist_detour_live(299,0,900));
+    assert!(!specialist_detour_live(300,0,900));
+    assert!(specialist_detour_live(1199,1000,1200));
+    assert!(!specialist_detour_live(1200,1000,1200));
+    // Only actual movement progress can advance this timestamp.
+    assert!(specialist_detour_live(1000,950,1350));
+}
+
 pub(super) fn reclamation_reserved(
     rules: &RuleSet, obs: &Observation<'_>,
     census: &super::census::Census, tracked: &super::tracked::Tracker,
@@ -2747,7 +2865,8 @@ pub(super) fn reclamation_reserved(
     // mission: enemy-owned civilian tech, factories and captured laboratories
     // included. The previous public-only filter allowed friendly tanks to
     // destroy a lab while its engineer was already inside the last approach.
-    if engineer_claimed(rules, obs, census, tracked, target) { return true; }
+    if engineer_claimed(rules, obs, census, tracked, target)
+        || spy_infiltration_reserved(rules,obs,census,tracked,target) { return true; }
     let Some(ty) = obs.object_type(rules, target.type_id) else { return false; };
     if !obs.is_cell_visible(target.cell.0, target.cell.1) {return false;}
     // Public map identity is independent of ownership and temporary
@@ -4832,7 +4951,7 @@ pub(super) fn ferry_objectives(brain:&AssistBrain,rules:&RuleSet,obs:&Observatio
         obs.object_type(rules,e.type_id).is_some_and(|ty|!ty.naval&&!ty.underwater
             && !ty.jumpjet&&!ty.balloon_hover&&matches!(ty.category,
                 ObjectCategory::Building|ObjectCategory::Infantry|ObjectCategory::Vehicle))
-        && !reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+        && !active_capture_prize(brain,rules,obs,*e)
         && !obs.visible_enemy_invulnerable(e.entity_id)
         && (fronts.contains(&e.entity_id)||obs.object_type(rules,e.type_id)
             .is_some_and(|ty|ty.category==ObjectCategory::Building))).collect();
@@ -5265,6 +5384,11 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
     if obs.tick()%60==0 || brain.maritime.tasks.is_empty() {
         super::naval::plan_contacts(brain,rules,obs,&ships,&visible);
     }
+    if obs.tick()%600==0 &&brain.maritime.repeat_suppressed>0 {
+        log::info!("auto play: rc12_naval_repeat_suppressed tick={} count={}",
+            obs.tick(),brain.maritime.repeat_suppressed);
+        brain.maritime.repeat_suppressed=0;
+    }
     ships.rotate_left(brain.maritime.cursor%total);
     let mut visited=0usize;
     let mut issued=0usize;
@@ -5279,7 +5403,7 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
             if !obs.can_hurt(rules,id,e.entity_id)
                 || !admits(rules,obs,id,&Goal::Attack{target:e.entity_id})
                 || obs.visible_enemy_invulnerable(e.entity_id)
-                || reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+                || active_capture_prize(brain,rules,obs,*e)
             {return None;}
             let enemy=obs.object_type(rules,e.type_id)?;
             let sea=enemy.naval||enemy.underwater;
@@ -5309,6 +5433,13 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
                 if obs.attack_target(id)==Some(target) {
                     brain.maritime.tasks.insert(id,(target,e.cell));working=true;break;
                 }
+                // L2 confirmed a same-target Attack recently. Rearming or
+                // a transiently empty native target pointer is not proof
+                // that its mission failed. Bounded retry after 180 ticks.
+                if super::naval::same_target_lease(brain.maritime.attack_lease.get(&id),target,obs.tick()){
+                    brain.maritime.repeat_suppressed=brain.maritime.repeat_suppressed.saturating_add(1);
+                    brain.maritime.tasks.insert(id,(target,e.cell));working=true;break;
+                }
                 if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
                     TrackedKind::Attack,Some(target),Some(e.cell),Goal::Attack{target})
                 {
@@ -5331,6 +5462,10 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
                 let viable=!safe&&super::naval::local_entry(brain,rules,obs,&u,e,&visible);
                 if safe||viable {
                     if obs.attack_target(id)==Some(target) {
+                        brain.maritime.tasks.insert(id,(target,e.cell));working=true;break;
+                    }
+                    if super::naval::same_target_lease(brain.maritime.attack_lease.get(&id),target,obs.tick()){
+                        brain.maritime.repeat_suppressed=brain.maritime.repeat_suppressed.saturating_add(1);
                         brain.maritime.tasks.insert(id,(target,e.cell));working=true;break;
                     }
                     if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
@@ -5466,9 +5601,10 @@ mod transport_tests {
 pub(super) struct ChronoTrip {
     pub(super) source_type:crate::sim::intern::InternedId,
     pub(super) warp_type:crate::sim::intern::InternedId,
-    plan:super::super_ops::ChronoPlan,
-    earliest:u64,
+    pub(super) plan:super::super_ops::ChronoPlan,
+    pub(super) earliest:u64,
     deadline:u64,
+    pub(super) source_queued_at:Option<u64>,
     pub(super) destination_sent_at:Option<u64>,
 }
 
@@ -5531,6 +5667,26 @@ fn complete_chrono_trip(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'
         brain.chrono_trip=Some(trip);
         return true;
     }
+    // Until L2 says Queued, a proposed click is not a source selection.
+    // Retry the SAME plan after Capacity/command-budget Waiting; revalidate
+    // the whole cohort/landing geometry before each fresh native request.
+    if trip.source_queued_at.is_none() {
+        if now>=trip.earliest {
+            let source=trip.plan.source;
+            let intent=Intent::LaunchSuperWeapon{sw_type_id:trip.source_type,cell:source};
+            let legal=rules.super_weapon_order.iter().find_map(|name|
+                (obs.type_id(name)==Some(trip.source_type)).then(||rules.super_weapon(name)).flatten())
+                .is_some_and(|sw|super::super_ops::recheck_chrono(brain,rules,obs,sw,&trip.plan,out));
+            if legal&&obs.super_target_admits(rules,trip.source_type,source)
+                &&!obs.intent_on_cooldown(&intent){
+                super::super_ops::proposed(brain,obs,trip.source_type,source);
+                out.intent(intent);
+                trip.earliest=now.saturating_add(15);
+            }
+        }
+        brain.chrono_trip=Some(trip);
+        return true;
+    }
     let selection=obs.super_charge_state(trip.source_type).is_some_and(|(_,ready,held,_,_)|
         !ready&&!held)&&obs.chrono_source_cell(trip.source_type)==Some(trip.plan.source);
     if !selection || now<trip.earliest {
@@ -5559,7 +5715,7 @@ fn complete_chrono_trip(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'
     super::super_ops::expect_warp(brain,now,&trip.plan,obs);
     super::super_ops::proposed(brain,obs,warp,cell);
     out.intent(intent);
-    trip.destination_sent_at=Some(now);
+    // L2 intents_queued sets destination_sent_at only after native admission.
     brain.super_at.insert(warp,now.saturating_add(30));
     brain.chrono_trip=Some(trip);
     true
@@ -5631,8 +5787,8 @@ pub(super) fn supers(
             log::info!("auto play: stable_u10_chrono_plan tick={tick} source={source:?} destination={destination:?} members={} objective={}",
                 plan.members.len(),plan.target);
             brain.chrono_trip=Some(ChronoTrip{source_type:type_id,warp_type,plan,
-                earliest:tick.saturating_add(1),deadline:tick.saturating_add(120),
-                destination_sent_at:None});
+                earliest:tick.saturating_add(1),deadline:tick.saturating_add(450),
+                source_queued_at:None,destination_sent_at:None});
             brain.super_at.insert(type_id,tick.saturating_add(SUPER_RETRY_FRAMES));
             super::super_ops::proposed(brain,obs,type_id,source);
             out.intent(intent);
@@ -5835,12 +5991,12 @@ fn damaging_strike_cell(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     let protected:BTreeSet<_>=visible.iter().filter(|e|
         protected_neutral(rules,obs,e.entity_id)
-        || reclamation_reserved(rules,obs,&brain.census,&brain.tracked,**e))
+        || active_capture_prize(brain,rules,obs,**e))
         .map(|e|e.entity_id).collect();
     let neutral_prizes:Vec<_>=obs.neutral_structures()
         .filter(|e|obs.is_cell_visible(e.cell.0,e.cell.1)
             && (protected_neutral(rules,obs,e.entity_id)
-                || reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+                || active_capture_prize(brain,rules,obs,*e)
                 || brain.cover_detail.contains_key(&e.entity_id)))
         .map(|e|e.cell).collect();
     let mut buildings=Vec::new();
@@ -6076,7 +6232,7 @@ fn enemy_structure_cell(
     for enemy in obs.visible_enemy_entities() {
         let Some(ty)=obs.object_type(rules,enemy.type_id) else{continue;};
         if ty.category!=ObjectCategory::Building
-            || reclamation_reserved(rules,obs,&brain.census,&brain.tracked,enemy)
+            || active_capture_prize(brain,rules,obs,enemy)
             || obs.visible_enemy_invulnerable(enemy.entity_id) {continue;}
         if ty.build_const_eligible() {
             return Some(enemy.cell);
@@ -6298,6 +6454,15 @@ mod v26_spy_effect_priority_tests {
         assert_eq!(spy_class_code(&rules, power), None,
             "a temporary blackout cannot permanently exhaust a spy class");
         assert!(infiltration_value(&rules, power, 25_000) > 1);
+    }
+
+    #[test]
+    fn a_spy_considers_real_travel_cost_without_losing_valuable_tech() {
+        assert!(spy_opportunity_rank(10,40)>spy_opportunity_rank(8,5),
+            "nearby lab unlock remains worth a reasonable walk");
+        assert!(spy_opportunity_rank(10,140)<spy_opportunity_rank(8,4),
+            "distant tech must not always defeat a nearby safe infiltration");
+        assert_eq!(spy_opportunity_rank(8,0),800);
     }
 
     #[test]

@@ -656,7 +656,7 @@ pub(super) fn prepare_siege_charge(
     for (battery,tower_reach) in contact.into_iter().chain(local_contact.into_iter()).chain(heavy) {
         if !evaluated.insert(battery.entity_id)
             || super::orders::protected_neutral(rules,obs,battery.entity_id)
-            || super::orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,battery)
+            || super::orders::active_capture_prize(brain,rules,obs,battery)
         {continue;}
         let threatened=main.iter().any(|u|u.slot==super::census::Slot::Vehicle
             && u.health_permille>=700 && {
@@ -890,7 +890,7 @@ pub(super) fn finish_charge(brain: &mut AssistBrain, rules: &RuleSet,
         // A cancelled charge must not leave its winning proposal in the
         // outbox. Safety still reviews the native old mission and other jobs.
         let target=wave.target;
-        out.orders.retain(|o|!(wave.members.contains(&o.actor)
+        out.review_retain_orders(|o|!(wave.members.contains(&o.actor)
             && o.goal==(Goal::Attack {target})));
         end_charge(brain,obs,"cohort-detached");
         return;
@@ -923,7 +923,7 @@ pub(super) fn finish_charge(brain: &mut AssistBrain, rules: &RuleSet,
     wave.sidesteps.retain(|id,_|steps.contains_key(id));
     let goal=Goal::Attack {target};
     let mut kept=BTreeSet::new();
-    out.orders.retain(|o| {
+    out.review_retain_orders(|o| {
         if !active.contains(&o.actor) {
             return !(removed.contains(&o.actor) && o.goal==goal);
         }
@@ -952,7 +952,7 @@ pub(super) fn finish_charge(brain: &mut AssistBrain, rules: &RuleSet,
             || obs.tick()%super::tracked::MICRO_FRAMES==id%super::tracked::MICRO_FRAMES)
             && brain.tracked.retry_due(obs.tick(),id,super::tracked::TrackedKind::Attack)
             && super::orders::admits(rules,obs,id,&goal) {
-            out.orders.push(crate::sim::control::intent::Order {actor:id,goal});
+            out.review_push_order(crate::sim::control::intent::Order {actor:id,goal});
             brain.tracked.propose_goal(obs.tick(),id,super::tracked::TrackedKind::Attack,
                 Some(target),Some(cell),goal);
         }
@@ -1852,7 +1852,7 @@ pub(super) fn campaign_cleanup(brain:&mut AssistBrain,rules:&RuleSet,
     let buildings:Vec<_>=visible.iter().copied().filter(|e|
         obs.object_type(rules,e.type_id).is_some()
         && !obs.visible_enemy_invulnerable(e.entity_id)
-        && !super::orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+        && !super::orders::active_capture_prize(brain,rules,obs,*e)
         && !brain.tracked.claimed_by_other(tick,super::tracked::TrackedKind::Capture,e.entity_id,0))
         .collect();
     if buildings.is_empty() {return;}
@@ -2210,6 +2210,7 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
             && super::convergence::mobile_threat(rules,obs,e)
             && local_ready_shot(rules,obs,u,*e))) {continue;}
         let mut best=None;
+        let mut secondary=None;
         for e in visible.iter().filter(|e|cell_distance(u.cell,e.cell)<=16) {
             if !super::convergence::mobile_threat(rules,obs,e)
                 || obs.visible_enemy_invulnerable(e.entity_id)
@@ -2256,7 +2257,15 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
                 Goal::Move{cell}
             };
             let rank=(!pressing,!ready,near,e.entity_id);
-            if best.is_none_or(|(old,_,_)|rank<old) {best=Some((rank,*e,goal));}
+            if best.is_none_or(|(old,_,_)|rank<old) {
+                if let Some(old)=best {
+                    if matches!(old.2,Goal::Attack{..}) {secondary=Some(old);}
+                }
+                best=Some((rank,*e,goal));
+            }else if matches!(goal,Goal::Attack{..})
+                && secondary.is_none_or(|(old,_,_)|rank<old) {
+                secondary=Some((rank,*e,goal));
+            }
         }
         let Some((_,enemy,goal))=best else{continue;};
         if matches!(goal,Goal::Attack{target} if old==Some(target))
@@ -2268,6 +2277,11 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
         };
         if super::orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
             id,kind,target,Some(cell),goal) {
+            if matches!(goal,Goal::Attack{..}) {
+                if let Some((_,alternate,Goal::Attack{..}))=secondary {
+                    out.offer_backup_attack(id,alternate.entity_id,"local-contact");
+                }
+            }
             used+=1;
             log::debug!("auto play: v66_local_contact tick={now} actor={id} target={}",enemy.entity_id);
         }
@@ -2667,6 +2681,7 @@ pub(super) fn advance(
         brain.recon.enemy_search_site(obs, anchor),
         brain.front_review.deferred(tick).or(legacy_deferred),
         preferred_target,
+        brain.joint_ops.prize(),
     );
     brain.push_progress = progress;
     // A target switch or a pause cannot manufacture progress. Only a live

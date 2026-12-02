@@ -1871,6 +1871,45 @@ fn autonomous_power_targets_respect_their_actual_kind() {
 }
 
 #[test]
+fn temporary_super_capacity_is_waiting_not_a_failed_plan() {
+    let sw=crate::sim::intern::InternedId::from_index(24);
+    let mut brain=AssistBrain::new(0xC12);
+    brain.last_tick=120;
+    brain.super_at.insert(sw,1200);
+    <AssistBrain as crate::sim::control::brain::Brain>::intents_waiting(
+        &mut brain,
+        &[Intent::LaunchSuperWeapon{sw_type_id:sw,cell:(22,19)}]);
+    assert_eq!(brain.super_at.get(&sw).copied(),Some(135));
+    assert!(brain.chrono_trip.is_none());
+}
+
+#[test]
+fn queued_source_and_warp_clicks_receive_separate_timestamps() {
+    let source=crate::sim::intern::InternedId::from_index(24);
+    let warp=crate::sim::intern::InternedId::from_index(25);
+    let mut brain=AssistBrain::new(0xC13);
+    brain.chrono_trip=Some(ChronoTrip{
+        source_type:source,warp_type:warp,
+        plan:super::super::super_ops::ChronoPlan{
+            source:(22,19),destination:(32,29),target:44,members:vec![(10,(22,19))]},
+        earliest:0,deadline:750,source_queued_at:None,destination_sent_at:None
+    });
+    brain.last_tick=100;
+    <AssistBrain as crate::sim::control::brain::Brain>::intents_waiting(
+        &mut brain,&[Intent::LaunchSuperWeapon{sw_type_id:source,cell:(22,19)}]);
+    assert_eq!(brain.chrono_trip.as_ref().unwrap().source_queued_at,None);
+    brain.last_tick=115;
+    <AssistBrain as crate::sim::control::brain::Brain>::intents_queued(
+        &mut brain,&[Intent::LaunchSuperWeapon{sw_type_id:source,cell:(22,19)}]);
+    assert_eq!(brain.chrono_trip.as_ref().unwrap().source_queued_at,Some(115));
+    assert_eq!(brain.chrono_trip.as_ref().unwrap().destination_sent_at,None);
+    brain.last_tick=130;
+    <AssistBrain as crate::sim::control::brain::Brain>::intents_queued(
+        &mut brain,&[Intent::LaunchSuperWeapon{sw_type_id:warp,cell:(32,29)}]);
+    assert_eq!(brain.chrono_trip.as_ref().unwrap().destination_sent_at,Some(130));
+}
+
+#[test]
 fn rejected_super_launch_has_short_retry_instead_of_long_silence() {
     let sw = crate::sim::intern::InternedId::from_index(17);
     let mut brain = AssistBrain::new(0xA17);

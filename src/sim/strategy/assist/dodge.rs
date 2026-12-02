@@ -118,7 +118,7 @@ pub(super) fn review_superweapon_moves(brain:&mut AssistBrain,rules:&RuleSet,
     let strikes=obs.observed_superweapon_strikes(rules);
     if strikes.is_empty(){return;}
     let mut blocked=Vec::new();
-    out.orders.retain(|order|{
+    out.review_retain_orders(|order|{
         let id=order.actor;
         if obs.owned_by_hand(id) {return true;}
         let Some(from)=obs.observed_object_cell(id) else {return true;};

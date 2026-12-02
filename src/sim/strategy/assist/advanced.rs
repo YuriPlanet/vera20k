@@ -476,7 +476,7 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
             if !immune&&!airborne&&psychic>0&&cell_distance(u.cell,enemy.cell)<=psychic+1 {continue;}
             // Never claim a non-damaging controller/parasite as a direct
             // rescue gun merely because its native weapon can engage.
-            let fire=obs.fire_estimate(rules,id,target);
+            let fire=obs.known_direct_counter_fire(rules,id,target);
             if fire.uncertain||fire.output90_milli==0{continue;}
             if obs.attack_target(id).is_some_and(|old|old!=target && !victims.contains(&old)
                 && obs.engage(rules,id,old)==Engage::Ready
@@ -630,7 +630,7 @@ pub(super) fn review_liberation(brain:&mut AssistBrain,rules:&RuleSet,
     obs:&Observation<'_>,out:&mut Outbox) {
     if brain.liberation_window.is_empty(){return;}
     let mut blocked=std::collections::BTreeSet::new();
-    out.orders.retain(|order|{
+    out.review_retain_orders(|order|{
         let Goal::Attack{target}=order.goal else{return true;};
         if obs.owned_by_hand(order.actor) || !protect_controlled_friend(brain,rules,obs,order.actor,target)
         {return true;}
@@ -642,7 +642,7 @@ pub(super) fn review_liberation(brain:&mut AssistBrain,rules:&RuleSet,
         if obs.attack_target(id).is_some_and(|victim|protect_controlled_friend(brain,rules,obs,id,victim))
             && !out.orders.iter().any(|o|o.actor==id) {
             blocked.insert(id);
-            out.orders.push(crate::sim::control::intent::Order{actor:id,goal:Goal::Stop});
+            out.review_push_order(crate::sim::control::intent::Order{actor:id,goal:Goal::Stop});
         }
     }
     for id in blocked {
@@ -1313,11 +1313,17 @@ pub(super) fn secure_captured_assets(
         let guns=super::safety::envelopes(rules,obs,actor,&visible,true);
         let near=squared_distance(post,u.cell)<=4*4;
         let contacts=threats.get(&asset).map(Vec::as_slice).unwrap_or(&[]);
+        // Snapshot the read-only capture reservations before the closure: the
+        // closure otherwise holds an immutable borrow of `brain` while the
+        // guard-post ledger below needs a mutable borrow of the same struct.
+        let capture_reserved:std::collections::BTreeSet<u64>=contacts.iter()
+            .filter(|e|super::orders::active_capture_prize(brain,rules,obs,**e))
+            .map(|e|e.entity_id).collect();
         let attack_safe=|e:&crate::sim::control::observation::EnemyEntity|{
             let target=e.entity_id;
             if !obs.can_hurt(rules,actor,target)||obs.visible_enemy_invulnerable(target)
                 ||obs.out_of_ammo(actor)
-                ||super::orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*e)
+                ||capture_reserved.contains(&target)
                 ||!super::orders::admits(rules,obs,actor,&Goal::Attack{target}){return false;}
             if obs.engage(rules,actor,target)==crate::sim::control::observation::Engage::Ready{
                 return super::safety::firing_here(rules,obs,u,target)

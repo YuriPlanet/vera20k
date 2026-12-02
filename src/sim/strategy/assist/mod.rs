@@ -118,6 +118,7 @@ pub(crate) fn trace_enabled(name: &str) -> bool {
 
 
 pub(super) mod advance;
+mod fallback;
 pub(super) mod asset_ops;
 mod asset_recovery;
 mod fortifications;
@@ -156,6 +157,7 @@ mod factory_handoff;
 mod regional_production;
 mod super_ops;
 mod site_risk;
+mod capture_access;
 pub(super) mod siege_counter;
 pub(super) mod squads;
 pub(super) mod safety;
@@ -270,6 +272,9 @@ pub struct AssistBrain {
     /// V38: a bounded cross-squad team takes one strategic prize, without
     /// claiming the whole main fist or circumventing native Capture.
     pub(super) joint_ops: joint_ops::Director,
+    /// L2 outcome audit for one-frame fallback Attack proposals only.
+    /// No permanent attack owner or command queue is stored here.
+    pub(super) fallback_receipts:fallback::ReceiptLedger,
     /// Throttle native grinder recycling so a controlled prize has time to
     /// reach the building without entering a new order auction every tick.
     pub(super) recycle_after: u64,
@@ -675,6 +680,7 @@ impl AssistBrain {
             investment:investment::Survey::default(),
             performance:perf::Meter::default(),
             joint_ops: joint_ops::Director::default(),
+            fallback_receipts:fallback::ReceiptLedger::default(),
             recycle_after: 0,
             escorts: BTreeMap::new(),
             site_jobs: BTreeMap::new(),
@@ -1008,6 +1014,7 @@ impl Brain for AssistBrain {
     fn think(&mut self, rules: &RuleSet, obs: &Observation<'_>, out: &mut Outbox) {
         let mut performance=perf::Clock::start(obs.decision_profile_enabled());
         self.last_tick = obs.tick();
+        self.fallback_receipts.begin_frame(obs.tick());
         if obs.tick() % 150 == 0 {
             self.managed_retreat_retry_after.retain(|_, until| obs.tick() < *until);
         }
@@ -1552,6 +1559,11 @@ impl Brain for AssistBrain {
         // request owns that actor, and reporting the loser by Goal alone would
         // revoke the winner's Tracker record (both may encode as Move).
         self.finish_orders(out);
+        // Remember only actual winning attack proposals. Backup candidates
+        // have no L2 command, no Tracker claim and no task owner yet.
+        let before_review: BTreeMap<u64,Goal>=out.orders.iter()
+            .filter(|o|out.backup_attacks.contains_key(&o.actor))
+            .map(|o|(o.actor,o.goal)).collect();
         let controller_review=if obs.forces_enabled() {
             advance::finish_charge(self,rules,obs,out);
             safety::recall_orphans(self,rules,obs,out);
@@ -1609,7 +1621,15 @@ impl Brain for AssistBrain {
             self.chrono_trip=None;
             super_ops::release_muster(self);
         }
-        let mut lost=self.tracked.reconcile_proposals(obs.tick(),&out.orders);
+        // Last chance only for previously evaluated, already-fireable
+        // alternative attacks whose winner was removed. This deliberately
+        // happens *after* final safety/prize/native-transit filtering and
+        // performs stricter independent revalidation before L2 admission.
+        fallback::restore(self,rules,obs,out,&before_review);
+        // The joint operation must not mistake an Outbox proposal erased by
+        // later reviewers for a successfully submitted L2 order.
+        self.joint_ops.reconcile_proposals(obs.tick(),out);
+        let mut lost=self.tracked.reconcile_proposals(obs.tick(),out);
         lost.extend(self.tracked.tasks.reconcile_requests(obs.tick(),&out.orders));
         for (actor,goal) in lost{
             self.unsubmitted_job_effects(actor,goal);
@@ -1641,10 +1661,11 @@ impl Brain for AssistBrain {
                 }
             }
         }
-        // Identify the post-playtest recovery candidate in every log.
-        // A baseline RC10 log must not be confused with the RC11 result.
+        // Identify the integrated executable under test. Older RC11 labels
+        // must not survive into a later replay: otherwise command hotspots
+        // can be attributed to the wrong branch during acceptance.
         if obs.tick()%600==0 {
-            log::info!("auto play: u28_rc11_test tick={} revision=RC11 parent=RC10 baseline=U27",obs.tick());
+            log::info!("auto play: rc12_r11_revision tick={} revision=RC12-R11 parent=RC12-R10 baseline=RC11",obs.tick());
         }
         // L2 receipt accounting happens in orders_admitted, below.
         if let Some(nanos)=performance.finish(){
@@ -1657,6 +1678,44 @@ impl Brain for AssistBrain {
                     self.specialist_shuttles.len(),self.specialist_shuttles.values()
                         .map(|trip|trip.passenger_ids().count()).sum::<usize>(),
                     self.census.factory_handoffs.len(),self.asset_guards.len(),self.joint_ops.prize());
+            }
+        }
+    }
+
+    fn intents_waiting(&mut self,waiting:&[crate::sim::control::intent::Intent]){
+        for request in waiting {
+            let crate::sim::control::intent::Intent::LaunchSuperWeapon{sw_type_id,..}=request
+                else{continue;};
+            // An L3 proposal cannot commit a native launch until Queued.
+            super_ops::refused(self,*sw_type_id);
+            self.super_at.insert(*sw_type_id,self.last_tick.saturating_add(15));
+            if self.chrono_trip.as_ref().is_some_and(|t|t.warp_type==*sw_type_id){
+                super_ops::cancel_expected_warp(self);
+            }
+            if let Some(trip)=self.chrono_trip.as_mut(){
+                if trip.source_type==*sw_type_id &&trip.source_queued_at.is_none(){
+                    trip.earliest=self.last_tick.saturating_add(15);
+                }else if trip.warp_type==*sw_type_id {
+                    trip.destination_sent_at=None;
+                }
+            }
+            log::debug!("auto play: rc12_super_waiting tick={} power={sw_type_id}",self.last_tick);
+        }
+    }
+
+    fn intents_queued(&mut self,queued:&[crate::sim::control::intent::Intent]){
+        for request in queued {
+            let crate::sim::control::intent::Intent::LaunchSuperWeapon{sw_type_id,cell}=request
+                else{continue;};
+            if let Some(trip)=self.chrono_trip.as_mut(){
+                if trip.source_type==*sw_type_id &&trip.plan.source==*cell {
+                    trip.source_queued_at=Some(self.last_tick);
+                    trip.earliest=self.last_tick.saturating_add(1);
+                    log::info!("auto play: rc12_chrono_source_queued tick={} power={sw_type_id}",self.last_tick);
+                }else if trip.warp_type==*sw_type_id &&trip.plan.destination==*cell {
+                    trip.destination_sent_at=Some(self.last_tick);
+                    log::info!("auto play: rc12_chrono_warp_queued tick={} power={sw_type_id}",self.last_tick);
+                }
             }
         }
     }
@@ -1720,6 +1779,8 @@ impl Brain for AssistBrain {
     }
 
     fn orders_suppressed(&mut self, suppressed: &[(u64, Goal)]) {
+        self.fallback_receipts.observe(self.last_tick,suppressed,fallback::ReceiptKind::Suppressed);
+        self.joint_ops.observe_receipts(self.last_tick,suppressed,false);
         for (actor, goal) in suppressed {
             if let Goal::Capture{target}=*goal{
                 self.asset_ops.settle_proposal(self.last_tick,*actor,target,false);
@@ -1750,6 +1811,33 @@ impl Brain for AssistBrain {
     }
 
     fn orders_admitted(&mut self,queued:&[(u64,Goal)],standing:&[(u64,Goal)]){
+        self.fallback_receipts.observe(self.last_tick,queued,fallback::ReceiptKind::Queued);
+        self.fallback_receipts.observe(self.last_tick,standing,fallback::ReceiptKind::Standing);
+        self.joint_ops.observe_receipts(self.last_tick,queued,true);
+        self.joint_ops.observe_receipts(self.last_tick,standing,true);
+        for &(actor,goal) in queued {
+            match goal {
+                Goal::Capture{target}=>{
+                    // Capture is also the native spy-infiltrate and garrison
+                    // click; only an Engineer receipt can mean an ownership
+                    // attempt. Do not count a spy as a failed engineer.
+                    let role=if self.census.unit(actor).is_some_and(|u|u.traits.engineer) {
+                        "engineer"
+                    }else if self.census.unit(actor).is_some_and(|u|u.traits.spy) {
+                        "spy"
+                    }else {"other"};
+                    log::info!("auto play: rc12_r11_capture_queued tick={} actor={actor} role={role} target={target}",self.last_tick);
+                },
+                Goal::AttackCell{cell}=>log::info!(
+                    "auto play: rc12_attackcell_queued tick={} actor={actor} wall={cell:?}",self.last_tick),
+                _=>{},
+            }
+            if let Goal::Attack{target}=goal
+                &&self.census.unit(actor).is_some_and(|u|u.slot==census::Slot::Ship)
+                &&self.maritime.tasks.get(&actor).is_some_and(|(t,_)|*t==target) {
+                self.maritime.attack_lease.insert(actor,(target,self.last_tick));
+            }
+        }
         for &(actor,goal) in queued.iter().chain(standing.iter()){
             self.tracked.admit_proposal(self.last_tick,actor,goal);
             advanced::settle_guard_proposal(self,actor,goal,true);
@@ -1775,7 +1863,16 @@ impl Brain for AssistBrain {
     }
 
     fn orders_deferred(&mut self,deferred:&[(u64,Goal)]){
+        self.fallback_receipts.observe(self.last_tick,deferred,fallback::ReceiptKind::Deferred);
+        self.joint_ops.observe_receipts(self.last_tick,deferred,false);
         for &(actor,goal) in deferred{
+            match goal {
+                Goal::Capture{target}=>log::info!(
+                    "auto play: rc12_capture_deferred tick={} engineer={actor} prize={target}",self.last_tick),
+                Goal::AttackCell{cell}=>log::info!(
+                    "auto play: rc12_attackcell_deferred tick={} actor={actor} wall={cell:?}",self.last_tick),
+                _=>{},
+            }
             self.tracked.discard_unsubmitted(self.last_tick,actor,goal);
             self.unsubmitted_job_effects(actor,goal);
             super_ops::attack_not_admitted(self,actor,goal);
@@ -1783,7 +1880,16 @@ impl Brain for AssistBrain {
     }
 
     fn orders_refused(&mut self, refused: &[(u64, Goal)]) {
+        self.fallback_receipts.observe(self.last_tick,refused,fallback::ReceiptKind::Refused);
+        self.joint_ops.observe_receipts(self.last_tick,refused,false);
         for (actor, goal) in refused {
+            match *goal {
+                Goal::Capture{target}=>log::info!(
+                    "auto play: rc12_capture_refused tick={} engineer={actor} prize={target}",self.last_tick),
+                Goal::AttackCell{cell}=>log::info!(
+                    "auto play: rc12_attackcell_refused tick={} actor={actor} wall={cell:?}",self.last_tick),
+                _=>{},
+            }
             let rolled_back=self.tracked.reject_proposal(self.last_tick,*actor,*goal,true);
             if !rolled_back{
                 self.tracked.tasks.discard_unsubmitted(self.last_tick,*actor,*goal);

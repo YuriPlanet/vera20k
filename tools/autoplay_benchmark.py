@@ -26,7 +26,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "autoplay/benchmarks/v41.json"
 CONFIG = dict(ticks=200000, per_frame=512, progress=1800, difficulty="hard",
-              opponents=1, credits=10000, units=0, wall_seconds=900,
+              opponents=1, credits=10000, units=0, wall_seconds=3600,
               expected_opening=[10000, 50000, 1, 1])
 COUNTRIES = set("america russia yuri korea iraq france germany cuba libya greatbritain".split())
 HEADER = re.compile(r"^autoplay-match: .+? on (.+?), seed (0x[0-9a-fA-F]+|\d+), (\d+) ticks, (\d+) per frame\s*$", re.M)

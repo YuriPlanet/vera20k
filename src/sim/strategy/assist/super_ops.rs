@@ -151,7 +151,7 @@ pub(super) fn dominator_cell(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<
     for row in &rows {
         if obs.object_type(rules,row.type_id).is_some_and(|ty|ty.category==ObjectCategory::Building)
             && (orders::protected_neutral(rules,obs,row.id)
-                || (row.hostile && orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,
+                || (row.hostile && orders::active_capture_prize(brain,rules,obs,
                     EnemyEntity{entity_id:row.id,type_id:row.type_id,cell:row.cell})))
         {protected.insert(row.id);}
     }
@@ -655,7 +655,7 @@ fn curtain_objective(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     visible.iter().copied().filter_map(|e|{
         let ty=obs.object_type(rules,e.type_id)?;
         if !obs.visible_enemy_contains(e.entity_id)||obs.visible_enemy_invulnerable(e.entity_id)
-            ||orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,e)
+            ||orders::active_capture_prize(brain,rules,obs,e)
             ||!(ty.is_base_defense||ty.factory_type().is_some()||ty.resource_destination
                 ||ty.build_const_eligible()
                 ||super::tactics::actor_control_reach(rules,obs,e.entity_id).is_some()){
@@ -771,7 +771,7 @@ fn landing_score(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     envelopes:&mut BTreeMap<u64,Vec<super::safety::Envelope>>)->Option<i64>
 {
     let target=visible.iter().find(|e|e.entity_id==plan.target)?;
-    if orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,*target)
+    if orders::active_capture_prize(brain,rules,obs,*target)
         || obs.visible_enemy_invulnerable(target.entity_id){return None;}
     let mut points=0i64;
     let mut saved=0i64;
@@ -1152,7 +1152,7 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
             cell_distance(u.cell,e.cell)<=24
             && obs.can_contribute_attack(rules,id,e.entity_id)
             && obs.can_engage(rules,id,e.entity_id)
-            && !orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,**e)
+            && !orders::active_capture_prize(brain,rules,obs,**e)
             && (obs.engage(rules,id,e.entity_id)==crate::sim::control::observation::Engage::Ready
                 || obs.entity_type(rules,id).is_some_and(|ty|
                     orders::building_approachable(obs,ty.movement_zone,u.cell,e.cell))))
@@ -1288,7 +1288,7 @@ pub(super) fn dispatch_strikes(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observ
         if group.members.is_empty(){continue;}
         let members:Vec<_>=group.members.iter().filter_map(|id|brain.census.unit(*id).copied()).collect();
         let compatible=|e:&&EnemyEntity|!obs.visible_enemy_invulnerable(e.entity_id)
-            &&!orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,**e)
+            &&!orders::active_capture_prize(brain,rules,obs,**e)
             &&members.iter().any(|u|obs.can_contribute_attack(rules,u.entity_id,e.entity_id)
                 &&obs.entity_type(rules,u.entity_id).is_some_and(|ty|
                     orders::building_approachable(obs,ty.movement_zone,u.cell,e.cell)));
@@ -1463,7 +1463,7 @@ pub(super) fn filter_native_transit(brain:&mut AssistBrain,obs:&Observation<'_>,
     let mut removed=BTreeSet::new();
     let transit=|id|obs.own_warp_in_progress(id)
         ||brain.super_ops.expected.contains_key(&id);
-    out.orders.retain(|order|{
+    out.review_retain_orders(|order|{
         if transit(order.actor){removed.insert(order.actor);false}else{true}
     });
     out.attachments.retain(|a|{

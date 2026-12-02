@@ -327,7 +327,7 @@ pub(super) fn filter(brain:&mut AssistBrain,obs:&Observation<'_>,out:&mut Outbox
         .filter(|u|obs.own_tank_bunker(u.entity_id).is_some())
         .map(|u|u.entity_id).collect();
     if installed.is_empty(){return;}
-    out.orders.retain(|o|!installed.contains(&o.actor));
+    out.review_retain_orders(|o|!installed.contains(&o.actor));
     out.attachments.retain(|a|!installed.contains(&a.actor));
     out.commands.retain(|c|{
         if matches!(c,Command::DeployMcv{entity_id} if installed.contains(entity_id)) {

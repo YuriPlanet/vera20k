@@ -315,7 +315,7 @@ pub(super) fn review_makers(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observati
         // A safe new escape is preferable to the old dangerous appointment.
         if safe_next {continue;}
         brain.tracked.cancel_for_safety(id);
-        out.orders.retain(|o|o.actor!=id);
+        out.review_retain_orders(|o|o.actor!=id);
         out.attachments.retain(|a|a.actor!=id);
         let due=brain.maker_risk_retry.get(&id).is_none_or(|at|obs.tick()>=*at);
         if due {
@@ -344,8 +344,8 @@ pub(super) fn review_makers(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observati
         // the diagnostic cooldown. No forced deploy, teleport or queue edit.
         let replacement=best.map(|(_,_,_,cell)|Goal::Move {cell}).or_else(||native_bad.then_some(Goal::Stop));
         if let Some(goal)=replacement {
+            out.review_prepend_orders(vec![Order{actor:id,goal}]);
             out.allow_disengagement(id,goal);
-            out.orders.insert(0,Order{actor:id,goal});
         }
     }
 }

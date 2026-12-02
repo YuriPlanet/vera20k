@@ -1162,6 +1162,36 @@ impl<'a> Observation<'a> {
         result
     }
 
+    /// Credible *selected-slot* deck-gun contribution against a visible
+    /// shore structure. This cannot sum mutually exclusive naval weapon
+    /// slots or credit passengers/spawns/unknown special effects. It does
+    /// not authorize a native shot: callers still ask Engage and CanHurt.
+    pub(crate) fn known_direct_counter_fire(&self,rules:&RuleSet,actor:u64,target:u64)
+        ->crate::rules::combat_capability::FireEstimate
+    {
+        use crate::rules::combat_capability::{FireEstimate,WeaponMatch,naval_targeting_slot};
+        use crate::rules::object_type::ObjectCategory;
+        let current=self.fire_estimate(rules,actor,target);
+        if !current.uncertain || !self.owns_object(actor)
+            || !self.visible_enemy_contains(target) {return current;}
+        let (Some(ship),Some(building))=(self.entity_type(rules,actor),
+            self.entity_type(rules,target))else{return current;};
+        if !ship.naval || building.category!=ObjectCategory::Building
+            ||building.underwater||!self.can_hurt(rules,actor,target)
+            ||!self.can_engage(rules,actor,target){return current;}
+        let slot=naval_targeting_slot(ship,building,false);
+        let Ok(slot)=usize::try_from(slot)else{return current;};
+        let Some(weapon)=self.observed_actor_weapon(rules,actor,if ship.gunner{0}else{slot})
+            else{return current;};
+        let WeaponMatch::Direct(gun)=self.cached_weapon_match(rules,weapon,building,false)
+            else{return current;};
+        // The damage estimate is one live slot, not the strongest shot from
+        // one gun joined to the longest range from another.
+        FireEstimate{volley_milli:gun.volley_milli,output90_milli:gun.output90_milli,
+            range_cells:gun.range_cells(),direct_reach_cells:gun.range_cells(),
+            special_reach_cells:0,uncertain:false}
+    }
+
     /// Ordinary combat policy: native eligibility plus a modeled positive
     /// contribution. Unknown/special effects retain their specialist path.
     pub(crate) fn can_contribute_attack(&self,rules:&RuleSet,actor:u64,target:u64)->bool {
@@ -1908,6 +1938,19 @@ impl<'a> Observation<'a> {
     pub fn attack_target(&self, entity_id: u64) -> Option<u64> {
         match self.sim.entities().get(entity_id)?.attack_target.target() {
             Some(crate::sim::combat::TargetKind::Entity(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Actual native force-fire cell held by one of our own actors. A queued
+    /// L3 AttackCell is not evidence of a running native attack; unlike a
+    /// proposed order, this reads the engine's observed TargetKind::Cell.
+    /// The cell is a fire target, never a movement destination.
+    pub(crate) fn attack_cell_target(&self, actor: u64) -> Option<(u16,u16)> {
+        let entity=self.sim.entities().get(actor)?;
+        if entity.owner()!=self.house {return None;}
+        match entity.attack_target.target()? {
+            crate::sim::combat::TargetKind::Cell(x,y) => Some((x,y)),
             _ => None,
         }
     }

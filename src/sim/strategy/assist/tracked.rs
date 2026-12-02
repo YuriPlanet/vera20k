@@ -35,6 +35,7 @@
 use std::collections::BTreeMap;
 
 use crate::sim::control::Goal;
+use crate::sim::control::brain::{Outbox,ProposalOwner};
 
 /// What a unit has been told to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -279,6 +280,10 @@ struct PendingOrder {
     kind:TrackedKind,
     goal:Goal,
     before:OrderState,
+    /// The origin of an explicit cooperative L3 proposal, when known.
+    /// The native L2 Goal has no source field, so this marker is checked
+    /// against the final winner before its provisional state can settle.
+    owner:Option<ProposalOwner>,
 }
 
 /// Every unit's standing intent, and the units a routine is busy with.
@@ -547,7 +552,18 @@ impl Tracker {
         }
         let before=self.order_state(id);
         self.record_goal(now,id,kind,target,cell,goal);
-        self.pending_orders.insert(id,PendingOrder{at:now,kind,goal,before});
+        self.pending_orders.insert(id,PendingOrder{at:now,kind,goal,before,owner:None});
+    }
+
+    /// Attach provenance only after the correct L3 Outbox winner was
+    /// identified. A different, stronger same-Goal proposal resets this
+    /// marker when it creates its own provisional record.
+    pub(super) fn tag_pending_owner(&mut self,now:u64,id:u64,goal:Goal,
+        owner:ProposalOwner)->bool {
+        let Some(p)=self.pending_orders.get_mut(&id)else{return false;};
+        if p.at!=now || p.goal!=goal{return false;}
+        p.owner=Some(owner);
+        true
     }
 
     pub(super) fn recorded_kind_for(&self,now:u64,id:u64,goal:Goal)->Option<TrackedKind>{
@@ -602,14 +618,19 @@ impl Tracker {
     /// Final filters may remove or change a rank winner without L2 ever
     /// seeing it. Settle those requests before leaving think.
     pub(super) fn reconcile_proposals(&mut self,now:u64,
-        orders:&[crate::sim::control::intent::Order])->Vec<(u64,Goal)>{
+        out:&Outbox)->Vec<(u64,Goal)>{
         let mut superseded=std::mem::take(&mut self.superseded_orders);
         if self.pending_orders.is_empty()&&superseded.is_empty(){return superseded;}
-        let output:BTreeMap<_,_>=orders.iter().map(|o|(o.actor,o.goal)).collect();
+        let output:BTreeMap<_,_>=out.orders.iter().map(|o|(o.actor,o.goal)).collect();
         // A later exact proposal may have returned to the same Goal.
         superseded.retain(|(id,goal)|output.get(id)!=Some(goal));
-        let lost:Vec<_>=self.pending_orders.iter().filter_map(|(&id,p)|
-            (p.at==now&&output.get(&id)!=Some(&p.goal)).then_some((id,p.goal))).collect();
+        let lost:Vec<_>=self.pending_orders.iter().filter_map(|(&id,p)|{
+            let final_goal_matches=output.get(&id)==Some(&p.goal);
+            let final_owner_matches=p.owner.is_none_or(|owner|
+                out.winner_is(id,p.goal,owner));
+            (p.at==now&&(!final_goal_matches||!final_owner_matches))
+                .then_some((id,p.goal))
+        }).collect();
         for &(id,goal) in &lost{self.reject_proposal(now,id,goal,false);}
         superseded.extend(lost);
         superseded
@@ -703,6 +724,11 @@ impl Tracker {
                     && runtime.target==Some(target),
                 Goal::Move{cell}=>runtime.kind==TrackedKind::Move
                     && runtime.cell==Some(cell),
+                Goal::AttackMove{cell}=>runtime.kind==TrackedKind::AttackMove
+                    && runtime.cell==Some(cell),
+                Goal::Guard=>runtime.kind==TrackedKind::Guard&&runtime.cell.is_none(),
+                Goal::GuardAt{cell}=>runtime.kind==TrackedKind::Guard
+                    &&runtime.cell==Some(cell),
                 _=>false,
             }
         }
@@ -722,6 +748,18 @@ impl Tracker {
         self.paused.remove(&unit);
         self.restoring.remove(&unit);
         if old_runtime {self.intents.remove(&unit);}
+        true
+    }
+
+    /// Release only this director's already admitted temporary wall shot.
+    /// A different live native order, a new proposal or the old underlying
+    /// strategic primary must survive the handoff unchanged.
+    pub(super) fn retire_breach(&mut self,unit:u64,cell:(u16,u16))->bool {
+        if self.pending_orders.contains_key(&unit){return false;}
+        if !self.intents.get(&unit).is_some_and(|r|
+            r.kind==TrackedKind::Breach&&r.cell==Some(cell)) {return false;}
+        self.intents.remove(&unit);
+        if !self.primary.contains_key(&unit){self.paused.remove(&unit);}
         true
     }
 
@@ -1455,6 +1493,50 @@ mod u24_receipt_regression {
     }
 
     #[test]
+    fn releasing_an_admitted_joint_guard_does_not_leave_a_phantom_hold(){
+        let mut t=Tracker::new();
+        t.record_goal(10,7,TrackedKind::Guard,None,None,Goal::Guard);
+        assert!(t.retire_primary(7,Goal::Guard));
+        assert!(t.primary_goal(7).is_none());
+        assert_eq!(t.live_kind(11,7),None);
+    }
+
+    #[test]
+    fn releasing_an_attackmove_preserves_an_unrelated_pending_owner(){
+        let mut t=Tracker::new();
+        let old=Goal::AttackMove{cell:(20,20)};
+        let next=Goal::Move{cell:(30,30)};
+        t.record_goal(10,7,TrackedKind::AttackMove,None,Some((20,20)),old);
+        t.propose_goal(11,7,TrackedKind::Move,None,Some((30,30)),next);
+        assert!(!t.retire_primary(7,old));
+        assert_eq!(t.primary_goal(7),Some(next));
+        assert!(t.proposal_matches(11,7,next));
+        assert!(t.reject_proposal(11,7,next,false));
+        assert_eq!(t.primary_goal(7),Some(old));
+        assert!(t.retire_primary(7,old));
+        assert_eq!(t.live_kind(12,7),None);
+    }
+
+    #[test]
+    fn release_wall_shot_never_steals_newer_pending_or_old_primary(){
+        let mut t=Tracker::new();
+        let primary=Goal::AttackMove{cell:(20,20)};
+        t.record_goal(10,7,TrackedKind::AttackMove,None,Some((20,20)),primary);
+        t.propose_goal(11,7,TrackedKind::Breach,None,Some((40,40)),
+            Goal::AttackCell{cell:(40,40)});
+        assert!(!t.retire_breach(7,(40,40)),"pending shot cannot be retired");
+        t.admit_proposal(11,7,Goal::AttackCell{cell:(40,40)});
+        t.propose_goal(12,7,TrackedKind::Move,None,Some((5,5)),
+            Goal::Move{cell:(5,5)});
+        assert!(!t.retire_breach(7,(40,40)),"a newer pending order owns this actor");
+        assert!(t.reject_proposal(12,7,Goal::Move{cell:(5,5)},false));
+        assert!(!t.retire_breach(7,(41,40)),"a different wall is not ours");
+        assert!(t.retire_breach(7,(40,40)));
+        assert_eq!(t.primary_goal(7),Some(primary));
+        assert_eq!(t.live_kind(12,7),None);
+    }
+
+    #[test]
     fn newer_primary_same_actor_is_not_cancelled_by_old_handoff(){
         let mut t=Tracker::new();
         let old=Goal::Move{cell:(20,20)};
@@ -1479,11 +1561,46 @@ mod u24_receipt_regression {
     }
 
     #[test]
+    fn same_actor_same_native_goal_cannot_settle_another_modules_provisional_state(){
+        let mut tracker=Tracker::new();
+        let mut out=Outbox::default();
+        let goal=Goal::Attack{target:901};
+        assert!(out.want(7,6,goal));
+        tracker.propose_goal(40,7,TrackedKind::Attack,Some(901),None,goal);
+        assert!(out.claim_winner(7,goal,ProposalOwner::Joint));
+        assert!(tracker.tag_pending_owner(40,7,goal,ProposalOwner::Joint));
+        // The higher rank wins despite producing the SAME click.
+        assert!(out.want(7,2,goal));
+        out.resolve();
+        assert!(!out.winner_is(7,goal,ProposalOwner::Joint));
+        assert_eq!(tracker.reconcile_proposals(40,&out),vec![(7,goal)]);
+        assert!(!tracker.proposal_matches(40,7,goal));
+    }
+
+    #[test]
+    fn final_same_goal_rewrite_cannot_admit_the_original_joint_task(){
+        let mut tracker=Tracker::new();
+        let mut out=Outbox::default();
+        let wall=Goal::AttackCell{cell:(44,45)};
+        assert!(out.want(8,3,wall));
+        tracker.propose_goal(500,8,TrackedKind::Breach,None,Some((44,45)),wall);
+        assert!(out.claim_winner(8,wall,ProposalOwner::Joint));
+        assert!(tracker.tag_pending_owner(500,8,wall,ProposalOwner::Joint));
+        out.resolve();
+        // A later reviewer drops and recreates the same native order.
+        out.review_retain_orders(|o|o.actor!=8);
+        out.review_push_order(crate::sim::control::intent::Order{actor:8,goal:wall});
+        assert_eq!(tracker.reconcile_proposals(500,&out),vec![(8,wall)]);
+        assert!(!tracker.proposal_matches(500,8,wall));
+        assert_eq!(out.orders.len(),1);
+    }
+
+    #[test]
     fn final_filter_settles_a_removed_proposal(){
         let mut tracker=Tracker::new();
         let new=Goal::Move{cell:(90,90)};
         tracker.propose_goal(2,7,TrackedKind::Move,None,Some((90,90)),new);
-        assert_eq!(tracker.reconcile_proposals(2,&[]),vec![(7,new)]);
+        assert_eq!(tracker.reconcile_proposals(2,&Outbox::default()),vec![(7,new)]);
         assert!(tracker.primary_goal(7).is_none());
         assert!(!tracker.stands(2,7,&[TrackedKind::Move]));
     }

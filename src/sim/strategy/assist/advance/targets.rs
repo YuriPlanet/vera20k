@@ -99,7 +99,7 @@ pub(super) fn choose_focused(
     deferred: Option<(u64,(u16,u16))>,
 ) -> (Answer, (u64, usize)) {
     choose_committed(census,tracked,tick,progress,anchor,fighters,rules,obs,
-        preferred,remembered_search,deferred,None)
+        preferred,remembered_search,deferred,None,None)
 }
 
 pub(super) fn choose_committed(
@@ -107,6 +107,7 @@ pub(super) fn choose_committed(
     anchor:(u16,u16),fighters:&[&Unit],rules:&RuleSet,obs:&Observation<'_>,
     preferred:Option<InternedId>,remembered_search:Option<(u16,u16)>,
     deferred:Option<(u64,(u16,u16))>,committed:Option<u64>,
+    joint_prize:Option<u64>,
 )->(Answer,(u64,usize)) {
     // Clear urgent local contact before selecting strategic buildings.
     // The resource chain is a priority both to protect and to pressure.
@@ -142,8 +143,9 @@ pub(super) fn choose_committed(
         // Do not shell a recapturable derrick/hospital while a valid
         // engineer is approaching. Without this, one tank destroyed the
         // very asset that the capture planner was trying to win back.
-        .filter(|(_, enemy)| !super::super::orders::reclamation_reserved(
-            rules, obs, census, tracked, *enemy))
+        .filter(|(_, enemy)|joint_prize!=Some(enemy.entity_id)
+            &&!super::super::orders::reclamation_reserved(
+                rules, obs, census, tracked, *enemy))
         .filter(|(_, enemy)| {
             !tracked.claimed_by_other(
                 tick,

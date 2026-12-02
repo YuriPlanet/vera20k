@@ -443,7 +443,7 @@ pub(in crate::sim::strategy::assist) fn observe(
 
 fn allowed(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,e:EnemyEntity)->bool {
     !obs.visible_enemy_invulnerable(e.entity_id)
-        && !orders::reclamation_reserved(rules,obs,&brain.census,&brain.tracked,e)
+        && !orders::active_capture_prize(brain,rules,obs,e)
         && obs.visible_liberation_target(e.entity_id).is_none()
 }
 
@@ -1260,7 +1260,15 @@ pub(in crate::sim::strategy::assist) fn run(
             if !options.iter().any(|v|v.entity_id==e.entity_id){options.push(e);}
         }
         let mut selected=None;
+        let mut backup=None;
+        let mut examined_after_primary=0usize;
         for e in options {
+            // Looking for a spare shot must not turn a formerly first-match
+            // decision into an unbounded per-unit scan of all local enemies.
+            if selected.is_some() {
+                examined_after_primary+=1;
+                if examined_after_primary>8 {break;}
+            }
             // Unarmed distant scenery is a group goal, never an excuse
             // for one home defender to chase it. Dangerous batteries may
             // be fired at from a real safe shot; their assault is separate.
@@ -1281,7 +1289,15 @@ pub(in crate::sim::strategy::assist) fn run(
             if route_ok(brain,rules,obs,u,e)
                 && orders::admits(rules,obs,id,&Goal::Attack{target:e.entity_id})
                 && !super::super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id)
-            {selected=Some(e);break;}
+            {
+                if selected.is_none() {selected=Some(e);}
+                else if backup.is_none() && ready(rules,obs,u,e) {
+                    // Only an already-fireable alternative may survive a
+                    // later veto. A second long chase is not a safe fallback.
+                    backup=Some(e);
+                    break;
+                }
+            }
         }
         // Observe the assigned front regardless of whether a fresh Attack
         // candidate was selected. Otherwise a perpetually deferred proposal
@@ -1312,6 +1328,9 @@ pub(in crate::sim::strategy::assist) fn run(
             if orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
                 TrackedKind::Attack,Some(e.entity_id),Some(e.cell),Goal::Attack{target:e.entity_id})
             {
+                if let Some(secondary)=backup {
+                    out.offer_backup_attack(id,secondary.entity_id,"ordinary-front");
+                }
                 // This is only an L3 proposal. The board can defer it for
                 // command capacity, a duplicate window or native admission.
                 // Do not create a Job or reset the no-start clock here.

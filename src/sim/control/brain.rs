@@ -14,7 +14,7 @@
 //! second brain — a script, a replay, a network — drop in without a second
 //! implementation of "may I issue this".
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::behavior::goal::Goal;
@@ -75,8 +75,30 @@ pub struct Outbox {
     /// about the order, not about who asked first, so the strongest ask wins
     /// wherever it appears in the frame.
     wants: BTreeMap<u64, (u8, usize)>,
+    /// Explicit, bounded tactical alternatives. These are not orders, do
+    /// not touch L1/L2, and cannot claim Tracker ownership before admission.
+    /// Only the strategy that evaluated an alternate can register it.
+    pub(crate) backup_attacks: BTreeMap<u64, Vec<BackupAttack>>,
+    /// L3-only origin of the *current winning proposal*. The native order
+    /// remains the same actor+Goal click. A second issuer cannot receive a
+    /// positive receipt for another issuer's identical Goal.
+    proposal_owners: BTreeMap<u64,(Goal,ProposalOwner)>,
     pub(crate) disengagements:BTreeMap<u64,Goal>,
 }
+
+/// A fully evaluated alternative from an existing tactical decision pass.
+/// Kept only for this frame, and only for an immediate visible native shot.
+/// L2 knows no strategy-specific rank or new task owner.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub(crate) struct BackupAttack {
+    pub target: u64,
+    pub source: &'static str,
+}
+
+/// Restricted provenance for the two cooperative L3 clients of native L2
+/// receipts. Never sent to the engine, persisted or exposed as a new issuer.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub(crate) enum ProposalOwner { Joint, Fallback }
 
 /// The rank of an order nobody ranked: the march's own. A source that does
 /// not name a kind is asking for the ordinary fleet order, never for a dodge.
@@ -106,10 +128,98 @@ impl Outbox {
             // an order the object never received.
             return false;
         }
+        // A stronger new ask takes over provenance even if its Goal happens
+        // to be byte-for-byte identical to the displaced module's Goal.
+        self.proposal_owners.remove(&actor);
+        // This permission belongs to the specific winning safety decision,
+        // not to an actor/Goal pair which another proposer might reuse.
+        self.disengagements.remove(&actor);
         self.orders.push(Order { actor, goal });
         let index = self.orders.len() - 1;
         self.wants.insert(actor, (rank, index));
         true
+    }
+
+    /// Record who actually produced the current arbiter winner. Call only
+    /// after a successful issue_tracked; a failed/losing ask has no origin.
+    /// This must not insert an order or alter its rank.
+    pub(crate) fn claim_winner(&mut self,actor:u64,goal:Goal,owner:ProposalOwner)->bool {
+        let matched=if let Some((_,at))=self.wants.get(&actor) {
+            self.orders.get(*at).is_some_and(|o|o.actor==actor&&o.goal==goal)
+        }else{
+            self.orders.iter().filter(|o|o.actor==actor).count()==1
+                &&self.orders.iter().any(|o|o.actor==actor&&o.goal==goal)
+        };
+        if matched {self.proposal_owners.insert(actor,(goal,owner));}
+        matched
+    }
+
+    /// Require both a still-winning native Goal and the correct L3 issuer.
+    /// A same-target command from a different strategist is not our receipt.
+    pub(crate) fn winner_is(&self,actor:u64,goal:Goal,owner:ProposalOwner)->bool {
+        self.proposal_owners.get(&actor)==Some(&(goal,owner))
+            &&self.orders.iter().filter(|o|o.actor==actor).count()==1
+            &&self.orders.iter().any(|o|o.actor==actor&&o.goal==goal)
+    }
+
+    /// Final L3 reviewers run after `resolve` and can delete or replace a
+    /// winning order without going back through the rank arbiter. Invalidate
+    /// the old issuer on *every* deletion, even if a different reviewer later
+    /// writes a byte-identical Goal for the same actor. Goal equality alone
+    /// cannot prove who owns the eventual L2 receipt.
+    pub(crate) fn review_retain_orders(&mut self,mut keep:impl FnMut(&Order)->bool){
+        let mut erased=Vec::new();
+        self.orders.retain(|order|{
+            let retain=keep(order);
+            if !retain{erased.push(order.actor);}
+            retain
+        });
+        for actor in erased {
+            self.proposal_owners.remove(&actor);
+            self.disengagements.remove(&actor);
+        }
+    }
+
+    /// Final reviewers may append an emergency/safety replacement. It is
+    /// intentionally *not* a rank-based L3 want; the new reviewer did not
+    /// inherit the superseded joint/fallback task's provenance.
+    pub(crate) fn review_push_order(&mut self,order:Order){
+        self.proposal_owners.remove(&order.actor);
+        self.disengagements.remove(&order.actor);
+        // A final reviewer owns one native command for an actor. A late
+        // replacement must not leave an earlier Attack/Move in L2's queue,
+        // where both might be admitted in the same frame.
+        self.orders.retain(|old|old.actor!=order.actor);
+        self.orders.push(order);
+    }
+
+    /// Preserve emergency-first order without letting any new emergency
+    /// request inherit an earlier issuer's identity, including identical
+    /// Attack/Stop goals from separate parts of the review pipeline.
+    pub(crate) fn review_prepend_orders(&mut self,mut urgent:Vec<Order>){
+        // First emergency request wins for each actor, preserving the native
+        // execution order. Remove any old lower-priority native request for
+        // those actors before placing the emergency block at the front.
+        let mut actors=BTreeSet::new();
+        urgent.retain(|order|actors.insert(order.actor));
+        for actor in &actors {
+            self.proposal_owners.remove(actor);
+            self.disengagements.remove(actor);
+        }
+        self.orders.retain(|order|!actors.contains(&order.actor));
+        urgent.append(&mut self.orders);
+        self.orders=urgent;
+    }
+
+    /// Keep at most two *evaluated* alternative targets for a possible
+    /// post-review replay. This is deliberately separate from `want`:
+    /// arbitrary losers (engineer movement, retreat, specialist work) must
+    /// never automatically become fallback commands.
+    pub(crate) fn offer_backup_attack(&mut self,actor:u64,target:u64,
+        source:&'static str) {
+        let candidates=self.backup_attacks.entry(actor).or_default();
+        if candidates.iter().any(|c|c.target==target){return;}
+        if candidates.len()<2 { candidates.push(BackupAttack{target,source}); }
     }
 
     /// Whether this frame already holds an order for `actor`, at any rank.
@@ -150,6 +260,15 @@ impl Outbox {
             held
         });
         self.wants.clear();
+        // Once the rank arbiter has collapsed the frame to one order per
+        // actor, only that surviving native Goal may own its source token.
+        // Snapshot first to keep the retain borrow separate and linear.
+        let surviving:BTreeMap<_,_>=self.orders.iter()
+            .map(|o|(o.actor,o.goal)).collect();
+        self.proposal_owners.retain(|actor,(goal,_)|
+            surviving.get(actor)==Some(goal));
+        self.disengagements.retain(|actor,goal|
+            surviving.get(actor)==Some(goal));
         dropped
     }
 
@@ -227,6 +346,140 @@ mod tests {
         );
     }
 
+    #[test]
+    fn final_review_removal_revokes_origin_even_when_same_goal_is_reinserted(){
+        let mut out=Outbox::default();
+        let goal=Goal::Attack{target:42};
+        assert!(out.want(9,4,goal));
+        assert!(out.claim_winner(9,goal,ProposalOwner::Joint));
+        out.resolve();
+        out.review_retain_orders(|_|false);
+        // A completely different safety reviewer may produce the same
+        // native Goal. Joint must NOT receive its admission receipt.
+        out.review_push_order(Order{actor:9,goal});
+        assert!(!out.winner_is(9,goal,ProposalOwner::Joint));
+        assert_eq!(out.orders.len(),1);
+    }
+
+    #[test]
+    fn review_that_only_filters_other_actors_preserves_a_valid_origin(){
+        let mut out=Outbox::default();
+        let shot=Goal::AttackCell{cell:(9,10)};
+        assert!(out.want(9,3,shot));
+        assert!(out.claim_winner(9,shot,ProposalOwner::Joint));
+        assert!(out.want(10,4,Goal::Guard));
+        out.resolve();
+        out.review_retain_orders(|o|o.actor!=10);
+        assert!(out.winner_is(9,shot,ProposalOwner::Joint));
+    }
+
+    #[test]
+    fn final_urgent_order_invalidates_a_joint_origin_even_with_identical_goal(){
+        let mut out=Outbox::default();
+        let shot=Goal::Attack{target:99};
+        assert!(out.want(5,3,shot));
+        assert!(out.claim_winner(5,shot,ProposalOwner::Joint));
+        out.resolve();
+        out.review_retain_orders(|o|o.actor!=5);
+        out.review_prepend_orders(vec![Order{actor:5,goal:shot}]);
+        assert!(!out.winner_is(5,shot,ProposalOwner::Joint));
+    }
+
+    #[test]
+    fn final_same_goal_review_cannot_inherit_old_disengagement(){
+        let mut out=Outbox::default();
+        let move_out=Goal::Move{cell:(11,12)};
+        assert!(out.want(9,0,move_out));
+        out.allow_disengagement(9,move_out);
+        out.resolve();
+        out.review_retain_orders(|o|o.actor!=9);
+        out.review_push_order(Order{actor:9,goal:move_out});
+        assert_eq!(out.orders.len(),1);
+        assert_eq!(out.disengagements.get(&9),None);
+        // The new reviewer may grant its own independent, exact exemption.
+        out.allow_disengagement(9,move_out);
+        assert_eq!(out.disengagements.get(&9),Some(&move_out));
+    }
+
+    #[test]
+    fn stronger_same_cell_proposal_does_not_inherit_escape_permit(){
+        let mut out=Outbox::default();
+        let retreat=Goal::Move{cell:(11,12)};
+        assert!(out.want(9,5,retreat));
+        out.allow_disengagement(9,retreat);
+        assert!(out.want(9,3,retreat));
+        assert_eq!(out.disengagements.get(&9),None);
+        out.resolve();
+        assert_eq!(out.orders.len(),1);
+    }
+
+    #[test]
+    fn emergency_prepend_and_final_push_keep_one_order_per_actor(){
+        let mut out=Outbox::default();
+        out.order(7,Goal::Attack{target:42});
+        out.order(8,Goal::Guard);
+        out.resolve();
+        out.review_push_order(Order{actor:7,goal:Goal::Stop});
+        assert_eq!(out.orders.iter().filter(|o|o.actor==7).count(),1);
+        let escape=Goal::Move{cell:(5,6)};
+        out.review_prepend_orders(vec![
+            Order{actor:8,goal:escape},
+            Order{actor:8,goal:Goal::Stop},
+            Order{actor:7,goal:Goal::Move{cell:(1,2)}}]);
+        assert_eq!(out.orders.len(),2);
+        assert_eq!(out.orders[0].actor,8);
+        assert_eq!(out.orders[0].goal,escape);
+        assert_eq!(out.orders[1].actor,7);
+        assert_eq!(out.orders[1].goal,Goal::Move{cell:(1,2)});
+    }
+
+    #[test]
+    fn identical_goals_from_different_issuers_do_not_share_a_receipt(){
+        let mut out=Outbox::default();
+        let shot=Goal::Attack{target:91};
+        assert!(out.want(4,6,shot));
+        assert!(out.claim_winner(4,shot,ProposalOwner::Joint));
+        // A stronger module proposes precisely the same native click.
+        assert!(out.want(4,3,shot));
+        assert!(!out.winner_is(4,shot,ProposalOwner::Joint));
+        out.resolve();
+        assert_eq!(out.orders.len(),1);
+        assert!(!out.winner_is(4,shot,ProposalOwner::Joint));
+        assert!(out.claim_winner(4,shot,ProposalOwner::Fallback));
+        assert!(!out.winner_is(4,shot,ProposalOwner::Joint));
+        assert!(out.winner_is(4,shot,ProposalOwner::Fallback));
+    }
+
+    #[test]
+    fn provenance_is_not_an_order_and_cannot_survive_a_different_winner(){
+        let mut out=Outbox::default();
+        let goal=Goal::AttackCell{cell:(20,20)};
+        assert!(out.want(5,6,goal));
+        assert!(out.claim_winner(5,goal,ProposalOwner::Joint));
+        assert!(out.want(5,0,Goal::Move{cell:(17,17)}));
+        out.resolve();
+        assert!(!out.winner_is(5,goal,ProposalOwner::Joint));
+        assert_eq!(out.orders.len(),1);
+        assert_eq!(out.orders[0].goal,Goal::Move{cell:(17,17)});
+    }
+
+    /// An alternate is not a command and does not change the winning Goal.
+    /// The consumer has to independently recheck it after the final vetoes.
+    #[test]
+    fn tactical_backup_does_not_steal_the_frame_or_bypass_the_two_target_limit(){
+        let mut out=Outbox::default();
+        assert!(out.want(7,3,Goal::Attack{target:100}));
+        out.offer_backup_attack(7,101,"ordinary-front");
+        out.offer_backup_attack(7,101,"ordinary-front");
+        out.offer_backup_attack(7,102,"ordinary-front");
+        out.offer_backup_attack(7,103,"ordinary-front");
+        out.resolve();
+        assert_eq!(out.orders.len(),1);
+        assert_eq!(out.orders[0].goal,Goal::Attack{target:100});
+        assert_eq!(out.backup_attacks.get(&7).unwrap().len(),2);
+        assert!(!out.orders.iter().any(|o|o.goal==Goal::Attack{target:101}));
+    }
+
     /// The arbiter reports losing asks for diagnostics. These are not
     /// native refusals and cannot revoke the winning ask's receipt.
     #[test]
@@ -300,6 +553,14 @@ pub trait Brain {
     /// it as though a placement had been attempted. This is not a native
     /// execution-result callback: accepted placements can still fail later.
     fn intents_refused(&mut self, _refused: &[Intent]) {}
+
+    /// An L2 or native Capacity wait is not an invalid plan. In particular,
+    /// a two-click superweapon must retain its prepared, bounded cohort.
+    fn intents_waiting(&mut self, _waiting: &[Intent]) {}
+
+    /// The request really entered the native queue, not necessarily fired.
+    /// Two-click powers start click-specific observation clocks here.
+    fn intents_queued(&mut self, _queued: &[Intent]) {}
 
     /// L2 deliberately suppressed an order due to a temporary scope change.
     /// No native command was rejected, so a brain may discard the intent

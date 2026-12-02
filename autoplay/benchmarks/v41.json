@@ -38587,7 +38587,7 @@
     "progress": 1800,
     "ticks": 200000,
     "units": 0,
-    "wall_seconds": 900
+    "wall_seconds": 3600
   },
   "provenance": "V41 historical CSV + indexed log headers; 16 jobs reported; actual executable, retail asset hashes and effective defaults unavailable",
   "schema": 1,

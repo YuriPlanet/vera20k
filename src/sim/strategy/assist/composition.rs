@@ -166,6 +166,14 @@ fn power_recovery_available(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'
 
 /// A feasible emergency recovery retains first refusal. An unrepairable
 /// power shortage alone must not monopolise the independent infantry line.
+/// Use the existing infantry line, not a second spy/engineer producer.
+/// One free native engineer can execute the separate capture opportunity
+/// while a spy is purchased for a valid infiltration. A house without an
+/// available engineer keeps capture-first spending.
+fn choose_specialist_purchase<T>(capture:Option<T>,spy:Option<T>,free_engineer:bool)->Option<T>{
+    if free_engineer {spy.or(capture)}else{capture.or(spy)}
+}
+
 fn engineering_procurement_allowed(raided:bool,recovery:bool,
     low_power:bool,power_recoverable:bool)->bool {
     !raided && !recovery && !(low_power && power_recoverable)
@@ -773,11 +781,26 @@ pub(super) fn fill_lines(
         let infiltration = if category==ProductionCategory::Infantry
             && !brain.director.under_attack_now() && !brain.director.recovering_income()
         { early_spy_infiltration(brain,rules,obs,budget.free) } else { None };
-        if let Some((ty,id))=capture.or(infiltration) {
+        // A previously paid, available engineer can serve the next legal
+        // capture while the same single infantry line buys a *spy* for a
+        // separate visible infiltration opportunity. This is not a licence
+        // to interrupt a repair or another active specialist assignment;
+        // without a free engineer, procurement keeps its old capture-first
+        // ordering. The spy still uses native Spyable/CanTakeBuilding.
+        let free_engineer=brain.census.units.iter().any(|unit|
+            unit.traits.engineer && unit.controllable() && !unit.in_service()
+                && brain.tracked.tasks.get(unit.entity_id).is_none()
+                && super::safety::native_capture_target(obs,unit).is_none()
+                && !brain.tracked.held(obs.tick(),unit.entity_id)
+                && !brain.specialist_shuttles.values().any(|job|
+                    job.has_passenger(unit.entity_id)));
+        let specialist=choose_specialist_purchase(capture,infiltration,free_engineer);
+        if let Some((ty,id))=specialist {
             if queue_unit(rules,obs,&mut budget,out,Some((ty,id))) {
                 let traits=census::Traits::of(rules,ty);
                 if traits.engineer {let _=brain.engineers.propose(id,obs.tick());}
                 else if traits.spy {
+                    log::info!("auto play: rc12_spy_purchase_proposed tick={} available_engineer={free_engineer}",obs.tick());
                     brain.next_spy_purchase=obs.tick().saturating_add(
                         if obs.credits()>=5_000 {450} else {900});
                 }
@@ -2186,20 +2209,36 @@ fn early_spy_infiltration<'r>(
     {
         return None;
     }
-    // An actual visible spyable target is an opportunity by itself. The old
-    // combined scout+engineer prerequisite made espionage disappear after a
-    // single engineer died, although the spy uses neither unit to infiltrate.
-    let target_visible=obs.spyable_buildings(rules)
-        .any(|building|obs.is_cell_visible(building.cell.0,building.cell.1)
+    // Spyable is not a licence to deploy a spy across an impassable sea.
+    // A coastal land building remains a normal ground objective if the
+    // producer exits and a real visible building entrance share a zone.
+    // For fogged *remembered* sightings we only authorize production and
+    // eventual scouting; no hidden entity is targeted or clicked here.
+    let visible_sites:Vec<_>=obs.spyable_buildings(rules)
+        .filter(|building|obs.is_cell_visible(building.cell.0,building.cell.1)
             &&obs.object_type(rules,building.type_id).is_some_and(|ty|
                 super::orders::useful_spy_site(rules,obs,ty))
-            &&!brain.spy_target_retry.contains_key(&building.entity_id));
-    if !target_visible&&!brain.spy_sites.keys().any(|at|!obs.is_cell_visible(at.0,at.1)){
-        return None;
-    }
+            &&!brain.spy_target_retry.contains_key(&building.entity_id))
+        .collect();
+    let remembered=brain.spy_sites.keys().any(|at|!obs.is_cell_visible(at.0,at.1));
+    if visible_sites.is_empty()&&!remembered {return None;}
+    let seen_guns:Vec<_>=obs.visible_enemy_entities().collect();
     build::class_types(rules, obs, ObjectCategory::Infantry)
         .filter(|(ty, _)| census::Traits::of(rules, ty).spy)
         .filter(|(ty, _)| obs.cost_of(rules, ty) <= credits)
+        .filter(|(spy,_)| {
+            let producers=super::regional_production::options(brain,rules,obs,spy);
+            if producers.is_empty(){return false;}
+            if remembered {return true;} // actual path/visibility evaluated by spy scout later
+            if !obs.has_zone_grid(){return false;}
+            let safe=super::site_risk::ProspectiveLegs::read(rules,obs,spy,&seen_guns);
+            producers.iter().any(|producer|
+                super::orders::building_perimeter(rules,obs,*producer).into_iter()
+                    .filter(|from|safe.safe(*from,*from))
+                    .any(|from|visible_sites.iter().any(|site|
+                        super::orders::building_perimeter_reachable(rules,obs,
+                            spy.movement_zone,from,site.entity_id))))
+        })
         .min_by_key(|(ty, id)| (obs.cost_of(rules, ty), *id))
 }
 
@@ -4215,6 +4254,18 @@ mod tests {
         assert!(advanced_due(10, 1));
         assert!(!advanced_due(10, 2));
         assert!(advanced_due(16, 3));
+    }
+
+    /// Existing free engineers may handle capture while a distinct real
+    /// infiltration opportunity competes for the single infantry queue.
+    #[test]
+    fn spy_and_engineer_are_distinct_purchases_not_alternative_capture_clicks(){
+        let engineer_purchase=Some(1u8);
+        let spy_purchase=Some(2u8);
+        assert_eq!(choose_specialist_purchase(engineer_purchase,spy_purchase,true),Some(2));
+        assert_eq!(choose_specialist_purchase(engineer_purchase,spy_purchase,false),Some(1));
+        assert_eq!(choose_specialist_purchase(engineer_purchase,None::<u8>,true),Some(1));
+        assert_eq!(choose_specialist_purchase(None::<u8>,spy_purchase,false),Some(2));
     }
 
     /// A failed engineer rush cannot keep a separate spy expedition idle.

@@ -870,6 +870,14 @@ fn unsafe_goal(rules: &RuleSet, obs: &Observation<'_>, unit: &Unit,
     let to = match goal {
         Goal::Stop => return false,
         Goal::Move {cell} => return !clear(cell,true),
+        // A wall cell is the *shot*, not the tank's destination. Check the
+        // actual firing annulus and current defended post instead of asking
+        // the vehicle to walk into its enemy's unwalkable wall tile.
+        Goal::AttackCell {cell} if obs.is_cell_visible(cell.0,cell.1)
+            && obs.wall_at(rules,cell.0,cell.1) => {
+            return !super::capture_access::can_fire_wall_from(rules,obs,id,unit.cell,cell)
+                || !clear(unit.cell,false);
+        }
         Goal::AttackMove {cell} | Goal::GuardAt {cell} | Goal::AttackCell {cell} => Some(cell),
         Goal::Attack {target} => {
             let Some(cell) = obs.observed_object_cell(target) else { return true; };
@@ -1233,9 +1241,9 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
             brain.safety.orphan_progress.remove(&id);
             if brain.safety.abandoned.remove(&id) {
                 brain.tracked.cancel_for_safety(id);
-                out.orders.retain(|o|o.actor!=id);
+                out.review_retain_orders(|o|o.actor!=id);
                 if native_goal(obs,&unit).is_some()||obs.own_destination_object(id).is_some(){
-                    out.orders.push(Order{actor:id,goal:Goal::Stop});
+                    out.review_push_order(Order{actor:id,goal:Goal::Stop});
                 }
             }
             continue;
@@ -1313,9 +1321,9 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
             if dest==Some(post) && intent.is_none() {continue;}
             if issued>=4 {continue;}
             if orders::admits(rules,obs,id,&Goal::Move{cell:post}) {
-                out.orders.retain(|o|o.actor!=id);
+                out.review_retain_orders(|o|o.actor!=id);
+                out.review_push_order(Order{actor:id,goal:Goal::Move{cell:post}});
                 out.allow_disengagement(id,Goal::Move{cell:post});
-                out.orders.push(Order{actor:id,goal:Goal::Move{cell:post}});
                 issued+=1;
             }
             continue;
@@ -1333,9 +1341,9 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
             brain.avoid_retreat_until.insert(id,now.saturating_add(30));
             brain.safety.abandoned.remove(&id);
             brain.safety.return_jobs.insert(id,(post,unit.cell,now));
-            out.orders.retain(|o|o.actor!=id);
+            out.review_retain_orders(|o|o.actor!=id);
+            out.review_push_order(Order{actor:id,goal});
             out.allow_disengagement(id,goal);
-            out.orders.push(Order{actor:id,goal});
             issued+=1;
             log::info!("auto play: v61_return_home tick={now} actor={id} post={post:?} failed_job={abandoned}");
         } else {
@@ -1350,8 +1358,8 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
                     if dest.is_some()||native_goal(obs,&unit).is_some()
                         ||obs.own_destination_object(id).is_some(){
                         brain.tracked.cancel_for_safety(id);
-                        out.orders.retain(|o|o.actor!=id);
-                        out.orders.push(Order{actor:id,goal:Goal::Stop});
+                        out.review_retain_orders(|o|o.actor!=id);
+                        out.review_push_order(Order{actor:id,goal:Goal::Stop});
                     }
                     continue;
                 }
@@ -1363,9 +1371,9 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
                     if obs.destination(id)!=Some(post)&&orders::admits(rules,obs,id,&goal){
                         brain.tracked.cancel_for_safety(id);
                         brain.tracked.hold(id,now.saturating_add(30));
-                        out.orders.retain(|o|o.actor!=id);
+                        out.review_retain_orders(|o|o.actor!=id);
+                        out.review_push_order(Order{actor:id,goal});
                         out.allow_disengagement(id,goal);
-                        out.orders.push(Order{actor:id,goal});
                         issued+=1;
                     }
                     continue;
@@ -1378,8 +1386,8 @@ pub(super) fn recall_orphans(brain:&mut AssistBrain,rules:&RuleSet,
             brain.safety.abandoned.remove(&id);
             brain.safety.return_retry_after.insert(id,now.saturating_add(240));
             if abandoned {
-                out.orders.retain(|o|o.actor!=id);
-                out.orders.push(Order{actor:id,goal:Goal::Stop});
+                out.review_retain_orders(|o|o.actor!=id);
+                out.review_push_order(Order{actor:id,goal:Goal::Stop});
             }
         }
     }
@@ -1531,7 +1539,7 @@ fn ready_counter_commitments(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<
             {continue;}
             if !safe_leg(&envelopes(rules,obs,id,&other_batteries,false),
                 u.cell,u.cell,false){continue;}
-            let fire=obs.fire_estimate(rules,id,target);
+            let fire=obs.known_direct_counter_fire(rules,id,target);
             if fire.uncertain||fire.output90_milli==0{continue;}
             members.insert(id);
             output=output.saturating_add(fire.output90_milli);
@@ -1610,6 +1618,10 @@ fn review_control_exposure(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observatio
         }
         let bad=|g:Goal|match g{
             Goal::Move{cell}=>!safe_motion(cell),
+            Goal::AttackCell{cell} if obs.is_cell_visible(cell.0,cell.1)
+                && obs.wall_at(rules,cell.0,cell.1) =>
+                !super::capture_access::can_fire_wall_from(rules,obs,id,at,cell)
+                    || !safe_leg(&guns,at,at,false),
             Goal::AttackMove{cell}|Goal::GuardAt{cell}|Goal::AttackCell{cell}=>
                 !safe_leg(&guns,at,cell,false),
             Goal::Attack{target}=>if approved_attack(target)||super::super_ops::protected_commitment(brain,obs,id,target){
@@ -2528,14 +2540,14 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
         if replacements.contains_key(entity_id) && !brain.safety.wounded.contains(entity_id)));
     // One order per actor. Urgent safe replacements go first, with stable
     // actor-id ordering; the remaining winners keep their original order.
-    out.orders.retain(|o| !replacements.contains_key(&o.actor));
-    let mut urgent: Vec<_> = replacements.into_iter().filter_map(|(actor, goal)|
+    out.review_retain_orders(|o| !replacements.contains_key(&o.actor));
+    let urgent: Vec<_> = replacements.into_iter().filter_map(|(actor, goal)|
         goal.map(|goal| Order {actor,goal})).collect();
-    for order in &urgent{
-        out.allow_disengagement(order.actor,order.goal);
+    let permitted:Vec<_>=urgent.iter().map(|order|(order.actor,order.goal)).collect();
+    out.review_prepend_orders(urgent);
+    for (actor,goal) in permitted {
+        out.allow_disengagement(actor,goal);
     }
-    urgent.append(&mut out.orders);
-    out.orders = urgent;
     approved
 }
 
@@ -2544,7 +2556,7 @@ pub(super) fn review(brain: &mut AssistBrain, rules: &RuleSet, obs: &Observation
 /// accepted orders and native services untouched.
 pub(super) fn stop_rejected_attack(brain:&mut AssistBrain,rules:&RuleSet,
     obs:&Observation<'_>,out:&mut Outbox,target:u64,actors:&BTreeSet<u64>){
-    out.orders.retain(|o|!actors.contains(&o.actor)||o.goal!=(Goal::Attack{target}));
+    out.review_retain_orders(|o|!actors.contains(&o.actor)||o.goal!=(Goal::Attack{target}));
     let mut ordered:BTreeSet<_>=out.orders.iter().map(|o|o.actor).collect();
     let visible:Vec<_>=obs.visible_enemy_entities().collect();
     for &id in actors{
@@ -2558,8 +2570,8 @@ pub(super) fn stop_rejected_attack(brain:&mut AssistBrain,rules:&RuleSet,
         if orders::admits(rules,obs,id,&goal){
             brain.tracked.cancel_for_safety(id);
             brain.safety.requested.insert(id,(goal,obs.tick()));
+            out.review_push_order(Order{actor:id,goal});
             out.allow_disengagement(id,goal);
-            out.orders.push(Order{actor:id,goal});
             ordered.insert(id);
         }
     }
