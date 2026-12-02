@@ -139,7 +139,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 |---|---|---|---|
 | `441B30` | BuildingClass_Destroy_Refinery | `10023DA0` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `4F62FF` | HouseClass_CTOR_FixNameOverflow | `10023FF0` | Äquivalent: kein fester UIName-Puffer (`HouseUiName`) |
-| `4F645F` | HouseClass_CTOR_FixSideIndices | `10024030` | auf |
+| `4F645F` | HouseClass_CTOR_FixSideIndices | `10024030` | äquivalent: Häuser übernehmen für jeden Index die Seite ihres Landes (`resolve_house_side_index`); Kartenhäuser übernehmen sie in ReadINI erneut (0x500B40) |
 | `4F7870` | HouseClass_CanBuild | `10024090` | früher portiert |
 | `4F8440` | HouseClass_Update_TogglePower | `10024B40` | früher portiert |
 | `4F8B08` | HouseClass_Update_DamageDelay | `100247A0` | früher portiert |

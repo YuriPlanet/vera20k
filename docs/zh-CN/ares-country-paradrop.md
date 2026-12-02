@@ -19,7 +19,7 @@ lang: zh-CN
 | `ParaDrop.Aircraft=` | `GetParadropPlane @ 0x1001BCB0`（字段`+0x154`）：国家索引，除非它是`-1`（从未设置，或`none`），然后是该方的`+0x74`，然后是`PDPLANE`。 |
 | `Parachute.Anim=` | `GetParachuteAnim @ 0x1001BBC0`（字段`+0x158`）：国家动画，否则一方的吸气剂位于`0x1002E0F0`，否则文字`PARACH`。仅当该类型没有自己的降落伞时，顶篷钩才会到达它。 |
 
-每个键都是`Valueable`，而不是`Nullable`。不存在或为空的值会保留该字段（ReadString 返回 0），未知的类型名称也会保留该字段； `none`/`<none>` 清除飞机和座舱盖，列表值替换整个列表。没有 `<default>` 形式：将类型列表留空是推迟的事情。该块由公共国家读取器`0x1001C5D0`读取，`0x1001C530`在一次性`ParentCountry=`复制（`HouseTypeExt::InheritSettings @ 0x1001BDC0`）之后为每个INI（规则，模式和地图）运行`0x1001C530`，因此子级自己的键会覆盖它继承的键。 paradrop 发送的单位是模拟状态，因此字段在 `ares-country-paradrop-v1` 下输入保留的国家/地区扩展和状态哈希。
+每个键都是`Valueable`，而不是`Nullable`。不存在或为空的值会保留该字段（ReadString 返回 0），未知的类型名称也会保留该字段； `none`/`<none>` 清除飞机和座舱盖，列表值替换整个列表。没有 `<default>` 形式：将类型列表留空是推迟的事情。该块由公共国家读取器 `0x1001C5D0` 读取；`0x1001C530` 在一次性 `ParentCountry=` 复制（`HouseTypeExt::InheritSettings @ 0x1001BDC0`）之后，对每个 INI（规则、模式和地图）运行，因此子级自己的键会覆盖它继承的键。 paradrop 发送的单位是模拟状态，因此字段在 `ares-country-paradrop-v1` 下输入保留的国家/地区扩展和状态哈希。
 
 ## 超级武器键
 
