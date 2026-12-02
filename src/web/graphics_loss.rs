@@ -153,9 +153,12 @@ fn listen_once() {
         log::info!("The browser restored the WebGL context");
         RESTORED.set(true);
     });
-    let _ = canvas.add_event_listener_with_callback("webglcontextlost", lost.as_ref().unchecked_ref());
-    let _ = canvas
-        .add_event_listener_with_callback("webglcontextrestored", restored.as_ref().unchecked_ref());
+    let _ =
+        canvas.add_event_listener_with_callback("webglcontextlost", lost.as_ref().unchecked_ref());
+    let _ = canvas.add_event_listener_with_callback(
+        "webglcontextrestored",
+        restored.as_ref().unchecked_ref(),
+    );
     // The canvas lives as long as the page.
     lost.forget();
     restored.forget();

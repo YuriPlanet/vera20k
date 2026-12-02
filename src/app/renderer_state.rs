@@ -98,7 +98,8 @@ pub(crate) struct RendererParts {
     pub(crate) status_card_glow: crate::render::batch::BatchTexture,
     pub(crate) terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     pub(crate) combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
-    pub(crate) performance_overlay: crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub(crate) performance_overlay:
+        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     pub(crate) window_ui: crate::app::presentation::window_ui::WindowUi,
     pub(crate) depth_view: wgpu::TextureView,
     pub(crate) shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
@@ -201,7 +202,6 @@ impl RendererState {
             video_audio_clock_ms: None,
         }
     }
-
 
     /// Current projection on `screen`: frontend/result use physical window
     /// pixels; tactical rendering and pending tactical installation use the

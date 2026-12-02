@@ -149,7 +149,10 @@ impl App {
                     return;
                 }
                 let gpu = &state.renderer.gpu;
-                match art.job.poll(gpu, &state.renderer.batch_renderer, &mut art.assets) {
+                match art
+                    .job
+                    .poll(gpu, &state.renderer.batch_renderer, &mut art.assets)
+                {
                     Ok(false) => {
                         state.renderer.gpu.window().request_redraw();
                         RECOVERY.with_borrow_mut(|recovery| recovery.art = Some(art));
@@ -215,8 +218,14 @@ impl App {
         }
         // What outlives the old device: the radar's alerts and its housing.
         let presentation = &state.match_state.match_presentation;
-        let radar_events = presentation.minimap.as_ref().map(|minimap| minimap.saved_radar_events());
-        let radar_housing = presentation.radar_anim.as_ref().map(|radar| radar.saved_housing());
+        let radar_events = presentation
+            .minimap
+            .as_ref()
+            .map(|minimap| minimap.saved_radar_events());
+        let radar_housing = presentation
+            .radar_anim
+            .as_ref()
+            .map(|radar| radar.saved_housing());
         Self::drop_device_art(state);
 
         let parts = crate::app::renderer_state::RendererParts::new(&gpu)?;
@@ -225,18 +234,41 @@ impl App {
             .manager()
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
         let bit_font = match fnt.as_ref() {
-            Some(fnt) => {
-                crate::render::bit_font::BitFont::from_fnt(&gpu.device, &gpu.queue, &parts.batch_renderer, fnt)
-            }
-            None => crate::render::bit_font::BitFont::without_fnt(&gpu.device, &gpu.queue, &parts.batch_renderer),
+            Some(fnt) => crate::render::bit_font::BitFont::from_fnt(
+                &gpu.device,
+                &gpu.queue,
+                &parts.batch_renderer,
+                fnt,
+            ),
+            None => crate::render::bit_font::BitFont::without_fnt(
+                &gpu.device,
+                &gpu.queue,
+                &parts.batch_renderer,
+            ),
         };
         let outcome_banner_art = state.process_assets.manager().and_then(|assets| {
-            crate::app::presentation::outcome_banner::OutcomeBannerArt::build(&gpu, &parts.batch_renderer, assets)
+            crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
+                &gpu,
+                &parts.batch_renderer,
+                assets,
+            )
         });
-        state.renderer =
-            crate::app::renderer_state::RendererState::assemble(gpu, parts, bit_font, outcome_banner_art);
-        Self::sync_present_mode(&state.platform, &mut state.renderer.gpu, &state.persistence.options_profile);
-        Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.persistence.options_profile);
+        state.renderer = crate::app::renderer_state::RendererState::assemble(
+            gpu,
+            parts,
+            bit_font,
+            outcome_banner_art,
+        );
+        Self::sync_present_mode(
+            &state.platform,
+            &mut state.renderer.gpu,
+            &state.persistence.options_profile,
+        );
+        Self::sync_zoom_pass(
+            &state.platform,
+            &mut state.renderer,
+            &state.persistence.options_profile,
+        );
 
         if state.match_state.sim_runtime.runtime().is_none()
             || state.match_state.match_presentation.terrain_grid.is_none()
@@ -361,14 +393,16 @@ impl App {
         use crate::app::loading::transitions as built_with;
         let mut minimap = built_with::build_minimap(&state.renderer, &state.match_state);
         if let (Some(minimap), Some(events)) = (minimap.as_mut(), radar_events) {
-            minimap.restore_radar_events(crate::render::radar::ClientRadarEvents::from_saved(events)?);
+            minimap
+                .restore_radar_events(crate::render::radar::ClientRadarEvents::from_saved(events)?);
         }
         state.match_state.match_presentation.minimap = minimap;
-        state.match_state.match_presentation.selection_overlay = Some(built_with::build_selection_overlay(
-            &state.renderer,
-            &state.match_state,
-            &state.process_assets,
-        ));
+        state.match_state.match_presentation.selection_overlay =
+            Some(built_with::build_selection_overlay(
+                &state.renderer,
+                &state.match_state,
+                &state.process_assets,
+            ));
         state.match_state.match_presentation.beacon_art = built_with::build_beacon_art(
             &state.renderer,
             &state.frontend,
@@ -393,7 +427,11 @@ impl App {
         assets: &mut crate::assets::asset_manager::AssetManager,
     ) -> anyhow::Result<(PresentationLoadAssets, PresentationAtlasJob)> {
         use crate::app::loading::init_helpers;
-        let runtime = state.match_state.sim_runtime.runtime().context("no simulation")?;
+        let runtime = state
+            .match_state
+            .sim_runtime
+            .runtime()
+            .context("no simulation")?;
         let simulation = &runtime.simulation;
         let rules = &runtime.resources.rules;
         let presentation = &state.match_state.match_presentation;
@@ -404,11 +442,20 @@ impl App {
             .terrain_template
             .as_ref()
             .is_some_and(|terrain| terrain.uses_bundled_ice());
-        let theater =
-            crate::map::theater::load_theater_with_bundled_ice(assets, &theater_name, bundled_ice, false)?
-                .with_context(|| format!("cannot load theater {theater_name}"))?;
-        let terrain_grid = presentation.terrain_grid.as_ref().context("no terrain grid")?;
-        let terrain = simulation.resolved_terrain().context("no resolved terrain")?;
+        let theater = crate::map::theater::load_theater_with_bundled_ice(
+            assets,
+            &theater_name,
+            bundled_ice,
+            false,
+        )?
+        .with_context(|| format!("cannot load theater {theater_name}"))?;
+        let terrain_grid = presentation
+            .terrain_grid
+            .as_ref()
+            .context("no terrain grid")?;
+        let terrain = simulation
+            .resolved_terrain()
+            .context("no resolved terrain")?;
         let tile_atlas = init_helpers::build_tile_atlas(
             assets,
             &theater.lookup,
@@ -444,7 +491,9 @@ impl App {
             Some(&theater.iso_palette),
             Some(&theater.unit_palette),
             Some(&theater.tiberium_palette),
-            Some(&crate::render::sprite_atlas_demand::sim_match_object_types(simulation, rules)),
+            Some(&crate::render::sprite_atlas_demand::sim_match_object_types(
+                simulation, rules,
+            )),
         );
         let assets = init_helpers::finish_presentation_assets(
             gpu,

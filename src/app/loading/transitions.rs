@@ -357,8 +357,11 @@ pub(crate) fn install_world_presentation(
         map.lighting_events.as_deref(),
     );
     match_state.match_presentation.minimap = build_minimap(renderer, match_state);
-    match_state.match_presentation.selection_overlay =
-        Some(build_selection_overlay(renderer, match_state, process_assets));
+    match_state.match_presentation.selection_overlay = Some(build_selection_overlay(
+        renderer,
+        match_state,
+        process_assets,
+    ));
     // Phobos placement preview strips embed the active theater's palette and
     // the local house colour; a map load invalidates them.
     #[cfg(feature = "phobos")]
