@@ -651,14 +651,24 @@ fn mission_unload(
     // Ares 3.0 100174A0 (hook 0x0044D8A7): a loaded tunnel entrance unloads
     // one member of its owner's network (`sim::ares_tunnel`).
     if rules.ares()
-        && let Some(delay) = crate::sim::transport_unload::ares_tunnel_mission_unload(
+        && let Some((owner, tunnel, member)) =
+            crate::sim::transport_unload::ares_tunnel_unload_member(sim, rules, id)
+    {
+        crate::sim::transport_unload::ares_tunnel_unload_one(
             sim,
             rules,
             id,
+            owner,
+            tunnel,
+            member,
             &mut ctx.effects,
-        )
-    {
-        return Some(delay);
+        );
+        return Some(crate::sim::transport_unload::unload_epilogue(
+            &mut sim.scenario_rng,
+            &sim.substrate,
+            rules,
+            id,
+        ));
     }
     let entity = sim.substrate.entities.get(id)?;
     let object = sim.object_type(entity.type_ref(), rules)?;

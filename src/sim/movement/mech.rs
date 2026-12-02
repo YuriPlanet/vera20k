@@ -16,8 +16,8 @@ use crate::sim::movement::walk_host::run_walk_boundary;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::Simulation;
 use crate::sim::world::cell_overlay;
-use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::fixed_math::SIM_ONE;
 
 /// Mech 0x005B17B0 (fresh step and arrival).
@@ -164,38 +164,38 @@ pub(super) fn mech_crush_ahead(
     }
 }
 
+/// What Mech ProcessMovement's head did ([`Simulation::process_mech_head`]);
+/// either way Process returns.
+pub(crate) enum MechHead {
+    /// It waited for a turning hull or paid one step.
+    Paid,
+    /// The walk step to this head completed: the caller runs it
+    /// ([`Simulation::run_completed_walk_step`]).
+    Completed(DriveCoord),
+}
+
 impl Simulation {
     /// Mech ProcessMovement 0x005B01C0 waits for a turning hull before even
     /// requesting a path. With a head, 0x005B118B..0x005B178E pays one step.
-    /// With no head it falls through to the shared fresh/retry path.
+    /// With no head it falls through to the shared fresh/retry path (`None`).
     pub(crate) fn process_mech_head(
         &mut self,
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<Option<bool>, FrameAdvanceError> {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return Ok(None);
-        };
-        let Some(loco) = actor
+    ) -> Option<MechHead> {
+        let actor = self.substrate.entities.get(id)?;
+        let loco = actor
             .locomotor
             .as_ref()
-            .filter(|l| l.active_kind() == LocomotorKind::Mech)
-        else {
-            return Ok(None);
-        };
+            .filter(|l| l.active_kind() == LocomotorKind::Mech)?;
         let frame = self.session.binary_frame();
         if actor.body_facing.is_rotating(frame) {
-            return Ok(Some(false));
+            return Some(MechHead::Paid);
         }
-        let Some(head) = loco.step_head() else {
-            return Ok(None);
-        };
+        let head = loco.step_head()?;
         if super::movement_step::completed_walk_head(&actor.position, &actor.locomotor).is_some() {
-            return self
-                .run_completed_walk_step(id, head, rules, registry, effects)
-                .map(Some);
+            return Some(MechHead::Completed(head));
         }
         let adjusted = super::foot_speed::adjusted_speed(
             actor,
@@ -205,7 +205,7 @@ impl Simulation {
         );
         let current = ground_pose::position_world_coord(&actor.position);
         let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return Ok(Some(false));
+            return Some(MechHead::Paid);
         };
         actor.foot_speed.set_speed_fraction(SIM_ONE);
         let speed = super::foot_speed::owner_current_speed_from_native_fraction(
@@ -219,7 +219,7 @@ impl Simulation {
         );
         super::drive_do_turn(actor, facing, frame);
         if actor.body_facing.is_rotating(frame) {
-            return Ok(Some(false));
+            return Some(MechHead::Paid);
         }
         if actor.foot_occupation_enabled() {
             Self::object_raw_receiver_at(
@@ -281,7 +281,7 @@ impl Simulation {
             }
             self.substrate.replace_foot_marked_byte(id, marked);
         }
-        Ok(Some(false))
+        Some(MechHead::Paid)
     }
 }
 
@@ -289,6 +289,7 @@ impl Simulation {
 mod tests {
     use super::*;
     use crate::sim::occupancy::VEHICLE_OCCUPATION_BIT;
+    use crate::sim::world::FrameEffects;
 
     const MECH_RULES: &str = "[VehicleTypes]\n0=MECH\n[MECH]\nStrength=400\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\nLocomotor={55D141B8-DB94-11D1-AC98-006008055BB5}\n";
 

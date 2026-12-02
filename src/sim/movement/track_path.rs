@@ -2147,8 +2147,8 @@ impl Simulation {
                     | LocomotorKind::Mech,
                 ) => {
                     let coord = coord.expect("accepted Move_To captures target +4C");
-                    if let Err(error) =
-                        self.ground_foot_move_to(id, requested, coord, rules, frame_effects)
+                    if self.ground_foot_move_to(id, requested, coord)
+                        && let Err(error) = self.hover_move_to_path_step(id, rules, frame_effects)
                     {
                         log::warn!("Unit Hover MoveTo {id}: {}", error.cause);
                     }

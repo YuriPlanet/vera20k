@@ -67,7 +67,6 @@ use crate::sim::combat::{
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
-use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::retask::reset_orders_to_guard;
@@ -1151,14 +1150,7 @@ impl Simulation {
                     context,
                 );
             }
-            self.apply_lifecycle_request(
-                LifecycleRequest::Uninit {
-                    stable_id: victim,
-                    reason: UninitReason::Crush,
-                },
-                rules,
-                effects,
-            );
+            self.uninit_with_context(victim, UninitContext::new(rules).with_effects(effects));
         }
     }
 }

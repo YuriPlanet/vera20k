@@ -732,8 +732,11 @@ impl Simulation {
         else {
             return;
         };
-        if frame % 3 == 0 {
-            self.drop_pod_strafe(id, weapon, destination, moved, rules, registry, effects);
+        if frame % 3 == 0
+            && let Some((hit, damage, warhead)) =
+                self.drop_pod_strafe(id, weapon, destination, moved, rules)
+        {
+            self.drop_pod_blast(id, hit, damage, warhead, rules, registry, effects);
         }
     }
 
@@ -744,20 +747,26 @@ impl Simulation {
     /// none without sounds) played at the pod's new Location;
     /// `Apply_area_damage @ 0x00489280` deals twice the weapon's Damage with
     /// its Warhead from the Foot, and the Warhead's explosion for that damage
-    /// on Clear plays there (`0x0048A4F0`, `0x2600`).
-    fn drop_pod_strafe(
+    /// on Clear plays there (`0x0048A4F0`, `0x2600`). Answers the hit, the
+    /// damage and the Warhead, which the caller blasts
+    /// ([`Self::drop_pod_blast`]).
+    fn drop_pod_strafe<'r>(
         &mut self,
         id: u64,
         weapon_name: &str,
         destination: DriveCoord,
         location: DriveCoord,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner()) else {
-            return;
-        };
+        rules: &'r RuleSet,
+    ) -> Option<(
+        ProjectileCoord,
+        i32,
+        &'r crate::rules::warhead_type::WarheadType,
+    )> {
+        let owner = self
+            .substrate
+            .entities
+            .get(id)
+            .map(|entity| entity.owner())?;
         let nearest_owner =
             Self::map_coord_cell(&self.map.resolved_terrain, destination.x, destination.y)
                 .and_then(|cell| {
@@ -779,7 +788,7 @@ impl Simulation {
                 other,
             )
         }) {
-            return;
+            return None;
         }
         let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
             cell_grid(
@@ -812,13 +821,10 @@ impl Simulation {
         let damage = weapon.map_or(0, |weapon| weapon.damage) << 1;
         // A weapon without a Warhead leaves Apply_area_damage (`0x004892D7`)
         // and the selection (`0x0048A4FF`) inert.
-        let Some(warhead) = weapon
+        let warhead = weapon
             .and_then(|weapon| weapon.warhead.as_deref())
-            .and_then(|name| rules.warhead(name))
-        else {
-            return;
-        };
-        self.drop_pod_blast(id, hit, damage, warhead, rules, registry, effects);
+            .and_then(|name| rules.warhead(name))?;
+        Some((hit, damage, warhead))
     }
 
     /// `Apply_area_damage(coord, damage, Foot, warhead, 1, NULL)` and the

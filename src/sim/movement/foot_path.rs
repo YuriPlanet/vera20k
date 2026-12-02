@@ -550,16 +550,15 @@ impl Simulation {
         }
     }
 
-    /// Run a suspended Walk no-queue request (Walk75AFC5, continuation
-    /// 0x75AFD3). Drive/Ship requests are made inside their Process_Movement
+    /// Admit a suspended Walk no-queue request (Walk75AFC5, continuation
+    /// 0x75AFD3): true when it runs now, which the caller does
+    /// ([`Self::run_walk_path_request`]); false when it waits, returning.
+    /// Drive/Ship requests are made inside their Process_Movement
     /// (`track_fresh`).
-    pub(crate) fn run_foot_path_request(
+    pub(crate) fn foot_path_request_runs(
         &mut self,
         request: &mut FootPathRequest,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<FootPathOutcome, String> {
+    ) -> Result<bool, String> {
         // A batched request waits for the next frame's batch as if the +640
         // timer still ran (`path_batch`, a sim-scale deviation): 75AF4B..75AF66
         // calls the owner's vt+0x548 and returns. So does the admission
@@ -583,19 +582,12 @@ impl Simulation {
             waiting,
         ) {
             self.substrate.walk_owner_clear_doing(request.entity_id)?;
-            return Ok(FootPathOutcome::Returned);
+            return Ok(false);
         }
         if resumes_recursion {
             request.spend_walk_retry();
         }
-        self.run_walk_path_request(request, rules, registry, frame_effects)
-            .map(|resumed| {
-                if resumed {
-                    FootPathOutcome::Resume
-                } else {
-                    FootPathOutcome::Returned
-                }
-            })
+        Ok(true)
     }
 
     /// FootClass::Find_Path @ 0x004D3920 for a locomotor request or a

@@ -1917,14 +1917,14 @@ impl Simulation {
             rules,
             true,
         ) {
-            let installed = host.is_some_and(|host| {
-                self.try_install_building_upgrade(
+            let installed =
+                host.is_some_and(|host| self.try_install_building_upgrade(stable_id, host, rules));
+            if installed {
+                self.uninit_with_context(
                     stable_id,
-                    host,
-                    rules,
                     super::lifecycle::UninitContext::new(rules).with_effects(frame_effects),
-                )
-            });
+                );
+            }
             return installed.then_some(stable_id);
         }
         if let Some(outcome) = self.unlimbo_constructed_wall(
@@ -2630,14 +2630,14 @@ impl Simulation {
             rules,
             !scenario_initialization,
         ) {
-            let installed = host.is_some_and(|host| {
-                self.try_install_building_upgrade(
+            let installed =
+                host.is_some_and(|host| self.try_install_building_upgrade(stable_id, host, rules));
+            if installed {
+                self.uninit_with_context(
                     stable_id,
-                    host,
-                    rules,
                     super::lifecycle::UninitContext::new(rules).with_effects(frame_effects),
-                )
-            });
+                );
+            }
             let outcome = if installed {
                 RevealOutcome::Consumed
             } else {

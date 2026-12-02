@@ -207,14 +207,14 @@ pub(crate) fn dispatch_foot_mission(
     // `UnitClass::Mission_Unload @ 0x0073D630` opens by emptying the tank
     // bunker of a linked Unit (`0x0073D63B..0x0073D66D`), then resumes past its
     // deploy-fire and transport arms (`0x0073D672`).
-    let bunker_unload = input.category == EntityCategory::Unit
-        && input.mission == Some(MissionType::Unload)
-        && crate::sim::docking::bunker_link::unit_unload_empties_bunker(
-            sim,
-            id,
-            rules,
-            &mut ctx.effects,
-        );
+    let bunker = (input.category == EntityCategory::Unit
+        && input.mission == Some(MissionType::Unload))
+    .then(|| crate::sim::docking::bunker_link::unit_unload_bunker(sim, id))
+    .flatten();
+    if let Some(Some(building)) = bunker {
+        crate::sim::docking::bunker_link::release_normal(sim, building, rules, &mut ctx.effects);
+    }
+    let bunker_unload = bunker.is_some();
     let mut infantry_guard_handled = false;
     let evaluation = match (input.category, input.mission) {
         // Unit vtable+24C -> Mission_Repair740EF0; infantry keeps the base

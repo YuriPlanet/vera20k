@@ -30,7 +30,6 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::fly_stop_moving;
@@ -1052,27 +1051,25 @@ fn ship_stop_moving(entity: &mut GameEntity) {
 impl crate::sim::world::Simulation {
     /// FootClass::Set_Destination_Internal calls the installed ground
     /// locomotor's Move_To (0x004D965D). Hover's immediate path step belongs
-    /// to that call, for both Infantry and Unit receivers.
+    /// to that call, for both Infantry and Unit receivers: this answers
+    /// whether it follows, and the caller runs it
+    /// ([`Self::hover_move_to_path_step`]).
     pub(super) fn ground_foot_move_to(
         &mut self,
         id: u64,
         requested: NavTargetRef,
         coord: DriveCoord,
-        rules: &crate::rules::ruleset::RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), crate::sim::world::FrameAdvanceError> {
-        if let Some(actor) = self.substrate.entities.get_mut(id)
-            && set_destination_internal_coord(
-                actor,
-                requested,
-                coord,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-            )
-        {
-            self.hover_move_to_path_step(id, rules, effects)?;
-        }
-        Ok(())
+    ) -> bool {
+        let Some(actor) = self.substrate.entities.get_mut(id) else {
+            return false;
+        };
+        set_destination_internal_coord(
+            actor,
+            requested,
+            coord,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+        )
     }
 }
 

@@ -419,7 +419,8 @@ impl Simulation {
             }
             LocomotorKind::Teleport => self.process_teleport_locomotor(stable_id, rules, ctx),
             LocomotorKind::Rocket => {
-                Ok(self.process_rocket_locomotor(stable_id, rules, &mut ctx.effects))
+                let outcome = self.process_rocket(stable_id, rules, &mut ctx.effects);
+                Ok(self.process_rocket_locomotor(stable_id, outcome.bridge_state_changed))
             }
             LocomotorKind::Tunnel => {
                 complete_pending_order(
@@ -862,18 +863,17 @@ impl Simulation {
         Ok(process)
     }
 
-    /// Rocket Process (`0x006622C0`, [`Simulation::process_rocket`]). A
-    /// detonation UnInits its owner, which ends `FootClass::AI` and
-    /// `AircraftClass::AI` (`0x004DA87A`).
+    /// What Rocket Process (`0x006622C0`, [`Simulation::process_rocket`],
+    /// which the caller runs) did to the Foot's AI. A detonation UnInits its
+    /// owner, which ends `FootClass::AI` and `AircraftClass::AI`
+    /// (`0x004DA87A`).
     fn process_rocket_locomotor(
         &mut self,
         stable_id: u64,
-        rules: &RuleSet,
-        effects: &mut super::FrameEffects<'_>,
+        bridge_state_changed: bool,
     ) -> LocomotorProcess {
         let mut process = LocomotorProcess::admitted();
-        let outcome = self.process_rocket(stable_id, rules, effects);
-        process.bridge_state_changed = outcome.bridge_state_changed;
+        process.bridge_state_changed = bridge_state_changed;
         process.ended = !self
             .substrate
             .entities
@@ -1071,10 +1071,12 @@ impl Simulation {
         let mut outcome = GroundLocomotorOutcome::default();
         if facts.is_some_and(|facts| {
             facts.kind == Some(crate::rules::locomotor_type::LocomotorKind::Mech)
-        }) && let Some(changed) =
-            sim.process_mech_head(stable_id, rules, overlay_registry, effects)?
+        }) && let Some(head) = sim.process_mech_head(stable_id, rules, overlay_registry)
         {
-            outcome.bridge_state_changed |= changed;
+            if let movement::MechHead::Completed(head) = head {
+                outcome.bridge_state_changed |=
+                    sim.run_completed_walk_step(stable_id, head, rules, overlay_registry, effects)?;
+            }
             outcome.movement.movers_total += 1;
             return Ok(outcome);
         }
@@ -1140,10 +1142,13 @@ impl Simulation {
         let mut process_tail = true;
         loop {
             if let Some(mut request) = pending_movement.take_foot_path_request() {
-                let outcome = sim
-                    .run_foot_path_request(&mut request, rules, overlay_registry, effects)
-                    .map_err(|cause| frame_error(sim, cause))?;
-                if outcome == movement::FootPathOutcome::Resume {
+                let resumed = sim
+                    .foot_path_request_runs(&mut request)
+                    .map_err(|cause| frame_error(sim, cause))?
+                    && sim
+                        .run_walk_path_request(&request, rules, overlay_registry, effects)
+                        .map_err(|cause| frame_error(sim, cause))?;
+                if resumed {
                     pending_movement.reenter_mover(
                         sim.playfield_bounds(),
                         &mut sim.substrate.entities,
@@ -1217,9 +1222,22 @@ impl Simulation {
                 retry,
                 ..invocation
             };
-            let pass = sim
-                .run_track_process(invocation, rules, overlay_registry, effects)
-                .map_err(|cause| frame_error(sim, cause))?;
+            let pass = match sim
+                .track_process_prefix(invocation, rules, overlay_registry)
+                .map_err(|cause| frame_error(sim, cause))?
+            {
+                Some(fresh_budget) => sim
+                    .try_run_track_points_observed(
+                        invocation,
+                        fresh_budget,
+                        rules,
+                        overlay_registry,
+                        &mut |_, _, _| {},
+                        effects,
+                    )
+                    .map_err(|cause| frame_error(sim, cause))?,
+                None => Default::default(),
+            };
             outcome.bridge_state_changed |= pass.bridge_state_changed;
             pending_movement.record_track_movement(pass.moved);
             // Only the FIRST, active-track call tests Process_Track's AL

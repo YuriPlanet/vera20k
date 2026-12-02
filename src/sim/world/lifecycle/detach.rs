@@ -4,7 +4,6 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::lifecycle_request::LifecycleRequest;
 use crate::sim::world::{FrameEffects, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -617,22 +616,6 @@ impl Simulation {
             &mut self.lifecycle_outputs,
             stable_id,
         );
-    }
-
-    pub(crate) fn apply_lifecycle_request(
-        &mut self,
-        request: LifecycleRequest,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        match request {
-            LifecycleRequest::Uninit {
-                stable_id,
-                reason: _,
-            } => {
-                self.uninit_with_context(stable_id, UninitContext::new(rules).with_effects(effects))
-            }
-        }
     }
 }
 

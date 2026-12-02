@@ -50,7 +50,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TrackWorldEvent {
+pub(crate) enum TrackWorldEvent {
     MarkRemove,
     SetCoords,
     MarkPut,
@@ -273,23 +273,26 @@ pub(crate) fn force_track(
 }
 
 impl Simulation {
-    pub(crate) fn run_track_process(
+    /// The track Process entry's admission and scalar prefix: answers the
+    /// paid loop's fresh budget, which the caller pays
+    /// ([`Self::try_run_track_points_observed`]), or `None` when Process
+    /// returns before the loop.
+    pub(crate) fn track_process_prefix(
         &mut self,
         invocation: TrackInvocation,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<TrackPass, String> {
+    ) -> Result<Option<i32>, String> {
         let object = self
             .substrate
             .entities
             .get(invocation.entity_id)
             .and_then(|e| self.interner.object_type(e.type_ref(), rules));
         let Some(entity) = self.substrate.entities.get_mut(invocation.entity_id) else {
-            return Ok(TrackPass::default());
+            return Ok(None);
         };
         if !super::track_turn::admit_track_entry(entity, object.is_some_and(|o| o.has_turret)) {
-            return Ok(TrackPass::default());
+            return Ok(None);
         }
         // One native entry owns admission, scalar prefix and paid loop, in that
         // order. No scalar speed update crosses the world receiver handoff.
@@ -329,16 +332,9 @@ impl Simulation {
             rules,
             registry,
         )? {
-            return Ok(TrackPass::default());
+            return Ok(None);
         }
-        self.try_run_track_points_observed(
-            invocation,
-            fresh_budget,
-            rules,
-            registry,
-            &mut |_, _, _| {},
-            effects,
-        )
+        Ok(Some(fresh_budget))
     }
 
     /// Geometry/receiver fixtures explicitly supply the paid budget; they do
@@ -400,7 +396,7 @@ impl Simulation {
         .moved
     }
 
-    fn try_run_track_points_observed(
+    pub(crate) fn try_run_track_points_observed(
         &mut self,
         invocation: TrackInvocation,
         fresh_budget: i32,
@@ -531,7 +527,15 @@ impl Simulation {
                         }
                     }
                 }
-                if self.track_navigation_gate(id, rules, effects) {
+                if self.track_navigation_idles(id)
+                    && crate::sim::world::enter_idle_mode(
+                        self,
+                        id,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        effects,
+                    )
+                {
                     return Ok(pass.abort());
                 }
                 if !self
@@ -1984,24 +1988,35 @@ impl Simulation {
         saved_base_return
     }
 
+    /// Foot vt+0x504 (0x004DB9B0) calls the owner's vt+0x484 at 0x004DBA15
+    /// when NavCom and TarCom are both null: true then, and the caller enters
+    /// idle mode ([`crate::sim::world::enter_idle_mode`]).
+    fn track_navigation_idles(&mut self, id: u64) -> bool {
+        // Enter with a UnitRepair building contact passes (0,0) instead of
+        // (0,1). The second flag only controls a legacy waypoint path
+        // (Foot+0x520, 0x004D83F8..0x004D8440). Fresh scenarios cannot
+        // populate the player's legacy path table; see aircraft::move_mission.
+        self.substrate.entities.get(id).is_some_and(|entity| {
+            entity.navigation.nav_com().is_none() && entity.attack_target.target().is_none()
+        })
+    }
+
+    /// For tests: the gate as the track loop runs it, answering vt+0x484's AL.
+    #[cfg(all(test, tests_sim_movement))]
     fn track_navigation_gate(
         &mut self,
         id: u64,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        // Foot vt+0x504 (0x004DB9B0) calls the owner's vt+0x484 at
-        // 0x004DBA15. Enter with a UnitRepair building contact passes (0,0)
-        // instead of (0,1). The second flag only controls a legacy waypoint
-        // path (Foot+0x520, 0x004D83F8..0x004D8440). Fresh scenarios cannot
-        // populate the player's legacy path table; see aircraft::move_mission.
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if entity.navigation.nav_com().is_some() || entity.attack_target.target().is_some() {
-            return false;
-        }
-        crate::sim::world::enter_idle_mode(self, id, rules, Some(rules.overlay_registry()), effects)
+        self.track_navigation_idles(id)
+            && crate::sim::world::enter_idle_mode(
+                self,
+                id,
+                rules,
+                Some(rules.overlay_registry()),
+                effects,
+            )
     }
 }
 

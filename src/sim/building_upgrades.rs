@@ -33,9 +33,9 @@ use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::{Simulation, UninitContext};
 use std::collections::BTreeMap;
 
 /// Mutable BuildingType normal animation names changed by Unlimbo44099B.
@@ -80,6 +80,16 @@ impl BuildingUpgradeArtNames {
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::world::UninitContext;
+
+    /// Installs as the world callers do, UnInit-ing the consumed upgrade.
+    fn install(sim: &mut Simulation, upgrade: u64, host: u64, rules: &RuleSet) -> bool {
+        let installed = sim.try_install_building_upgrade(upgrade, host, rules);
+        if installed {
+            sim.uninit_with_context(upgrade, UninitContext::new(rules));
+        }
+        installed
+    }
     use crate::sim::game_entity::GameEntity;
 
     #[test]
@@ -178,12 +188,7 @@ mod tests {
                 "host": "GADUMY", "requested": "GADUMY", "host_image": "NTIRON",
                 "wall_tower": tower, "slots": capacity, "voxel": voxel,
             }));
-            assert!(sim.try_install_building_upgrade(
-                upgrade,
-                host,
-                &rules,
-                UninitContext::new(&rules),
-            ));
+            assert!(install(&mut sim, upgrade, host, &rules));
             let actual = sim.substrate.entities.get(host).unwrap();
             assert_eq!(actual.building_upgrades().count(), count);
             assert_eq!(actual.building_art.wall_tower_variant(), variant);
@@ -220,7 +225,7 @@ mod tests {
                 row["name"]
             );
             assert_eq!(
-                sim.try_install_building_upgrade(upgrade, host, &rules, UninitContext::new(&rules)),
+                install(&mut sim, upgrade, host, &rules),
                 row["install"]["admitted"] == true,
                 "{}",
                 row["name"]
@@ -570,13 +575,15 @@ pub(crate) fn can_install_building_upgrade(
 
 impl Simulation {
     /// Original4408DF..440A26: consume a freshly constructed upgrade Building
-    /// and retain its type on the host. The caller owns candidate-world lookup.
+    /// and retain its type on the host. The caller owns candidate-world lookup
+    /// and, when this answers true, the consumed upgrade's UnInit: the
+    /// ordinary power-up path has no satellite flag (the satellite-upgrade
+    /// mechanism remains separate), so generic pointer disposal always runs.
     pub(crate) fn try_install_building_upgrade(
         &mut self,
         temporary_id: u64,
         host_id: u64,
         rules: &RuleSet,
-        context: UninitContext<'_>,
     ) -> bool {
         if temporary_id == host_id {
             return false;
@@ -672,9 +679,6 @@ impl Simulation {
             owner,
         );
         self.houses.request_house_tech_tree_recheck(owner);
-        // Ordinary power-up path has no satellite flag. The satellite-upgrade
-        // mechanism remains separate; generic pointer disposal always runs.
-        self.uninit_with_context(temporary_id, context);
         true
     }
 }

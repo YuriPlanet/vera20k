@@ -1250,13 +1250,17 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Prerequisite);
                 }
-                production::enqueue_by_type(
-                    self,
-                    rules,
-                    command_owner,
-                    *type_id,
-                    frame_effects,
-                    false,
+                production::production_selection(&self.interner, rules, *type_id).and_then(
+                    |selection| {
+                        production::enqueue_selected(
+                            self,
+                            rules,
+                            command_owner,
+                            selection,
+                            frame_effects,
+                            false,
+                        )
+                    },
                 )
             }
             Command::SuspendProduction { category } => {

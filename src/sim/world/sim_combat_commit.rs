@@ -1344,11 +1344,12 @@ impl Simulation {
         )
     }
 
-    /// Commit one non-combat Apply_area_damage hit list through the ordinary
-    /// ReceiveDamage -> death transaction, then hand its deferred outputs back
-    /// to the world owner. `hits` remains in CellClass/object-list order; the
-    /// combat helper enters a nested DeathWeapon before advancing to the next
-    /// hit.
+    /// For tests: commit one non-combat Apply_area_damage hit list through the
+    /// ordinary ReceiveDamage -> death transaction
+    /// ([`Self::commit_noncombat_aoe_receivers`]). `hits` remains in
+    /// CellClass/object-list order; the combat helper enters a nested
+    /// DeathWeapon before advancing to the next hit.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn commit_noncombat_aoe_hits(
         &mut self,
         rules: &RuleSet,

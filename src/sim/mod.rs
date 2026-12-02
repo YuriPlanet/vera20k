@@ -81,7 +81,6 @@ pub(crate) mod house_threat;
 pub(crate) mod hunter_seeker;
 pub mod intern;
 pub(crate) mod kamikaze; // missiles out of their launcher's control (0x00ABC5F8)
-pub(crate) mod lifecycle_request;
 pub mod light_sources;
 pub(crate) mod limpet; // Tiberian Sun limpets (Firestorm 2.0 Fire_At 0x006301A0)
 pub(crate) mod locomotor_lift; // the Magnetron's IsLocomotor= lift (ImbueLocomotor 0x00710000)

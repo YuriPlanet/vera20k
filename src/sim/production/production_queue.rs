@@ -14,8 +14,8 @@ use crate::sim::world::Simulation;
 use super::PRODUCTION_STEPS;
 use super::factory_lifecycle;
 use super::production_spawn::{
-    ExitArm, dock_exit, exit_arm, mark_war_factory_spawn_contact, naval_exit_cell,
-    unlimbo_held_naval_unit,
+    ExitArm, dock_exit, exit_arm, held_naval_unit_coord, mark_war_factory_spawn_contact,
+    naval_exit_cell,
 };
 use super::production_tech::production_category_for_object;
 use super::production_types::*;
@@ -517,9 +517,16 @@ fn exit_naval(
     ) else {
         return BuildingExit::Failed;
     };
-    let Some(spawned) =
-        unlimbo_held_naval_unit(sim, rules, stable_id, cell, overlay_registry, effects)
-    else {
+    let coord = held_naval_unit_coord(sim, cell);
+    let Some(spawned) = sim.reveal_constructed_object_at_coord_with_overlay_context(
+        stable_id,
+        coord,
+        0x40,
+        crate::sim::world::PlacementEvidence::EvaluateMark,
+        rules,
+        overlay_registry,
+        effects,
+    ) else {
         return BuildingExit::Failed;
     };
     // Ares BuildingClass_KickOutUnit_Clone_NavalUnit (hook 0x0044441A ->

@@ -3687,7 +3687,14 @@ impl Simulation {
                 arg6: false,
             },
         );
-        self.commit_noncombat_aoe_hits(rules, overlay_registry, &[event], frame_effects);
+        self.commit_noncombat_aoe_receivers(
+            rules,
+            overlay_registry,
+            &[crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(
+                event,
+            )],
+            frame_effects,
+        );
         false
     }
 }

@@ -324,35 +324,25 @@ pub(crate) fn emit_bunker_wall_sound(
 /// (`0x0073D63B..0x0073D66D`): a Unit linked into a tank bunker (`+0x2E4`)
 /// empties the building on its own cell (GetOccupiedCell vt+0x1BC,
 /// `Look_up_building_in_cell @ 0x0047C520`) through
-/// `BuildingClass::EmptyBunker @ 0x004595C0` ([`release_normal`]). Returns
-/// whether the unit was linked: its Unload then resumes at `0x0073D672`,
+/// `BuildingClass::EmptyBunker @ 0x004595C0` ([`release_normal`], which the
+/// caller runs). Answers `None` for an unlinked unit, else the building on
+/// its cell, if any: a linked unit's Unload then resumes at `0x0073D672`,
 /// past the deploy-fire and transport arms.
-pub(crate) fn unit_unload_empties_bunker(
-    sim: &mut Simulation,
-    unit_id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) -> bool {
-    let Some(unit) = sim
+pub(crate) fn unit_unload_bunker(sim: &mut Simulation, unit_id: u64) -> Option<Option<u64>> {
+    let unit = sim
         .substrate
         .entities
         .get(unit_id)
-        .filter(|unit| unit.bunker.link().installed_in().is_some())
-    else {
-        return false;
-    };
-    if let Some(building) = sim.substrate.occupancy.first_building_on_layer(
+        .filter(|unit| unit.bunker.link().installed_in().is_some())?;
+    Some(sim.substrate.occupancy.first_building_on_layer(
         unit.position.rx(),
         unit.position.ry(),
         crate::sim::movement::locomotor::MovementLayer::Ground,
-    ) {
-        release_normal(sim, building, rules, effects);
-    }
-    true
+    ))
 }
 
 /// Normal release4595C0, reached by linked Unit Mission_Unload73D66D
-/// ([`unit_unload_empties_bunker`]), its one native caller. The VERA-only
+/// ([`unit_unload_bunker`]), its one native caller. The VERA-only
 /// bunker-eject record also reaches this owner, through that same Unload
 /// mission rather than at command time (#3675).
 /// Unlike sell/death, it clears the unit link before Power_On/Force, then

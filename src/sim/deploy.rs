@@ -781,13 +781,15 @@ impl Simulation {
     /// signed Stage/count before entering here. The suffix is independent of
     /// Do_Action's return:27→28 then2A4/timer70F770;31→0 then2A4 only.
     /// Original controls: tools/spatial_oracle/infantry_deploy_action.json.
+    /// Answers whether the infantry deployed (27) rather than undeployed (31),
+    /// for the caller's Wasm module `Deployed` event
+    /// ([`Self::raise_module_deployed`]).
     pub(crate) fn infantry_deploy_completion(
         &mut self,
         id: u64,
         completed_doing: i32,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let next = match completed_doing {
             27 => 28,
             31 => 0,
@@ -852,9 +854,7 @@ impl Simulation {
         if completed_doing == 27 {
             self.shorten_passive_scan_timer(id);
         }
-        // Wasm module `Deployed` (1 deployed, 0 undeployed).
-        self.raise_module_deployed(rules, effects, id, None, completed_doing == 27);
-        Ok(())
+        Ok(completed_doing == 27)
     }
 
     /// Original Infantry Mission_Unload51F6E0. Action admission does not gate

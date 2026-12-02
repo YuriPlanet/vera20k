@@ -24,17 +24,14 @@ use crate::util::fixed_math::SimFixed;
 
 impl Simulation {
     ///100445E0 picks one Scenario direction, then CellPlace481180(0,0,0).
-    /// The wrapper passes returned XY and the original Z to10044690.
-    pub(crate) fn place_ares_survivor(
+    /// It answers the returned XY with the original Z, and the spot, which its
+    /// callers pass to `10044690` ([`Self::ares_survivor_unlimbo`]).
+    pub(crate) fn ares_survivor_spot(
         &mut self,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        id: u64,
         mut point: DriveCoord,
         radius: i32,
-        selected: bool,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> (DriveCoord, u8) {
         let direction = self.scenario_rng.next_range_u32_inclusive(0, 7) as usize;
         let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
         point.x = point.x.wrapping_add(dx.wrapping_mul(radius));
@@ -55,20 +52,12 @@ impl Simulation {
             },
             |spot| walk_head::selected_head(point, spot, point.z, false),
         );
-        self.ares_survivor_unlimbo(
-            rules,
-            registry,
-            id,
-            point,
-            spot.unwrap_or(0),
-            selected,
-            effects,
-        )
+        (point, spot.unwrap_or(0))
     }
 
     ///10044690: nullable fixed-stride cell lookup, bridge/floor, class Unlimbo
     /// or SpawnParachuted, retained cell, Scatter/mission, seek clear, Select.
-    fn ares_survivor_unlimbo(
+    pub(crate) fn ares_survivor_unlimbo(
         &mut self,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
@@ -324,12 +313,13 @@ impl Simulation {
                             pilot.health.set(saved.health().max(10) / 2);
                             pilot.veterancy.inherit_raw(saved.experience());
                         }
-                        if self.place_ares_survivor(
+                        let (point, spot) = self.ares_survivor_spot(rules, origin, 144);
+                        if self.ares_survivor_unlimbo(
                             rules,
                             registry,
                             id,
-                            origin,
-                            144,
+                            point,
+                            spot,
                             dying.selected_by_player,
                             effects,
                         ) {
@@ -424,12 +414,13 @@ impl Simulation {
                                 pilot.veterancy.inherit_raw(raw);
                             }
                         }
-                        if self.place_ares_survivor(
+                        let (point, spot) = self.ares_survivor_spot(rules, origin, 144);
+                        if self.ares_survivor_unlimbo(
                             rules,
                             registry,
                             id,
-                            origin,
-                            144,
+                            point,
+                            spot,
                             dying.selected_by_player,
                             effects,
                         ) {
@@ -481,17 +472,19 @@ impl Simulation {
                         } else {
                             false
                         };
-                    if !admitted
-                        || !sim.place_ares_survivor(
+                    let placed = admitted && {
+                        let (point, spot) = sim.ares_survivor_spot(rules, origin, 128);
+                        sim.ares_survivor_unlimbo(
                             rules,
                             registry,
                             id,
-                            origin,
-                            128,
+                            point,
+                            spot,
                             dying.selected_by_player,
                             effects,
                         )
-                    {
+                    };
+                    if !placed {
                         sim.record_kill_and_uninit(
                             id,
                             dying.attacker,

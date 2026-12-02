@@ -1193,8 +1193,10 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
-                self.ground_foot_move_to(id, requested, coord, rules, frame_effects)
-                    .map_err(|error| error.cause)?;
+                if self.ground_foot_move_to(id, requested, coord) {
+                    self.hover_move_to_path_step(id, rules, frame_effects)
+                        .map_err(|error| error.cause)?;
+                }
                 if let Some(actor) = self.substrate.entities.get_mut(id) {
                     super::DestinationTiming::from_rules(self.session.binary_frame(), rules)
                         .accept(actor);

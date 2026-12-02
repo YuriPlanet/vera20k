@@ -592,7 +592,8 @@ impl Simulation {
                         .get(target)
                         .map(|actor| ground_pose::position_world_coord(&actor.position));
                     if point.is_none_or(|point| {
-                        !sim.place_ares_survivor(rules, registry, id, point, 128, false, effects)
+                        let (point, spot) = sim.ares_survivor_spot(rules, point, 128);
+                        !sim.ares_survivor_unlimbo(rules, registry, id, point, spot, false, effects)
                     }) {
                         sim.record_kill_and_uninit(
                             id,

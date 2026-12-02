@@ -34,7 +34,6 @@ use crate::sim::house_threat::spatial_threat_at_per_cell;
 use crate::sim::houses::Houses;
 use crate::sim::hunter_seeker::ares_hunter_seeker_parting_strike;
 use crate::sim::intern::StringInterner;
-use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
@@ -568,7 +567,15 @@ impl Simulation {
             // Unit73A5EA..73A7CF attaches at PerCell2, before clearance,
             // sight, Ready and Foot's tail. Drive4B20CD..4B2115 retires its
             // track before this callback.
-            if self.unit_per_cell_transport(id, rules, registry, effects) {
+            if let Some(transport) = self.unit_per_cell_transport(id, rules) {
+                self.unit_per_cell_board(
+                    id,
+                    transport,
+                    crate::sim::passenger::BoardingArm::UnitTransport,
+                    rules,
+                    registry,
+                    effects,
+                );
                 return;
             }
             self.unit_per_cell_factory_clearance(id, rules, registry, effects);
@@ -800,14 +807,7 @@ impl Simulation {
                 crate::sim::combat::KillCallback::Terminal,
                 UninitContext::new(rules).with_effects(effects),
             );
-            self.apply_lifecycle_request(
-                LifecycleRequest::Uninit {
-                    stable_id: victim,
-                    reason: UninitReason::Crush,
-                },
-                rules,
-                effects,
-            );
+            self.uninit_with_context(victim, UninitContext::new(rules).with_effects(effects));
         }
         // The loop's tail (`0x00741925..0x00741954`): any crush uncloaks the
         // crusher (vtable `+0x45C`, argument 0; no stock crusher cloaks),
@@ -2055,17 +2055,10 @@ impl Simulation {
     /// contact with it (`0x0065AD50`) and of a type with `Passengers=` above
     /// 0, is asked CAN_LOAD. ROGER takes it aboard; any other answer runs
     /// [`Self::unit_per_cell_enter_refused`]. Either returns before the rest
-    /// of the visit.
-    fn unit_per_cell_transport(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return false;
-        };
+    /// of the visit. Answers that transport, which the caller asks
+    /// ([`Self::unit_per_cell_board`]).
+    fn unit_per_cell_transport(&mut self, id: u64, rules: &RuleSet) -> Option<u64> {
+        let unit = self.substrate.entities.get(id)?;
         let cell = (unit.position.rx(), unit.position.ry());
         let layer = if unit.on_bridge() {
             MovementLayer::Bridge
@@ -2088,32 +2081,20 @@ impl Simulation {
                 .and_then(|list| list.next_on_layer(layer, id));
         }
         if unit.mission.effective() != MissionId::from_known(MissionType::Enter) {
-            return false;
+            return None;
         }
-        let Some(transport) = candidate
+        let transport = candidate
             .filter(|&candidate| candidate != id)
-            .and_then(|candidate| self.substrate.entities.get(candidate))
-        else {
-            return false;
-        };
+            .and_then(|candidate| self.substrate.entities.get(candidate))?;
         if (transport.position.rx(), transport.position.ry()) != cell
             || !unit.seldom.radio_contacts.contains(transport.stable_id())
             || self
                 .object_type(transport.type_ref(), rules)
                 .is_none_or(|object| object.passengers <= 0)
         {
-            return false;
+            return None;
         }
-        let transport = transport.stable_id();
-        self.unit_per_cell_board(
-            id,
-            transport,
-            crate::sim::passenger::BoardingArm::UnitTransport,
-            rules,
-            registry,
-            effects,
-        );
-        true
+        Some(transport.stable_id())
     }
 
     /// The Unit arms' CAN_LOAD (`0x0073A273`, `0x0073A6D1`): ROGER boards

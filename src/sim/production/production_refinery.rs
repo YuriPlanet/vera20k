@@ -53,69 +53,66 @@ const FREE_UNIT_FALLBACK_ATTEMPTS: [NearbySearchOptions; 2] = [
 /// Grand_Opening446AE3..446B10 (gamemd) suppresses a human-controlled
 /// House's FreeUnit when its retained nonzero start quote is no greater than
 /// BuildingType::GetCost45ED50. Zero is the nonproduction constructor sentinel.
-/// The original spatial FreeUnit corpus bounds placement below.
-pub(crate) fn spawn_building_free_unit(
+/// The original spatial FreeUnit corpus bounds placement below. Answers the
+/// building's site for the free unit, which the caller spawns
+/// ([`try_spawn_building_free_unit`]).
+pub(crate) fn building_free_unit_site(
     sim: &mut Simulation,
     stable_id: u64,
     rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
-) -> bool {
-    let Some((owner_id, type_ref, rx, ry, width, height)) =
-        sim.substrate.entities.get(stable_id).and_then(|entity| {
-            if entity.category() != EntityCategory::Structure || entity.death.is_dying() {
-                return None;
-            }
-            let object = sim.object_type(entity.type_ref(), rules)?;
-            let human = sim
-                .houses
-                .get(&entity.owner())
-                .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
-            if human
-                && entity.production_start_price() != 0
-                && entity.production_start_price() <= rules.type_cost(object)
-            {
-                return None;
-            }
-            let (width, height) = entity.seldom.type_facts.foundation().dimensions();
-            Some((
-                entity.owner(),
-                entity.type_ref(),
-                entity.position.rx(),
-                entity.position.ry(),
-                width,
-                height,
-            ))
+) -> Option<FreeUnitSite> {
+    sim.substrate.entities.get(stable_id).and_then(|entity| {
+        if entity.category() != EntityCategory::Structure || entity.death.is_dying() {
+            return None;
+        }
+        let object = sim.object_type(entity.type_ref(), rules)?;
+        let human = sim
+            .houses
+            .get(&entity.owner())
+            .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
+        if human
+            && entity.production_start_price() != 0
+            && entity.production_start_price() <= rules.type_cost(object)
+        {
+            return None;
+        }
+        let (width, height) = entity.seldom.type_facts.foundation().dimensions();
+        Some(FreeUnitSite {
+            owner: entity.owner(),
+            building_type: entity.type_ref(),
+            rx: entity.position.rx(),
+            ry: entity.position.ry(),
+            width,
+            height,
         })
-    else {
-        return false;
-    };
-    try_spawn_building_free_unit(
-        sim,
-        rules,
-        owner_id,
-        type_ref,
-        rx,
-        ry,
-        width,
-        height,
-        overlay_registry,
-        effects,
-    )
+    })
 }
 
-fn try_spawn_building_free_unit(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+/// A building's owner, type, cell and foundation, for its FreeUnit.
+pub(crate) struct FreeUnitSite {
     owner: InternedId,
     building_type: InternedId,
-    building_rx: u16,
-    building_ry: u16,
+    rx: u16,
+    ry: u16,
     width: u16,
     height: u16,
+}
+
+pub(crate) fn try_spawn_building_free_unit(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    site: FreeUnitSite,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
+    let FreeUnitSite {
+        owner,
+        building_type,
+        rx: building_rx,
+        ry: building_ry,
+        width,
+        height,
+    } = site;
     let Some(free_unit_type) = rules.building_free_unit(sim.interner.resolve(building_type)) else {
         return false;
     };

@@ -638,7 +638,9 @@ pub(super) fn techno_common_steps(
             .entities
             .get(id)
             .map(|entity| entity.type_ref());
-        sim.update_ares_surface_conversion(id, rules, effects);
+        if let Some(target) = sim.ares_surface_conversion(id, rules) {
+            sim.convert_techno_type(id, &target, rules, effects);
+        }
         if let Some(object) =
             hook_type.and_then(|type_ref| sim.interner.object_type(type_ref, rules))
             && let Some(entity) = sim.substrate.entities.get_mut(id)

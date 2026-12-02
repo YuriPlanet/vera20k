@@ -82,6 +82,7 @@ pub(crate) mod locomotor_ready;
 mod locomotor_turn;
 pub(crate) use locomotor_turn::locomotor_do_turn;
 mod mech;
+pub(crate) use mech::MechHead;
 pub mod motion_query;
 pub(crate) mod movement_bridge;
 mod movement_commands;

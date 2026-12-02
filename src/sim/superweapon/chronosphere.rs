@@ -1246,9 +1246,8 @@ fn ares_chronoport(
         sim.apply_call_follow_ups(rules, frame_effects);
     }
     if category == EntityCategory::Structure {
-        if let Some(building) =
-            ares_begin_building_chronoshift(sim, rules, warp, id, is_vehicle, frame_effects)
-        {
+        sim.stop_all_targeting_on_detach(id, rules, frame_effects);
+        if let Some(building) = ares_begin_building_chronoshift(sim, rules, warp, id, is_vehicle) {
             buildings.push(building);
         }
         return;
@@ -1309,8 +1308,9 @@ impl AresChronoWarps {
     }
 }
 
-/// The lambda's Building arm (Ares 3.0 `1006F4D0`): the building becomes
-/// untargetable (the detach sweep `0x0070D4A0`), every Bullet aimed at it
+/// The lambda's Building arm (Ares 3.0 `1006F4D0`) after the caller made the
+/// building untargetable (the detach sweep `0x0070D4A0`,
+/// [`Simulation::stop_all_targeting_on_detach`]): every Bullet aimed at it
 /// loses its target (`0x00468430`), it counts as warped out (`+0x270`, with
 /// BuildingExt `AboutToChronoshift`), its owner rechecks tech tree and
 /// power, and its temporal goes offline (`0x004521C0`: the online latch
@@ -1322,9 +1322,7 @@ fn ares_begin_building_chronoshift(
     warp: &AresChronoWarp,
     id: u64,
     is_vehicle: bool,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Option<AresChronoWarpBuilding> {
-    sim.stop_all_targeting_on_detach(id, rules, frame_effects);
     sim.lose_projectile_targets(id, rules);
     let entity = sim.substrate.entities.get_mut(id)?;
     entity.begin_ares_chronoshift();

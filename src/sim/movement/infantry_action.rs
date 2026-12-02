@@ -1175,7 +1175,11 @@ impl Simulation {
                     false
                 }
                 DO_DEPLOY | 31 => {
-                    let completion = self.infantry_deploy_completion(id, doing, rules, effects);
+                    let completion = self.infantry_deploy_completion(id, doing, rules);
+                    // Wasm module `Deployed` (1 deployed, 0 undeployed).
+                    if let Ok(deployed) = completion {
+                        self.raise_module_deployed(rules, effects, id, None, deployed);
+                    }
                     self.apply_call_follow_ups(rules, effects);
                     if let Err(cause) = completion {
                         log::debug!("infantry {id} deployment completion: {cause}");
