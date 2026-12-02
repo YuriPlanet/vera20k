@@ -46,7 +46,7 @@ Ares=yes
 | `AI` | `aimd.ini` | AI 定义，由地图扩展 |
 | `Sound` | `soundmd.ini` | 无层次的声音定义 |
 | `Eva` | `evamd.ini` | 无层EVA定义 |
-| `TheaterSuffix` | `md` | 剧院控制 INI，例如 `snowmd.ini` |
+| `TheaterSuffix` | `md` | 地形控制 INI，例如 `snowmd.ini` |
 | `Theme` | `thememd.ini` | 主题目录 |
 | `Battle` | `BATTLEMD.INI` | 活动目录 |
 | `Mission` | `MISSIONMD.INI` | 任务元数据 |
@@ -54,7 +54,7 @@ Ares=yes
 | `Modes` | `MPModesMD.ini` | 遭遇战和网络模式名册 |
 | `MapCatalog` | `missionsmd.pkt` | 最初的多人游戏地图目录 |
 
-这些是普通的基本名称：没有目录路径或通配符。 `MapCatalog` 需要 `.pkt` 名称；其他文件条目需要`.ini`。 `TheaterSuffix` 仅接受字母和数字。它取代了剧院控制 INI 名称中的 `MD`，而不是剧院的 MIX 名称。如果所选的剧院 INI 不存在，则现有加载程序将尝试原版名称。
+这些是普通的基本名称：没有目录路径或通配符。 `MapCatalog` 需要 `.pkt` 名称；其他文件条目需要`.ini`。 `TheaterSuffix` 仅接受字母和数字。它取代了地形控制 INI 名称中的 `MD`，而不是地形的 MIX 名称。如果所选的地形 INI 不存在，则现有加载程序将尝试原版名称。
 
 目录格式保持不变。 `Modes` 读取本机 MPModes 部分和行； `MapCatalog` 读取 PKT 的 `[MultiMaps]` 和每个地图部分。命名启动器的不相关设置文件不会转换其格式。松散的遭遇战会在初始目录之后检查松散的 PKT 目录、YRO 档案和多人游戏地图。
 

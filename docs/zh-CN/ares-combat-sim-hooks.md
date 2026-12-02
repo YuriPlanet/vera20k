@@ -64,7 +64,7 @@ lang: zh-CN
 - `StartInMultiplayer.Types`（CountryExt `+0x1C0`，TechnoTypeClass::Find 上的 NullableVector，在 `.WithConst` 之前阅读，不继承）：阵营所属国家的一组列表是按列表顺序排列的起始单位候选者，仅限单位和步兵类型，没有 AllowedToStartInMultiplayer、Owner、tech-level 或 BaseUnit 过滤器。仅其他类型的列表是原版双空拒绝（`0x5D72AB`）；一份没有解决的清单会返回成功（`0x5D743E`），因此阵营不会产生任何东西，并被记入其全部预算。如果没有步兵候选人，阵营总是会吸引车辆。未定价的预算是非被动国家列出的单位/步兵类型的集合加上未列出国家拥有的游戏技术级别中的AllowedToStartInMultiplayer类型的均值，BaseUnit以无符号算术擦除。
 - 飞机库行下降 `UnitRepair=` 登机口：人类玩家的飞机在建筑物上空，其 `Dock=` 列出答案 Enter 当建筑物有空闲或自己的联系槽位，没有第一位乘客（`+0x118`，TechnoClass `Passengers.FirstPassenger`，如 `BuildingClass::Receive_Radio 0x43C2D0` 键入的那样）并且其 CAN_LOAD 为 ROGER，否则 NoEnter；任何其他建筑物保留选择。现在，鹞式战斗机只需点击一下即可进入自己的空军司令部。
 - `HunterSeeker=` Fly 在起飞时在 `HunterSeeker.EmergeSpeed` 处爬升，否则在 `.AscentSpeed` 处爬升，并且（当不是运输船时）在 `.DescentSpeed` 处下降，每个都由剩余距离限制并回落到 `[General]` 值。它永远不会着陆：它的着陆回调会在没有目标时获取目标，一旦成功，就会停止着陆，爬回该类型的飞行高度，取消其第一次接触和攻击。
-- 铁幕下的时空扭曲者不再在其着陆单位上挤压自己。在水瓷砖上，因缺电而离线的单位不会漂浮，而 `SpeedType=Hover` `JumpJet=` 单位会在没有进入测试的情况下下沉 (`0x718A66`)。
+- 铁幕下的时空扭曲者不再在其着陆单位上挤压自己。在水图块上，因缺电而离线的单位不会漂浮，而 `SpeedType=Hover` `JumpJet=` 单位会在没有进入测试的情况下下沉 (`0x718A66`)。
 
 ## 相等的
 

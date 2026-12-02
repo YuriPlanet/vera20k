@@ -51,7 +51,7 @@ Text.Ready=TXT_RELEASE
 - `EVA.Impatient` 在无法发射的图标压机上播放； `EVA.SelectTarget` 取代了原版目标线。
 - `Message.Detected`、`.Ready`、`.Launch`、`.Activate` 在检测、准备、发射和 UnitDelivery 到达钩子处打印，按照 Ares 颜色规则。
 - `Text.Preparing`、`.Hold`、`.Ready`、`.Charging`、`.Active` 替换每种类型的图标状态标签 (`0x100356A0`)；空标签不显示任何内容。
-- `SidebarPalette` 命名类型的 SHP 图标绘制所用的调色板；未加载的文件保留 CAMEO.PAL（钩子 `6A9948`/`6A9A2A`）。 `~~~` 剧院替换不适用。
+- `SidebarPalette` 命名类型的 SHP 图标绘制所用的调色板；未加载的文件保留 CAMEO.PAL（钩子 `6A9948`/`6A9A2A`）。 `~~~` 地形替换不适用。
 
 ## 电池、保护和 SonarPulse
 

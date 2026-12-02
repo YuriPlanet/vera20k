@@ -26,7 +26,7 @@ Dig=...              ; anim spawned as it digs in and out (retail: unset)
 
 在 VERA20K 中，`MovementZone=Subterranean` 是原版拼写`MovementZone=Subterannean` 的别名。
 
-剧院 INI 门，单位可以在其中以 `[TileSetNNNN] AllowBurrowing=` 出现（默认是）。
+地形 INI 门，单位可以在其中以 `[TileSetNNNN] AllowBurrowing=` 出现（默认是）。
 
 ## 单位是做什么的
 

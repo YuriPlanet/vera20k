@@ -145,6 +145,6 @@ ObjectClass_Update_MaxFallRate（10049BA0，钩子 0x5F3FB2）通过 `FallRate.*
 - `FakeOf`：只有选择的值读出器读取它（TacticalSelection 0x731D90，钩子0x731E08），VERA不会绘制。
 - `EVA.Lost` 被单位丢失提示消耗（FootClass_Destroyed 10049080，钩子 0x4D98C0；建筑物 10013F10，钩子 0x44D760；[ares-warhead-residuals.md](ares-warhead-residuals.md)）。
 - `NoSelfGuardArea` 被治疗步兵自身上方的 GuardArea 消耗（10049710，钩子 0x51E748；[ares-techno-hooks.md](ares-techno-hooks.md)）。
-- 非建筑技术 (0x41BE80) 的 `RadialIndicatorRadius` 和 `CameoPalette` 中的 `~~~` 剧院占位符（图标图集不是为每个剧院构建的）。
+- 非建筑技术 (0x41BE80) 的 `RadialIndicatorRadius` 和 `CameoPalette` 中的 `~~~` 地形占位符（图标图集不是为每个地形构建的）。
 - 步兵`NoManualEnter`钩也允许Ares隧道，但未移植。
 - `HunterSeeker.*` 速度和接近度以及 RulesExt `HunterSeeker*` 默认值，需要未移植的猎人飞行（钩子 0x4CCB84..0x4D8D95）。

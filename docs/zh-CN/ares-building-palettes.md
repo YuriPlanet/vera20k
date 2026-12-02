@@ -10,7 +10,7 @@ lang: zh-CN
 
 在 [Ares](ares.md) 玩的游戏 (`RuleSet::ares`) 中，每个构建都让每个达到的 TechnoType ART `Palette=` 请求加载自己的 SHP 主体调色板并构建 `Buildup=` 框架。没有 Ares 的游戏保留原始兼容性策略：只有请求第一个成功加载的自定义组的类型才能使用该组。失败的请求不能隐藏有效的请求，也不能继承其在任一游戏中的颜色。
 
-固定的 ART 部分是类型的保留规则`Image=`，而不是 ART 图像重定向。本机读取器保留已到达的规则传递中的最后一个非空请求，包括新 ART 调色板为空的图像更改。省略的规则类型部分不会读取它。 `Palette=` 是没有扩展名或剧院后缀的名称； `Palette=custom`在温和的情况下解析`customtem.pal`。现有的容量为32 位的本机名称读取器和PAL 解码器被重新使用。丢失/无效的资源选择现有的普通调色板后备。 `TerrainPalette=yes` 保持建筑主体和 MAKE 的优先级。
+固定的 ART 部分是类型的保留规则`Image=`，而不是 ART 图像重定向。本机读取器保留已到达的规则传递中的最后一个非空请求，包括新 ART 调色板为空的图像更改。省略的规则类型部分不会读取它。 `Palette=` 是没有扩展名或地形后缀的名称； `Palette=custom`在温和的情况下解析`customtem.pal`。现有的容量为32 位的本机名称读取器和PAL 解码器被重新使用。丢失/无效的资源选择现有的普通调色板后备。 `TerrainPalette=yes` 保持建筑主体和 MAKE 的优先级。
 
 ## 所有权和生命周期
 
@@ -26,7 +26,7 @@ wgpu27 资源模型通过 [BindGroup](https://docs.rs/wgpu/27.0.1/wgpu/struct.Bi
 
 ## 本土证据和边界
 
-原始指令标识、主动调用者和复制命令记录在[binding reference](../../tools/rules_oracle/techno_palette_binding.md) 中。 TechnoType71582B..715852 读取容量为 0x20 的 ART Palette 并调用 717820。非空名称bind6263D0的组，包括失败文件的空值；空读取会跳过组存储。 Palette loader627590 构建剧院特定的文件名。 GetRemapColour705D70 读取实际类型的组，而 DrawSHP705EC7 则赋予 TerrainPalette 优先权。
+原始指令标识、主动调用者和复制命令记录在[binding reference](../../tools/rules_oracle/techno_palette_binding.md) 中。 TechnoType71582B..715852 读取容量为 0x20 的 ART Palette 并调用 717820。非空名称bind6263D0的组，包括失败文件的空值；空读取会跳过组存储。 Palette loader627590 构建地形特定的文件名。 GetRemapColour705D70 读取实际类型的组，而 DrawSHP705EC7 则赋予 TerrainPalette 优先权。
 
 Ares hook715857 在 715876 处恢复，消除了原来的成功组限制，而无需更换该读取器或吸引消费者。 [Pinned Ares source](https://github.com/Ares-Developers/Ares/blob/4f1d929920aca31924c6cd4d3dfa849daa65252a/src/Misc/Bugfixes.cpp#L76)。 Ares441D25 在 441D37（上游 bug231）恢复，绕过了在 441D2F 的原始 DF0 测试。 441D37..441D41处的指令仍然调用GetRemapColour并分配Anim+D4。 GetRemapColour705D82..705D9A 读取类型的加载组；其空组路径705DA1..705DF3选择普通阵营转换。随后的可选调色板名称 copy441D47..441D61 仍然可以访问。 Bib、活动动画和超级动画以及体素调色板扩展仍然位于该 body/MAKE 和 DestroyAnim 链之外。
 

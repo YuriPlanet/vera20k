@@ -103,7 +103,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [Transports and payloads](ares-transports.md)：`InitialPayload.*`、`Convert.Deploy`、医院/军械库出售和捕获驱逐、Carryall 手提包（`Carryall.Allowed`、`Carryall.SizeLimit` 和 3.0 吊钩）、飞机运输上的 `Passengers.Allowed`/`.Disallowed` 以及原版攻击上的 `Assaulter.Level` ([dormant-stock-rules.md](dormant-stock-rules.md#assaulters))。
 - [Warhead, AI and techno residuals](ares-warhead-residuals.md)：幕布的空中受害者、EMP 和 AttachEffect、PoweredBy 团队、产卵和奴隶更新、`TeamRetaliate`、`AIInnerBase`、`EVA.Lost`、EMP on Fly 和 Jumpjet 受害者以及 `CanMakeStuffUp` 抽奖。
 - [Sidebar and interface hooks](ares-sidebar-ui-hooks.md)：无图标限制，Ares图标插入和顶行，Shift单击批量生产，额外的字符串表和`NOSTR:`标签。
-- [Radiation types](ares-radiation.md)：Ares 3.0从不加载`[RadiationTypes]`；它的雪剧场钩子是唯一的现场辐射钩子。
+- [Radiation types](ares-radiation.md)：Ares 3.0从不加载`[RadiationTypes]`；它的雪地形钩子是唯一的现场辐射钩子。
 - [Random-map generator](ares-rmg.md)：对话框中的群岛和沙漠，城市区域框和让我惊讶，`GenerateUrbanAreas`和`[Urban]`列表，城市区域的道路，建筑物，脚部和广场，以及桥梁，路端和`Medians`修复。
 - [Hooks skipped on purpose](ares-skipped-hooks.md) 和[remaining work](ares-remaining.md)。
 - [INI Include and inheritance](ini-directives.md)。只读 `asset ini-expand` 探针适用于每个版本。

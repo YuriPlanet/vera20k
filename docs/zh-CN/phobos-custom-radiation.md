@@ -51,7 +51,7 @@ RadHasInvoker=false                ; boolean
 
 绑定类型拥有位点的生命周期 (`RadDurationMultiple`)、衰减节奏 (`RadLevelDelay`)、光 (`RadLightDelay`、`RadLightFactor`、`RadTintFactor`、`RadColor`)、创建时水平钳位 (`min(RadLevel, RadLevelMax)`) 以及脚所受到的伤害：每个单元格水平按绑定类型分组，每种类型的位点通过输入自己的`RadSiteWarhead`。当 `UseGlobalRadApplicationDelay` 为 false 时，每种类型自己的 `RadApplicationDelay` 门控其站点，而不是共享的全局门控。弹头无法解析的类型不会造成任何伤害，就像本地人的弹头缺失跳跃一样。
 
-`RadColor` 通过现场的灯光到达现场，剧院对Phobos的建设没有发言权。当`Scenario+1258 == SNOW1` (`RadSite65B5EA..65B684`) 时，原版`RadSiteClass::Activate` 用符号-128 代替红色和蓝色通道，因此原版区域的颜色来自雪地地图上的剧院。 Phobos 永远不会运行该代码：它用 `RadSiteExt::CreateLight` 替换整个激活，它仅从绑定类型的 `RadColor` 着色 - 所有三个通道，`min((1000 * channel / 255) * RadTintFactor, 2000)` - 在 `Ext/RadSite` 中的任何地方都没有剧院测试。因此，`RadColor=255,0,255` 类型在每种情况下都是紫色的，包括雪，并且不具备该功能的构建会保留原版替代品。
+`RadColor` 通过现场的灯光到达现场，地形对Phobos的建设没有发言权。当`Scenario+1258 == SNOW1` (`RadSite65B5EA..65B684`) 时，原版`RadSiteClass::Activate` 用符号-128 代替红色和蓝色通道，因此原版区域的颜色来自雪地地图上的地形。 Phobos 永远不会运行该代码：它用 `RadSiteExt::CreateLight` 替换整个激活，它仅从绑定类型的 `RadColor` 着色 - 所有三个通道，`min((1000 * channel / 255) * RadTintFactor, 2000)` - 在 `Ext/RadSite` 中的任何地方都没有地形测试。因此，`RadColor=255,0,255` 类型在每种情况下都是紫色的，包括雪，并且不具备该功能的构建会保留原版替代品。
 
 保留的规则注册表拥有排序的目录；类型的规范名称和绑定的武器 ID 进入模拟配置哈希，并且目录与保留的规则记录跨越保存边界。保存记录了构建能力，并且无法在其他模式下加载。
 

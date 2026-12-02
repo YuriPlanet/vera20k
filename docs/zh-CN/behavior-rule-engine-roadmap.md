@@ -610,10 +610,10 @@ flowchart LR
 
 | 测试项 | 负载场景 | 合格要求 |
 |---|---|---|
-| 未启用原版基准 | 原版规则 20,000 单位 × 30 阵营 | 热路径额外耗时 **`0.00 ms/帧`**，额外内存 **`0 B`**，终局哈希不变 |
-| 缓存查询与时间轮 | 20,000 单位直读 `ComputedStatBlock` + 2,000 单位运行周期行为 | 总耗时 **`< 0.8 ms/帧`** |
-| 高频事件分发 | 单帧 500 次集火触发 `OnTakeDamage` / `OnHitBy` / 算子折叠，其余空闲 | 事件分发 **`< 0.6 ms/帧`**，空闲单位零耗时 |
-| 区域搜索 | 单帧 200 次半径 5 格 `SearchArea` | 空间索引查询 **`< 0.5 ms/帧`** |
+| 未启用原版基准 | 原版规则 20,000 单位 × 30 阵营 | 热路径额外耗时 **`0.00 ms/frame`**，额外内存 **`0 B`**，终局哈希不变 |
+| 缓存查询与时间轮 | 20,000 单位直读 `ComputedStatBlock` + 2,000 单位运行周期行为 | 总耗时 **`< 0.8 ms/frame`** |
+| 高频事件分发 | 单帧 500 次集火触发 `OnTakeDamage` / `OnHitBy` / 算子折叠，其余空闲 | 事件分发 **`< 0.6 ms/frame`**，空闲单位零耗时 |
+| 区域搜索 | 单帧 200 次半径 5 格 `SearchArea` | 空间索引查询 **`< 0.5 ms/frame`** |
 | 内存峰值 | 2,000 活跃单位（各 3 层）/ 全员 20,000 单位（各 4 层 + 2,000 记录器） | **`< 4 MiB`** / **`< 24 MiB`** |
 | 循环递归规则保护 | 100 节点互指死循环触发图 | 按固定深度和条数上限确定性截断，不崩溃、不爆栈 |
 
@@ -630,5 +630,5 @@ flowchart LR
 ### 7.3 开发与检查流程
 
 1. 每次从最新 `origin/main` 拉小分支，按 [项目规则](../../AGENTS.md) 先写 1–3 个能复现问题的边界回归测试再改代码。
-2. 所有 Cargo 命令走 `python -m tools.cargo_run -- <参数>`；新增测试模块后运行 `python -m tools.group_tests tag` 归组到 [src/Cargo.toml](../../src/Cargo.toml)。
+2. 所有 Cargo 命令走 `python -m tools.cargo_run -- <args>`；新增测试模块后运行 `python -m tools.group_tests tag` 归组到 [src/Cargo.toml](../../src/Cargo.toml)。
 3. 改过快照结构跑 [snapshot-layout.rs](../../src/bin/snapshot-layout.rs) 与存读档测试；改过热路径跑 `--release` `sim-bench` 前后对照；涉及 Phobos/原版流程时开启 `VERA20K_REQUIRE_RETAIL_INI=1` 和 `VERA20K_REQUIRE_RETAIL_ASSETS=1`，确认零 `SKIPPED`。
