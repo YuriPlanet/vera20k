@@ -95,7 +95,15 @@ fn award_kill_experience(
             .and_then(trainable_cost)
     } else {
         // Branch 4: an occupied building pays the occupant at its fire index.
-        combat_weapon::firing_occupant_id(killer, killer_type).and_then(|occupant| {
+        // NPATCH (#2982, NPExt changelog item 66): FireAt already advanced the
+        // index past the shooter, so stock pays the NEXT one in line. The
+        // shooter is the rotation slot one step back.
+        let occupant = if rules.npatch_fixes() {
+            combat_weapon::garrison_shooter_id(killer, killer_type)
+        } else {
+            combat_weapon::firing_occupant_id(killer, killer_type)
+        };
+        occupant.and_then(|occupant| {
             let occupant_type = interner.object_type(entities.get(occupant)?.type_ref(), rules)?;
             Some((occupant, recipient_cost(occupant, occupant_type)))
         })

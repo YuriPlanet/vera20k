@@ -167,6 +167,14 @@ The sections follow the behavior chains of #3024.
 
 ### Combat target, order, fire and damage eligibility
 
+- #2982 (NPExt changelog item 66): a garrison kill pays the shooter, not the
+  next occupant in line. FireAt advances the building's fire index before its
+  bullet kills (`0x006FF031..0x006FF085`), and Record_The_Kill's branch 4
+  (`0x00702F98..0x00702FEA`) reads that post-advance slot, so a lone occupant
+  could miss the award entirely. The shooter is the rotation slot one step
+  back. Occupants leaving between shot and kill keep the recorded stale-slot
+  residual.
+
 - #2937 (NPExt changelog item 41): the passive acquisition scan
   (`TechnoClass::Greatest_Threat @ 0x006F8DF0`'s candidate gates) refuses an
   invulnerable candidate. Native gates G1..G13 have no invulnerability arm —
