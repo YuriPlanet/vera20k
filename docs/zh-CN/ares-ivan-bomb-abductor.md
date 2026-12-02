@@ -1,71 +1,71 @@
 ---
 layout: default
-title: "可选的Ares伊万炸弹、绑架者和武器附加件"
+title: "可选的 Ares 伊万炸弹、绑架者与武器附加项"
 lang: zh-CN
 ---
 
-# 可选的Ares伊万炸弹、绑架者和武器附加件
+# 可选的 Ares 伊万炸弹、绑架者与武器附加项
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会按下下面的键。其他游戏会忽略它们并保留常规的 Crazy Ivan 炸弹、捕获和 FireAt 行为。
+当一局游戏启用 Ares（[Ares](ares.md)）时，下面的键在每个构建里都生效。其他游戏会忽略它们，保留原版的疯狂伊文炸弹、占领与 FireAt 行为。
 
 ```ini
-[MyBomber]                       ; rulesmd.ini 的 WeaponType、带 `IvanBomb=yes` 的 Warhead
-IvanBomb.Delay=200               ; 引信帧，否则 `[CombatDamage]IvanTimedDelay`
-IvanBomb.Damage=300              ; else IvanDamage
-IvanBomb.Warhead=SuperWH         ; 否则 IvanWarhead；none 不爆炸
-IvanBomb.DeathBomb=yes           ; 对敌人：无引信，随载体一起爆炸
-IvanBomb.DeathBombOnAllies=no    ; 对安放者的盟友同样
-IvanBomb.DestroysBridges=yes     ; 被炸的修桥小屋会放下其桥
+[MyBomber]                       ; rulesmd.ini 的 WeaponType；Warhead 带 IvanBomb=yes
+IvanBomb.Delay=200               ; 引信帧数，否则取 [CombatDamage]IvanTimedDelay
+IvanBomb.Damage=300              ; 否则 IvanDamage
+IvanBomb.Warhead=SuperWH         ; 否则 IvanWarhead；none 则什么都不炸
+IvanBomb.DeathBomb=yes           ; 对敌人：不设引信，随载体一起起爆
+IvanBomb.DeathBombOnAllies=no    ; 对安放者的盟友同样处理
+IvanBomb.DestroysBridges=yes     ; 被装炸弹的修桥小屋会放下它那座桥
 IvanBomb.Detachable=yes          ; no：工程师无法拆除
-IvanBomb.DetonateOnSell=yes      ; 被卖掉的载体炸弹会爆炸
-IvanBomb.TickingSound=MyTick     ; 否则 `[AudioVisual]BombTickingSound`；none 静默
-IvanBomb.AttachSound=MyAttach    ; else BombAttachSound
+IvanBomb.DetonateOnSell=yes      ; 卖掉载体时炸弹起爆
+IvanBomb.TickingSound=MyTick     ; 否则 [AudioVisual]BombTickingSound；none 静音
+IvanBomb.AttachSound=MyAttach    ; 否则 BombAttachSound
 IvanBomb.Image=MYCLOCK           ; 用 MYCLOCK.shp 代替 BOMBCURS.SHP
-IvanBomb.FlickerRate=8           ; else IvanIconFlickerRate
-IvanBomb.CanDetonateTimeBomb=yes ; else [CombatDamage]CanDetonateTimeBomb
-IvanBomb.CanDetonateDeathBomb=no ; else [CombatDamage]CanDetonateDeathBomb
+IvanBomb.FlickerRate=8           ; 否则 IvanIconFlickerRate
+IvanBomb.CanDetonateTimeBomb=yes ; 否则 [CombatDamage]CanDetonateTimeBomb
+IvanBomb.CanDetonateDeathBomb=no ; 否则 [CombatDamage]CanDetonateDeathBomb
 
 [MyGrabber]                      ; WeaponType
 Abductor=yes                     ; 目标进入开火者的货舱
 Abductor.ChangeOwner=no          ; yes：加入开火者的阵营
-Abductor.Temporal=no             ; yes：被传送抹除时改为绑架
-Abductor.AbductBelowPercent=1.0  ; 生命比例等于或低于此值时被带走
-Abductor.MaxHealth=0             ; 正数：至多这么多生命
+Abductor.Temporal=no             ; yes：改为在传送抹除目标时实施绑架
+Abductor.AbductBelowPercent=1.0  ; 生命比例低于或等于该值时被劫走
+Abductor.MaxHealth=0             ; 正数：生命至多这么多
 Abductor.Anim=WARPOUT            ; 在被绑架者处播放的 AnimType
 
 [MyGun]                          ; WeaponType
-ProjectileRange=10               ; Ranged= 子弹可飞行的格数
-ApplyDamage=                     ; yes/no：射击携带 Damage=；默认
+ProjectileRange=10               ; Ranged= 子弹最多可飞行的格数
+ApplyDamage=                     ; yes/no：射击是否携带 Damage=；取默认
                                  ; 除非 IsSonic= 或 UseFireParticles=
 
 [MyTank]                         ; TechnoType
 ImmuneToAbduction=no
-Passengers.BySize=yes            ; 货舱计入 Size=（仅此处绑架）
+Passengers.BySize=yes            ; 货舱按 Size= 计数（只有绑架走这里）
 ```
 
-## Ares游戏中的伊万炸弹
+## Ares 游戏里的伊万炸弹
 
-`PlantBomb` (Ares.dll 10055AE0) 会记住其炸弹上放置的武器，并且每个炸弹钩都会读取该武器的键而不是规则的键。任何安放炸弹的 Techno（0x438E86），以及目标单位 `(int)CellSpread` 环内每个 Techno 上的 `CellSpread` 0.5 或更多安放的弹头，但安放者 (10056AF0) 除外。Ares还更改了每种炸弹的三个原版规则：建筑物在被捕获时保留其炸弹（0x448277 在拆除后恢复），部署 MCV 或取消部署建筑物将其炸弹交给它原来的样子（10045A80），隐形安放者保留其炸弹的击杀记功（0x725961）。飞机在第十六帧检查（0x6FA4C6）上保留非法目标。
+`PlantBomb`（Ares.dll 10055AE0）会把安放时用的武器记在炸弹上，之后每个炸弹钩子都优先读该武器的键，而不是规则里的键。任何科技对象都能安放（0x438E86）；而 `CellSpread` 不小于 0.5 的弹头，会在目标格 `(int)CellSpread` 环内除安放者以外的每个科技对象上安放一枚（10056AF0）。Ares 还改了与炸弹有关的三条原版规则：建筑被占领时保留其炸弹（0x448277 跳过拆除继续执行），部署中的 MCV 或取消部署的建筑会把炸弹交给它变成的对象（10045A80），隐形的安放者仍保留炸弹的击杀记功（0x725961）。飞机在第十六帧的那次检查中保留非法目标（0x6FA4C6）。
 
-玩家在其自身上方的单独选定载体上的引爆是 gamemd 的 ([dormant-stock-rules.md](dormant-stock-rules.md#detonating-a-bomb-on-a-click))； Ares 在 What_Action 的入口处询问它（IvanBombsA 10056D30，钩子 0x6FFEC0），所以狂暴或扭曲的载体也会回答它，跳过原版档位（IvanBombsB 10056D70，钩子 0x6FFF9E），并且`TechnoExt::CanDetonateAttachedBomb`（100433A0）读取安放武器的`IvanBomb.CanDetonate*` 规则键。点击的狂暴和停用拒绝让它通过（0x51F1D8、0x7388EB、0x4D74EC）； VERA 的点击直接发送事件。
+玩家对单独选中、位于自身之上的载体执行引爆，走的是 gamemd 的流程（[dormant-stock-rules.md](dormant-stock-rules.md#detonating-a-bomb-on-a-click)）；Ares 在 What_Action 入口处就询问此事（IvanBombsA 10056D30，钩子 0x6FFEC0），所以狂暴中或被传送的载体也会有这个回答，并跳过原版的检查档位（IvanBombsB 10056D70，钩子 0x6FFF9E）；同时 `TechnoExt::CanDetonateAttachedBomb`（100433A0）读的是安放武器的 `IvanBomb.CanDetonate*`，而不是规则键。点击流程中针对狂暴与停用状态的拒绝会让它放行（0x51F1D8、0x7388EB、0x4D74EC）；VERA 的点击则直接发送事件。
 
 ## 绑架者
 
-`conductAbduction` (Ares.dll 10054A80) 运行将子弹捕捉到 Foot 目标 (0x46920B)，然后将其子弹中和，或者运行擦除其目标 (0x71AAAC) 的扭曲。它检查类型、弹头的 CanAffectHouse、铁幕、生命值和控制点 (CanHoldPassenger 100448E0)，停止目标并将其从其团队、捕获者、俘虏、扭曲链、生成和奴隶中释放，播放动画，可能会更改其所有者，将其从地图上删除并将其添加到控制点。敞篷绑架者的盟友绑架者作为骑手登机，其命令重置为警卫（SetInOpenTransport 0x710470）。
+`conductAbduction`（Ares.dll 10054A80）在两种情况下运行：子弹被弹开到 Foot 目标上（0x46920B），随后该子弹被中和；或者传送抹除了它的目标（0x71AAAC）。它会检查类型、弹头的 CanAffectHouse、铁幕、生命值与货舱（CanHoldPassenger 100448E0），停住目标并把它从小队、捕获者、俘虏、传送链、生成物与奴隶关系中释放，播放动画，可能改变其所有者，再把它移出地图并放进货舱。敞篷绑架者劫走的盟友会作为乘骑登车，其命令重置为 Guard（警戒，SetInOpenTransport 0x710470）。
 
-## VERA20K 拥有它的地方
+## VERA20K 的归属
 
-- `rules/ares_weapon.rs`：`AresIvanBomb`和`AresAbductor`（读取器10055520，构造器100548B0）； `rules/weapon_type.rs`：`ApplyDamage` 和`ProjectileRange`； `rules/object_type.rs`：两个 TechnoType 键。 `IvanBomb.Warhead` 和 `Abductor.Anim` 在有序处理器中解析；这两个提示与其他规则声音绑定。
-- `sim/bomb.rs`：安放、引信、爆炸、销售引爆、转移、时钟帧（100568C0）和引爆谓词（`bomb_detonate_action`）。 `sim/combat/fire_error.rs` 和工程师的光标并单击读取`Simulation::bomb_detachable`。
-- `sim/abduction.rs`：进行绑架； `sim/passenger.rs`：它的尾巴。
-- `sim/projectile.rs`：FireAt 子弹携带和消耗的射程。
-- `render/selection_overlay.rs` 和 `app/presentation/ui_overlays.rs`：`IvanBomb.Image` 艺术 (0x6F523C)。
+- `rules/ares_weapon.rs`：`AresIvanBomb` 与 `AresAbductor`（读取器 10055520，构造函数 100548B0）；`rules/weapon_type.rs`：`ApplyDamage` 与 `ProjectileRange`；`rules/object_type.rs`：两个 TechnoType 键。`IvanBomb.Warhead` 与 `Abductor.Anim` 在有序处理器里解析；两个提示音与其他规则音效一起绑定。
+- `sim/bomb.rs`：安放、引信、爆炸、出售时起爆、转移、时钟帧（100568C0）以及引爆判定（`bomb_detonate_action`）。`sim/combat/fire_error.rs` 与工程师的光标和点击都会读 `Simulation::bomb_detachable`。
+- `sim/abduction.rs`：conductAbduction；`sim/passenger.rs`：它的货舱收尾部分。
+- `sim/projectile.rs`：FireAt 子弹携带并消耗的射程。
+- `render/selection_overlay.rs` 与 `app/presentation/ui_overlays.rs`：`IvanBomb.Image` 的美术（0x6F523C）。
 
 ## 未涵盖
 
-- 在航空母舰或建筑母舰上引爆：它们的等级梯子无法到达 VERA (`app::input::context_order::self_detonates`) 中的档位。
-- 绑架生成或被奴役的单位、奴隶主的经理、运动重置和建筑物绑架者的被吸收旗帜（参见`sim/abduction.rs`）。触发事件 0x47..0x4A 位于 [ares-triggers.md](ares-triggers.md) 中。
-- `Cursor.Attack`/`Cursor.AttackOutOfRange`：没有 Ares `[MouseCursors]` 表来命名游标。
-- 当销售的炸弹摧毁了所售物品时，销售就停止了。
+- 对飞机或建筑载体执行引爆：它们的类继承链在 VERA 里到不了那个档位（`app::input::context_order::self_detonates`）。
+- 对生成物或被奴役单位的绑架、奴隶主的管理器、移动器重置，以及建筑绑架者的 Absorbed 标志（见 `sim/abduction.rs`）。触发事件 0x47..0x4A 在 [ares-triggers.md](ares-triggers.md)。
+- `Cursor.Attack`/`Cursor.AttackOutOfRange`：没有 Ares 的 `[MouseCursors]` 表可供光标取名。
+- 出售时炸弹若炸毁了被出售对象，出售就到此为止。

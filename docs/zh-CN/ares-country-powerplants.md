@@ -1,28 +1,28 @@
 ---
 layout: default
-title: "Ares之国AI发电厂"
+title: "Ares 国家 AI 电厂"
 lang: zh-CN
 ---
 
-# Ares之国AI发电厂
+# Ares 国家 AI 电厂
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-Ares 取代了电脑阵营在电力不足时选择其拼接发电厂的方式并将其纳入其基本计划，并 `[Country] AI.PowerPlants=` 列出了该阵营的候选者。每个构建都会在发布 `ares.mix` ([Ares](ares.md)) 的游戏中执行此操作；其他游戏保留选股权。
+当电脑阵营电力不足、需要往基地计划里拼接一座电厂时，Ares 替换了它的挑选方式，`[Country] AI.PowerPlants=` 则列出该阵营的候选。随游戏提供 `ares.mix` 时，每个构建都这样做（[Ares](ares.md)）；其他游戏保留原版的挑法。
 
-|关键|分辨率|
+| 键 | 取值方式 |
 | --- | --- |
-| `AI.PowerPlants=` | 列表非空时由 `HouseTypeExt::GetPowerplants @ 0x1001BD20` 回答该国家的列表，否则用阵营的 `[General]` 电厂：阵营 0 为 `GDIPowerPlant=`，阵营 1 为 `NodRegularPower=` 再 `NodAdvancedPower=`，阵营 2 为 `ThirdPowerPlant=`，更后的阵营没有。通用国家读取器 `0x1001C5D0` 在每一轮（`0x1001C60C`）读取它，紧接一次性的 `ParentCountry=` 复制（`0x1001BDC0`），因此子国自己的列表会替换继承来的列表，地图也可以设置它。 |
+| `AI.PowerPlants=` | 列表非空时由 `HouseTypeExt::GetPowerplants @ 0x1001BD20` 返回该国家的列表，否则用该阵营的 `[General]` 电厂：阵营 0 取 `GDIPowerPlant=`，阵营 1 先取 `NodRegularPower=` 再取 `NodAdvancedPower=`，阵营 2 取 `ThirdPowerPlant=`，更靠后的阵营没有。通用国家读取器 `0x1001C5D0` 在每一趟读取中都读它（`0x1001C60C`），紧跟在一次性的 `ParentCountry=` 拷贝（`0x1001BDC0`）之后，因此子国自己的列表会替换继承来的列表，地图也能设置它。 |
 
-消费者是`AI_Choose_Building`的电源接头：安装的DLL在`0x4FE782`（主体`0x1001DDC0`）处为每个阵营修补六个字节，包括原版边索引分支。替换保留 Ares CanBuild (`0x10021B00`) 回答 1 且阵营拥有其先决条件 (`0x10021CA0`) 的候选人，在 Scenario+`0x218` 上绘制一次 `Randomizer(0, count-1)` 并拼接该条目；对于一名幸存者，抽签不会从流中获取任何内容。当没有幸存下来时，它会拼接第一个候选者并记录“回落到第一个”。该选择会移动模拟器的 RNG 流，因此列表会进入 `ares-country-powerplants-v1` 下的状态哈希。
+使用它的是 `AI_Choose_Building` 的电源拼接：安装的 DLL 为每个阵营在 `0x4FE782` 处改写六个字节（主体 `0x1001DDC0`），原版的阵营索引分支也一并覆盖。替换后的逻辑保留 Ares CanBuild（`0x10021B00`）回答 1、且阵营已拥有其先决条件（`0x10021CA0`）的候选，在 Scenario+`0x218` 上抽取一次 `Randomizer(0, count-1)` 并拼接该条；若只剩一个候选，这次抽取不从随机流里取任何东西。一个都不剩时，它拼接第一个候选并记录 “Fall back to the first one”。这个选择会移动模拟器的 RNG 流，因此该列表以 `ares-country-powerplants-v1` 的名义进入状态哈希。
 
-对于原版数据，没有国家设定键，因此拥有战斗实验室（NANRCT 的 `Prerequisite=NATECH,NACNST`）的苏联电脑玩家随机拼接核反应堆或特斯拉反应堆，而原版 gamemd 总是拼接 NAPOWR。
+在原版数据里没有任何国家设置该键，因此拥有战斗实验室（NANRCT 的 `Prerequisite=NATECH,NACNST`）的苏联电脑阵营会随机拼接核反应堆或特斯拉反应堆，而原版 gamemd 总是拼接 NAPOWR。
 
-## 消费者
+## 使用方
 
-- `sim::ai_base_building::power_plant_to_splice`：在原版短功率门（`0x4FE74D..0x4FE77C`）之后，它向`RuleSet::ares_power_plants`询问候选者，并通过`production::can_build`和`production::owns_prerequisites`过滤它们，然后如上所述进行抽选或回落。
+- `sim::ai_base_building::power_plant_to_splice`：经过原版的电力不足门控（`0x4FE74D..0x4FE77C`）后，它向 `RuleSet::ares_power_plants` 取候选，用 `production::can_build` 与 `production::owns_prerequisites` 过滤，再按上面的规则抽取或回落。
 
 ## 残留
 
-- 完全没有候选项的阵营（一侧超过 2，或未设置 `[General]` 发电厂）本身就是一个致命错误 (`0x1001DEF6`)； VERA 不拼接任何东西。
-- 后备的调试日志行不会被写入。
+- 完全没有候选的阵营（阵营号超过 2，或 `[General]` 电厂未设置）在原生代码里是致命错误（`0x1001DEF6`）；VERA 则不拼接任何东西。
+- 回落时的调试日志行不会写出。

@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第九十八轮：同时整页重写 `ares-ivan-bomb-abductor.md` 与 `ares-country-powerplants.md`——前者修 `每个版本都会按下下面的键`→每个构建都生效、`常规的 Crazy Ivan`→原版疯狂伊文、`被卖掉的载体炸弹`→卖掉载体时炸弹起爆、`货舱`统一（原译 `控制点`）、`等级梯子`→类继承链、`奴隶主的经理`→奴隶主的管理器、`被吸收旗帜`→Absorbed 标志，并把回退日志还原为英文原文 `Fall back to the first one`；后者把标题 `Ares之国AI发电厂` 改为“Ares 国家 AI 电厂”、表头 `关键/分辨率`→`键/取值方式`、`选股权`→原版挑法、`电源接头`→电源拼接、`消费者`→使用方、`一名幸存者`→只剩一个候选。指标：伊万页 8→4，国家电厂页 8→3。
 - 第九十七轮：同时整页重写 `dormant-stock-rules.md` 与 `phobos-power-plant-enhancer.md`——前者把标题 `原版规则原版业被淘汰` 改为“原版规则中未被启用的键”，修 `内脏类`→变异体、`书籍中的每个杀戮方式都是错误的`→把每次击杀都记反了、`最后一个`→后进先杀、`掉落航母的计划令牌`→丢弃载体的计划令牌、`未代表`→未实现、`共享一个单位`→共占一格；后者修 `进行建造`→构建、`增强剂`统一为增强器、`工厂`→电厂、`阵营权力评估`→阵营电力评估、`脱离困境`→离开 Limbo、`两人同意`→两者一致、`会砍掉`→做截断。指标：休眠规则页 8→2，电厂增强器页 8→6（长定语串，可接受）。
 - 第九十六轮：同时整页重写 `phobos-ore-spawners.md` 与 `map-format.md`——前者修 `单位`→格子（cell 全页误作单位）、`承认`→被接受、`固定到`→钳制、`金额`→增量、`本地取消引用`→原生解引用、`原始/原版`混用，并补回“第一个值也不抽取”的并列结构；后者修表格首行丢失的 `512 × 512 字节`、`原创`→原版、`航点`统一为路径点、`主小区`→主基地格、`单位标签`→格子标记、`创作的地图`→制作好的地图、`覆盖包`→覆盖物包。指标：矿石生成器页 8→4，地图格式页 8→2。
 - 第九十五轮：同时整页重写 `auto-repair.md` 与 `phobos-infantry-auto-deploy.md`——前者修 `排序 16 个建筑物`（order 被译成排序）、`每隔一个值`、`咔哒声`、`赶上的游戏`、`比赛`→对局，补回“按 Esc 打开的菜单”这一漏译条件；后者修 `本地人`→原生、`大门`→门控、`触手可及`→射程内、`一个端口`→唯一移植、`随机范围`→RandomRanged 抽取、`被 arm 丢弃`。指标：自动修复页 9→4，自动部署页 9→3。
@@ -718,7 +719,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 042 · `docs/zh-CN/ares-country-powerplants.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：Ares之国AI发电厂
+- 标题：Ares 国家 AI 电厂
 - 源文：`docs/ares-country-powerplants.md`
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -1206,7 +1207,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 ### 078 · `docs/zh-CN/ares-ivan-bomb-abductor.md`
 **⚠ 需复核** · 中文 · translation
 
-- 标题：可选的Ares伊万炸弹、绑架者和武器附加件
+- 标题：可选的 Ares 伊万炸弹、绑架者与武器附加项
 - 源文：`docs/ares-ivan-bomb-abductor.md`
 - 需复核：
   - 第 1 个代码块内容与源文不同
@@ -4551,7 +4552,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4597,7 +4598,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
