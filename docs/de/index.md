@@ -49,7 +49,7 @@ Gleicher Zustand, gleiche Eingaben und gleicher Zufalls-Seed müssen auf jeder P
 Im normalen Spiel wird der gesamte Zustand alle 15 Frames für das Diagnose-Replay-Log gehasht; Tests und Benchmarks können jeden Frame hashen. Der Mehrspielermodus hat eine eigene Synchronisations-Prüfsumme pro Frame; Berechnung, Austausch und Vergleich übernehmen die Zuständigen für Simulation, Sitzung und Netzwerkbefehl.
 ## Funktionsübersicht
 
-- [Kampagnenserien](campaign-manifest.md) beschreibt Etappen, Rollen, Übertragung, lokale Prüfung und RaumEinrichtung.
+- [Kampagnenserien](campaign-manifest.md) beschreibt Etappen, Rollen, Übertragung, lokale Prüfung und Raumeinrichtung.
 - [Automatische Reparatur](auto-repair.md): In den Optionen aktivieren, dann reparieren sich beschädigte Gebäude selbst.
 - [Farbsehfilter](color-vision-config.md): die Option `[VERA] ColorVisionMode=` für Daltonisierung des gesamten Viewports.
 - [Endspielbildschirme](ini-end-game-screens.md): Urteilskarte, ihr Thema und die eigene Grafik der Punktetabelle.
@@ -58,7 +58,7 @@ Im normalen Spiel wird der gesamte Zustand alle 15 Frames für das Diagnose-Repl
 - [Gesundheitsstreifen-Modi](health-bars.md): die Client-Option `[VERA] HealthBars=`.
 - [RA2-Modus](ra2-mode.md): in den Optionen aktivieren; der nächste Start spielt das Original-Red-Alert-2.
 - [Lobby-Spielerfarben](skirmish-colors.md): die dreißig Farben der Lobby und `[SkirmishColors]` für eigene.
-- [Schnittstellenlayout](interface-layout.md): `veraui.ini`, eigene Plätze für Seitenleiste, Kommandozeile und deren Teile.
+- [Schnittstellenlayout](interface-layout.md): `veraui.ini`, eigene Plätze für Seitenleiste, Kommandoleiste und deren Teile.
 - [Computerspieler wählen den nächsten Feind](ai-nearest-enemy.md): `[General] AINearestEnemy=` verhindert, dass im Jeder-gegen-jeden der Mensch als Feind gewählt wird.
 - [Sprungjets landen neben einer besetzten Zelle](jumpjet-land-nearby.md): `[JumpjetControls] LandNearby=` schickt einen abgewiesenen Nighthawk auf die nächste freie Zelle.
 - [Weiche Jumpjet-Ausrichtung](jumpjet-smooth-facing.md): `[JumpjetControls] SmoothFacing=` verhindert das Rucken des Rumpfs beim Start und Entladen.

@@ -106,7 +106,7 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 | **固定大小数组** | `options_profile.rs:363-371`：`vera: [...; 31]`，最后附加键 |
 | 事件链 | `src/app/persistence/options/launcher.rs:24-66`, `:101-148`, `:157-234`; `src/app/shell_main_menu.rs:86-242` |
 | 每帧访问器 | `src/app/state.rs:62-66`（`health_bar_mode()` 是模板） |
-| 国际化 | `src/i18n/vera20k.*.ini`（10 个文件）； 7 个新按键（标签、帮助、5 行）； `VERA:` 前缀；如果一种语言缺少一种语言，`src/i18n/mod.rs:1426-1432` 就会失败 |
+| 国际化 | `src/i18n/vera20k.*.ini`（10 个文件）；7 个新键（标签、帮助、5 行）；`VERA:` 前缀；`src/i18n/mod.rs:1426-1432` 在某种语言缺少其中一个键时报错 |
 
 检查代码时发现两个不明显的约束：
 

@@ -86,7 +86,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `4521C8` | BuildingClass_Disable_Temporal_Factories | `10013FA0` | ported: `ObjectSubstrate::set_building_online_for_temporal` queues the refresh, run before the factory sweep (`Simulation::ares_refresh_temporal_factories`) |
 | `452210` | BuildingClass_Enable_TogglePower | `10013FB0` | zu erzwingen |
 | `452218` | BuildingClass_Enable_Temporal_Factories | `10013FA0` | portiert: mit `4521C8`. LetGo (0x71ABC0) wird von ca. 15 Aufrufseiten ohne Regeln ausgeführt, sodass die Aktualisierung auf den Sweep wartet. Eine Warteschlangenreihenfolge dazwischen liest den alten Hold |
-| `452287` | BuildingClass_GoOnline_TogglePower | `10014090` | auf |
+| `452287` | BuildingClass_GoOnline_TogglePower | `10014090` | portiert: GoOnline zeichnet TogglePower_HasPower auf (`building_power`) |
 | `452393` | BuildingClass_GoOffline_TogglePower | `10014070` | portiert: GoOffline zeichnet es auf |
 | `454BF7` | BuildingClass_UpdatePowered_NeedsEngineer | `100145F0` | portiert: dasselbe im Power-Update (`update_building_anim_power`) |
 | `4555D5` | BuildingClass_IsPowerOnline_KeepOnline | `100140B0` | früher portiert |

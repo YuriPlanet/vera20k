@@ -106,7 +106,7 @@ Das frühere Problem „zwei nicht übereinstimmende Matrixmodelle“ wird durch
 | **Array fester Größe** | `options_profile.rs:363-371`: `vera: [...; 31]`, Schlüssel zuletzt angehängt |
 | Ereigniskette | `src/app/persistence/options/launcher.rs:24-66`, `:101-148`, `:157-234`; `src/app/shell_main_menu.rs:86-242` |
 | Pro-Frame-Accessor | `src/app/state.rs:62-66` (`health_bar_mode()` ist die Vorlage) |
-| i18n | fehlt |
+| i18n | `src/i18n/vera20k.*.ini` (10 Dateien); 7 neue Schlüssel (Label, Hilfe, 5 Zeilen); `VERA:`-Präfix; `src/i18n/mod.rs:1426-1432` schlägt fehl, wenn einer Sprache ein Schlüssel fehlt |
 
 Bei der Überprüfung des Codes wurden zwei nicht offensichtliche Einschränkungen festgestellt:
 
