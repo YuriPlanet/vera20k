@@ -260,6 +260,15 @@ The sections follow the behavior chains of #3024.
   suicide, and the arm treats the fired slot as numbered under the switch;
   the shot is not launched, so the Terrorist and the IFV passenger keep
   their native single blast. Stock is unchanged.
+- #2944 (NPExt changelog item 14): a wave keeps FireAt's weapon index and
+  its ongoing geometry re-reads that slot's `GetFLH`, not the hardcoded
+  `GetFLH(0)` (`0x00762AF0`, `0x00762CA9`); the sonic cell damage
+  (`WaveClass::DamageArea @ 0x0075F330`, `0x0075F395`) reads that slot's
+  `AmbientDamage` and warhead; and the radiation beam's `SpawnRadBeam`
+  anchor (`0x006FD620`) follows the firing slot. Retail reaches the FLH
+  arm through `TELE`'s Secondary `MagneShake` and the FV's `Weapon10/11`;
+  the sonic arm is dormant in retail data. Stock keeps the primary and the
+  wave's index stays unset, so the stock state hash does not change.
 - #2949 (NPExt changelog item 43): a Unit's `Burst=1` shot consumes a
   two-slot parity, so the FLH lateral mirror alternates the Aegis's missile
   launches; native's remainder wrapped the index to 0 and every shot left

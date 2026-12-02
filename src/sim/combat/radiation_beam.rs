@@ -119,8 +119,9 @@ pub(crate) fn create(
     fired_weapon: Option<(i32, &crate::rules::weapon_type::WeaponType)>,
 ) {
     // Ares TechnoClass_FireRadBeam1 (Ares.dll 10056010, hook 0x6FD64A)
-    // replaces the pushed GetFLH index0 with FireAt's weapon index.
-    let flh_index = if rules.ares() {
+    // replaces the pushed GetFLH index0 with FireAt's weapon index. NPatch
+    // item 14 (#2944) adopts the same index for the beam's anchor.
+    let flh_index = if rules.ares() || rules.npatch_fixes() {
         fired_weapon.map_or(0, |(index, _)| index)
     } else {
         0

@@ -450,6 +450,7 @@ pub(crate) fn commit_fired_wave(
         rules,
         event,
         wave_type,
+        weapon_index,
     ) {
         // Ares CreateWave (Ares.dll 10055160) stores the BYTE weapon index
         // in the owner's TechnoExt before the constructor runs.
@@ -491,6 +492,7 @@ pub(super) fn prepare_fired_wave(
     rules: &RuleSet,
     event: &SimFireEvent,
     wave_type: u8,
+    weapon_index: i32,
 ) -> Option<crate::sim::wave::Wave> {
     // Only Ares (TechnoClass_Fire_OtherWaves 10056E60) creates the TS
     // laser types 1 and 2.
@@ -538,6 +540,14 @@ pub(super) fn prepare_fired_wave(
             target,
             event.fire_coord,
         )
+    };
+    // NPatch item 14 (#2944): the wave carries FireAt's weapon index so its
+    // geometry and sonic damage do not fall back to slot 0. Stock keeps
+    // `None`, so the hardcoded primary and the state hash stand.
+    let wave = if rules.npatch_fixes() {
+        wave.with_emitting_weapon_index(weapon_index)
+    } else {
+        wave
     };
     Some(wave)
 }
@@ -792,12 +802,32 @@ impl Simulation {
                 };
                 // Ares WaveClass_DamageCell (Ares.dll 10056FA0, hook
                 // 0x75F38F) skips GetWeapon(0) for the wave's own weapon.
+                // NPatch item 14 (#2944) re-selects the emitting FireAt slot;
+                // a slot with no weapon aborts the area like a null
+                // GetWeapon result, without falling back to the primary.
                 let weapon_name = match request.ares_weapon {
                     Some(weapon) => Some(self.interner.resolve(weapon)),
-                    None => crate::sim::combat::combat_weapon::primary_for_tier(
-                        object_type,
-                        firer.veterancy.rank(),
-                    ),
+                    None => {
+                        let emitting = rules.npatch_fixes().then(|| {
+                            self.waves
+                                .get(request.wave_id)
+                                .and_then(|wave| wave.emitting_weapon_index())
+                        });
+                        match emitting {
+                            Some(Some(index)) => {
+                                crate::sim::combat::combat_weapon::weapon_for_index(
+                                    object_type,
+                                    firer.veterancy.rank(),
+                                    index,
+                                )
+                                .and_then(|record| record.weapon_id)
+                            }
+                            _ => crate::sim::combat::combat_weapon::primary_for_tier(
+                                object_type,
+                                firer.veterancy.rank(),
+                            ),
+                        }
+                    }
                 };
                 let Some(weapon) = weapon_name.and_then(|name| rules.weapon(name)) else {
                     break;
