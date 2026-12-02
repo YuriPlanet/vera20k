@@ -52,30 +52,36 @@ pub(crate) fn lobby_refused_option(
     Some(line)
 }
 
-/// A lobby from before the room's Building Production Queue refuses options
-/// that carry it, whether or not it lists matches: the host turns the queue
-/// off and sends its options again. `None` when the refused options did not
-/// carry it, so the refusal stands.
-pub(crate) fn lobby_refused_building_queue(
+/// A lobby from before the room's newest options, No Harvester Auto-Attack
+/// and the Building Production Queue, refuses options that carry them,
+/// whether or not it lists matches: the host turns the newest it sends off,
+/// No Harvester Auto-Attack first, and sends its options again. `None` when
+/// the refused options carried neither, so the refusal stands.
+pub(crate) fn lobby_refused_newest_option(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
 ) -> Option<&'static str> {
-    let line = refused_building_queue(session)?;
+    let line = refused_newest_option(session)?;
     actions::queue(protocol, NetworkSetupRequest::PublishOptions);
     Some(line)
 }
 
-fn refused_building_queue(session: &mut MatchSession) -> Option<&'static str> {
+fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
     if !session.host() {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    if !options.host_rules.building_production_queue {
+    let line = if options.no_harvester_auto_attack {
+        options.no_harvester_auto_attack = false;
+        "VERA:NoHarvesterAutoAttackNotTaken"
+    } else if options.host_rules.building_production_queue {
+        options.host_rules.building_production_queue = false;
+        "VERA:BuildingQueueNotTaken"
+    } else {
         return None;
-    }
-    options.host_rules.building_production_queue = false;
+    };
     session.set_network_options(options).ok()?;
-    Some("VERA:BuildingQueueNotTaken")
+    Some(line)
 }
 
 fn refused_room_rule(
@@ -375,29 +381,38 @@ pub(super) fn team_colors(
 mod tests {
     use super::*;
 
-    /// Any lobby that refuses options carrying the building queue may be
-    /// from before it, so the host drops the queue and keeps its other rules;
-    /// a refusal of options without it stands.
+    /// Any lobby that refuses options carrying the room's newest options may
+    /// be from before them, so the host drops No Harvester Auto-Attack, then
+    /// the building queue, and keeps its other rules; a refusal of options
+    /// without them stands.
     #[test]
-    fn a_refused_building_queue_is_dropped_and_the_other_rules_kept() {
+    fn refused_newest_options_are_dropped_newest_first_and_the_other_rules_kept() {
         use crate::app::match_runtime::session::NetworkReturnContext;
         let rooms = crate::test_fixture::json("tests/fixtures/lobby/options.json");
         let mut launch: SkirmishLaunchSession =
             serde_json::from_value(rooms["rooms"]["generated_map_for_thirty"]["launch"].clone())
                 .unwrap();
+        launch.options.no_harvester_auto_attack = true;
         launch.options.host_rules.building_production_queue = true;
         launch.options.host_rules.superweapon_limit = 7;
         let mut room = MatchSession::default();
         room.enter_network(NetworkReturnContext::Wol);
         room.accept_network_setup(launch, true, None, true).unwrap();
         assert_eq!(
-            refused_building_queue(&mut room),
+            refused_newest_option(&mut room),
+            Some("VERA:NoHarvesterAutoAttackNotTaken")
+        );
+        let options = &room.network_setup().unwrap().options;
+        assert!(!options.no_harvester_auto_attack);
+        assert!(options.host_rules.building_production_queue);
+        assert_eq!(
+            refused_newest_option(&mut room),
             Some("VERA:BuildingQueueNotTaken")
         );
         let rules = &room.network_setup().unwrap().options.host_rules;
         assert!(!rules.building_production_queue);
         assert_eq!(rules.superweapon_limit, 7);
-        assert_eq!(refused_building_queue(&mut room), None);
+        assert_eq!(refused_newest_option(&mut room), None);
     }
 
     #[test]

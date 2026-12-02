@@ -199,7 +199,9 @@ mod tests {
                 let expected =
                     !already_upgraded && (rules.ares() || category != EntityCategory::Aircraft);
                 let slot = super::super::pickup::multiplayer_eligible_slot(
-                    &sim,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
                     &rules,
                     id,
                     LandType::Clear.as_index(),

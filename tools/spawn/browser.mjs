@@ -56,15 +56,15 @@ const players = sources.length;
 const retail = files(resolve(opts.ra2));
 const modFiles = opts.mod ? files(resolve(opts.mod)) : [];
 const modName = opts.mod ? resolve(opts.mod).split(sep).pop() : '';
-// A --threads package needs shared memory, so the pages are cross-origin
-// isolated (as tools/wasm/serve.py serves them) and start the worker pool.
+// Every package reads the retail files through shared memory
+// (src/web/retail_reader.js), so the pages are cross-origin isolated (as
+// tools/wasm/serve.py serves them); a --threads package also starts the
+// worker pool.
 const threads = readFileSync(join(resolve(opts.dist), 'pkg', 'vera20k.js'), 'utf8').includes('initThreadPool');
 // SIM_THREAD=1|always, or one value per source (`always,0`): a --threads
 // page's simulation worker setting (set_simulation_thread); off by default.
 const simThreads = threads && process.env.SIM_THREAD ? process.env.SIM_THREAD.split(',') : [];
-const isolation = threads
-  ? { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' }
-  : {};
+const isolation = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' };
 const done = new Map();
 const played = new Set();
 const log = (...args) => console.log(new Date().toISOString(), ...args);

@@ -68,8 +68,6 @@ use crate::skirmish_launch::{
 };
 
 use self::player_name::inactive_ai_team_default;
-#[cfg(test)]
-use self::trackbars::CREDITS_MAX;
 use super::layout::{ChooseMapModalButton, SkirmishCheckboxId, SkirmishTrackbarId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +78,8 @@ pub enum OwnerDrawButton {
     GameOptions,
     /// VERA's Setups: the page that saves and loads named setups.
     Setups,
+    /// VERA's Switch Layout, on the wide page alone.
+    SwitchLayout,
     Back0x5c0,
 }
 
@@ -93,6 +93,8 @@ pub enum SkirmishShellAction {
     GameOptions,
     /// The app owns the saved setups.
     Setups,
+    /// The profile keeps the wide page's layout.
+    SwitchLayout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -365,6 +365,12 @@ impl PreparedSavedGame {
             Some(&theater.iso_palette),
             Some(&theater.unit_palette),
             Some(&theater.tiberium_palette),
+            // The browser build's: rubble for the match's building types alone.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            Some(&crate::render::sprite_atlas_demand::sim_match_object_types(
+                &world.simulation,
+                rules,
+            )),
         );
         let mut presentation = init_helpers::finish_presentation_assets(
             gpu,

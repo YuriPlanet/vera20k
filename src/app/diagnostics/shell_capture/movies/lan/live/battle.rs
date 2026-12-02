@@ -1623,8 +1623,15 @@ impl BattleOpening {
                         "SELL did not retain selling producer and unfinished head/successor"
                     );
                     observation.refund = Some(
-                        crate::sim::production::techno_refund(sim, rules, producer)
-                            .context("live seller refund")?,
+                        crate::sim::production::techno_refund(
+                            sim.entities(),
+                            sim.interner(),
+                            sim.session(),
+                            sim.houses(),
+                            rules,
+                            producer,
+                        )
+                        .context("live seller refund")?,
                     );
                     observation.crew_count = Some(usize::try_from(
                         sim.building_survivor_count(rules, producer),

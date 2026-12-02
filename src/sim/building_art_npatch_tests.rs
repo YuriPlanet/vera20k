@@ -4,6 +4,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 
 /// NPatch (NPExt bug-fix changelog item 95, issue #2971): a tech building's
 /// active animations start once a non-passive house owns it. Native fills
@@ -73,7 +74,33 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
         .unwrap()
         .health
         .set_for_test(250);
-    sim.refresh_building_damage_state(derrick, &rules);
+    refresh_building_damage_state(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        derrick,
+        &rules,
+    );
     assert!(
         pump(&sim, derrick).is_none(),
         "damage alone does not start the pump"
@@ -84,7 +111,33 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
         .unwrap()
         .health
         .set_for_test(1000);
-    sim.refresh_building_damage_state(derrick, &rules);
+    refresh_building_damage_state(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        derrick,
+        &rules,
+    );
     // An engineer's capture through the ownership chokepoint starts it.
     sim.change_owner_with_rules(
         derrick,
@@ -152,7 +205,7 @@ fn npatch_capture_drops_attackers_that_still_target_the_building() {
     .unwrap();
     rules.set_npatch_for_test(true);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 41);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let building = sim
         .spawn_object("GAPILE", "Russians", 10, 10, 0, &rules)

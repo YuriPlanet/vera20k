@@ -22,6 +22,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::hud_paint::{HudPaint, Material};
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text_reveal::PathAReveal;
 use crate::ui::shell::geom::{RETAIL_SCALE, RectPx, ShellScale};
 use crate::ui::shell::in_game_shell::{FOOTER, TITLE};
@@ -127,6 +128,12 @@ pub(crate) fn render_keyboard_shell(
         .skirmish_shell_chrome
         .as_ref()
         .expect("A3 control art");
+    let wide_panel = (!active && layout.is_wide()).then(|| {
+        crate::ui::skirmish_shell::compute_layout_on(layout.scale, width as u32, height as u32)
+    });
+    let wide_background = wide_panel.as_ref().map(|common| {
+        super::launcher_options::wide_background(WidePage::Options, common)
+    });
     // In game Back is a node on the right panel's type-2 art.
     let mut side = None;
     let mut art = if active {
@@ -142,7 +149,13 @@ pub(crate) fn render_keyboard_shell(
             ),
             clip: RectPx::new(0, 0, width, height),
         });
-        in_game_shell::background_instances(sidebar, shell.layout, width, height)
+        in_game_shell::background_instances(renderer, frontend, match_state, sidebar, &shell)
+    } else if let Some(common) = &wide_panel {
+        let mut art = super::launcher_options::wide_panel_instances(atlas, common);
+        if !leaving {
+            super::modals::push_wide_shades(&mut art, atlas, &layout.wide_grounds());
+        }
+        art
     } else {
         super::launcher_options::launcher_background_instances(
             atlas,
@@ -180,7 +193,10 @@ pub(crate) fn render_keyboard_shell(
                 label: "Keyboard A3",
             },
             ShellFrameArt::Launcher,
-            ShellFrameOverlay::default(),
+            ShellFrameOverlay {
+                wide_background,
+                ..Default::default()
+            },
             in_game_shell::ShellFrameCursor::Visible,
         )?;
         platform.window.request_redraw();
@@ -337,6 +353,7 @@ pub(crate) fn render_keyboard_shell(
     let overlay = ShellFrameOverlay {
         controls: popup,
         texts: popup_texts,
+        wide_background,
         ..Default::default()
     };
     in_game_shell::render_shell_frame(

@@ -22,6 +22,29 @@ use super::{
     LifecycleOutput, NULL_TARGET_CELL_SENTINEL, PointerExpiryControl, TargetingSweepReceipt,
     UninitContext, object_get_coords_cell,
 };
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::airstrike::airstrike_detach_preserves_target;
+use crate::sim::airstrike::airstrike_pointer_expired;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::particles::ParticleSystemStore;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::spawn_manager::SpawnManagerStore;
+use crate::sim::temporal::temporal_pointer_expired;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::alpha_shape::AlphaShapes;
+use crate::sim::world::disk_laser::detach_disk_lasers;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
+use crate::sim::world::spotlight::SpotlightStore;
+use crate::sim::world::spotlight::spotlight_alive;
+use crate::sim::world::spotlight::spotlight_object_coord;
+use crate::sim::world::techno_ai::release_batched_scan_pick;
 
 impl Simulation {
     /// What `listener` holds that its pointer-expiry forwards can change:
@@ -37,9 +60,11 @@ impl Simulation {
     /// `0x007258D0` broadcast skips entities; the listener's fields are the truth.
     pub(in crate::sim::world) fn entity_expiry_holds(
         listener: &GameEntity,
+        listener_id: u64,
+        spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, |id| {
+        let _ = Self::entity_expiry_names(listener, listener_id, spawn_managers, |id| {
             name(id);
             ControlFlow::Continue(())
         });
@@ -49,6 +74,8 @@ impl Simulation {
     /// The ids [`Self::entity_expiry_holds`] names, to `name` until it breaks.
     fn entity_expiry_names(
         listener: &GameEntity,
+        listener_id: u64,
+        spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         listener.held_anims().try_for_each(&mut name)?;
@@ -128,10 +155,15 @@ impl Simulation {
             .try_for_each(&mut name)?;
         // The SpawnManager, CaptureManager and TemporalClass forwards act on
         // the listener's own expiry and on the ids they hold.
-        if let Some(manager) = &listener.spawn_manager {
+        if let Some(manager) = spawn_managers.get(listener_id) {
             manager.expiry_names().try_for_each(&mut name)?;
         }
-        if let Some(manager) = &listener.capture_manager {
+        // A fixture or a not-yet-mirrored cache may still name an id the store
+        // no longer has; naming extra ids only widens the listener index.
+        if let Some(manager) = listener.spawn_manager() {
+            manager.expiry_names().try_for_each(&mut name)?;
+        }
+        if let Some(manager) = listener.capture_manager() {
             manager.victims().try_for_each(&mut name)?;
         }
         listener
@@ -155,10 +187,11 @@ impl Simulation {
         listener: &GameEntity,
         listener_id: u64,
         expired_id: u64,
+        spawn_managers: &SpawnManagerStore,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, |id| {
+            || Self::entity_expiry_names(listener, listener_id, spawn_managers, |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
                 } else {
@@ -167,74 +200,81 @@ impl Simulation {
             })
             .is_break()
     }
+}
 
-    /// Each RNG stream's cursor, which every draw moves.
-    #[cfg(any(test, feature = "test-support"))]
-    fn rng_cursors(&self) -> [(u8, i32, i32); 3] {
-        [
-            self.scenario_rng.logical_state(),
-            self.main_rng.logical_state(),
-            self.mapgen_rng.logical_state(),
-        ]
-        .map(|view| (view.disabled, view.index_a, view.index_b))
-    }
+/// Each RNG stream's cursor, which every draw moves.
+#[cfg(any(test, feature = "test-support"))]
+fn rng_cursors(rng: &SimRng, main_rng: &SimRng, mapgen_rng: &SimRng) -> [(u8, i32, i32); 3] {
+    [
+        rng.logical_state(),
+        main_rng.logical_state(),
+        mapgen_rng.logical_state(),
+    ]
+    .map(|view| (view.disabled, view.index_a, view.index_b))
+}
 
-    /// Represented entries in global ObjectClass construction order, each
-    /// with the store it lives in. Stable IDs are monotonic and never reused,
-    /// so merging the separate Rust stores by ID reproduces the native
-    /// registration order without walking holes left by already-finalized
-    /// objects, and an ID's store never changes.
-    ///
-    /// gamemd-derived: active YR `ObjectClass` construction/destruction at
-    /// `0x005F3900` / `0x005F3B80` maintains the listener roster in object
-    /// construction order. Of the entities, it lists `entities` (ascending).
-    /// Test builds visit this roster; production builds visit the listeners
-    /// the expiry index finds, in the same order.
-    #[cfg(any(test, feature = "test-support"))]
-    fn removal_listener_order(&self, entities: Vec<u64>) -> Vec<(u64, ObjectKind)> {
-        let mut listeners = Vec::new();
-        for kind in ObjectKind::ALL {
-            match kind {
-                ObjectKind::Entity => listeners.extend(entities.iter().map(|&id| (id, kind))),
-                ObjectKind::Anim => {
-                    listeners.extend(self.substrate.anims.iter().map(|(&id, _)| (id, kind)));
-                }
-                ObjectKind::ParticleSystem => listeners.extend(
-                    self.substrate
-                        .particle_systems
-                        .iter()
-                        .map(|(&id, _)| (id, kind)),
-                ),
-                ObjectKind::Projectile => {
-                    listeners.extend(self.projectiles.iter().map(|(&id, _)| (id, kind)));
-                }
-                ObjectKind::Wave => {
-                    listeners.extend(self.waves.iter().map(|(&id, _)| (id, kind)));
-                }
-                ObjectKind::Terrain => {
-                    listeners.extend(self.terrain_objects.objects().keys().map(|&id| (id, kind)));
-                }
-                ObjectKind::Smudge => {
-                    if let Some(grid) = &*self.smudge_grid {
-                        listeners.extend(grid.objects().map(|(id, _)| (id, kind)));
-                    }
-                }
-                // ObjectClass's PointerExpired (`0x005F5230`), which these
-                // inherit, clears nothing these stores hold. A Spotlight's
-                // (`0x00436A00`) runs apart, for every expiry.
-                ObjectKind::VoxelAnim | ObjectKind::Particle | ObjectKind::Spotlight => {}
+/// Represented entries in global ObjectClass construction order, each
+/// with the store it lives in. Stable IDs are monotonic and never reused,
+/// so merging the separate Rust stores by ID reproduces the native
+/// registration order without walking holes left by already-finalized
+/// objects, and an ID's store never changes.
+///
+/// gamemd-derived: active YR `ObjectClass` construction/destruction at
+/// `0x005F3900` / `0x005F3B80` maintains the listener roster in object
+/// construction order. Of the entities, it lists `entities` (ascending).
+/// Test builds visit this roster; production builds visit the listeners
+/// the expiry index finds, in the same order.
+#[cfg(any(test, feature = "test-support"))]
+fn removal_listener_order(
+    anims: &AnimStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    smudge_grid_slot: &Option<SmudgeGrid>,
+    entities: Vec<u64>,
+) -> Vec<(u64, ObjectKind)> {
+    let mut listeners = Vec::new();
+    for kind in ObjectKind::ALL {
+        match kind {
+            ObjectKind::Entity => listeners.extend(entities.iter().map(|&id| (id, kind))),
+            ObjectKind::Anim => {
+                listeners.extend(anims.iter().map(|(&id, _)| (id, kind)));
             }
+            ObjectKind::ParticleSystem => {
+                listeners.extend(particle_systems.iter().map(|(&id, _)| (id, kind)))
+            }
+            ObjectKind::Projectile => {
+                listeners.extend(projectiles.iter().map(|(&id, _)| (id, kind)));
+            }
+            ObjectKind::Wave => {
+                listeners.extend(waves.iter().map(|(&id, _)| (id, kind)));
+            }
+            ObjectKind::Terrain => {
+                listeners.extend(terrain_objects.objects().keys().map(|&id| (id, kind)));
+            }
+            ObjectKind::Smudge => {
+                if let Some(grid) = smudge_grid_slot {
+                    listeners.extend(grid.objects().map(|(id, _)| (id, kind)));
+                }
+            }
+            // ObjectClass's PointerExpired (`0x005F5230`), which these
+            // inherit, clears nothing these stores hold. A Spotlight's
+            // (`0x00436A00`) runs apart, for every expiry.
+            ObjectKind::VoxelAnim | ObjectKind::Particle | ObjectKind::Spotlight => {}
         }
-        // Each store yields its IDs in order: the run-adaptive stable sort
-        // merges those runs instead of sorting from scratch.
-        listeners.sort_by_key(|&(stable_id, _)| stable_id);
-        debug_assert!(
-            listeners.windows(2).all(|pair| pair[0].0 != pair[1].0),
-            "object stable ID exists in more than one represented store"
-        );
-        listeners
     }
+    // Each store yields its IDs in order: the run-adaptive stable sort
+    // merges those runs instead of sorting from scratch.
+    listeners.sort_by_key(|&(stable_id, _)| stable_id);
+    debug_assert!(
+        listeners.windows(2).all(|pair| pair[0].0 != pair[1].0),
+        "object stable ID exists in more than one represented store"
+    );
+    listeners
+}
 
+impl Simulation {
     /// The detach-time targeting sweep: release every object currently shooting
     /// at `detach_id`, which is leaving play *while still alive*.
     ///
@@ -299,18 +339,23 @@ impl Simulation {
         // VERA-only: the sweep releases a batched target scan's pick as it
         // does a TarCom (`techno_ai::scan_batch`).
         if let TargetKind::Entity(target_id) = target {
-            self.release_batched_scan_pick(target_id);
+            release_batched_scan_pick(&mut self.scan_batch, target_id);
         }
         #[cfg(any(test, feature = "test-support"))]
         let mut cell_detaches = Vec::new();
         let mut listeners = EntityStore::descending_ids(|_| true);
         while let Some(listener_id) = listeners.next(&self.substrate.entities) {
             if let TargetKind::Entity(target_id) = target
-                && self.airstrike_detach_preserves_target(listener_id, target_id)
+                && airstrike_detach_preserves_target(&self.substrate, listener_id, target_id)
             {
                 continue;
             }
-            if !self.listener_targets(listener_id, target) {
+            if !listener_targets(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                listener_id,
+                target,
+            ) {
                 continue;
             }
 
@@ -327,7 +372,12 @@ impl Simulation {
                 crate::sim::aircraft::restart_patrol_after_restore(listener);
             }
 
-            let target_cleared = self.listener_targets(listener_id, target);
+            let target_cleared = listener_targets(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                listener_id,
+                target,
+            );
             if target_cleared {
                 self.assign_target_represented(listener_id, None, rules, effects)
                     .expect("detach sweep listener remains present for the target clear");
@@ -344,43 +394,52 @@ impl Simulation {
             }
             #[cfg(any(test, feature = "test-support"))]
             if let TargetKind::Entity(detach_id) = target {
-                self.trace_lifecycle_for_test(LifecycleTestEvent::DetachTargetingSweepVisited {
-                    detach_id,
-                    listener_id,
-                    restored,
-                    target_cleared,
-                });
+                trace_lifecycle_for_test(
+                    &mut self.lifecycle_test_events,
+                    LifecycleTestEvent::DetachTargetingSweepVisited {
+                        detach_id,
+                        listener_id,
+                        restored,
+                        target_cleared,
+                    },
+                );
             }
         }
         self.team_script_vm
-            .detach_target(target.into(), self.resolved_terrain.as_ref());
+            .detach_target(target.into(), self.map.resolved_terrain.as_ref());
         TargetingSweepReceipt {
             #[cfg(any(test, feature = "test-support"))]
             cell_detaches,
         }
     }
+}
 
-    /// Match the retained target identity, preserving Cell/Techno distinction.
-    /// The detach sweep `0x0070D4A0`'s TarCom test `CMP [ESI+0x2B4]` (`0x0070D539`).
-    fn listener_targets(&self, listener_id: u64, target: TargetKind) -> bool {
-        self.substrate
-            .entities
-            .get(listener_id)
-            .and_then(|listener| listener.attack_target.target())
-            .is_some_and(|held| {
-                //70D539 compares pointers, including fixed512 aliases and
-                //the one shared Dummy. Reading an already held Cell never
-                //restamps that Dummy's current coordinate.
-                if let (TargetKind::Cell(..), TargetKind::Cell(..), Some(terrain)) =
-                    (held, target, self.resolved_terrain.as_ref())
-                {
-                    held.cell_identity(terrain) == target.cell_identity(terrain)
-                } else {
-                    held == target
-                }
-            })
-    }
+/// Match the retained target identity, preserving Cell/Techno distinction.
+/// The detach sweep `0x0070D4A0`'s TarCom test `CMP [ESI+0x2B4]` (`0x0070D539`).
+fn listener_targets(
+    entities: &EntityStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    listener_id: u64,
+    target: TargetKind,
+) -> bool {
+    entities
+        .get(listener_id)
+        .and_then(|listener| listener.attack_target.target())
+        .is_some_and(|held| {
+            //70D539 compares pointers, including fixed512 aliases and
+            //the one shared Dummy. Reading an already held Cell never
+            //restamps that Dummy's current coordinate.
+            if let (TargetKind::Cell(..), TargetKind::Cell(..), Some(terrain)) =
+                (held, target, resolved_terrain)
+            {
+                held.cell_identity(terrain) == target.cell_identity(terrain)
+            } else {
+                held == target
+            }
+        })
+}
 
+impl Simulation {
     /// Infantry PerCell repair519D17..519D36 calls each registered Infantry
     /// +28(hut,false) in descending construction order. The hut survives;
     /// this is not the global ObjectClass removal broadcast. Actual Infantry
@@ -436,26 +495,45 @@ impl Simulation {
     /// The native priority bracket A8E7AC suppresses both the draw and write.
     /// Original controls: infantry_deploy_action.json's reload rows.
     pub(crate) fn shorten_passive_scan_timer(&mut self, id: u64) -> bool {
-        let now = self.session.binary_frame();
-        if self.object_placement_scope_active()
-            || self
-                .substrate
-                .entities
-                .get(id)
-                .is_none_or(|entity| entity.passive_scan.timer().remaining(now) <= 10)
-        {
-            return false;
-        }
-        let delay = self.scenario_rng.next_range_u32_inclusive(4, 8);
-        self.substrate
-            .entities
-            .get_mut(id)
-            .expect("queried passive timer owner remains present")
-            .passive_scan
-            .arm_timer(now, delay);
-        true
+        shorten_passive_scan_timer(
+            &mut self.substrate.entities,
+            self.object_placement_scope.depth(),
+            &mut self.scenario_rng,
+            self.session.binary_frame(),
+            id,
+        )
     }
+}
 
+/// Techno70F770 and the identical PointerExpired7079D1..7A28 arm
+/// shorten the passive targeting timer (+180/+188), never weapon rearm.
+/// The native priority bracket A8E7AC suppresses both the draw and write.
+/// Original controls: infantry_deploy_action.json's reload rows.
+pub(crate) fn shorten_passive_scan_timer(
+    entities: &mut EntityStore,
+    object_placement_scope_depth: u32,
+    rng: &mut SimRng,
+    binary_frame: u32,
+    id: u64,
+) -> bool {
+    let now = binary_frame;
+    if object_placement_scope_active(object_placement_scope_depth)
+        || entities
+            .get(id)
+            .is_none_or(|entity| entity.passive_scan.timer().remaining(now) <= 10)
+    {
+        return false;
+    }
+    let delay = rng.next_range_u32_inclusive(4, 8);
+    entities
+        .get_mut(id)
+        .expect("queried passive timer owner remains present")
+        .passive_scan
+        .arm_timer(now, delay);
+    true
+}
+
+impl Simulation {
     /// The broadcast passes over listeners that
     /// [`Self::entity_expiry_listener_acts`] rejects, so a field compared here
     /// must be named or flagged by [`Self::entity_expiry_holds`] too, and its
@@ -553,7 +631,13 @@ impl Simulation {
         // duration`) skips the block entirely, which `remaining()`'s clamp to 0
         // reproduces.
         if clears_current_target {
-            self.shorten_passive_scan_timer(listener_id);
+            shorten_passive_scan_timer(
+                &mut self.substrate.entities,
+                self.object_placement_scope.depth(),
+                &mut self.scenario_rng,
+                self.session.binary_frame(),
+                listener_id,
+            );
         }
         if (drops_contact || drops_passenger || drops_spawn_owner)
             && let Some(listener) = self.substrate.entities.get_mut(listener_id)
@@ -695,8 +779,9 @@ impl Simulation {
         // for either control. Clear only on Object+90==0, exact Health==0 or
         // ScenarioInit(A8E7AC)!=0 (`0x007078D5`). Negative live HP is not
         // this zero test. VERA's carrier relation follows the same test.
-        let hull_gone =
-            !expired_object_alive || expired_health == 0 || self.object_placement_scope_active();
+        let hull_gone = !expired_object_alive
+            || expired_health == 0
+            || object_placement_scope_active(self.object_placement_scope.depth());
         let clear_transporter =
             hull_gone && listener.passenger_role().transporter() == Some(expired_id);
         let clear_passenger_role =
@@ -722,7 +807,7 @@ impl Simulation {
         // only inside ScenarioInit(A8E7AC), after inherited Techno cleanup.
         // It neither depends on removed/control nor rewrites the fire cursor.
         let clear_occupant = listener.category() == EntityCategory::Structure
-            && self.object_placement_scope_active()
+            && object_placement_scope_active(self.object_placement_scope.depth())
             && listener
                 .passenger_role()
                 .occupants()
@@ -872,6 +957,7 @@ impl Simulation {
             && !self.terrain_objects.objects().contains_key(&expired_id)
             && self.projectiles.get(expired_id).is_none()
             && self
+                .map
                 .smudge_grid
                 .as_ref()
                 .and_then(|grid| grid.object(expired_id))
@@ -901,7 +987,7 @@ impl Simulation {
         // `TechnoClass::PointerExpired @ 0x0070785F..0x0070792A` (and the
         // death arm of `ReceiveDamage @ 0x0070206A`): both halves of a drain
         // link drop when either object expires.
-        crate::sim::credit_income::clear_drain_links_on_expiry(self, expired_id, context.rules);
+        self.clear_drain_links_on_expiry(expired_id, context.rules);
         self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
     }
 
@@ -955,169 +1041,243 @@ impl Simulation {
     /// matching Bullet in reverse construction order, including non-Logic
     /// bullets. Stable IDs retain that construction order in the store.
     pub(crate) fn lose_projectile_targets(&mut self, target_id: u64, rules: &RuleSet) {
-        if !self
-            .projectiles
-            .iter()
-            .any(|(_, bullet)| bullet.target().object_id() == Some(target_id))
-        {
-            return;
-        }
-        // Every matching Bullet queries the same unchanged object. Resolve
-        // once: no RNG/timer writes occur, and repeated dummy stamps agree.
-        let replacement = self.projectile_lost_target(target_id, UninitContext::new(rules));
-        self.projectiles.lose_targets(target_id, replacement);
+        lose_projectile_targets(
+            &self.substrate.entities,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.interner,
+            &self.terrain_objects,
+            self.object_placement_scope.depth(),
+            &mut self.projectiles,
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
+            target_id,
+            rules,
+        )
     }
+}
 
-    /// Shared target repair in LoseTarget468430 and PointerExpired468517.
-    /// Both read +48, pack signed cells, then test A8E7AC, IsInAir, and the
-    /// empty-cell sentinel before Map5657A0. The map owns aliasing and Dummy.
-    fn projectile_lost_target(
-        &self,
-        target_id: u64,
-        context: UninitContext<'_>,
-    ) -> ProjectileTarget {
-        let entity = self.substrate.entities.get(target_id);
-        // NPATCH (NPExt bug-fix changelog item 99, issue #2951): a dying or
-        // docking aircraft is low, so native's repair substitutes the pad's
-        // ground cell and the missile flew into the airbase. The repair
-        // loses the target instead — the pad takes no stray damage. The dock
-        // test is the home pad (Aircraft+0x6CC), which the factory exit sets
-        // (`0x0044404D`) and only Find_Docking_Bay or PointerExpired clears,
-        // so it covers any padded aircraft not in the air, parked or taking
-        // off too; an aircraft in the air already loses the target below.
-        if context.rules().npatch_fixes()
-            && let Some(entity) = entity
-            && entity.category() == crate::map::entities::EntityCategory::Aircraft
-            && (entity.death.is_dying() || entity.ammo().is_some_and(|ammo| ammo.dock().is_some()))
-        {
-            return ProjectileTarget::None;
-        }
-        let xy = entity
-            .map(crate::sim::movement::ground_pose::object_center_xy)
-            .or_else(|| {
-                self.substrate
-                    .particle_systems
-                    .get(target_id)
-                    .map(|system| [system.coords().x, system.coords().y])
-            })
-            .or_else(|| {
-                self.terrain_objects.objects().get(&target_id).map(|tree| {
-                    let coord = tree.world_coord();
-                    [coord.x, coord.y]
-                })
-            })
-            .or_else(|| {
-                self.smudge_grid
-                    .as_ref()?
-                    .object(target_id)
-                    .map(|smudge| [smudge.location().x, smudge.location().y])
-            })
-            .or_else(|| {
-                self.spotlight_object_coord(target_id)
-                    .map(|[x, y, _]| [x, y])
-            });
-        let Some([x, y]) = xy else {
-            return ProjectileTarget::None;
-        };
-        let (rx, ry) = (
-            crate::util::lepton::lepton_to_cell_packed(x),
-            crate::util::lepton::lepton_to_cell_packed(y),
-        );
-        let terrain = context.terrain().or(self.resolved_terrain.as_ref());
-        if self.object_placement_scope_active()
-            || entity.is_some_and(|entity| {
-                crate::sim::movement::air_movement::is_high_flying(
-                    entity,
-                    terrain,
-                    Some((context.rules(), &self.interner)),
-                )
-            })
-            || self
-                .terrain_objects
-                .objects()
-                .get(&target_id)
-                .is_some_and(|tree| tree.is_in_air(terrain))
-            || (rx, ry) == NULL_TARGET_CELL_SENTINEL
-        {
-            return ProjectileTarget::None;
-        }
-        // Real worlds query MapClass and retain its returned identity.
-        ProjectileTarget::looked_up_cell(terrain, rx as u16, ry as u16)
+/// Teleport Process7193CC..7193F4 calls Bullet::LoseTarget468430 on every
+/// matching Bullet in reverse construction order, including non-Logic
+/// bullets. Stable IDs retain that construction order in the store.
+pub(crate) fn lose_projectile_targets(
+    entities: &EntityStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    object_placement_scope_depth: u32,
+    projectiles: &mut ProjectileStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    target_id: u64,
+    rules: &RuleSet,
+) {
+    if !projectiles
+        .iter()
+        .any(|(_, bullet)| bullet.target().object_id() == Some(target_id))
+    {
+        return;
     }
+    // Every matching Bullet queries the same unchanged object. Resolve
+    // once: no RNG/timer writes occur, and repeated dummy stamps agree.
+    let replacement = projectile_lost_target(
+        entities,
+        spotlights,
+        particle_systems,
+        interner,
+        terrain_objects,
+        object_placement_scope_depth,
+        terrain,
+        smudge_grid,
+        target_id,
+        UninitContext::new(rules),
+    );
+    projectiles.lose_targets(target_id, replacement);
+}
 
+/// Shared target repair in LoseTarget468430 and PointerExpired468517.
+/// Both read +48, pack signed cells, then test A8E7AC, IsInAir, and the
+/// empty-cell sentinel before Map5657A0. The map owns aliasing and Dummy.
+fn projectile_lost_target(
+    entities: &EntityStore,
+    spotlights: &SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    object_placement_scope_depth: u32,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    target_id: u64,
+    context: UninitContext<'_>,
+) -> ProjectileTarget {
+    let entity = entities.get(target_id);
+    // NPATCH (NPExt bug-fix changelog item 99, issue #2951): a dying or
+    // docking aircraft is low, so native's repair substitutes the pad's
+    // ground cell and the missile flew into the airbase. The repair
+    // loses the target instead — the pad takes no stray damage. The dock
+    // test is the home pad (Aircraft+0x6CC), which the factory exit sets
+    // (`0x0044404D`) and only Find_Docking_Bay or PointerExpired clears,
+    // so it covers any padded aircraft not in the air, parked or taking
+    // off too; an aircraft in the air already loses the target below.
+    if context.rules().npatch_fixes()
+        && let Some(entity) = entity
+        && entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && (entity.death.is_dying() || entity.ammo().is_some_and(|ammo| ammo.dock().is_some()))
+    {
+        return ProjectileTarget::None;
+    }
+    let xy = entity
+        .map(crate::sim::movement::ground_pose::object_center_xy)
+        .or_else(|| {
+            particle_systems
+                .get(target_id)
+                .map(|system| [system.coords().x, system.coords().y])
+        })
+        .or_else(|| {
+            terrain_objects.objects().get(&target_id).map(|tree| {
+                let coord = tree.world_coord();
+                [coord.x, coord.y]
+            })
+        })
+        .or_else(|| {
+            smudge_grid?
+                .object(target_id)
+                .map(|smudge| [smudge.location().x, smudge.location().y])
+        })
+        .or_else(|| spotlight_object_coord(spotlights, target_id).map(|[x, y, _]| [x, y]));
+    let Some([x, y]) = xy else {
+        return ProjectileTarget::None;
+    };
+    let (rx, ry) = (
+        crate::util::lepton::lepton_to_cell_packed(x),
+        crate::util::lepton::lepton_to_cell_packed(y),
+    );
+    let terrain = context.terrain().or(resolved_terrain);
+    if object_placement_scope_active(object_placement_scope_depth)
+        || entity.is_some_and(|entity| {
+            crate::sim::movement::air_movement::is_high_flying(
+                entity,
+                terrain,
+                Some((context.rules(), interner)),
+            )
+        })
+        || terrain_objects
+            .objects()
+            .get(&target_id)
+            .is_some_and(|tree| tree.is_in_air(terrain))
+        || (rx, ry) == NULL_TARGET_CELL_SENTINEL
+    {
+        return ProjectileTarget::None;
+    }
+    // Real worlds query MapClass and retain its returned identity.
+    ProjectileTarget::looked_up_cell(terrain, rx as u16, ry as u16)
+}
+
+impl Simulation {
     /// Anim4's dedicated holder announcement725A16..725A4C, before Anim
     /// conceal/removal (UnInit42561F, destructor422906). It does not enter
     /// the generic Object/bomb/factory/team broadcast. This dispatches the
     /// Bullet, Parasite and Ares EMP-holder subsets; Building receivers stay at their existing boundaries,
     /// including their distinct ordinary-UnInit versus scalar slot handling.
+    #[cfg(test)]
     pub(crate) fn notify_anim_pointer_expired(&mut self, expired_id: u64) {
-        if !self.substrate.anims.contains_key(expired_id) {
-            return;
-        }
-        // Only an Ares Anim shape joins these listeners
-        // (`AlphaShapeClass_CTOR_Anims`); it touches no other listener's state.
-        self.alpha_shapes.anim_pointer_expired(expired_id);
-        // VERA-only: each callback below clears only its own entity's fields
-        // that name the Anim (`GameEntity::held_anims`) and draws nothing, so
-        // visiting just the entities the anim-holder index finds, ascending,
-        // changes exactly what visiting every entity would.
-        let holders = self.substrate.entities.take_anim_holders(expired_id);
-        for owner in holders {
-            if let Some(entity) = self.substrate.entities.get_mut(owner) {
-                // Techno's Anim callback710455 reaches Object5F6DA0.
-                entity.parachute_animation_expired(expired_id);
-                entity.emp_anim_pointer_expired(expired_id);
-                // Ares 10058770: only Ares code attaches an effect's Anim, so
-                // only a holder of this one writes its Ares part.
-                if entity
-                    .attached_effect_anims()
-                    .any(|anim| anim == expired_id)
-                {
-                    entity.attached_effect_anim_expired(expired_id);
-                }
-            }
-            self.substrate
-                .parasite_anim_pointer_expired(owner, expired_id);
-        }
-        let acting = self
-            .expiry_listeners
-            .projectiles_reached_by(&mut self.projectiles, expired_id);
-        if crate::sim::touch_log::live_read_check_enabled() {
-            let expected: Vec<u64> = self
-                .projectiles
-                .iter()
-                .filter(|(_, bullet)| bullet.expiry_names().contains(&Some(expired_id)))
-                .map(|(&id, _)| id)
-                .collect();
-            assert_eq!(
-                acting, expected,
-                "Anim expiry listeners diverged from a live read"
-            );
-        }
-        for id in acting {
-            // A held Anim cannot be a Techno/terrain target or firer. The
-            // expired RTTI is Anim4, so the Scalable Bullet arm stays off.
-            self.projectiles
-                .pointer_expired(id, expired_id, ProjectileTarget::None, false)
-                .expect("indexed Bullet remains stored during Anim expiry");
-        }
-    }
-
-    /// The pointer-expiry listener index, with the stores it reads.
-    fn expiry_listener_index(&mut self) -> (&mut ExpiryListeners, ListenerStores<'_>) {
-        (
+        notify_anim_pointer_expired(
+            &mut self.substrate,
+            &mut self.projectiles,
             &mut self.expiry_listeners,
-            ListenerStores {
-                entities: &mut self.substrate.entities,
-                anims: &mut self.substrate.anims,
-                particle_systems: &mut self.substrate.particle_systems,
-                projectiles: &mut self.projectiles,
-                waves: &mut self.waves,
-                terrain: &mut self.terrain_objects,
-            },
+            &mut self.alpha_shapes,
+            expired_id,
         )
     }
+}
 
+/// Anim4's dedicated holder announcement725A16..725A4C, before Anim
+/// conceal/removal (UnInit42561F, destructor422906). It does not enter
+/// the generic Object/bomb/factory/team broadcast. This dispatches the
+/// Bullet, Parasite and Ares EMP-holder subsets; Building receivers stay at their existing boundaries,
+/// including their distinct ordinary-UnInit versus scalar slot handling.
+pub(crate) fn notify_anim_pointer_expired(
+    substrate: &mut ObjectSubstrate,
+    projectiles: &mut ProjectileStore,
+    expiry_listeners: &mut ExpiryListeners,
+    alpha_shapes: &mut AlphaShapes,
+    expired_id: u64,
+) {
+    if !substrate.anims.contains_key(expired_id) {
+        return;
+    }
+    // Only an Ares Anim shape joins these listeners
+    // (`AlphaShapeClass_CTOR_Anims`); it touches no other listener's state.
+    alpha_shapes.anim_pointer_expired(expired_id);
+    // VERA-only: each callback below clears only its own entity's fields
+    // that name the Anim (`GameEntity::held_anims`) and draws nothing, so
+    // visiting just the entities the anim-holder index finds, ascending,
+    // changes exactly what visiting every entity would.
+    let holders = substrate.entities.take_anim_holders(expired_id);
+    for owner in holders {
+        if let Some(entity) = substrate.entities.get_mut(owner) {
+            // Techno's Anim callback710455 reaches Object5F6DA0.
+            entity.parachute_animation_expired(expired_id);
+            entity.emp_anim_pointer_expired(expired_id);
+            // Ares 10058770: only Ares code attaches an effect's Anim, so
+            // only a holder of this one writes its Ares part.
+            if entity
+                .attached_effect_anims()
+                .any(|anim| anim == expired_id)
+            {
+                entity.attached_effect_anim_expired(expired_id);
+            }
+        }
+        substrate.parasite_anim_pointer_expired(owner, expired_id);
+    }
+    let acting = expiry_listeners.projectiles_reached_by(&mut *projectiles, expired_id);
+    if crate::sim::touch_log::live_read_check_enabled() {
+        let expected: Vec<u64> = projectiles
+            .iter()
+            .filter(|(_, bullet)| bullet.expiry_names().contains(&Some(expired_id)))
+            .map(|(&id, _)| id)
+            .collect();
+        assert_eq!(
+            acting, expected,
+            "Anim expiry listeners diverged from a live read"
+        );
+    }
+    for id in acting {
+        // A held Anim cannot be a Techno/terrain target or firer. The
+        // expired RTTI is Anim4, so the Scalable Bullet arm stays off.
+        projectiles
+            .pointer_expired(id, expired_id, ProjectileTarget::None, false)
+            .expect("indexed Bullet remains stored during Anim expiry");
+    }
+}
+
+/// The pointer-expiry listener index, with the stores it reads.
+fn expiry_listener_index<'w>(
+    entities: &'w mut EntityStore,
+    anims: &'w mut AnimStore,
+    particle_systems: &'w mut ParticleSystemStore,
+    terrain_objects: &'w mut TerrainObjectStore,
+    projectiles: &'w mut ProjectileStore,
+    waves: &'w mut WaveStore,
+    spawn_managers: &'w SpawnManagerStore,
+    expiry_listeners: &'w mut ExpiryListeners,
+) -> (&'w mut ExpiryListeners, ListenerStores<'w>) {
+    (
+        &mut *expiry_listeners,
+        ListenerStores {
+            entities: &mut *entities,
+            anims: &mut *anims,
+            particle_systems: &mut *particle_systems,
+            projectiles: &mut *projectiles,
+            waves: &mut *waves,
+            terrain: &mut *terrain_objects,
+            spawn_managers: &*spawn_managers,
+        },
+    )
+}
+
+impl Simulation {
     fn broadcast_pointer_expired(
         &mut self,
         expired_id: u64,
@@ -1126,7 +1286,7 @@ impl Simulation {
     ) {
         // VERA-only: a batched target scan holds its pick across the turns
         // before its scanner's as a TarCom does (`techno_ai::scan_batch`).
-        self.release_batched_scan_pick(expired_id);
+        release_batched_scan_pick(&mut self.scan_batch, expired_id);
         // `AlphaShapeClass::PointerExpired @ 0x00420E70` listens whatever the
         // control and touches no other listener's state, so its place among
         // the listeners changes nothing.
@@ -1151,7 +1311,7 @@ impl Simulation {
         // unless the object is removed: a cloaking planter keeps its credit.
         let announce_to_bombs = !context.rules.ares() || control == PointerExpiryControl::Uninit;
         if announce_to_bombs {
-            Self::bomb_planter_expired(&mut self.substrate, &self.bombs, expired_id);
+            Self::bomb_planter_expired(&mut self.substrate, &mut self.bombs, expired_id);
         }
         // The three listener families below compare the expired object with
         // what they hold and write only on a match. A team holds Technos and
@@ -1226,12 +1386,18 @@ impl Simulation {
                 )
             })
             .or_else(|| {
-                let [x, y, _] = self.spotlight_object_coord(expired_id)?;
+                let [x, y, _] = spotlight_object_coord(&self.substrate.spotlights, expired_id)?;
                 let cell = u16::try_from(crate::util::lepton::lepton_to_cell(x))
                     .ok()
                     .zip(u16::try_from(crate::util::lepton::lepton_to_cell(y)).ok());
                 // ObjectCtor5F390B supplies255; the class has no Techno owner.
-                Some((cell, self.spotlight_alive(expired_id)?, 255, false, None))
+                Some((
+                    cell,
+                    spotlight_alive(&self.substrate.spotlights, expired_id)?,
+                    255,
+                    false,
+                    None,
+                ))
             })
             .or_else(|| {
                 let piece = self.substrate.voxel_anims.get(expired_id)?;
@@ -1286,7 +1452,7 @@ impl Simulation {
                 Some((cell, tree.object_alive(), tree.health(), false, None))
             })
             .or_else(|| {
-                let smudge = self.smudge_grid.as_ref()?.object(expired_id)?;
+                let smudge = self.map.smudge_grid.as_ref()?.object(expired_id)?;
                 let location = smudge.location();
                 let cell = u16::try_from(crate::util::lepton::lepton_to_cell(location.x))
                     .ok()
@@ -1307,6 +1473,7 @@ impl Simulation {
 
         #[cfg(any(test, feature = "test-support"))]
         if let Some(smudge) = self
+            .map
             .smudge_grid
             .as_ref()
             .and_then(|grid| grid.object(expired_id))
@@ -1321,11 +1488,18 @@ impl Simulation {
                 health: smudge.health(),
                 location: [location.x, location.y, location.z],
                 pending: self.substrate.pending_delete.object_ids(),
-                generic_objects: self
-                    .removal_listener_order(self.substrate.entities.keys_sorted())
-                    .into_iter()
-                    .map(|(id, _)| id)
-                    .collect(),
+                generic_objects: removal_listener_order(
+                    &self.substrate.anims,
+                    &self.substrate.particle_systems,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    &self.waves,
+                    &self.map.smudge_grid,
+                    self.substrate.entities.keys_sorted(),
+                )
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect(),
                 rng: [
                     self.scenario_rng.native_state_hex(),
                     self.main_rng.native_state_hex(),
@@ -1347,10 +1521,28 @@ impl Simulation {
         // list every listener, each with whether the index found it, and
         // check at each one's turn that a listener it left out changes
         // nothing.
-        let (index, stores) = self.expiry_listener_index();
+        let (index, stores) = expiry_listener_index(
+            &mut self.substrate.entities,
+            &mut self.substrate.anims,
+            &mut self.substrate.particle_systems,
+            &mut self.terrain_objects,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.substrate.spawn_managers,
+            &mut self.expiry_listeners,
+        );
         let acting = index.reached_by(stores, expired_id);
         if crate::sim::touch_log::live_read_check_enabled() {
-            let (_, stores) = self.expiry_listener_index();
+            let (_, stores) = expiry_listener_index(
+                &mut self.substrate.entities,
+                &mut self.substrate.anims,
+                &mut self.substrate.particle_systems,
+                &mut self.terrain_objects,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.substrate.spawn_managers,
+                &mut self.expiry_listeners,
+            );
             assert_eq!(
                 acting,
                 ExpiryListeners::asked_of_every(&stores, expired_id),
@@ -1378,10 +1570,18 @@ impl Simulation {
         #[cfg(any(test, feature = "test-support"))]
         let listeners: Vec<(u64, ObjectKind, bool)> = {
             let found: std::collections::BTreeSet<u64> = acting.iter().map(|&(id, _)| id).collect();
-            self.removal_listener_order(self.substrate.entities.keys_sorted())
-                .into_iter()
-                .map(|(id, kind)| (id, kind, found.contains(&id)))
-                .collect()
+            removal_listener_order(
+                &self.substrate.anims,
+                &self.substrate.particle_systems,
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                &self.map.smudge_grid,
+                self.substrate.entities.keys_sorted(),
+            )
+            .into_iter()
+            .map(|(id, kind)| (id, kind, found.contains(&id)))
+            .collect()
         };
         #[cfg(not(any(test, feature = "test-support")))]
         let listeners: Vec<(u64, ObjectKind, bool)> = {
@@ -1417,6 +1617,7 @@ impl Simulation {
                                 listener,
                                 listener_id,
                                 expired_id,
+                                &self.substrate.spawn_managers,
                             );
                             true
                         })
@@ -1429,6 +1630,7 @@ impl Simulation {
                 ObjectKind::Wave => self.waves.get(listener_id).is_some(),
                 ObjectKind::Terrain => self.terrain_objects.get(listener_id).is_some(),
                 ObjectKind::Smudge => self
+                    .map
                     .smudge_grid
                     .as_ref()
                     .and_then(|grid| grid.object(listener_id))
@@ -1472,7 +1674,8 @@ impl Simulation {
                             .map(|tree| (tree.object_alive(), !tree.is_live()))
                     })
                     .or_else(|| {
-                        self.smudge_grid
+                        self.map
+                            .smudge_grid
                             .as_ref()?
                             .object(expired_id)
                             .map(|object| (object.object_alive(), object.in_limbo()))
@@ -1483,16 +1686,19 @@ impl Simulation {
                             .map(|bullet| (true, !bullet.in_logic_vector()))
                     })
                     .or_else(|| {
-                        self.spotlight_alive(expired_id)
+                        spotlight_alive(&self.substrate.spotlights, expired_id)
                             .map(|alive| (alive, !alive))
                     })
                     .unwrap_or((false, true));
-                self.trace_lifecycle_for_test(LifecycleTestEvent::UninitRemovalListenerVisited {
-                    expired_id,
-                    listener_id,
-                    target_alive,
-                    target_in_limbo,
-                });
+                trace_lifecycle_for_test(
+                    &mut self.lifecycle_test_events,
+                    LifecycleTestEvent::UninitRemovalListenerVisited {
+                        expired_id,
+                        listener_id,
+                        target_alive,
+                        target_in_limbo,
+                    },
+                );
             }
 
             if kind == ObjectKind::Entity {
@@ -1504,8 +1710,12 @@ impl Simulation {
                     continue;
                 }
                 #[cfg(any(test, feature = "test-support"))]
-                let passed_over = (!entity_acts)
-                    .then(|| (self.substrate.entities.hand_outs(), self.rng_cursors()));
+                let passed_over = (!entity_acts).then(|| {
+                    (
+                        self.substrate.entities.hand_outs(),
+                        rng_cursors(&self.scenario_rng, &self.main_rng, &self.mapgen_rng),
+                    )
+                });
                 self.notify_entity_pointer_expired(
                     listener_id,
                     expired_id,
@@ -1547,32 +1757,42 @@ impl Simulation {
                 if control == PointerExpiryControl::Uninit
                     && self
                         .substrate
-                        .entities
-                        .get(listener_id)
-                        .and_then(|entity| entity.capture_manager.as_ref())
+                        .capture_manager(listener_id)
                         .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
-                    && let Some(manager) = self
-                        .substrate
-                        .entities
-                        .get_mut(listener_id)
-                        .and_then(|entity| entity.capture_manager.as_mut())
                 {
-                    manager.pointer_expired(expired_id);
+                    self.substrate
+                        .update_capture_manager(listener_id, |manager| {
+                            manager.pointer_expired(expired_id);
+                        });
                 }
                 // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
                 // follows, outside the control test like the SpawnManager's.
-                self.temporal_pointer_expired(
+                temporal_pointer_expired(
+                    &mut self.substrate,
+                    &mut self.houses,
+                    &mut self.power_states,
+                    listener_id,
+                    expired_id,
+                    context.rules(),
+                );
+                self.apply_call_follow_ups(context.rules(), context.effects());
+                airstrike_pointer_expired(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    &self.map,
+                    &self.super_weapons,
                     listener_id,
                     expired_id,
                     context.rules(),
                     context.effects(),
                 );
-                self.airstrike_pointer_expired(
-                    listener_id,
-                    expired_id,
-                    context.rules(),
-                    context.effects(),
-                );
+                self.apply_call_follow_ups(context.rules(), context.effects());
                 // Then the Magnetron links (`0x00707B64..0x00707BAC`), also
                 // outside the control test.
                 self.locomotor_link_pointer_expired(
@@ -1614,7 +1834,10 @@ impl Simulation {
                 if let Some(before) = passed_over {
                     assert_eq!(
                         before,
-                        (self.substrate.entities.hand_outs(), self.rng_cursors()),
+                        (
+                            self.substrate.entities.hand_outs(),
+                            rng_cursors(&self.scenario_rng, &self.main_rng, &self.mapgen_rng)
+                        ),
                         "the expiry of {expired_id} changed listener {listener_id}, which \
                          entity_expiry_listener_acts passes over"
                     );
@@ -1642,7 +1865,18 @@ impl Simulation {
                     .get(listener_id)
                     .is_some_and(|projectile| projectile.target().object_id() == Some(expired_id));
                 let projectile_replacement_target = if target_matches {
-                    self.projectile_lost_target(expired_id, context.reborrow())
+                    projectile_lost_target(
+                        &self.substrate.entities,
+                        &self.substrate.spotlights,
+                        &self.substrate.particle_systems,
+                        &self.interner,
+                        &self.terrain_objects,
+                        self.object_placement_scope.depth(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.smudge_grid.as_ref(),
+                        expired_id,
+                        context.reborrow(),
+                    )
                 } else {
                     ProjectileTarget::None
                 };
@@ -1671,7 +1905,21 @@ impl Simulation {
                         LifecycleTestEvent::ProjectilePointerExpiredVisited {
                             expired_id,
                             projectile_id: listener_id,
-                            expired_resolvable: self.classify_object(expired_id).is_some(),
+                            expired_resolvable:
+                                crate::sim::world::lifecycle::logic_objects::classify_object(
+                                    &self.substrate.logic,
+                                    &self.substrate.entities,
+                                    &self.substrate.anims,
+                                    &self.substrate.voxel_anims,
+                                    &self.substrate.spotlights,
+                                    &self.substrate.particle_systems,
+                                    &self.terrain_objects,
+                                    &self.projectiles,
+                                    &self.waves,
+                                    self.map.smudge_grid.as_ref(),
+                                    expired_id,
+                                )
+                                .is_some(),
                             projectile_resolvable: true,
                             source_id,
                             target,
@@ -1701,12 +1949,12 @@ impl Simulation {
                     "the expiry of {expired_id} changed wave {listener_id}, which the expiry \
                      index passes over"
                 );
-                if owner_cleared && self.active_wave_links.get(&expired_id) == Some(&listener_id) {
+                if owner_cleared {
                     // TechnoClass keeps the Wave link through the dying/deferred
                     // interval. Once the exact owner pointer expires, retaining
                     // this Rust projection would serialize a link whose Wave
                     // owner is now null.
-                    self.active_wave_links.remove(&expired_id);
+                    self.active_wave_links.unlink(expired_id, listener_id);
                 }
             } else {
                 // The one roster kind with no callback: a smudge's
@@ -1725,7 +1973,11 @@ impl Simulation {
         //725977..725993: DiskLaser4A7900 sees every expired pointer after
         // Kamikaze and before the Techno navigation handoff. It queues a shot
         // without clearing its retained pointers or deleting copied beams.
-        self.detach_disk_lasers(expired_id);
+        detach_disk_lasers(
+            &mut self.substrate.pending_delete,
+            &mut self.disk_lasers,
+            expired_id,
+        );
         // Dispatch7258D0's Techno-bit gate reaches733160 at7259B1 after
         // Kamikaze Remove. Executed controls: input_oracle/selection_navigation.
         // All typed GameEntity classes carry Abstract+14's Techno bit. Smudge

@@ -829,6 +829,8 @@ fn skirmish(
         tiberium_grows: true,
         multi_engineer: boolean(settings, "MultiEngineer", false)?,
         harvester_truce: boolean(settings, "HarvesterTruce", false)?,
+        // VERA's own room option, which no spawner writes.
+        no_harvester_auto_attack: false,
         ally_change_allowed: boolean(settings, "AlliesAllowed", false)?,
         bans: Default::default(),
         teams: None,

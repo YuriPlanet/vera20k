@@ -172,6 +172,7 @@ fn type_reset_keeps_rules_gravity_but_discards_weapon_values() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_ifv_speed_passes_production_cold_start_and_scenario_rules_owner() {
     use crate::rules::process_owner::NativeRulesProcessOwner;
     let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {

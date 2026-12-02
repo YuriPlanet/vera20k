@@ -10,6 +10,7 @@ use super::{Simulation, entry_test_fixture};
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::building_art::set_building_damage_state;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind};
 use crate::sim::components::DriveCoord;
 use crate::sim::house_state::{HouseState, MatchStatistics};
@@ -19,6 +20,8 @@ use crate::sim::movement::ground_pose;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::power_system::{self, PowerState};
 use crate::sim::rng::SimRng;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -189,7 +192,7 @@ impl Fixture {
             );
             let lookup =
                 crate::map::theater::parse_tileset_ini(theater_text.as_bytes(), "tem").unwrap();
-            let terrain = sim.resolved_terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             for y in 0..terrain.height() {
                 for x in 0..terrain.width() {
                     let cell = terrain.cell_mut_for_test(x, y).unwrap();
@@ -205,7 +208,7 @@ impl Fixture {
             rules.smudge_types = crate::rules::smudge_type::SmudgeTypeRegistry::default();
             assert_eq!(rules.smudge_types.iter_with_id().count(), 0);
         }
-        *sim.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(33, 33));
+        *sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(33, 33));
         let mut sound_text = String::from("[SoundList]\n");
         for sound in corpus["selected_sounds"].as_array().unwrap() {
             sound_text.push_str(&format!(
@@ -258,7 +261,18 @@ impl Fixture {
             off_104: 32,
             off_108: 32,
         });
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &mut sim.map.structure_navigation_cells,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &rules
+        ));
         // Both native routes retain the real full-constructor ID1.
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior["id"]).wrapping_sub(1) as u32,
@@ -338,7 +352,34 @@ impl Fixture {
         *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&prior_anim["native_id"]).wrapping_sub(1) as u32,
         ));
-        sim.set_building_damage_state(building, true, &rules);
+        set_building_damage_state(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            building,
+            true,
+            &rules,
+        );
         sim.grand_opening(
             building,
             false,
@@ -803,7 +844,7 @@ impl Fixture {
             "{boundary}: pending retirement"
         );
         assert!(
-            !self.sim.object_placement_scope_active(),
+            !object_placement_scope_active(self.sim.object_placement_scope.depth()),
             "{boundary}: escape bracket cleared"
         );
         assert_eq!(
@@ -1054,6 +1095,7 @@ impl Fixture {
             .or_else(|| self.sim.projectiles.get(id).map(|p| p.native_unique_id()))
             .or_else(|| {
                 self.sim
+                    .map
                     .smudge_grid
                     .as_ref()?
                     .object(id)
@@ -1073,14 +1115,14 @@ impl Fixture {
         for (&id, _) in self.sim.projectiles.iter() {
             ids.insert(id, self.native_id(id));
         }
-        for (id, _) in self.sim.smudge_grid.as_ref().unwrap().objects() {
+        for (id, _) in self.sim.map.smudge_grid.as_ref().unwrap().objects() {
             ids.insert(id, self.native_id(id));
         }
         ids
     }
 
     fn assert_stock_marks(&self, native: &Value) {
-        let grid = self.sim.smudge_grid.as_ref().unwrap();
+        let grid = self.sim.map.smudge_grid.as_ref().unwrap();
         let mut actual: Vec<_> = grid
             .iter_occupied()
             .map(|(x, y, cell)| {
@@ -1293,7 +1335,7 @@ impl Fixture {
         );
         self.assert_stock_marks(&native["stock"]);
         assert_eq!(
-            self.sim.smudge_grid.as_ref().unwrap().object_count(),
+            self.sim.map.smudge_grid.as_ref().unwrap().object_count(),
             native["stock"]["smudge_object_count"].as_u64().unwrap() as usize,
             "{boundary}: transient Smudge count"
         );
@@ -1348,7 +1390,7 @@ impl Fixture {
         assert_eq!(door_phase, crate::sim::door::DoorPhase::Opening);
         let door_timer = actor.door_timer_fields();
         let mission = actor.mission.clone();
-        let grid = self.sim.smudge_grid.as_ref().unwrap();
+        let grid = self.sim.map.smudge_grid.as_ref().unwrap();
         assert_eq!(grid.object_count(), constructors.len());
         for ((id, object), native) in grid.objects().zip(constructors) {
             let expected = &native["constructed_object"];
@@ -1387,7 +1429,7 @@ impl Fixture {
         // lifetime authority and its hash contribution without overriding that
         // existing load behavior or claiming unchanged whole-world execution.
         assert_eq!(
-            save_codec::serialize(restored.smudge_grid.as_ref().unwrap()).unwrap(),
+            save_codec::serialize(restored.map.smudge_grid.as_ref().unwrap()).unwrap(),
             save_codec::serialize(grid).unwrap()
         );
         assert_eq!(
@@ -1402,6 +1444,7 @@ impl Fixture {
         grid.fold_objects(&mut original_hash);
         let mut restored_hash = std::collections::hash_map::DefaultHasher::new();
         restored
+            .map
             .smudge_grid
             .as_ref()
             .unwrap()
@@ -1454,10 +1497,11 @@ impl Fixture {
             door_timer,
             "Door clock survives cleanup"
         );
-        assert_eq!(restored.smudge_grid.as_ref().unwrap().object_count(), 0);
+        assert_eq!(restored.map.smudge_grid.as_ref().unwrap().object_count(), 0);
         assert!(restored.substrate.pending_delete.is_empty());
         assert_eq!(
             restored
+                .map
                 .smudge_grid
                 .as_ref()
                 .unwrap()
@@ -1543,7 +1587,7 @@ impl Fixture {
                 );
             }
         }
-        let grid = self.sim.smudge_grid.as_ref().unwrap();
+        let grid = self.sim.map.smudge_grid.as_ref().unwrap();
         assert_eq!(
             grid.object_count(),
             int(&stock["final"]["smudge_object_count"]) as usize

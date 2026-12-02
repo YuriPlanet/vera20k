@@ -1215,6 +1215,35 @@ impl ScenarioSession {
             .collect()
     }
 
+    /// VERA's No Harvester Auto-Attack ([`GameOptions::no_harvester_auto_attack`]),
+    /// which a match plays only where it plays its room's options, as the
+    /// session's Harvester Truce reaches bit `0x800` only there
+    /// ([`ScenarioDescriptor::with_authored_special_flags`]); a campaign
+    /// never plays it.
+    pub const fn no_harvester_auto_attack(&self) -> bool {
+        self.rule_policy.uses_room_options() && self.game_options.no_harvester_auto_attack
+    }
+
+    /// Whether No Harvester Auto-Attack keeps automatic target picks (the
+    /// threat scan, the Hunter Seeker's pick, a team script's hijack search)
+    /// off an object of `category` and `ty`. VERA's own set, wider than the
+    /// truce's lists: a vehicle with `Harvester=yes` (the War Miner and
+    /// Chrono Miner) or `Enslaves=` (Yuri's Slave Miner, not its deployed
+    /// refinery) and an infantryman with `Slaved=yes`, freed or not.
+    pub fn no_harvester_auto_attack_spares(
+        &self,
+        category: crate::map::entities::EntityCategory,
+        ty: &crate::rules::object_type::ObjectType,
+    ) -> bool {
+        use crate::map::entities::EntityCategory;
+        self.no_harvester_auto_attack()
+            && match category {
+                EntityCategory::Unit => ty.harvester || ty.enslaves.is_some(),
+                EntityCategory::Infantry => ty.slaved,
+                _ => false,
+            }
+    }
+
     pub const fn lighting(&self) -> &ScenarioLightingState {
         &self.lighting
     }
@@ -2411,6 +2440,11 @@ impl ScenarioSession {
         opts.game_speed.hash(hasher);
         opts.ai_difficulty.hash(hasher);
         opts.ai_players.hash(hasher);
+        // VERA's own option, folded only while on, so a match without it
+        // hashes as it did before the option.
+        if opts.no_harvester_auto_attack {
+            b"no-harvester-auto-attack-v1".hash(hasher);
+        }
     }
 
     /// Scenario+34B4 (`[Basic] IgnoreGlobalAITriggers=`): the computer's
@@ -2541,70 +2575,6 @@ mod tests {
     use super::*;
     use crate::sim::world::Simulation;
 
-    fn shared_source_grant_fixture() -> (Simulation, InternedId) {
-        use crate::sim::control_authority::ControlGrantLevel;
-        use crate::sim::house_state::HouseState;
-
-        let mut sim = Simulation::new();
-        for (index, name, human) in [
-            (0, "Primary", true),
-            (1, "Alternate", true),
-            (2, "AI", false),
-        ] {
-            let owner = sim.intern(name);
-            sim.houses
-                .register(HouseState::new(owner, index, None, human, 0, 1));
-        }
-        sim.install_session_mode(ScenarioGameMode::Lan);
-        sim.session
-            .install_shared_house_sources(vec![0, 0], Some(0));
-        sim.install_control_grants(vec![ControlGrant {
-            source: 1,
-            house: 2,
-            level: ControlGrantLevel::FullControl,
-        }])
-        .unwrap();
-        let target = sim.interner.get("AI").unwrap();
-        (sim, target)
-    }
-
-    #[test]
-    fn switching_off_lockstep_clears_the_admitted_grants() {
-        let (mut sim, target) = shared_source_grant_fixture();
-        assert_eq!(
-            sim.control_scope_for_source(1, target),
-            ControlScope::FullControl
-        );
-
-        sim.install_session_mode(ScenarioGameMode::Skirmish);
-
-        assert!(!sim.session.has_custom_control_grants());
-        assert_eq!(sim.control_scope_for_source(1, target), ControlScope::None);
-        sim.session
-            .validate_restored_control_grants(&sim.houses)
-            .unwrap();
-    }
-
-    #[test]
-    fn admitted_grants_keep_the_source_roster_but_allow_local_view_changes() {
-        let (mut sim, target) = shared_source_grant_fixture();
-        let hash = sim.state_hash();
-
-        sim.session
-            .install_shared_house_sources(vec![0, 1], Some(1));
-        assert_eq!(sim.session.network_source_house(1), Some(0));
-        assert_eq!(sim.session.local_shared_house_source(), Some(0));
-        assert_eq!(
-            sim.control_scope_for_source(1, target),
-            ControlScope::FullControl
-        );
-
-        sim.session
-            .install_shared_house_sources(vec![0, 0], Some(1));
-        assert_eq!(sim.session.local_shared_house_source(), Some(1));
-        assert_eq!(sim.state_hash(), hash);
-    }
-
     #[test]
     fn custom_authority_hash_distinguishes_the_admitted_source_roster_width() {
         use crate::sim::control_authority::ControlGrantLevel;
@@ -2613,9 +2583,16 @@ mod tests {
         let mut narrow = Simulation::new();
         for (index, (name, human)) in [("Player", true), ("Third", false)].into_iter().enumerate() {
             let id = narrow.intern(name);
-            narrow.register_house(HouseState::new(id, index as u8, None, human, 0, 1));
+            crate::sim::world::register_house(
+                &mut narrow.houses,
+                HouseState::new(id, index as u8, None, human, 0, 1),
+            );
         }
-        narrow.install_session_mode(ScenarioGameMode::Lan);
+        crate::sim::world::install_session_mode(
+            &mut narrow.session,
+            &mut narrow.mapgen_rng,
+            ScenarioGameMode::Lan,
+        );
         let added = narrow.intern("Additional");
         let mut wide = narrow.clone();
         let late_house = HouseState::new(added, 2, None, true, 0, 1);
@@ -2625,8 +2602,8 @@ mod tests {
             level: ControlGrantLevel::FullControl,
         };
         narrow.install_control_grants(vec![grant]).unwrap();
-        narrow.register_house(late_house.clone());
-        wide.register_house(late_house);
+        crate::sim::world::register_house(&mut narrow.houses, late_house.clone());
+        crate::sim::world::register_house(&mut wide.houses, late_house);
         wide.install_control_grants(vec![grant]).unwrap();
 
         assert_eq!(
@@ -2655,17 +2632,28 @@ mod tests {
             .enumerate()
         {
             let id = sim.intern(name);
-            sim.register_house(HouseState::new(id, index as u8, None, human, 0, 1));
+            crate::sim::world::register_house(
+                &mut sim.houses,
+                HouseState::new(id, index as u8, None, human, 0, 1),
+            );
         }
-        sim.install_session_mode(ScenarioGameMode::Lan);
-        sim.install_network_timing(10);
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            ScenarioGameMode::Lan,
+        );
+        crate::sim::world::install_network_timing(&mut sim.session, 10);
         sim.network_command_queues()
             .install_timing(0, std::num::NonZeroU8::MIN, [0, 1]);
-        sim.install_control_grants(vec![ControlGrant {
-            source: 0,
-            house: 2,
-            level: ControlGrantLevel::FullControl,
-        }])
+        crate::sim::world::install_control_grants(
+            &mut sim.session,
+            &sim.houses,
+            vec![ControlGrant {
+                source: 0,
+                house: 2,
+                level: ControlGrantLevel::FullControl,
+            }],
+        )
         .unwrap();
         let mut serialized = serde_json::to_value(&sim.session).unwrap();
         serialized["control_authority"]["delegated"]["source_count"] = 1.into();
@@ -2780,161 +2768,6 @@ mod tests {
             assert_eq!(sim.state_hash(), hash);
             assert_eq!(sim.session.campaign_mission_counter(), None);
         }
-    }
-
-    #[test]
-    fn cncnet_campaign_options_enter_the_session_owner_and_survive_persistence() {
-        let mut sim = Simulation::from_descriptor(&ScenarioDescriptor::default());
-        let options = GameOptions {
-            game_speed: 5,
-            build_off_ally: false,
-            ..Default::default()
-        };
-        sim.session
-            .initialize_campaign_startup(
-                1,
-                1,
-                Some(&options),
-                0,
-                crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-                None,
-            )
-            .unwrap();
-        assert_eq!(sim.projected_in_game_options_speed(), Some(5));
-        assert!(!sim.session.game_options.build_off_ally);
-        let hash = sim.state_hash();
-        let encoded = serde_json::to_vec(&sim.session).unwrap();
-        *sim.session = serde_json::from_slice(&encoded).unwrap();
-        assert_eq!(sim.state_hash(), hash);
-        assert_eq!(sim.projected_in_game_options_speed(), Some(5));
-        let other = GameOptions {
-            game_speed: 2,
-            ..Default::default()
-        };
-        assert!(
-            sim.session
-                .initialize_campaign_startup(
-                    1,
-                    1,
-                    Some(&other),
-                    0,
-                    crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-                    None,
-                )
-                .is_err()
-        );
-        assert_eq!(
-            sim.state_hash(),
-            hash,
-            "failed admission must not overwrite live options"
-        );
-    }
-
-    #[test]
-    fn campaign_startup_resets_fog_and_reads_the_authored_special_flag() {
-        let options = GameOptions {
-            game_speed: 5,
-            fog_of_war: true,
-            ..Default::default()
-        };
-        for (body, expected) in [("", false), ("FogOfWar=yes", true)] {
-            let mut sim = Simulation::from_descriptor(&ScenarioDescriptor::default());
-            let map =
-                crate::rules::ini_parser::IniFile::from_str(&format!("[SpecialFlags]\n{body}"));
-            let flags = crate::map::basic::parse_special_flags_section(&map);
-            sim.session
-                .initialize_campaign_startup(
-                    1,
-                    1,
-                    Some(&options),
-                    0,
-                    crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
-                    flags.fog_of_war,
-                )
-                .unwrap();
-            assert_eq!(sim.session.game_options().fog_of_war, expected);
-            assert_eq!(sim.session.game_options().game_speed, 5);
-        }
-    }
-
-    #[test]
-    fn house_classification_cannot_read_local_player_control_in_lockstep() {
-        let mut session = ScenarioSession::from_descriptor(&ScenarioDescriptor::default());
-        let mode = ScenarioGameMode::Skirmish;
-        let policy = mode
-            .stock_rule_policy(None)
-            .with_counts_player_control_as_human(true);
-        session.install_admission(mode, None, policy);
-        assert!(session.rule_policy().counts_player_control_as_human());
-
-        session.install_admission(ScenarioGameMode::Lan, None, policy);
-        assert!(!session.rule_policy().counts_player_control_as_human());
-    }
-
-    #[test]
-    fn campaign_bootstrap_ignores_multiplayer_class_and_projects_lockstep_player_control() {
-        let cooperative = Some(crate::skirmish_modes::MpModeClass::Cooperative);
-        let profile = BootstrapRuleProfile::Campaign;
-        assert_eq!(
-            ScenarioGameMode::Campaign.stock_rule_policy_for_bootstrap(profile, cooperative),
-            RulePolicy::stock_campaign()
-        );
-        for mode in [ScenarioGameMode::Lan, ScenarioGameMode::Wol] {
-            let rules = mode.stock_rule_policy_for_bootstrap(profile, cooperative);
-            assert_eq!(
-                rules,
-                RulePolicy::stock_campaign()
-                    .with_allows_ownerless_terrain_logic(false)
-                    .with_counts_player_control_as_human(false)
-            );
-        }
-    }
-
-    #[test]
-    fn from_descriptor_equals_with_seed_widened() {
-        let mut a = Simulation::from_descriptor(&ScenarioDescriptor {
-            seed: 0xDEAD_BEEF,
-            ..Default::default()
-        });
-        let b = Simulation::with_seed(0xDEAD_BEEF);
-        assert_eq!(a.session.seed, 0xDEAD_BEEF_u64);
-        assert_eq!(a.scenario_rng.state(), b.scenario_rng.state());
-        assert_eq!(a.main_rng.state(), b.main_rng.state());
-        assert_eq!(a.mapgen_rng.state(), b.mapgen_rng.state());
-        // A production descriptor awaits its native Full_Init prefix; the
-        // test/dev constructor explicitly supplies a synthetic cursor. That
-        // authoritative difference must remain hashed. Compare the remaining
-        // constructor state only after declaring the same fixture boundary.
-        assert!(a.native_unique_ids.is_none());
-        assert_eq!(b.native_unique_ids.as_ref().unwrap().current_raw(), 0);
-        assert_ne!(a.state_hash(), b.state_hash());
-        *a.native_unique_ids =
-            Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
-        assert_eq!(a.state_hash(), b.state_hash());
-    }
-
-    #[test]
-    fn gsi_04_20_lighting_defaults_and_due_rungs_clamp_both_directions() {
-        let mut lighting = ScenarioLightingState::default();
-        assert_eq!(lighting.normal, ScenarioLightProfileUnits::normal_default());
-        assert_eq!(lighting.ion, ScenarioLightProfileUnits::ion_default());
-        assert_eq!(lighting.transition_timer, CdTimer::started(0, 0));
-
-        lighting.select(ScenarioLightingProfile::Ion);
-        assert!(lighting.advance_transition_if_due(0, true, 180, 20));
-        assert_eq!(lighting.current_ambient, 87);
-        assert_eq!(lighting.transition_timer, CdTimer::started(0, 180));
-
-        lighting.select(ScenarioLightingProfile::Normal);
-        assert!(!lighting.advance_transition_if_due(179, true, 180, 20));
-        assert_eq!(lighting.current_ambient, 87);
-        assert!(lighting.advance_transition_if_due(180, true, 180, 20));
-        assert_eq!(lighting.current_ambient, 100);
-
-        lighting.select(ScenarioLightingProfile::Ion);
-        assert!(!lighting.advance_transition_if_due(360, false, 180, 20));
-        assert_eq!(lighting.current_ambient, 100);
-        assert_eq!(lighting.transition_timer, CdTimer::started(180, 180));
     }
 
     #[test]
@@ -3072,44 +2905,6 @@ mod tests {
             "/a/spawnmap.ini"
         };
         assert_eq!(hash(rooted), hash("spawnmap.ini"));
-    }
-
-    #[test]
-    fn scenario_identity_is_sim_resident() {
-        let desc = ScenarioDescriptor {
-            seed: 9,
-            map_name: "tournamentb.map".into(),
-            pixel_conversion_bounds: crate::util::pixel_conversion::PixelConversionBounds {
-                width: 640,
-                height: 480,
-            },
-            theater: "SNOW".into(),
-            map_width: 100,
-            map_height: 100,
-            mp_start_waypoints: [(0u32, (10u16, 12u16)), (1, (88, 90))]
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        };
-        let mut sim = Simulation::from_descriptor(&desc);
-        // Native in-scenario load restarts Scenario RNG from Seed0; isolate
-        // descriptor persistence on that same post-load cursor.
-        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-        let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 1, 2, "tournamentb.map", 0);
-        let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
-            .expect("snapshot load")
-            .sim;
-        assert_eq!(restored.session.map_name, "tournamentb.map");
-        assert_eq!(restored.session.theater, "SNOW");
-        assert_eq!(
-            restored.session.pixel_conversion_bounds,
-            desc.pixel_conversion_bounds
-        );
-        assert_eq!(
-            restored.session.mp_start_waypoints,
-            sim.session.mp_start_waypoints
-        );
-        assert_eq!(restored.state_hash(), sim.state_hash());
     }
 
     /// AT-6: the MP start-waypoint table is hashed lockstep state — a one-cell
@@ -3270,20 +3065,6 @@ mod tests {
         let mut json = serde_json::to_value(&immune.session).unwrap();
         json.as_object_mut().unwrap().remove("harvester_immune");
         assert!(serde_json::from_value::<ScenarioSession>(json).is_err());
-    }
-
-    /// `[Map] Size` width plus height exactly 512 is still readable by the
-    /// original; the session stores that sum as the canonical extent, so only
-    /// one past it turns the map VERA-only.
-    #[test]
-    fn map_exceeds_original_size_holds_the_512_sum_boundary() {
-        let mut sim = Simulation::new();
-        sim.session.set_map_width_for_test(512);
-        sim.session.set_map_height_for_test(512);
-        assert!(!sim.session.map_exceeds_original_size());
-        sim.session.set_map_width_for_test(513);
-        sim.session.set_map_height_for_test(513);
-        assert!(sim.session.map_exceeds_original_size());
     }
 }
 

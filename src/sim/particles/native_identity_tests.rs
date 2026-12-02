@@ -10,7 +10,9 @@ use crate::rules::particle_system_type::ParticleSystemTypeId;
 use crate::rules::particle_type::ParticleTypeId;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
@@ -191,19 +193,28 @@ fn original_spark_birth_and_first_live_visit_preserve_ids_rng_and_particle_state
         let cells = (43..=47)
             .flat_map(|x| (47..=51).map(move |y| test_flat_cell(x, y)))
             .collect();
-        *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
-        *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
-        let id = sim
-            .spawn_particle_system(
-                ParticleSystemTypeId(0),
-                IVec3::from_array(position),
-                None,
-                None,
-                IVec3::ZERO,
-                None,
-                &rules,
-            )
-            .unwrap();
+        *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
+        let id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            ParticleSystemTypeId(0),
+            IVec3::from_array(position),
+            None,
+            None,
+            IVec3::ZERO,
+            None,
+            &rules,
+        )
+        .unwrap();
         assert_state(&sim, id, &case["birth"]["state"]);
         assert_rng(&sim, rng);
         sim.object_ai_stage(Some(&rules));
@@ -255,7 +266,7 @@ fn original_spark_birth_and_first_live_visit_preserve_ids_rng_and_particle_state
         restored.restore_after_snapshot_load().unwrap();
         assert_state(&restored, id, &case["first_logic_visit"]["state"]);
         assert_eq!(
-            restored.next_native_runtime_id(),
+            next_native_runtime_id(&mut restored.native_unique_ids),
             cursor.wrapping_add(1) as i32
         );
     }

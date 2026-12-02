@@ -119,7 +119,14 @@ impl RotationGroup {
             return None;
         }
         let target = next_primary(&self.members, primary)?;
-        if !self.initial && !crate::sim::production::can_select_factory_primary(sim, rules, target)
+        if !self.initial
+            && !crate::sim::production::can_select_factory_primary(
+                sim.entities(),
+                sim.interner(),
+                sim.production(),
+                rules,
+                target,
+            )
         {
             return None;
         }

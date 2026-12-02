@@ -6,6 +6,8 @@ use crate::map::houses::HouseAllianceMap;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use std::collections::BTreeMap;
 
 thread_local! {
@@ -288,7 +290,10 @@ fn with_world<R>(
         .last()
         .map_or(1, |&id| id + 1)
         .max(world.next_stable_object_id());
-    world.set_next_stable_object_id_for_test(next_stable_object_id);
+    set_next_stable_object_id_for_test(
+        &mut world.substrate.next_stable_object_id,
+        next_stable_object_id,
+    );
     *world.interner = std::mem::take(interner);
     if let Some(houses) = houses.as_deref_mut() {
         *world.houses = std::mem::take(houses);
@@ -297,8 +302,8 @@ fn with_world<R>(
         *world.main_rng = rng.clone();
     }
     *world.scenario_rng = scenario_rng.clone();
-    *world.overlay_grid = overlay_grid.as_deref().cloned();
-    *world.resolved_terrain = terrain.as_deref().cloned();
+    *world.map.overlay_grid = overlay_grid.as_deref().cloned();
+    *world.map.resolved_terrain = terrain.as_deref().cloned();
     if let Some(events) = sound_sink.as_deref_mut() {
         world.sound_events.emit_all(std::mem::take(events));
     }
@@ -367,12 +372,14 @@ fn with_world<R>(
     *scenario_rng = world.scenario_rng.into_inner();
     if let Some(grid) = overlay_grid {
         *grid = world
+            .map
             .overlay_grid
             .into_inner()
             .expect("supplied overlay retained");
     }
     if let Some(grid) = terrain {
         *grid = world
+            .map
             .resolved_terrain
             .into_inner()
             .expect("supplied terrain retained");
@@ -750,7 +757,7 @@ pub(crate) fn emit_projectile_detonations(
                 *world.terrain_objects = view.store.clone();
             }
             *world.house_alliances_mut_for_test() = house_alliances.clone();
-            *world.bridge_state = bridge_state.cloned();
+            *world.map.bridge_state = bridge_state.cloned();
             world_receiver::commit_projectile_detonations_inline(
                 world,
                 run,
@@ -878,7 +885,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
             world.session.set_no_damage_for_test(scenario_no_damage);
             world.session.set_binary_frame_for_test(binary_frame);
             *world.power_states.map_mut_for_test() = power_states.clone();
-            *world.bridge_state = bridge_state.cloned();
+            *world.map.bridge_state = bridge_state.cloned();
             if let Some(fog) = fog {
                 *world.fog = fog.clone();
             }
@@ -890,7 +897,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                 .unwrap()
                 .require_playfield_membership = require_playfield_membership;
             for &owner in active_wave_owners {
-                world.link_active_wave_for_test(owner, 0);
+                world.active_wave_links.link(owner, 0);
             }
             if let Some(radiation) = radiation.as_deref() {
                 *world.radiation = radiation.clone();
@@ -966,7 +973,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                             binary_frame,
                             &world.session.theater(),
                             rules,
-                            world.resolved_terrain.as_ref(),
+                            world.map.resolved_terrain.as_ref(),
                             &mut world.lighting_sources,
                         );
                     }

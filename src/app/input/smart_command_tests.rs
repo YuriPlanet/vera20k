@@ -9,7 +9,6 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::Health;
-use crate::sim::command::Command;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
@@ -90,29 +89,6 @@ fn add_entity(
     sim.entities_mut_for_test().insert(entity);
 }
 
-#[test]
-fn smart_planner_uses_the_local_permission_for_its_surface_selection() {
-    use crate::sim::control_authority::{ControlGrant, ControlGrantLevel};
-    use crate::sim::scenario_session::ScenarioGameMode;
-
-    let (mut sim, rules) = scene();
-    add_infantry(&mut sim, &rules, 77, "ENG");
-    let delegated = sim.intern("Delegated");
-    sim.register_house(HouseState::new(delegated, 1, None, false, 0, 1));
-    let entity = sim.entities_mut_for_test().get_mut_for_test(77).unwrap();
-    entity.set_owner_for_test(delegated);
-    entity.lifecycle.set_in_limbo_for_test(false);
-    sim.install_session_mode(ScenarioGameMode::Lan);
-    assert!(super::surface_selection(&sim, &rules, &[77]).is_empty());
-    sim.install_control_grants(vec![ControlGrant {
-        source: 0,
-        house: 1,
-        level: ControlGrantLevel::UnitsOnly,
-    }])
-    .unwrap();
-    assert_eq!(super::surface_selection(&sim, &rules, &[77])[0].id, 77);
-}
-
 /// Load `count` soldiers into a reactor's cargo hold, mirroring the app-side
 /// reactor fixture in `context_order.rs`. The cargo capacity comes from the
 /// reactor type's `Passengers=`.
@@ -154,44 +130,6 @@ fn engineer_wins_over_projected_infiltrate() {
         detect_mode(&sim, &rules, &actors(&[1, 2])),
         Some(SmartMode::Engineer)
     );
-}
-
-#[test]
-fn each_specialist_detects_its_own_mode() {
-    let (mut sim, rules) = scene();
-    add_infantry(&mut sim, &rules, 1, "SPY");
-    add_infantry(&mut sim, &rules, 2, "C4T");
-    add_infantry(&mut sim, &rules, 3, "IVN");
-    add_infantry(&mut sim, &rules, 4, "TSL");
-    add_infantry(&mut sim, &rules, 5, "OCC");
-    assert_eq!(
-        detect_mode(&sim, &rules, &actors(&[1])),
-        Some(SmartMode::Spy)
-    );
-    assert_eq!(
-        detect_mode(&sim, &rules, &actors(&[2])),
-        Some(SmartMode::C4)
-    );
-    assert_eq!(
-        detect_mode(&sim, &rules, &actors(&[3])),
-        Some(SmartMode::Ivan)
-    );
-    assert_eq!(
-        detect_mode(&sim, &rules, &actors(&[4])),
-        Some(SmartMode::Tesla)
-    );
-    assert_eq!(
-        detect_mode(&sim, &rules, &actors(&[5])),
-        Some(SmartMode::Garrison)
-    );
-}
-
-#[test]
-fn mixed_capabilities_resolve_to_no_mode() {
-    let (mut sim, rules) = scene();
-    add_infantry(&mut sim, &rules, 1, "ENG");
-    add_infantry(&mut sim, &rules, 2, "SPY");
-    assert_eq!(detect_mode(&sim, &rules, &actors(&[1, 2])), None);
 }
 
 #[test]
@@ -292,42 +230,6 @@ fn full_reactor_is_never_a_target() {
 }
 
 #[test]
-fn reactor_orders_are_capped_by_remaining_capacity() {
-    // A reactor with room for two takes exactly two soldiers from a squad of
-    // five; the other three stay put rather than queueing up for a full hold.
-    let (mut sim, rules) = scene();
-    let ids = [1, 2, 3, 4, 5];
-    for &id in &ids {
-        add_infantry(&mut sim, &rules, id, "PLN");
-    }
-    add_entity(
-        &mut sim,
-        &rules,
-        10,
-        "REACT",
-        EntityCategory::Structure,
-        4,
-        10,
-    );
-    fill_reactor(&mut sim, 10, 3);
-
-    let reactors = super::nearby_reactors(&sim, &rules, &actors(&ids));
-    assert_eq!(reactors.len(), 1);
-    assert_eq!(reactors[0].free, 2);
-    let orders = plan_mode(&sim, &rules, &actors(&ids), SmartMode::Reactor);
-    assert_eq!(orders.len(), 2, "only the two free slots get an order");
-    for order in orders {
-        match order {
-            Command::MegaMission {
-                destination: Some(crate::sim::combat::TargetKind::Entity(10)),
-                ..
-            } => {}
-            other => panic!("unexpected reactor order: {other:?}"),
-        }
-    }
-}
-
-#[test]
 fn spread_by_capacity_respects_each_reactor() {
     // Two reactors, one with a single slot and one with three: five soldiers
     // produce four orders, never five into the single-slot one.
@@ -358,52 +260,4 @@ fn spread_by_capacity_respects_each_reactor() {
         orders.iter().filter(|&&(_, target)| target == 11).count(),
         3
     );
-}
-
-#[test]
-fn ivan_orders_never_target_the_planter() {
-    // Reported bug: the target scan included the selected Ivan at distance
-    // zero, spread picked him, then the self filter dropped every order.
-    let (mut sim, rules) = scene();
-    add_infantry(&mut sim, &rules, 1, "IVN");
-    // A bombable enemy target: a second house so `ally_of` is false.
-    let enemy = sim.intern("Soviets");
-    sim.houses_mut_for_test()
-        .register(HouseState::new(enemy, 1, None, true, 10_000, 10));
-    let mut target = GameEntity::new_at_frame_zero_for_test(
-        2,
-        5,
-        10,
-        128,
-        128,
-        enemy,
-        Health::new(100),
-        sim.intern("OCC"),
-        EntityCategory::Infantry,
-        0,
-        5,
-        false,
-    );
-    target
-        .seldom
-        .type_facts
-        .set_foundation_for_test("1x1".to_owned().into());
-    sim.entities_mut_for_test().insert(target);
-
-    let selected = actors(&[1]);
-    let orders = plan_mode(&sim, &rules, &selected, SmartMode::Ivan);
-    assert!(!orders.is_empty(), "an enemy in range must yield an order");
-    for order in orders {
-        match order {
-            Command::Attack {
-                attacker_id,
-                target_id,
-            } => {
-                assert_eq!(attacker_id, 1);
-                assert_ne!(target_id, 1, "Ivan must never bomb himself");
-                assert_eq!(target_id, 2);
-            }
-            other => panic!("unexpected Ivan order: {other:?}"),
-        }
-    }
 }

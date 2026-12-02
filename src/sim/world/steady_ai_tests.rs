@@ -12,6 +12,11 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::MissionType;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::idle_sleep::check_idle_sleep;
+use crate::sim::world::idle_sleep::sleep_idle_objects;
+use crate::sim::world::idle_sleep::steady_ai_visits;
+use crate::sim::world::sim_frame_upkeep::prepare_unit_voice_visits;
 
 const TANK: u64 = 1;
 const GI: u64 = 2;
@@ -65,7 +70,7 @@ fn movers(rules: &RuleSet, steady: bool) -> Simulation {
         ],
         Some(rules),
     );
-    sim.sleep_idle_objects(steady);
+    sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, steady);
     let americans = sim.interner.get("Americans").unwrap();
     for (id, target_ry) in [(TANK, 10), (GI, 14)] {
         sim.queue_command(CommandEnvelope::new(
@@ -83,7 +88,7 @@ fn movers(rules: &RuleSet, steady: bool) -> Simulation {
 
 /// One frame; what it leaves: the state hash, both objects and the sounds.
 fn frame(sim: &mut Simulation, rules: &RuleSet) -> (u64, String, String) {
-    let commands = sim.take_due_commands();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     let output = sim
         .advance_app_frame(
             &commands,
@@ -138,7 +143,9 @@ fn steady_movers_match_their_twins_frame_by_frame() {
                     .restart_native_stage(0, now, 3),
                 // The client names the objects whose voice it waits on before
                 // each frame (the frame forgets them).
-                230..233 => sim.prepare_unit_voice_visits([TANK, GI].into()),
+                230..233 => {
+                    prepare_unit_voice_visits(&mut sim.unit_voice_visit_interest, [TANK, GI].into())
+                }
                 _ => {}
             }
         }
@@ -148,7 +155,7 @@ fn steady_movers_match_their_twins_frame_by_frame() {
         if step == 230 {
             assert!(steady.steady(TANK) && steady.steady(GI), "both are steady");
         }
-        let counted = steady.steady_ai_visits();
+        let counted = steady_ai_visits(&steady.idle_sleep);
         assert_eq!(
             frame(&mut steady, &rules),
             frame(&mut full, &rules),
@@ -156,15 +163,19 @@ fn steady_movers_match_their_twins_frame_by_frame() {
         );
         if (230..233).contains(&step) {
             assert_eq!(
-                steady.steady_ai_visits(),
+                steady_ai_visits(&steady.idle_sleep),
                 counted,
                 "a pending voice runs the visit"
             );
         }
     }
-    let counted = steady.steady_ai_visits();
+    let counted = steady_ai_visits(&steady.idle_sleep);
     assert!(counted > 300, "{counted} visits counted");
-    assert_eq!(full.steady_ai_visits(), 0, "the switch counts none");
+    assert_eq!(
+        steady_ai_visits(&full.idle_sleep),
+        0,
+        "the switch counts none"
+    );
 }
 
 /// Check mode runs every visit a steady object would count and compares.
@@ -172,11 +183,11 @@ fn steady_movers_match_their_twins_frame_by_frame() {
 fn every_visit_a_steady_object_would_count_changes_only_its_counters() {
     let rules = rules();
     let mut sim = movers(&rules, true);
-    sim.check_idle_sleep(true);
+    check_idle_sleep(&mut sim.idle_sleep, true);
     for _ in 0..360 {
         frame(&mut sim, &rules);
     }
-    assert!(sim.steady_ai_visits() > 300);
+    assert!(steady_ai_visits(&sim.idle_sleep) > 300);
 }
 
 const ENEMY: u64 = 3;
@@ -206,6 +217,8 @@ fn fighters(rules: &RuleSet, steady: bool) -> Simulation {
     let mut sim = Simulation::with_seed(0x51EE_9000_0004);
     sim.session_mut_for_test()
         .set_game_mode(ScenarioGameMode::Skirmish);
+    // Neither house has a building. Its infantry and tanks must keep it in play.
+    sim.session.game_options_mut_for_test().short_game = false;
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
     // Both owners' houses, the fighters' to heal them.
     for name in ["Americans", "Russians"] {
@@ -229,8 +242,15 @@ fn fighters(rules: &RuleSet, steady: bool) -> Simulation {
         ],
         Some(rules),
     );
-    sim.sleep_idle_objects(steady);
-    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[TANK], false, false);
+    sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, steady);
+    crate::sim::team_script_vm::join_team_for_test(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &[TANK],
+        false,
+        false,
+    );
     let americans = sim.interner.get("Americans").unwrap();
     sim.houses
         .get_mut(&americans)
@@ -280,7 +300,7 @@ fn hurt_steady_objects_holding_a_target_match_their_twins_frame_by_frame() {
         "the tank held its target"
     );
     assert!(tank.health.current() > 200, "the house healed the tank");
-    let counted = steady.steady_ai_visits();
+    let counted = steady_ai_visits(&steady.idle_sleep);
     assert!(counted > 300, "{counted} visits counted");
 }
 
@@ -290,12 +310,12 @@ fn hurt_steady_objects_holding_a_target_match_their_twins_frame_by_frame() {
 fn every_visit_a_steady_fighter_would_count_changes_only_its_counters() {
     let rules = fighter_rules();
     let mut sim = fighters(&rules, true);
-    sim.check_idle_sleep(true);
+    check_idle_sleep(&mut sim.idle_sleep, true);
     for step in 0..300 {
         if step == 100 {
             assert!(sim.steady(TANK) && sim.steady(GI), "both are steady");
         }
         frame(&mut sim, &rules);
     }
-    assert!(sim.steady_ai_visits() > 300);
+    assert!(steady_ai_visits(&sim.idle_sleep) > 300);
 }

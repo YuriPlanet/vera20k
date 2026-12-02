@@ -4,8 +4,11 @@
 
 use super::*;
 use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
+use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::ObjectAiCtx;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -161,8 +164,38 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64, Vec<InternedId>) {
         .unwrap()
         .health
         .set_for_test(integer(&input["current_hp"]));
-    sim.set_building_anim_slot(id, 3, false, false, 0, &rules)
-        .unwrap();
+    set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        3,
+        false,
+        false,
+        0,
+        &rules,
+    )
+    .unwrap();
     sim.sound_events.clear_for_test();
     (sim, rules, id, houses)
 }
@@ -332,7 +365,14 @@ fn building_ai_caller_admission_matches_native_unwarped_gates() {
 fn frame_reports_building_allegiance_from_the_live_object_pass() {
     let corpus = corpus();
     let (mut sim, rules, id, _) = fixture(&corpus["rows"][0]["input"]);
-    sim.set_logic_order_for_test(vec![id]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.smudge_grid.as_ref(),
+        vec![id],
+    );
     let tick = sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert!(tick.ownership_changed);
     assert!(
@@ -400,9 +440,38 @@ fn zero_capacity_map_garrison_abandons_without_allocated_cargo() {
             .cargo()
             .is_none()
     );
-    let old_anim = sim
-        .set_building_anim_slot(id, 3, false, false, 0, &rules)
-        .unwrap();
+    let old_anim = set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        3,
+        false,
+        false,
+        0,
+        &rules,
+    )
+    .unwrap();
     sim.sound_events.clear_for_test();
     sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
 

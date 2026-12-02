@@ -10,8 +10,10 @@ Zooming only changes the camera's scale (`zoom` = wheel zoom times the
 Options scale); it is continuous, not a set of tiers. Nothing is drawn at
 native pixels and then magnified, and nothing is drawn twice. The UI
 (sidebar, text, health strips, dialogs) is a layer of its own drawn over
-the battlefield at its own scale. At zoom 1 with retail data the frame is
-the original's, pixel for pixel.
+the battlefield at its own scale; zoomed in, health strips grow with the
+battlefield, a unit's by whole steps (`ui_overlays::unit_strip_pixel_zoom`)
+so its one-pixel border and pips stay even. At zoom 1 with retail data the
+frame is the original's, pixel for pixel.
 
 Phases:
 

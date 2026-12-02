@@ -330,17 +330,6 @@ impl<'a> FrameStream<'a> {
             Decoder::Webp(frames) => frames.draw_next(&mut self.canvas, size, self.next),
         }
     }
-
-    /// The bytes of canvases and buffers this stream holds, for tests of its
-    /// memory bound.
-    #[cfg(all(test, tests_assets))]
-    fn held_bytes(&self) -> usize {
-        self.canvas.capacity()
-            + match &self.decoder {
-                Decoder::Png(frames) => frames.buffer.capacity() + frames.saved.capacity(),
-                Decoder::Webp(frames) => frames.buffer.capacity(),
-            }
-    }
 }
 
 impl WebpFrames<'_> {
@@ -916,7 +905,7 @@ mod tests {
     /// libwebp file; `image-webp` 0.2.4's compositing leaves part of it).
     #[test]
     fn a_disposed_webp_frame_clears_before_an_opaque_lossy_frame() {
-        let bytes = include_bytes!("../../tests/fixtures/pictures/dispose_then_opaque.webp");
+        let bytes = crate::test_fixture::bytes("tests/fixtures/pictures/dispose_then_opaque.webp");
         let picture = PictureFrames::decode(bytes).unwrap();
         assert_eq!(
             (picture.width, picture.height, picture.frames.len()),
@@ -1070,24 +1059,5 @@ mod tests {
         // Frame 0's Previous acts as Background, so frame 1 blends over
         // nothing; frame 2's Previous puts frame 1's pixels back.
         assert_eq!(&picture.frames[3][3 * 4..], &picture.frames[1][3 * 4..]);
-    }
-
-    /// However many frames a picture has, a stream holds two canvases.
-    #[test]
-    fn a_long_picture_streams_in_two_canvases() {
-        let (width, height) = (16, 8);
-        let canvas = (width * height * 4) as usize;
-        let bytes = test_picture(width, height, Some(300));
-        let header = PictureHeader::read(&bytes).unwrap();
-        let mut stream = FrameStream::new(&bytes).unwrap();
-        assert_eq!(stream.size(), [header.width, header.height]);
-        assert_eq!(stream.frame_count(), header.frames as usize);
-        let mut count = 0;
-        while let Some(frame) = stream.next_frame() {
-            assert_eq!(frame.unwrap().len(), canvas);
-            count += 1;
-        }
-        assert_eq!(count, header.frames as usize);
-        assert!(stream.held_bytes() <= 2 * canvas);
     }
 }

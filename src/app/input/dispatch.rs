@@ -66,9 +66,8 @@ pub(crate) use control_groups::GroupPressAction;
 use control_groups::{GroupPress, handle_control_group_command, queue_control_group_assignment};
 #[cfg(all(test, tests_app_input_d_z))]
 use control_groups::{
-    TeamSelection, command_bar_team_press_action, control_group_action_for_input,
-    control_group_press_action, live_group_members, schedule_control_group_assignment,
-    team_selection, team_walk_members,
+    control_group_press_action, schedule_control_group_assignment, team_selection,
+    team_walk_members,
 };
 #[cfg(feature = "dev-overlays")]
 use dev_tools::handle_dev_hotkey_pressed;
@@ -79,9 +78,15 @@ pub(crate) use dev_tools::{
     toggle_debug_pause, toggle_foot_path_overlay, toggle_heightmap_overlay,
     toggle_pathgrid_overlay,
 };
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
 use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
 pub(crate) use hotkey_dispatch::{
-    dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge, run_window_command,
+    dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
+    place_ready_building_for_tab, run_window_command,
 };
 pub(crate) use selection::{
     CommittedSelection, KeyModifiers, is_alt_held, is_ctrl_held, is_shift_held,
@@ -92,8 +97,7 @@ use selection::{apply_selection_action_line_policy, apply_selection_mutation};
 #[cfg(all(test, tests_app_input_d_z))]
 use selection::{
     apply_selection_action_line_policy_at_frame, insert_selected_id_by_role, logic_selects,
-    reconcile_selection_order_for_sim, resolve_selection_mutation, selection_membership_committed,
-    selection_voice_recipients,
+    reconcile_selection_order_for_sim, resolve_selection_mutation, selection_voice_recipients,
 };
 pub(super) use sidebar::local_has_manageable_building;
 #[cfg(test)]
@@ -112,8 +116,6 @@ use unit_orders::{
     queue_deploy_undeploy_for_selected, queue_guard_for_selected, queue_scatter_for_selected,
     queue_stop_for_selected,
 };
-#[cfg(test)]
-pub(super) use {hotkey_dispatch::ready_tab_factory, sidebar::ready_cameo_factory};
 
 /// Handle mouse button press/release for selection and move commands.
 ///
@@ -487,6 +489,8 @@ pub(crate) fn tactical_mouse(
                     || crate::app::input::beacon::mode_active(&match_state.match_presentation)
                     // VERA ferry: the armed click names the drop spot.
                     || match_state.input.ferry.armed()
+                    // VERA guard zone: the armed click names the area to guard.
+                    || match_state.input.guard_zone.armed()
                 {
                     return; // suppress selection drag while a targeting / repair / sell / power / beacon mode is active
                 }
@@ -529,6 +533,7 @@ pub(crate) fn tactical_mouse(
                 {
                     // As BandBox_LeftUp ends the attack-move mode (`0x00731CF0`).
                     match_state.input.queued_order_mode = OrderMode::Move;
+                    match_state.input.touch_force_fire = false;
                     return;
                 }
                 band_box_left_up(
@@ -665,6 +670,7 @@ pub(crate) fn band_box_left_up(
         click,
     );
     match_state.input.queued_order_mode = OrderMode::Move;
+    match_state.input.touch_force_fire = false;
 }
 
 fn left_up_branches(
@@ -851,6 +857,11 @@ fn tactical_left_up(
     // VERA ferry: the armed click sets the selected transports' route, a
     // left-button tool in both control schemes like the ones around it.
     if crate::app::input::ferry::drop_click(match_state) {
+        return;
+    }
+    // VERA guard zone: the armed click assigns the selected units to guard
+    // the clicked area (ground area defense or air patrol & rearm).
+    if crate::app::input::guard_zone::zone_click(match_state) {
         return;
     }
     // Planning-node editing stays a left-button tool in both control schemes,
@@ -1386,8 +1397,8 @@ fn cancel_armed_pointer_mode(
         );
         return true;
     }
-    // VERA ferry: the armed drop click is one more mode a right click ends.
-    match_state.input.ferry.disarm()
+    // VERA ferry / guard zone: an armed click is one more mode a right click ends.
+    match_state.input.ferry.disarm() || match_state.input.guard_zone.disarm()
 }
 
 fn handle_tactical_right_click(
@@ -1430,6 +1441,7 @@ fn handle_tactical_right_click(
             true,
         );
         match_state.input.queued_order_mode = OrderMode::Move;
+        match_state.input.touch_force_fire = false;
     } else {
         unselect_all(
             platform,

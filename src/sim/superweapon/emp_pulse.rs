@@ -65,6 +65,7 @@ pub(super) fn launch(
     let ignore_range = emp.linked || emp.target_self;
     let target = (i32::from(cell.0), i32::from(cell.1));
     let super_target = sim
+        .map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
@@ -85,7 +86,19 @@ pub(super) fn launch(
             break;
         }
         // The walk asks each building as it reaches it.
-        let Some(site) = super::targeting::launch_site(sim, rules, owner, sw, id) else {
+        let Some(site) = super::targeting::launch_site(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &sim.super_weapons,
+            rules,
+            owner,
+            sw,
+            id,
+        ) else {
             continue;
         };
         let eligible = if ignore_range {
@@ -113,7 +126,16 @@ pub(super) fn launch(
                 .mission_leaf
                 .set_building_firing_super_weapon(firing_type);
         }
-        crate::sim::world::queue_and_commence(sim, id, MissionType::Missile, rules);
+        crate::sim::world::queue_and_commence(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            MissionType::Missile,
+            rules,
+        );
     }
     true
 }

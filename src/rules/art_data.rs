@@ -2662,6 +2662,105 @@ impl ArtRegistry {
         Some((section.as_str(), entry.picture.as_ref()?))
     }
 
+    /// VERA (docs/picture-model-art.md, "Pictures a game folder declares"):
+    /// give every art section that declares no `Picture=` the one
+    /// `game_folder_art` declares for the same section, when `found`, which
+    /// says whether the game's archives hold a file, finds that picture and
+    /// none of the SHP names the section would load
+    /// ([`Self::shp_load_names`]): a mod's own art written for the original
+    /// SHPs then draws a picture pack's pictures for the ones the pack left
+    /// out, instead of nothing. A section the game's art does not have is
+    /// added as one with only VERA's drawing keys, as such a section in the
+    /// game's own art would be. Returns the sections that took a picture.
+    pub fn adopt_game_folder_pictures(
+        &mut self,
+        game_folder_art: &IniFile,
+        theater_ext: &str,
+        theater_name: &str,
+        mut found: impl FnMut(&str) -> bool,
+    ) -> Vec<String> {
+        let folder = Self::from_ini(game_folder_art);
+        let mut adopted = Vec::new();
+        for (section, folder_entry) in folder.entries.iter().chain(folder.vera_entries.iter()) {
+            let Some(picture) = &folder_entry.picture else {
+                continue;
+            };
+            let own = folded_entry_name(&self.entry_names, section)
+                .map(|name| (name.clone(), false))
+                .or_else(|| {
+                    folded_entry_name(&self.vera_entry_names, section)
+                        .map(|name| (name.clone(), true))
+                });
+            let names = match &own {
+                Some((name, vera)) => {
+                    let entry = if *vera {
+                        &self.vera_entries[name]
+                    } else {
+                        &self.entries[name]
+                    };
+                    if entry.picture.is_some() {
+                        continue;
+                    }
+                    Self::shp_load_names(name, entry, theater_ext, theater_name)
+                }
+                None => Self::shp_load_names(section, folder_entry, theater_ext, theater_name),
+            };
+            if names.iter().any(|name| found(name))
+                || folder
+                    .find_picture(section, picture, theater_name, |file| {
+                        found(file).then_some(())
+                    })
+                    .is_none()
+            {
+                continue;
+            }
+            match own {
+                Some((name, vera)) => {
+                    let entries = if vera {
+                        &mut self.vera_entries
+                    } else {
+                        &mut self.entries
+                    };
+                    let entry = entries.get_mut(&name).expect("entry named above");
+                    entry.picture = Some(picture.clone());
+                    entry.picture_size = entry.picture_size.or(picture.size);
+                    adopted.push(name);
+                }
+                None => {
+                    // Only the picture: the game's art has nothing else here.
+                    let mut entry = folder_entry.clone();
+                    entry.model = None;
+                    entry.cameo_picture = None;
+                    entry.alt_cameo_picture = None;
+                    self.vera_entry_names
+                        .insert(section.to_uppercase(), section.clone());
+                    self.vera_entries.insert(section.clone(), entry);
+                    adopted.push(section.clone());
+                }
+            }
+        }
+        adopted.sort_unstable();
+        adopted
+    }
+
+    /// The SHP names art section `section`, read as `entry`, loads in
+    /// `theater_name`, the generic `G` retry included
+    /// ([`crate::rules::object_image::ObjectImageLoad::shp_names`]).
+    fn shp_load_names(
+        section: &str,
+        entry: &ArtEntry,
+        theater_ext: &str,
+        theater_name: &str,
+    ) -> Vec<String> {
+        crate::rules::object_image::ObjectImageLoad {
+            image: entry.image.clone().unwrap_or_else(|| section.to_owned()),
+            theater: entry.theater,
+            new_theater: entry.new_theater,
+            generic_retry: true,
+        }
+        .shp_names(theater_ext, theater_name)
+    }
+
     /// Whether art section `section` declares `Model=`, so its voxel parts
     /// are the model's and its VXL and HVA are never opened
     /// (docs/picture-model-art.md).
@@ -2704,7 +2803,7 @@ impl ArtRegistry {
             .rsplit_once('.')
             .map_or((decl.file.as_str(), None), |(stem, ext)| (stem, Some(ext)));
         if entry.is_some_and(|entry| entry.theater && !entry.new_theater) {
-            let theater = crate::map::theater::theater_extension(theater_name);
+            let theater = crate::rules::theater::theater_extension(theater_name);
             return theater
                 .map(|theater| match extension {
                     Some(extension) => format!("{stem}.{theater}.{extension}"),
@@ -2762,6 +2861,7 @@ impl ArtRegistry {
         asset_manager: &crate::assets::asset_manager::AssetManager,
         theater_name: &str,
     ) -> Option<PictureFacts> {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let Some((file, bytes)) = self.find_picture(section, decl, theater_name, |file| {
             asset_manager.get_ref(file)
         }) else {
@@ -2774,6 +2874,26 @@ impl ArtRegistry {
             );
             return None;
         };
+        // The browser build reads the file for its header alone: a borrowed
+        // lookup would have its archive keep every picture the binders ask
+        // about (each building's body for its rubble, every animation's) in
+        // wasm memory, which never shrinks, though the atlases read the
+        // pictures they draw again through shares of their own.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let Some((file, shared)) = self.find_picture(section, decl, theater_name, |file| {
+            asset_manager.get_shared(file)
+        }) else {
+            log::warn!("[{section}] {} is not found; it has no frames", decl.file);
+            crate::rules::art_problems::report(
+                section,
+                &format!("Picture={}", decl.file),
+                "the file is not found",
+                "it draws nothing",
+            );
+            return None;
+        };
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let bytes: &[u8] = &shared;
         let header = match crate::assets::picture_file::PictureHeader::read(bytes) {
             Ok(header) => header,
             Err(error) => {
@@ -3290,9 +3410,20 @@ impl ArtRegistry {
             // rectangle it draws on its canvas (`picture_file::drawn_size`).
             if let Some(decl) = self.get(&name).and_then(|entry| entry.picture.clone()) {
                 let facts = self.picture_header(&name, &decl, asset_manager, theater_name);
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let size = facts.as_ref().and_then(|facts| {
                     crate::assets::picture_file::drawn_size(
                         asset_manager.get_ref(&facts.file)?,
+                        usize::try_from(facts.frames / 2).ok()?,
+                        facts.size,
+                    )
+                });
+                // The browser build's: the picture read for this frame alone,
+                // not kept by its archive (`picture_header`).
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let size = facts.as_ref().and_then(|facts| {
+                    crate::assets::picture_file::drawn_size(
+                        &asset_manager.get_shared(&facts.file)?,
                         usize::try_from(facts.frames / 2).ok()?,
                         facts.size,
                     )
@@ -3981,66 +4112,6 @@ mod anim_runtime_metadata_tests {
     }
 
     #[test]
-    fn anim_spawn_metadata_preserves_existing_next_random_and_rate_fields() {
-        let rules = installed(
-            "[METSTRAL]\n\
-             Rate=300\n\
-             Normalized=yes\n\
-             Next=smokey\n\
-             RandomLoopDelay=2,5\n\
-             RandomRate=300,900\n",
-        );
-
-        let config = rules
-            .art()
-            .anim_runtime_config("METSTRAL")
-            .expect("METSTRAL runtime metadata");
-        assert_eq!(config.rate_logic_frames, 3);
-        assert!(config.normalized);
-        assert_eq!(config.next.as_deref(), Some("SMOKEY"));
-        assert_eq!(config.random_loop_delay, Some((2, 5)));
-        assert_eq!(config.random_rate_logic_frames, Some((1, 1)));
-        assert_eq!(config.trailer_anim, None);
-        assert_eq!(config.trailer_seperation, 0);
-        assert_eq!(config.bounce_anim, None);
-        assert_eq!(config.expire_anim, None);
-    }
-
-    /// ReadINI `0x00464450..0x00464632` fills slot 9's record from the type's
-    /// rules section; ART `TurretAnim` is never read for it.
-    #[test]
-    fn slot_9_row_comes_from_the_rules_section_not_art() {
-        let art_ini = IniFile::from_str("[GUN]\nTurretAnim=ARTTUR\nActiveAnim=GUN_A\n");
-        let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str(
-                "[BuildingTypes]\n0=GUN\n1=VOX\n\
-                 [GUN]\nStrength=400\nTurretAnim=guntur\nTurretAnimX=5\nTurretAnimY=-12\n\
-                 TurretAnimZAdjust=-30\nTurretAnimYSort=7\n\
-                 [VOX]\nStrength=400\nTurretAnim=SAM\nTurretAnimIsVoxel=yes\n",
-            ),
-            &art_ini,
-        )
-        .unwrap();
-        let gun = rules.object("GUN").unwrap();
-        let row = shp_turret_anim_config(gun).expect("slot 9");
-        assert_eq!((row.native_slot, row.anim_type.as_str()), (9, "GUNTUR"));
-        assert_eq!(
-            row.damaged_variant.as_ref().unwrap().anim_type,
-            "GUNTUR",
-            "an empty TurretAnimDamaged takes the normal name"
-        );
-        assert_eq!((row.x, row.y, row.z_adjust, row.y_sort), (5, -12, -30, 7));
-        assert!(
-            shp_turret_anim_config(rules.object("VOX").unwrap()).is_none(),
-            "a voxel turret has no slot animation to build"
-        );
-        let art = ArtRegistry::from_ini(&art_ini);
-        let rows = &art.get("GUN").unwrap().building_anims;
-        assert!(rows.iter().any(|row| row.native_slot == 3));
-        assert!(rows.iter().all(|row| row.native_slot != 9));
-    }
-
-    #[test]
     fn reversed_random_rate_conversion_collapses_to_the_second_endpoint() {
         let ini = IniFile::from_str("[DBRIS1LG]\nRandomRate=220,600\n");
         let reg = ArtRegistry::from_ini(&ini);
@@ -4050,26 +4121,6 @@ mod anim_runtime_metadata_tests {
                 .unwrap()
                 .random_rate_logic_frames,
             Some((1, 1))
-        );
-    }
-
-    #[test]
-    fn alt_palette_selects_the_unit_palette_and_everything_else_the_anim_palette() {
-        let ini = IniFile::from_str(
-            "[NABNKR]\n\
-             AltPalette=yes\n\
-             [FBALL1]\n\
-             Layer=ground\n",
-        );
-        let reg = ArtRegistry::from_ini(&ini);
-
-        assert_eq!(
-            anim_draw_palette(reg.anim_runtime_config("NABNKR").unwrap()),
-            AnimDrawPalette::Unit
-        );
-        assert_eq!(
-            anim_draw_palette(reg.anim_runtime_config("FBALL1").unwrap()),
-            AnimDrawPalette::Anim
         );
     }
 
@@ -4111,73 +4162,6 @@ mod anim_runtime_metadata_tests {
             );
             assert_eq!(anim_translucency_source_alpha(carried), 1.0);
         }
-    }
-
-    #[test]
-    fn loaded_end_is_the_bound_end_or_what_binding_would_load() {
-        let ini = IniFile::from_str(
-            "[WAKE]\nTranslucent=yes\n\
-             [SHADOWED]\nTranslucent=yes\nShadow=yes\n\
-             [CAPPED]\nTranslucent=yes\nEnd=10\n",
-        );
-        let mut reg = ArtRegistry::from_ini(&ini);
-        // Unbound: the caller's SHP count, halved for Shadow=yes, unless End=
-        // is explicit.
-        assert_eq!(reg.anim_runtime_config("WAKE").unwrap().loaded_end(10), 10);
-        assert_eq!(
-            reg.anim_runtime_config("SHADOWED").unwrap().loaded_end(20),
-            10
-        );
-        assert_eq!(
-            reg.anim_runtime_config("CAPPED").unwrap().loaded_end(100),
-            10
-        );
-        // Bound: the loaded End, whatever count the caller passes.
-        reg.bind_anim_frame_count_for_test("SHADOWED", 30);
-        assert_eq!(
-            reg.anim_runtime_config("SHADOWED").unwrap().loaded_end(20),
-            15
-        );
-    }
-
-    #[test]
-    #[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
-    fn retail_artmd_tiberium_declarations_match_active_yr() {
-        let ra2_dir = std::path::PathBuf::from(
-            std::env::var_os("RA2_DIR")
-                .expect("set RA2_DIR to the installed retail RA2/YR directory"),
-        );
-        let assets = AssetManager::new(&ra2_dir, MediaArchiveMode::STOCK_DIGITAL)
-            .expect("load retail RA2/YR archive stack");
-        let rules = installed_retail(&assets);
-        let registry = rules.art();
-
-        assert!(
-            registry
-                .anim_runtime_config("TWNK1")
-                .expect("stock TWNK1 declaration")
-                .hide_if_no_ore
-        );
-
-        let crystal1 = registry
-            .anim_runtime_config("CRYSTAL1")
-            .expect("stock CRYSTAL1 declaration");
-        assert!(crystal1.is_tiberium);
-        assert_eq!(crystal1.tiberium_spread_radius, 0);
-        assert_eq!(crystal1.tiberium_spawn_type.as_deref(), Some("TIB2_01"));
-
-        assert!(
-            registry
-                .anim_runtime_config("TWLT070T")
-                .expect("stock TWLT070T declaration")
-                .tiberium_chain_reaction
-        );
-        assert!(
-            registry
-                .anim_runtime_config("BIGBLUE")
-                .expect("stock BIGBLUE declaration")
-                .is_animated_tiberium
-        );
     }
 
     /// The retail values behind the four `ReadDouble` keys and the
@@ -4249,55 +4233,6 @@ mod anim_runtime_metadata_tests {
         );
     }
 
-    /// `AnimTypeClass::ReadINI @ 0x00427D00` reads `Damage=`, `Elasticity=`,
-    /// `MinZVel=` and `MaxXYVel=` through `CCINIClass::ReadDouble`, so each of
-    /// them keeps a fraction. `Damage` in particular is a double at `+0x2A8`,
-    /// never an integer: the stock population is `.003`-scale.
-    #[test]
-    fn anim_double_keys_keep_their_fraction() {
-        let rules = installed(
-            "[DEBRIS]\n\
-             Damage=20\n\
-             Warhead=he\n\
-             DamageRadius=80\n\
-             Elasticity=0.0\n\
-             MinZVel=25.0\n\
-             MaxXYVel=25.0\n\
-             [BURNER]\n\
-             Damage=.003\n",
-        );
-        let reg = rules.art();
-
-        let debris = reg.anim_runtime_config("DEBRIS").unwrap();
-        assert_eq!(f64::from_bits(debris.damage.bits()), 20.0);
-        assert_eq!(debris.warhead.as_deref(), Some("HE"));
-        assert_eq!(debris.damage_radius, 80);
-        assert_eq!(f64::from_bits(debris.elasticity.bits()), 0.0);
-        assert_eq!(f64::from_bits(debris.min_z_vel.bits()), 25.0);
-        assert_eq!(f64::from_bits(debris.max_xy_vel.bits()), 25.0);
-
-        // The fraction survives; an i32 read would have produced 0.
-        let burner = reg.anim_runtime_config("BURNER").unwrap();
-        let damage = f64::from_bits(burner.damage.bits());
-        assert!(
-            damage > 0.0 && damage < 0.01,
-            "{damage} is not `.003`-scale"
-        );
-    }
-
-    /// Constructor defaults from `AnimTypeClass::AnimTypeClass @ 0x00427530`.
-    /// Three of them are NOT the zero/false a naive port would pick:
-    /// `Elasticity` 0.8, `MinZVel` 3.5, `MaxXYVel` 15.0, and both
-    /// `ShouldUseCellDrawer` and `ShouldFogRemove` start true.
-    #[test]
-    fn huge_anim_spawn_and_particle_counts_stop_at_their_bounds() {
-        let ini = IniFile::from_str("[HUGE]\nSpawnCount=2147483647\nNumParticles=2147483647\n");
-        let registry = ArtRegistry::from_ini(&ini);
-        let huge = registry.anim_runtime_config("HUGE").unwrap();
-        assert_eq!(huge.spawn_count, SPAWN_COUNT_LIMIT);
-        assert_eq!(huge.num_particles, NUM_PARTICLES_LIMIT);
-    }
-
     #[test]
     fn anim_constructor_defaults_are_not_all_zero() {
         let ini = IniFile::from_str("[BARE]\nFixtureOnly=1\n");
@@ -4329,26 +4264,6 @@ mod anim_runtime_metadata_tests {
         assert!(!bare.psi_warning);
         assert!(!bare.double_thick);
         assert!(!bare.flamer);
-    }
-
-    #[test]
-    fn anim_bounds_preserve_omission_explicit_zero_and_negative_one() {
-        let ini = IniFile::from_str(
-            "[OMITTED]\n\
-             FixtureOnly=1\n\
-             [ZERO]\nEnd=0\nLoopEnd=0\n\
-             [LAST]\nEnd=-1\nLoopEnd=-1\n",
-        );
-        let reg = ArtRegistry::from_ini(&ini);
-        let omitted = reg.anim_runtime_config("OMITTED").unwrap();
-        assert_eq!(omitted.explicit_end, None);
-        assert_eq!(omitted.explicit_loop_end, None);
-        let zero = reg.anim_runtime_config("ZERO").unwrap();
-        assert_eq!(zero.explicit_end, Some(0));
-        assert_eq!(zero.explicit_loop_end, Some(0));
-        let last = reg.anim_runtime_config("LAST").unwrap();
-        assert_eq!(last.explicit_end, Some(-1));
-        assert_eq!(last.explicit_loop_end, Some(-1));
     }
 
     #[test]

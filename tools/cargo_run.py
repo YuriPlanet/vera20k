@@ -534,11 +534,15 @@ def run_recorded_tests(record: Path) -> int:
             if status:
                 print(f'error: test failed: {executable} exited with status {status}', file=sys.stderr, flush=True)
                 failed = 101
-    counts = [sum(map(int, summary.groups())) for summary in counts if summary]
-    if counts and not sum(counts):
+    counts = [tuple(map(int, summary.groups())) for summary in counts if summary]
+    if counts and not any(map(sum, counts)):
         print('error: no test matched: the filter names no test, or none in the test group '
               'that was compiled (tools/README.md, "Test groups")', file=sys.stderr, flush=True)
         failed = 101
+    elif counts and not any(passed + failed_tests for passed, failed_tests, _ in counts):
+        # A match, but nothing ran: a module whose tests are all slow is one.
+        print('warning: every test the filter matched is ignored, so none ran; slow and retail tests '
+              'run with `python -m tools.retail_tests run --filter TEXT`', file=sys.stderr, flush=True)
     return failed
 
 

@@ -296,15 +296,32 @@ def install(work: Path, release: Path, program: Path, game_folder: Path, quarant
     return Game(LINUX_IMAGE, data, [str(LINUX_IMAGE)], ["pkill", "-x", "vera20k"])
 
 
-def wait_for(game: Game, offset: int, outcomes: dict[str, str], timeout: float) -> tuple[str, str]:
-    """The first outcome whose pattern the log shows after `offset`."""
+def log_mark(log: Path) -> tuple[bytes, int]:
+    """How the log begins and how long it is, before a scenario starts the game."""
+    try:
+        with open(log, "rb") as file:
+            return file.read(256), os.fstat(file.fileno()).st_size
+    except FileNotFoundError:
+        return b"", 0
+
+
+def wait_for(game: Game, mark: tuple[bytes, int], outcomes: dict[str, str], timeout: float) -> tuple[str, str]:
+    """The first outcome whose pattern the log shows since `mark` (`log_mark`).
+    An older game appends to logs/ra2.log, so its log is read past the mark. A
+    newer one archives the previous run's log as it starts and opens a fresh
+    one, so a log that no longer begins as it did is read from its start."""
+    head, size = mark
     deadline = time.monotonic() + timeout
     text = ""
     while time.monotonic() < deadline:
-        if game.log.exists():
+        try:
             with open(game.log, "rb") as log:
-                log.seek(offset)
+                appended = log.read(len(head)) == head and os.fstat(log.fileno()).st_size >= size
+                log.seek(size if appended else 0)
                 text = log.read().decode("utf-8", "replace")
+        except FileNotFoundError:
+            pass
+        else:
             for outcome, pattern in outcomes.items():
                 if match := re.search(pattern, text):
                     return outcome, match.group(0)
@@ -316,7 +333,7 @@ def play(game: Game, scenario: str, version: str, attended: bool) -> None:
     """Start the installed game and check what the updater did."""
     before = sha256(game.program)
     kept = game.files()
-    offset = game.log.stat().st_size if game.log.exists() else 0
+    mark = log_mark(game.log)
     started = time.monotonic()
     # On Windows the game would hand the step's output to the setup it starts
     # and the game that setup restarts, and the step can wait for whichever of
@@ -343,7 +360,7 @@ def play(game: Game, scenario: str, version: str, attended: bool) -> None:
             print("Answer Update on the main menu's offer; it fails with the game's message box.", flush=True)
         outcomes = {"refused": rf"Updater: updating to {re.escape(version)} failed:[^\n]*SHA-256[^\n]*",
                     "other failure": failed, "updated": rf"VERA20k {re.escape(version)} starting"}
-    outcome, line = wait_for(game, offset, outcomes, 900 if attended else 300)
+    outcome, line = wait_for(game, mark, outcomes, 900 if attended else 300)
     print(f"{scenario}: {outcome} after {time.monotonic() - started:.0f} s: {line}", flush=True)
     expected = {"update": "updated", "rekey": "pointed"}.get(scenario, "refused")
     if outcome != expected:

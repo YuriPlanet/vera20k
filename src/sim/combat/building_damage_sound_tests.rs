@@ -10,6 +10,7 @@
 use super::*;
 use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
 use crate::rules::sound_ini::SoundRegistry;
+use crate::sim::anim_class::update_building_damage_fire;
 use crate::sim::components::DriveCoord;
 use crate::sim::world::Simulation;
 use serde_json::Value;
@@ -285,7 +286,7 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
             &world.house_alliances,
             world.session.no_damage(),
             u64::from(world.session.binary_frame()),
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             None,
         )
         .unwrap();
@@ -417,7 +418,33 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
         // DamageFireOffset slots, then the health sample440042..44006C.
         // Other BuildingAI callbacks and House dirty propagation are not
         // compared by this test.
-        world.update_building_damage_fire(target_id, rules);
+        update_building_damage_fire(
+            world.object_placement_scope_depth(),
+            &mut world.substrate,
+            &mut world.interner,
+            &world.building_upgrade_art_names,
+            &mut world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &world.session,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &mut world.fog,
+            &mut world.lifecycle_test_events,
+            &mut world.sound_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &mut world.expiry_listeners,
+            &mut world.map.resolved_terrain,
+            &world.map.shared_cell_dummy,
+            &mut world.map.overlay_grid,
+            &mut world.map.smudge_grid,
+            &mut world.dirty_cells,
+            &world.power_states,
+            &mut world.alpha_shapes,
+            target_id,
+            rules,
+        );
         let target = world.substrate.entities.get_mut(target_id).unwrap();
         target.sample_building_health_for_power();
         assert_eq!(
@@ -442,6 +469,7 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_sound_serial_building_receivers_match_native_health_packets_and_requests() {
     let corpus = corpus();
     let Some(rules) = production_rules(&corpus, None) else {
@@ -457,6 +485,7 @@ fn damage_sound_serial_building_receivers_match_native_health_packets_and_reques
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_sound_registered_reference_controls_match_native_threshold_requests() {
     let corpus = corpus();
     let histories = corpus["threshold_controls"]["histories"]

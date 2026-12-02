@@ -324,8 +324,9 @@ fn select_sidebar_tab_command(
 /// ([`ready_tab_factory`]), and `HouseClass::Begin_Building_Placement`
 /// 4FB840. Native registers exactly one such building per structure tab
 /// (`BuildingClass::SetSidebarTabObject` 734250 by the type's BuildCat),
-/// which is this owner's ready building for that tab.
-fn place_ready_building_for_tab(
+/// which is this owner's ready building for that tab. A client module's
+/// `BeginPlacement` (RFC 0001 0.3.0) arms it the same way.
+pub(crate) fn place_ready_building_for_tab(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -408,7 +409,7 @@ pub(in crate::app::input) fn ready_tab_factory(
     rules: &crate::rules::ruleset::RuleSet,
     held: u64,
 ) -> Option<u64> {
-    crate::sim::production::object_find_factory(sim, rules, held, false, rules.ares_form())
+    sim.object_find_factory(rules, held, false, rules.ares_form())
 }
 
 /// Placement start centres the foundation on the Cell of `factory`, the
@@ -976,6 +977,8 @@ fn dispatch_retail_hotkey(
         }
         // VERA: the next left click names the drop spot.
         HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(match_state),
+        // VERA: the next left click names the guard zone (ground defense / air patrol).
+        HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(match_state),
         // VERA: the selected factories take turns being primary.
         HotkeyCommand::RotatePrimary => {
             crate::app::input::primary_rotation::hotkey_pressed(
@@ -1381,6 +1384,48 @@ pub(crate) fn dispatch_command_bar(
         audio,
         persistence,
         action,
+    );
+}
+
+/// The browser touch HUD's buttons (`app::mobile_hud`) take the keys' own
+/// endpoints, so a button does exactly what its key does.
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) {
+    if crate::app::input::campaign_input::is_locked(&state.match_state) {
+        return;
+    }
+    dispatch_retail_hotkey(
+        &mut state.platform,
+        &mut state.renderer,
+        &state.diag,
+        &mut state.frontend,
+        &mut state.match_state,
+        &mut state.process_assets,
+        &mut state.audio,
+        &mut state.persistence,
+        command,
+    );
+}
+
+/// The browser touch HUD's double tap on a unit: the TypeSelect key's tap,
+/// every object of the selected types on the screen.
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
+    execute_type_select_tap(
+        &state.platform,
+        &state.renderer,
+        &state.diag,
+        &state.frontend,
+        &mut state.match_state,
+        &state.process_assets,
+        &mut state.audio.sfx_player,
+        &state.persistence,
     );
 }
 

@@ -119,7 +119,9 @@ pub(super) fn object_attack_is_admitted(
         // returns false. Neither restriction applies to a real Terrain.
         return crate::sim::movement::ground_pose::target_get_coords(
             TargetKind::Entity(target_id),
-            sim,
+            sim.entities(),
+            sim.voxel_anims(),
+            sim.terrain_objects(),
             None,
         )
         .is_some();
@@ -173,7 +175,10 @@ pub(super) fn object_attack_is_admitted(
         kind,
         &combat_weapon::attacker_facts(actor, kind),
         Some(&TargetKind::Entity(target_id)),
-        sim,
+        sim.entities(),
+        sim.terrain_objects(),
+        sim.overlay_grid(),
+        sim.session().binary_frame(),
         sim.interner(),
         cells.as_ref(),
         Some(sim.house_alliances()),
@@ -287,7 +292,7 @@ pub(crate) fn attack_action(
     )
 }
 
-pub(super) fn attack_action_with(
+pub(in crate::app::input) fn attack_action_with(
     sim: &crate::sim::world::Simulation,
     control: &ControlProjection<'_>,
     rules: &crate::rules::ruleset::RuleSet,
@@ -954,7 +959,10 @@ pub(crate) fn resolved_unit_in_range(
     if let Some(terrain) = terrain {
         let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
         return crate::sim::combat::can_fire_at_target_in_query(
-            sim,
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
             rules,
             sim.interner(),
             actor_id,
@@ -965,7 +973,10 @@ pub(crate) fn resolved_unit_in_range(
                 overlay_grid: sim.overlay_grid(),
                 overlay_registry,
                 alliances: Some(sim.house_alliances()),
-                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(sim)),
+                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                    sim.occupancy(),
+                    sim.entities(),
+                )),
             },
             selection_target,
         );
@@ -984,7 +995,10 @@ pub(crate) fn resolved_unit_in_range(
         object,
         &crate::sim::combat::combat_weapon::attacker_facts(actor, object),
         selection_target,
-        sim,
+        sim.entities(),
+        sim.terrain_objects(),
+        sim.overlay_grid(),
+        sim.session().binary_frame(),
         sim.interner(),
         None,
         Some(sim.house_alliances()),
@@ -1007,7 +1021,13 @@ pub(crate) fn resolved_unit_in_range(
     };
     let target = match techno {
         Some(entity) => crate::sim::combat::MaplessTarget::Techno(entity),
-        None => match crate::sim::movement::ground_pose::target_get_coords(*target, sim, None) {
+        None => match crate::sim::movement::ground_pose::target_get_coords(
+            *target,
+            sim.entities(),
+            sim.voxel_anims(),
+            sim.terrain_objects(),
+            None,
+        ) {
             Some(point) => crate::sim::combat::MaplessTarget::Point(point),
             None => return false,
         },

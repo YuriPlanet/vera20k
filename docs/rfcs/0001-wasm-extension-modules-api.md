@@ -2,7 +2,7 @@
 
 [简体中文](0001-wasm-extension-modules-api.zh-CN.md)
 
-Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.2.0, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
+Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.3.0, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 
 ## Contents
 
@@ -698,7 +698,7 @@ Require a trigger with a decision handler. These events have no delivered form.
 
 | # | Event | Fields | Decision point | Binding | Result slot | Tier |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1031 | `ProductionAllowed` | `house`, `id` type | Once per frame for each house and bound type at a fixed step. Sidebar and AI read the cached result. | Type | 1 allow, 0 disallow | preview |
+| 1031 | `ProductionAllowed` | `house`, `id` type | Once per frame for each house and bound type at a fixed step. Sidebar and AI read the cached result. | Type | 1 allow, 0 disallow, 2 grant past the tech level, country and prerequisite gates (0.3.0; bans, `AllowType` and the build limit still hold) | preview |
 | 1032 | `ProductionQueued` | `house`, `id` type, `subject` 0 | When player or AI adds the type to the production queue, excluding continued or forced requeues. On refusal for a computer house the engine makes it choose again | Type | 1 allow, 0 refuse. Refusal leaves the item out of the queue and spends no credits. | v1 |
 | 1033 | `Defeat` | `house` | When the engine's defeat check is about to defeat this house. `EndFor` and stock win/loss actions bypass the check. | Global | 1 defeat, 0 veto this check and ask again at the next check | v1 |
 | 1034 | `CommandAllowed` | `subject`, `value` command (`Command`), `other` target object, `cell` target cell | When simulation executes each player or AI command on a bound object. Cursor previews do not raise it. | Object | 1 allow, 0 refuse | preview |
@@ -719,7 +719,7 @@ Require a trigger with a decision handler. These events have no delivered form.
 
 ### 4.6 Client event kinds
 
-Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). All are `v1` (phase 2).
+Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). All are `v1` (phase 2), `PlacementEnded` preview (0.3.0).
 
 | # | Kind | Fields | When | Condition |
 | --- | --- | --- | --- | --- |
@@ -731,6 +731,7 @@ Delivered in render-frame batches to `client_on_events` (`ClientEventRecord`). A
 | 5 | `SelectionChanged` | — | Local selection changes. Read with `client_find` and a `Selected=1` clause. | Always |
 | 6 | `Notify` | `source`, `id` notification ID, `data`, `data_len` | Notification addressed to this machine arrives ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
 | 7 | `SimEvent` | `data`, `data_len`: one `EventRecord` in the delivery area | `Commanded`, `OrderRefused`, `TakeDamage`, `Killed`, `Birth` and `AttackedBy` whose subject is the player's own object, and house events addressed to the player's house. `other` the local player cannot see is 0. Not delivered while catching up frames ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Always |
+| 8 | `PlacementEnded` | `id` the building's TechnoType ID, `value` 1 when a cell was clicked for it (the command went to the simulation), 0 when cancelled | The local building placement ended, however it was armed (0.3.0); a retry arms it again and ends it again | Always |
 
 ### 4.7 Scenario-start delivery records
 
@@ -922,7 +923,7 @@ Ares actions return `Unsupported` when Ares is disabled.
 
 ### 5.3 Atomic actions
 
-Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`). 1043 and 1044 are reserved (`AttachRoutine`, `DetachRoutine`, engine-side micro routines, later). Code-only actions pass variable-length data through `action`. Actions not documented as returning a handle give a value of 0, and the status is returned by the same call. In version 1 `Modify` and `RemoveModifiers` apply only to objects.
+Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`). 1043 and 1044 are reserved (`AttachRoutine`, `DetachRoutine`, engine-side micro routines, later). Code-only actions pass variable-length data through `action`. Actions not documented as returning a handle give a value of 0, and the status is returned by the same call. `Modify` and `RemoveModifiers` take a house for the house properties (0.3.0: `BuildTimeMultiplier`) and an object for the rest.
 
 | # | Name | Target | Parameters | Effect and nonzero result | RNG | Tier |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -973,7 +974,7 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 
 ### 5.4 Client action kinds
 
-Run with `client_action(kind, target, params, len)`. Affects only the local machine and uses `ActionParams`. All are `v1` (phase 2) except `HomeCamera`, which is `later`.
+Run with `client_action(kind, target, params, len)`. Affects only the local machine and uses `ActionParams`. All are `v1` (phase 2) except `HomeCamera`, which is `later`, and `BeginPlacement`, preview (0.3.0).
 
 | # | Name | Target | Parameters | Effect |
 | --- | --- | --- | --- | --- |
@@ -986,6 +987,7 @@ Run with `client_action(kind, target, params, len)`. Affects only the local mach
 | 6 | `FlashObject` | Object | `value` frames | Flashes the object locally |
 | 7 | `ShowMessage` | — | `text` CSF entry name or literal, `value` color | Shows one line of text |
 | 8 | `RegisterHotkey` | — | `text` hotkey name, `extra` default key chord as text, e.g. `Ctrl+Alt+K`, with modifiers and key name separated by `+` | Registers the hotkey. Get its ID with `client_lookup(Hotkey, name)`. If a game hotkey already uses the default chord, registration succeeds without binding the chord and returns `Refused`. Game hotkeys take priority |
+| 9 | `BeginPlacement` | — | `id` a building TechnoType | Enters the game's own placement for the local player's ready building of that type, as clicking its cameo does (0.3.0). `Refused` without that ready building or for a spectator, `NotFound` for a type that is not a building. Its end arrives as `PlacementEnded` |
 
 ## 6. AI teams
 
@@ -1105,6 +1107,7 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 228 | 7.2 Modifiable properties (0.0.23) | 228 `ROTMultiplier` |
 | 229 | 7.10 Client nodes (0.0.25) | 229 `Backdrop` |
 | 230 | 7.1 Objects (0.2.0) | 230 `ImageOverride` |
+| 231..234 | 0.3.0: 7.2 modifiable, 7.5 houses, 7.7 types | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1202,6 +1205,7 @@ Base values come from the type or a default. Modifiers determine the effective v
 | `TintIntensity` | fixed | 0 | Add only; other operations return `Refused` | Tint intensity (1.0 full), added to the Phobos tints' intensity; client access `seen` | `Tint.Intensity`, `Tint.Cumulative` | preview |
 | `LaserTrailType` | id | −1 | Override | Laser trail, client access `seen` | `LaserTrail.Type` | later |
 | `PowerOutage` | bool | 0 | Override | House power outage (house property, 7.5) | — | later |
+| `BuildTimeMultiplier` | fixed | 1.0 | Add, multiply, override | A house's build times (house property, 7.5): scales `Time_To_Build`, truncating; a change gives the house's running builds their new rate at once. One step a frame (54 frames a build) stays the fastest; for instant builds use `InstantProduction` | — | preview |
 
 For attached animations, timed conversions, pushes and teleportation, see `AttachAnim`, `Convert`, `Push` and `Teleport` in [5.3](#53-atomic-actions).
 
@@ -1267,6 +1271,9 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `IsDefeated`, `IsHuman`, `IsCivilian` | bool | R | all | v1 | `IsCivilian` is not implemented in 0.1.0 (returns `Unsupported`) |
 | `Kills`, `Losses` | int | R | own | later | Statistic |
 | `AiTriggersActive` | bool | W | sim | later | Same as stock actions 74 and 75 |
+| `IgnorePrerequisites` | bool | W | own | preview | 0.3.0: CanBuild skips the tech level, country and prerequisite gates for the house, as the developer trainer's Tech All does; room bans, module refusals and the build limit still hold. A change asks for the house's tech-tree recheck. One value per house, whichever source wrote last. Saved and hashed |
+| `InstantProduction` | mask (`Factory.<Kind>` order: bit 0 `Building` … bit 5 `Aircraft`) | W | own | preview | 0.3.0: the house's running builds of these kinds finish in the Factory sweep, every step paid; a short wallet holds them as a step would, and held or suspended builds wait. Saved and hashed |
+| `BuildTimeMultiplier` | fixed | R | own | preview | 0.3.0: the composed house modifier (7.2), 1.0 without one |
 | `ControlDomains` | mask (`Domain`) | W | sim | v1 | Claimed domains ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)). `Refused` for a human house, a defeated house or a bit claimed by another module. Saved and hashed |
 | `Factory.<Kind>.Type` | ref | R | own | v1 | `<Kind>` is `Building`, `Defense`, `Infantry`, `Vehicle`, `Naval` or `Aircraft`. Type in production, or 0 |
 | `Factory.<Kind>.Progress` | int 0..100 | R | own | v1 |  |
@@ -1300,6 +1307,7 @@ Typed forms of common INI keys (parsed values). Use `rules_get` for others ([RFC
 | `Name` | string | Any type | R |
 | `Category` | enum `Category` | TechnoType | R |
 | `Buildable` | bool | TechnoType | R (viewpoint), the viewpoint house meets the prerequisites |
+| `ProductionQueued` | int | TechnoType | R (viewpoint, 0.3.0): the copies of the type the viewpoint house's factory of its kind holds, the one in production included |
 | `Enabled` | bool | AI trigger | W, enable or disable |
 
 In the next two tables, keys with a value type have a property of the same name, `R` during a match. List and string keys use only `rules_get` and `rules_set`.
@@ -1312,7 +1320,7 @@ In the next two tables, keys with a value type have a property of the same name,
 | Weapon | `Range` lepton | As above | Only for projectiles with `ROT>0`. With `ROT=0`, writes are limited to `on_rules` |
 | Warhead | `Verses` | As above | List, write only through `rules_set` |
 | Warhead | `CellSpread` lepton, `PercentAtMax` fixed, `Wall`, `Wood`, `Sparky`, `Fire`, `Conventional`, `Rocker` bool, `InfDeath` int | As above | `AnimList` uses only `rules_set` |
-| TechnoType | `BuildTime`-class multipliers fixed | Computed on demand | |
+| TechnoType | `BuildTime`-class multipliers fixed | Computed on demand | 0.3.0 opens `BuildTimeMultiplier=` and `[General] BuildSpeed=` ([RFC 8](0001-wasm-extension-modules.md#8-changing-rules)) |
 | TechnoType | `Speed` int (INI value) | Convert on demand | Check the state of each locomotion kind |
 | TechnoType | `Soylent` int, `Selfhealing`, `Explodes` bool, `VeteranAbilities`, `EliteAbilities` | Same | Ability lists use only `rules_set` |
 | TechnoType | `Power` int | Recalculate power for every house that owns the type | |

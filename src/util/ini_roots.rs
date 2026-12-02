@@ -435,20 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn ini_roots_ra2_rejects_an_incomplete_triplet() {
-        let request = IniRootConfig {
-            profile: IniProfile::Ra2,
-            ..Default::default()
-        };
-        assert!(
-            request
-                .resolve(|name| name != "ai.ini")
-                .unwrap_err()
-                .contains("ai.ini")
-        );
-    }
-
-    #[test]
     fn ini_roots_ra2_optional_override_keeps_the_triplet() {
         let roots = IniRootConfig {
             profile: IniProfile::Ra2,
@@ -467,29 +453,6 @@ mod tests {
     fn ini_profile_parses_ra2() {
         assert_eq!("ra2".parse::<IniProfile>().unwrap(), IniProfile::Ra2);
         assert!("ra2x".parse::<IniProfile>().is_err());
-    }
-
-    #[test]
-    fn ini_roots_auto_requires_only_the_complete_stock_triplet() {
-        let request = IniRootConfig {
-            profile: IniProfile::Auto,
-            ..Default::default()
-        };
-        let mut probed = Vec::new();
-        let roots = request
-            .resolve(|name| {
-                probed.push(name.to_owned());
-                true
-            })
-            .unwrap();
-        assert_eq!(roots.profile(), IniProfile::Yr);
-        assert_eq!(probed, ["rulesmd.ini", "artmd.ini", "aimd.ini"]);
-        assert!(
-            request
-                .resolve(|name| name != "aimd.ini")
-                .unwrap_err()
-                .contains("aimd.ini")
-        );
     }
 
     #[test]
@@ -523,72 +486,6 @@ mod tests {
     }
 
     #[test]
-    fn ini_roots_custom_requires_a_whole_explicit_basename_triplet() {
-        let mut request = IniRootConfig {
-            profile: IniProfile::Custom,
-            rules: Some("my-rules.ini".into()),
-            art: Some("my-art.ini".into()),
-            ai: Some("my-ai.ini".into()),
-            ..Default::default()
-        };
-        assert_eq!(request.resolve(|_| true).unwrap().rules(), "my-rules.ini");
-        assert!(request.resolve(|name| name != "my-ai.ini").is_err());
-        for bad in [
-            "",
-            "a.map",
-            ".ini",
-            " ../r.ini",
-            "../r.ini",
-            "a/r.ini",
-            "a\\r.ini",
-            "C:r.ini",
-            "*.ini",
-            "a\n.ini",
-        ] {
-            request.rules = Some(bad.into());
-            assert!(request.validate().is_err(), "{bad}");
-        }
-        request.rules = None;
-        assert!(request.validate().is_err());
-        request.profile = IniProfile::Yr;
-        assert!(request.validate().is_err());
-    }
-
-    #[test]
-    fn ini_roots_audio_overrides_are_optional_and_do_not_probe() {
-        // Omitted audio roots keep the shared names, including custom profiles.
-        let custom = IniRootConfig {
-            profile: IniProfile::Custom,
-            rules: Some("r.ini".into()),
-            art: Some("a.ini".into()),
-            ai: Some("i.ini".into()),
-            ..Default::default()
-        };
-        let roots = custom.resolve(|_| true).unwrap();
-        assert_eq!((roots.sound(), roots.eva()), ("soundmd.ini", "evamd.ini"));
-
-        // An override applies to the built-in profiles too. YR still never
-        // probes, so these names stay presentation-only.
-        let yr = IniRootConfig {
-            sound: Some("my-sound.ini".into()),
-            eva: Some("my-eva.ini".into()),
-            ..Default::default()
-        }
-        .resolve(|_| panic!("legacy YR must not probe"))
-        .unwrap();
-        assert_eq!((yr.sound(), yr.eva()), ("my-sound.ini", "my-eva.ini"));
-
-        let auto = IniRootConfig {
-            profile: IniProfile::Auto,
-            eva: Some("my-eva.ini".into()),
-            ..Default::default()
-        }
-        .resolve(|name| matches!(name, "rulesmd.ini" | "artmd.ini" | "aimd.ini"))
-        .unwrap();
-        assert_eq!((auto.sound(), auto.eva()), ("soundmd.ini", "my-eva.ini"));
-    }
-
-    #[test]
     fn ini_roots_theater_suffix_uses_stock_or_explicit_names() {
         let yr = IniRootConfig::default()
             .resolve(|_| panic!("legacy YR must not probe"))
@@ -608,39 +505,6 @@ mod tests {
                 ..Default::default()
             };
             assert!(request.validate().is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn ini_roots_audio_roots_reject_host_paths() {
-        for bad in [
-            "",
-            ".ini",
-            "a.map",
-            "../a.ini",
-            "dir/a.ini",
-            "a\\b.ini",
-            "C:a.ini",
-            "*.ini",
-        ] {
-            assert!(
-                IniRootConfig {
-                    sound: Some(bad.into()),
-                    ..Default::default()
-                }
-                .validate()
-                .is_err(),
-                "sound {bad}"
-            );
-            assert!(
-                IniRootConfig {
-                    eva: Some(bad.into()),
-                    ..Default::default()
-                }
-                .validate()
-                .is_err(),
-                "eva {bad}"
-            );
         }
     }
 

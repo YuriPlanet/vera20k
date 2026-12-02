@@ -90,6 +90,9 @@ pub mod client_event {
     pub const SELECTION_CHANGED: i32 = 5;
     pub const NOTIFY: i32 = 6;
     pub const SIM_EVENT: i32 = 7;
+    /// The local building placement ended (0.3.0): `id` its TechnoType ID,
+    /// `value` 1 when a cell was clicked for it, 0 when it was cancelled.
+    pub const PLACEMENT_ENDED: i32 = 8;
 }
 
 /// Client node kinds (appendix 7.10 `NodeKind`).
@@ -121,6 +124,9 @@ pub mod client_action {
     pub const FLASH_OBJECT: i32 = 6;
     pub const SHOW_MESSAGE: i32 = 7;
     pub const REGISTER_HOTKEY: i32 = 8;
+    /// Enters the native building placement for the own house's ready
+    /// building of TechnoType `id` (0.3.0).
+    pub const BEGIN_PLACEMENT: i32 = 9;
 }
 
 /// Reference kinds the client adds (appendix "References"): bits 48..52.

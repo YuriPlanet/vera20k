@@ -59,6 +59,7 @@ fn only_an_eligible_infantrys_final_image_can_enable_crawling_flh() {
 /// A retail skirmish map holds no key that only a Kratos reader reads, so the
 /// switch stays off where Ares and Phobos stay off.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_data_keeps_kratos_off() {
     use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
     use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};

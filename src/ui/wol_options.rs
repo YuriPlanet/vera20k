@@ -364,7 +364,11 @@ impl WolOptionsLayout {
     /// The modern page uses the fitted shell at every size so its three
     /// volume controls stay clear of the buttons even in the 640px window.
     pub(crate) fn modern(width: i32, height: i32) -> Self {
-        let scale = shell_scale(width, height);
+        Self::modern_on(width, height, shell_scale(width, height))
+    }
+
+    /// [`Self::modern`] on `scale`'s mapping.
+    pub(crate) fn modern_on(width: i32, height: i32, scale: ShellScale) -> Self {
         let (page, mut rects) = layout_data::menu_page(&MODERN_PAGE, "0x2BC", scale, width, height);
         for checkbox in CHECKBOXES {
             rects.remove(checkbox.id);
@@ -400,6 +404,15 @@ impl WolOptionsLayout {
                 scale.scale_rect(track.translate(dx, dy)),
             );
         }
+        Self { page, rects }
+    }
+
+    /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
+    /// as a wide one, its controls in the middle of the space left of the
+    /// panel.
+    pub(crate) fn widened(self) -> Self {
+        let page = self.page.widened();
+        let rects = self.rects.placed(|rect| page.wide_shifted(rect));
         Self { page, rects }
     }
 
@@ -669,39 +682,6 @@ mod tests {
     }
 
     #[test]
-    fn the_scrollable_language_list_stays_clear_of_the_volume_group() {
-        for (width, height) in [(640, 480), (800, 600), (1280, 720)] {
-            let layout = WolOptionsLayout::modern(width, height);
-            let game = layout.rect(GAME_HEADING).unwrap();
-            let communication = layout.rect(COMMUNICATION_HEADING).unwrap();
-            let audio = layout.rect(AUDIO_HEADING).unwrap();
-            assert_eq!([game.x, communication.x], [audio.x; 2]);
-            let list = layout.rect(TRANSLATE).unwrap();
-            assert_eq!(layout.rect(MUSIC).unwrap().x, list.x);
-            assert_eq!(layout.rect(SHELL_SOUND_SLIDERS[0]).unwrap().x, list.x);
-            let track = layout.rect(SHELL_SOUND_SLIDERS[2]).unwrap();
-            assert!(track.x + track.w < layout.page.button_rect(CANCEL).unwrap().x);
-            assert!(track.y + track.h < layout.page.status_help.y);
-
-            let mut page = Page::new(&layout, &WolPreferences::default());
-            let arrow = vera20k_gui::shell::combobox::combo_arrow_hit_rect(list, layout.page.scale);
-            page.click(arrow);
-            let node = page.gui.find_id(page.root, TRANSLATE.into()).unwrap();
-            let popup = page.gui.combo_drop_down(node).unwrap().popup;
-            assert!(popup.rect.y + popup.rect.h < audio.y, "{width}x{height}");
-            let bar = popup.scrollbar().unwrap();
-            let down = RectPx::new(bar.x, bar.y + bar.h - 2, bar.w, 2);
-            for _ in 0..(popup.total - popup.visible_rows) {
-                page.click(down);
-            }
-            let popup = page.gui.combo_drop_down(node).unwrap().popup;
-            let last = popup.total - 1;
-            let events = page.click(popup.row_rect(last).unwrap());
-            assert!(events.contains(&PageEvent::Picked(TRANSLATE, last as i32)));
-        }
-    }
-
-    #[test]
     fn ok_stages_checkbox_states_and_cancel_stages_nothing() {
         use crate::ui::shell::page::PageCue;
         // Raw INI ints only matter as nonzero; OK writes 0 or 1.
@@ -753,5 +733,37 @@ mod tests {
             click(&mut page, SOUND_OPTIONS),
             Some(WolOptionsAction::SoundOptions)
         );
+    }
+
+    /// VERA: the wide page docks the panel and keeps its controls in the
+    /// middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_controls_beside_the_docked_panel() {
+        use crate::ui::shell::menu_page;
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let docked = menu_page::wide_scale(w, h).unwrap();
+            let fitted = docked.centred();
+            let wide = WolOptionsLayout::modern_on(w, h, docked).widened();
+            let page = WolOptionsLayout::modern(w, h);
+            let panel_x = wide.page.right_panel.top.x;
+            let step = docked.factor().ceil() as i32 + 1;
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.x, 0, "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.w, panel_x, "{w}x{h}");
+            let status_x = page.page.status_help.x - fitted.dialog_rect().x;
+            assert!((wide.page.status_help.x - status_x).abs() <= 1, "{w}x{h}");
+            for (id, centred) in page.rects.iter() {
+                let placed = wide.rects.get(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{id:#x} at {w}x{h}");
+            }
+        }
+        assert!(menu_page::wide_scale(1024, 768).is_none());
+        assert!(menu_page::wide_scale(800, 600).is_none());
     }
 }

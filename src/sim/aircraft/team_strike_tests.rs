@@ -2,9 +2,17 @@
 
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::combat::TargetKind;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::air_movement;
 use crate::sim::world::Simulation;
+use crate::sim::world::cost_of;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::install_fresh_process_main;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::publish_scenario_started;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::retain_process_state_for_load;
 
 fn mission(sim: &Simulation, id: u64) -> Option<MissionType> {
     sim.substrate.entities.get(id)?.mission.current().known()
@@ -123,7 +131,18 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
         {
             if object.category == crate::rules::object_type::ObjectCategory::Building
                 && !crate::sim::build_site::can_place_building_at(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     rules,
                     None,
                     object,
@@ -176,7 +195,9 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                 produced.insert(id, producer);
                 held = Some((id, producer));
                 if factory.balance()
-                    < sim.cost_of(
+                    < cost_of(
+                        &sim.interner,
+                        &sim.houses,
                         owners[0],
                         runtime.resources.rules.object("ORCA").unwrap(),
                         &runtime.resources.rules,
@@ -338,11 +359,31 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                 GameSnapshot::load_validated(&bytes, map_hash, rules_hash, sim.session.map_name())
                     .unwrap()
                     .sim;
-            loaded.retain_process_state_for_load(SnapshotProcessState::Live(sim));
+            retain_process_state_for_load(
+                &mut loaded.substrate.raw_cell_occupation,
+                &mut loaded.session,
+                &mut loaded.main_rng,
+                &mut loaded.mapgen_rng,
+                &mut loaded.map.resolved_terrain,
+                &mut loaded.map.shared_cell_dummy,
+                SnapshotProcessState::Live(sim),
+            );
             loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-            loaded.reconstruct_cellclass_dummy_for_map_resize();
+            reconstruct_cellclass_dummy_for_map_resize(
+                &mut loaded.substrate.raw_cell_occupation,
+                &mut loaded.substrate.base_reservations,
+                loaded.map.resolved_terrain.as_ref(),
+                &loaded.map.shared_cell_dummy,
+                &mut loaded.trigger_runtime,
+            );
             loaded.restore_after_snapshot_load().unwrap();
-            crate::sim::production::validate_restored_factory_state(&loaded, rules).unwrap();
+            crate::sim::production::validate_restored_factory_state(
+                &loaded.substrate.entities,
+                &loaded.interner,
+                &loaded.production,
+                rules,
+            )
+            .unwrap();
             let factory = loaded
                 .production
                 .factories()
@@ -363,15 +404,27 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                     None,
                 )
                 .unwrap();
-            loaded.intern_rule_type_ids(rules);
+            intern_rule_type_ids(&mut loaded.interner, rules);
             loaded.resolve_type_handles(rules);
-            loaded.rebuild_lighting_sources_after_load(rules);
-            let live_dummy = sim.effective_shared_cell_dummy();
-            live_dummy.adopt_prepared_load_state(&loaded.effective_shared_cell_dummy());
+            rebuild_lighting_sources_after_load(
+                &loaded.substrate.entities,
+                &loaded.interner,
+                &loaded.session,
+                &mut loaded.lighting_sources,
+                rules,
+            );
+            let live_dummy = effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+            );
+            live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
+                loaded.map.resolved_terrain.as_ref(),
+                &loaded.map.shared_cell_dummy,
+            ));
             loaded.bind_shared_cell_dummy(live_dummy);
             // No app process cell here: the install writes a stand-in nothing reads.
-            loaded.install_fresh_process_main(&crate::sim::rng::MainRng::new(0));
-            loaded.publish_scenario_started();
+            install_fresh_process_main(&loaded.main_rng, &crate::sim::rng::MainRng::new(0));
+            publish_scenario_started(&mut loaded.session);
             runtime.replace_simulation(loaded);
             snapshot_product = Some(held_id);
         }

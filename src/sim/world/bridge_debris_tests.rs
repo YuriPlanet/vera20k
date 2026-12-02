@@ -3,6 +3,9 @@
 //! these tests do not treat the earlier supplied20-pool fixture as retail.
 
 use super::*;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::Value;
 
 fn native() -> &'static Value {
@@ -157,8 +160,8 @@ fn retail_bridge_anim_inputs_match_original_full_art_reader() {
 
 fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, BTreeSet<(u16, u16)>) {
     let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     *sim.metallic_debris = rules
         .general
         .metallic_debris
@@ -181,13 +184,24 @@ fn fixture(rules: &RuleSet, input: &Value) -> (Simulation, BTreeSet<(u16, u16)>)
         cell.bridge_deck_level = 99;
     }
     terrain.set_dummy_cell_level(level);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        terrain,
+    );
     let x = input["cell"][0].as_i64().unwrap() as i16 as u16;
     let y = input["cell"][1].as_i64().unwrap() as i16 as u16;
     (sim, BTreeSet::from([(x, y)]))
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_bridge_debris_matches_original_producer_and_constructor_rng() {
     let corpus = native();
     let Some(rules) = retail_rules(&corpus) else {
@@ -219,7 +233,32 @@ fn retail_bridge_debris_matches_original_producer_and_constructor_rng() {
             sim.scenario_rng.native_state_hex(),
             row["rng_before"].as_str().unwrap()
         );
-        spawn_bridge_debris(&mut sim, &rules, &cells, None);
+        spawn_bridge_debris(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &sim.bridge_explosions,
+            &sim.metallic_debris,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            &cells,
+            None,
+        );
         assert_eq!(
             sim.scenario_rng.native_state_hex(),
             row["rng_after"].as_str().unwrap(),

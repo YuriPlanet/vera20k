@@ -30,8 +30,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{CommandEnvelope, CommandRecord};
 use crate::sim::intern::InternedId;
 use crate::sim::world::{
-    FrameClient, LocalPlanningBoundary, NetworkCommandBoundary, NetworkCommandError,
-    NetworkCommandQueues, NetworkQueueContext, NetworkQueuePass, OutcomeWaitBoundary, Simulation,
+    ClientWorld, FrameClient, LocalPlanningBoundary, NetworkCommandBoundary, NetworkCommandError,
+    NetworkCommandQueues, NetworkQueueContext, NetworkQueuePass, OutcomeWaitBoundary,
     TacticalRadarBoundary,
 };
 
@@ -175,7 +175,7 @@ impl DeferredClientEffects {
                             .match_presentation
                             .flying_credits
                             .borrow_mut()
-                            .admit(&rt.simulation, &rt.resources.rules, text);
+                            .admit(rt.simulation.client_world(), &rt.resources.rules, text);
                     }
                 }
                 DeferredEffect::FrameChecksum { frame, checksum } => {
@@ -214,7 +214,7 @@ impl FrameClient for DeferredClientEffects {
     // Only Ares bounty or ProduceCashDisplay sums emit text, so this runs in every game.
     fn bounty_text(
         &mut self,
-        _sim: &Simulation,
+        _sim: ClientWorld<'_>,
         _rules: &RuleSet,
         text: crate::sim::bounty::BountyText,
     ) {
@@ -223,13 +223,17 @@ impl FrameClient for DeferredClientEffects {
 }
 
 impl TacticalRadarBoundary for DeferredClientEffects {
-    fn set_available(&mut self, _sim: &Simulation, _rules: &RuleSet, available: bool) {
+    fn set_available(&mut self, _sim: ClientWorld<'_>, _rules: &RuleSet, available: bool) {
         self.record(DeferredEffect::TacticalRadar(available));
     }
 }
 
 impl LocalPlanningBoundary for DeferredClientEffects {
-    fn leave_planning(&mut self, sim: &Simulation, _rules: &RuleSet) -> Option<CommandEnvelope> {
+    fn leave_planning(
+        &mut self,
+        sim: ClientWorld<'_>,
+        _rules: &RuleSet,
+    ) -> Option<CommandEnvelope> {
         if !std::mem::replace(&mut self.planning_active, false) {
             return None;
         }
@@ -299,6 +303,7 @@ const _: () = {
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
+    use crate::sim::world::Simulation;
 
     fn deferred(planning_active: bool, defer_verdict_to_clip: bool) -> DeferredClientEffects {
         DeferredClientEffects {
@@ -324,17 +329,17 @@ mod tests {
         let rules = RuleSet::empty_for_test();
         let mut effects = deferred(true, false);
 
-        effects.set_available(&sim, rules, false);
+        effects.set_available(sim.client_world(), rules, false);
         assert!(effects.planning_active());
-        let commit = effects.leave_planning(&sim, rules);
+        let commit = effects.leave_planning(sim.client_world(), rules);
         assert_eq!(
             commit,
-            crate::app::input::planning_mode::plan_commit_command(&sim),
+            crate::app::input::planning_mode::plan_commit_command(sim.client_world()),
             "the same PLANCOMMIT the lent planner issues"
         );
         assert!(!effects.planning_active());
-        assert_eq!(effects.leave_planning(&sim, rules), None);
-        effects.set_available(&sim, rules, true);
+        assert_eq!(effects.leave_planning(sim.client_world(), rules), None);
+        effects.set_available(sim.client_world(), rules, true);
         assert_eq!(
             effects.recorded(),
             [

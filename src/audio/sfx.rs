@@ -35,8 +35,37 @@ use rodio::source::EmptyCallback;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(any(
+    feature = "video",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
 type SfxOutput = MixerDeviceSink;
+
+/// A replay video (`--features video`) swaps the physical device for an
+/// offline mixer, so the sounds the match plays can be pulled as PCM instead
+/// of being sent to speakers.
+#[cfg(all(
+    feature = "video",
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
+enum SfxOutput {
+    Device(MixerDeviceSink),
+    Offline(rodio::mixer::Mixer),
+}
+
+#[cfg(all(
+    feature = "video",
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+))]
+impl SfxOutput {
+    fn mixer(&self) -> &rodio::mixer::Mixer {
+        match self {
+            Self::Device(device) => device.mixer(),
+            Self::Offline(mixer) => mixer,
+        }
+    }
+}
+
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 type SfxOutput = crate::audio::web_output::WebAudioSink;
 
@@ -49,8 +78,6 @@ use crate::audio::arbiter::{
 use crate::audio::events::SoundSource;
 use crate::audio::voice_queue::VoiceQueue;
 use crate::audio::vox::{VoxNode, VoxQueue, VoxRequest};
-#[cfg(test)]
-use crate::rules::sound_ini::EvaSide;
 use crate::rules::sound_ini::{
     EvaPriority, EvaRegistry, EvaType, SoundEntry, SoundRegistry, VOLUME_SCALE, control, sound_type,
 };
@@ -672,19 +699,6 @@ pub(crate) struct DecodedAudio {
     pub(crate) native_sample_bytes: u16,
 }
 
-impl DecodedAudio {
-    /// Append another clip; the native playlist chains buffers back to back,
-    /// each in the first clip's format (see [`playback::chained_samples`]).
-    #[cfg(test)]
-    fn append(&mut self, other: DecodedAudio) {
-        let layout = (self.native_channels, self.native_sample_bytes);
-        let chained = playback::chained_samples(&other, layout);
-        let mut samples = self.samples.to_vec();
-        samples.extend_from_slice(chained.as_deref().unwrap_or(&other.samples));
-        self.samples = samples.into();
-    }
-}
-
 impl Drop for SfxPlayer {
     fn drop(&mut self) {
         // Player::stop/Drop is asynchronous. Retained callback capabilities
@@ -849,19 +863,6 @@ fn prepare_normal_sfx_output(
     PreparedSfxOutput::new(
         decoded,
         SfxOutputGain::new(base_linear, SfxChannel::Sound),
-        scales,
-    )
-}
-
-#[cfg(test)]
-fn prepare_eva_stream_output(
-    decoded: DecodedAudio,
-    base_linear: i32,
-    scales: SfxOutputScales,
-) -> PreparedSfxOutput {
-    PreparedSfxOutput::new(
-        decoded,
-        SfxOutputGain::new(base_linear, SfxChannel::EvaStream),
         scales,
     )
 }
@@ -1060,40 +1061,6 @@ impl LoadedPlayback {
             decay,
         };
         (!clips.is_empty()).then_some(Self { selected, clips })
-    }
-
-    #[cfg(test)]
-    fn prepare(
-        &self,
-        entry: &SoundEntry,
-        rng: &mut impl SampleRng,
-        shifts: PlayShifts,
-        plays_attack: bool,
-        observe_samples: bool,
-    ) -> Option<ResolvedPlayback> {
-        let order = self
-            .selected
-            .playout_order(entry.control, rng, plays_attack);
-        let mut decoded: Option<DecodedAudio> = None;
-        let mut observed_samples = observe_samples.then(Vec::new);
-        for index in order {
-            let Some(clip) = self.clips.get(&index) else {
-                continue;
-            };
-            if let Some(names) = &mut observed_samples {
-                names.push(entry.sounds[index].clone());
-            }
-            match decoded.as_mut() {
-                Some(chain) => chain.append(clip.clone()),
-                None => decoded = Some(clip.clone()),
-            }
-        }
-        let mut decoded = decoded?;
-        decoded.sample_rate = shifts.shifted_sample_rate(decoded.sample_rate);
-        Some(ResolvedPlayback {
-            decoded,
-            observed_samples,
-        })
     }
 }
 
@@ -1348,37 +1315,39 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
     }
 }
 
-/// Open the default output with [`sfx_buffer_frames`], falling back to
-/// rodio's own default sink when the device refuses that period.
+/// Open `device` (the output's target, `OutputHealth::for_choice`) with
+/// [`sfx_buffer_frames`], falling back to its own period when it refuses that
+/// one, and to rodio's opener when there is no device to name.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn open_sfx_sink(
     health: &crate::audio::output_health::OutputHealth,
-) -> Result<SfxOutput, rodio::DeviceSinkError> {
-    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    device: Option<rodio::cpal::Device>,
+) -> Result<MixerDeviceSink, rodio::DeviceSinkError> {
+    use rodio::cpal::traits::DeviceTrait;
 
-    let low_latency = rodio::cpal::default_host()
-        .default_output_device()
-        .and_then(|device| {
-            let config = device.default_output_config().ok()?;
-            let frames = sfx_buffer_frames(config.sample_rate(), config.buffer_size());
-            DeviceSinkBuilder::from_device(device)
-                .ok()?
-                .with_buffer_size(rodio::cpal::BufferSize::Fixed(frames))
-                .with_error_callback(health.callback("SFX"))
-                .open_stream()
-                .inspect(|_| {
-                    log::info!(
-                        "SFX output buffer: {frames} frames at {} Hz",
-                        config.sample_rate()
-                    );
-                })
-                .map_err(|e| log::warn!("SFX low-latency output unavailable ({e}); using default"))
-                .ok()
-        });
+    let low_latency = device.clone().and_then(|device| {
+        let config = device.default_output_config().ok()?;
+        let frames = sfx_buffer_frames(config.sample_rate(), config.buffer_size());
+        DeviceSinkBuilder::from_device(device)
+            .ok()?
+            .with_buffer_size(rodio::cpal::BufferSize::Fixed(frames))
+            .with_error_callback(health.callback("SFX"))
+            .open_stream()
+            .inspect(|_| {
+                log::info!(
+                    "SFX output buffer: {frames} frames at {} Hz",
+                    config.sample_rate()
+                );
+            })
+            .map_err(|e| log::warn!("SFX low-latency output unavailable ({e}); using default"))
+            .ok()
+    });
     let mut sink = match low_latency {
         Some(sink) => Ok(sink),
-        // With no usable default device, rodio's own opener tries every other.
-        None => DeviceSinkBuilder::from_default_device()
+        // With no usable device, rodio's own opener tries every other.
+        None => device
+            .ok_or(rodio::DeviceSinkError::NoDevice)
+            .and_then(DeviceSinkBuilder::from_device)
             .and_then(|builder| {
                 builder
                     .with_error_callback(health.callback("SFX"))
@@ -1399,17 +1368,33 @@ fn open_sfx_sink() -> Result<SfxOutput, String> {
 }
 
 impl SfxPlayer {
-    /// Create a new SfxPlayer. Returns None if audio output cannot be opened.
+    /// Create a new SfxPlayer on the system default. Returns None if audio
+    /// output cannot be opened.
     pub fn new() -> Option<Self> {
+        Self::on_output("")
+    }
+
+    /// As [`Self::new`], on the device `saved` names (`[VERA] AudioOutput=`,
+    /// blank for the system default; the browser build always uses its own).
+    pub fn on_output(saved: &str) -> Option<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let health = crate::audio::output_health::OutputHealth::default();
+        let (health, target) = crate::audio::output_health::OutputHealth::for_choice(
+            crate::audio::output_health::parse_choice(saved),
+        );
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let _ = saved;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let opened = open_sfx_sink(&health);
+        let opened = open_sfx_sink(&health, target);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let opened = open_sfx_sink();
         let device = opened
             .map_err(|e| log::error!("Failed to initialize SFX audio: {}", e))
             .ok()?;
+        #[cfg(all(
+            feature = "video",
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        let device = SfxOutput::Device(device);
 
         Some(Self {
             _device: device,
@@ -2228,6 +2213,26 @@ impl SfxPlayer {
         self._device.mixer()
     }
 
+    /// Move this player's output to an offline mixer and hand back the pull
+    /// side. Replay video uses it to capture the exact sounds the match
+    /// plays; the old device's queue goes with the old sink.
+    #[cfg(all(
+        feature = "video",
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn switch_to_offline(
+        &mut self,
+        channels: std::num::NonZero<u16>,
+        rate: std::num::NonZero<u32>,
+    ) -> rodio::mixer::MixerSource {
+        let (mixer, source) = rodio::mixer::mixer(channels, rate);
+        // rodio treats a mixer with no pending source as finished; a silent
+        // infinite input keeps the pull side alive between sound events.
+        mixer.add(rodio::source::Zero::new(channels, rate));
+        self._device = SfxOutput::Offline(mixer);
+        source
+    }
+
     /// Whether the announcement stream has audio left to play
     /// (`StreamPlayer::IsPlaying @ 0x00408070` stand-in). Unit lines play
     /// elsewhere and do not count.
@@ -2402,25 +2407,43 @@ impl SfxPlayer {
         self.tick_stream_volumes(now_ms);
     }
 
-    /// VERA-only: when the device went away, open the default device again.
-    /// Sounds on the dead stream would never finish, so they are stopped the
-    /// way a world change stops them; sounds asked for from here on are heard.
+    /// The Options pick (`[VERA] AudioOutput=`, blank for the system
+    /// default); the output moves at the next service pass.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn set_output_choice(&mut self, choice: Option<rodio::cpal::DeviceId>) {
+        self.health.set_choice(choice);
+    }
+
+    /// VERA-only: when the device went away, the system default is now
+    /// another device or the player picked one, open the device the output
+    /// should be on. Sounds on the old stream would never finish, so they are
+    /// stopped the way a world change stops them; sounds asked for from here
+    /// on are heard.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn reopen_lost_output(&mut self, now_ms: u64) {
+        // An offline mixer has no device to lose; a video capture must stay
+        // on the same mixer so its PCM keeps a single timeline.
+        #[cfg(feature = "video")]
+        if matches!(self._device, SfxOutput::Offline(_)) {
+            return;
+        }
         if !self.health.reopen_due(now_ms) {
             return;
         }
-        let health = crate::audio::output_health::OutputHealth::default();
-        let Ok(device) = open_sfx_sink(&health) else {
+        let (health, target) =
+            crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
+        let Ok(device) = open_sfx_sink(&health, target) else {
             return;
         };
-        log::info!("SFX output reopened on the default device");
+        log::info!("SFX output reopened");
         self.clear_sound_pool();
-        // The lost device took the stream with it, held or not.
+        // The old device's stream goes with it, held or not.
         self.drop_eva_stream();
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();
         }
+        #[cfg(feature = "video")]
+        let device = SfxOutput::Device(device);
         self._device = device;
         self.health = health;
     }
@@ -3050,38 +3073,6 @@ fn entry_facts(sound_id: &str, registry: &SoundRegistry) -> EntryFacts {
     }
 }
 
-/// Device-free core of one play request: draw the shifts, select the
-/// samples, load and chain them, and apply the pitch shift. Production calls
-/// the same helpers separately at the arbiter's service boundaries.
-#[cfg(test)]
-fn resolve_entry_playback(
-    entry: &SoundEntry,
-    rng: &mut impl SampleRng,
-    load: impl FnMut(&str) -> Option<DecodedAudio>,
-) -> Option<ResolvedPlayback> {
-    resolve_entry_playback_pass(entry, rng, load, true, false)
-}
-
-/// [`resolve_entry_playback`] for one pass; `plays_attack` is
-/// `PreparePlayout`'s `flags & 8` test — see [`select_playout_pass`].
-#[cfg(test)]
-fn resolve_entry_playback_pass(
-    entry: &SoundEntry,
-    rng: &mut impl SampleRng,
-    mut load: impl FnMut(&str) -> Option<DecodedAudio>,
-    plays_attack: bool,
-    observe_samples: bool,
-) -> Option<ResolvedPlayback> {
-    let shifts = PlayShifts::draw(entry, rng);
-    LoadedPlayback::load(entry, rng, &mut load)?.prepare(
-        entry,
-        rng,
-        shifts,
-        plays_attack,
-        observe_samples,
-    )
-}
-
 /// A sample decoded from its file bytes, without the [`ClipCache`]: what
 /// [`ClipCache::load`] gives for a name it has not kept.
 #[cfg(test)]
@@ -3100,7 +3091,11 @@ fn decode_index_clip(
     index: &crate::assets::audio_bag::AudioIndex,
 ) -> Option<DecodedAudio> {
     let (entry, data) = index.get(filename)?;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let bag_audio = crate::assets::audio_bag::decode_bag_audio(entry, data)?;
+    // The browser build reads the sample from the bag for this decode alone.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let bag_audio = crate::assets::audio_bag::decode_bag_audio(entry, &data)?;
     let mut stereo = Vec::new();
     upmix_i16_to_f32_stereo(&mut stereo, &bag_audio.samples_i16, bag_audio.channels);
     Some(DecodedAudio {

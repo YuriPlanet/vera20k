@@ -431,6 +431,34 @@ impl KeyboardLayout {
         )
     }
 
+    /// VERA's wide front-end page (`[VERA] WideMainMenu=`): the panel as
+    /// [`super::menu_page::compute_wide_layout`] docks it, the rest moved to
+    /// the middle of the space left of it. None in a window no wider than
+    /// 4:3.
+    pub fn wide(width: i32, height: i32) -> Option<Self> {
+        let page = super::menu_page::compute_wide_layout(
+            &KEYBOARD_PAGE,
+            width as u32,
+            height as u32,
+        )?;
+        let panel = (page.title, page.buttons[0].rect, page.status_help);
+        Some(Self::arrange(panel, page.scale, |template: RectPx| {
+            page.wide_content(geom::dlu_rect(
+                template.x, template.y, template.w, template.h,
+            ))
+        }))
+    }
+
+    /// Whether this is [`Self::wide`]'s: no other page stands off centre.
+    pub fn is_wide(&self) -> bool {
+        self.scale.is_anchored_right()
+    }
+
+    /// VERA: the wide page's grounds behind its boxes.
+    pub fn wide_grounds(&self) -> [RectPx; 3] {
+        [self.commands, self.group, self.capture]
+    }
+
     fn build(
         width: i32,
         height: i32,
@@ -466,6 +494,16 @@ impl KeyboardLayout {
             );
             (page.title, page.buttons[0].rect, page.status_help)
         };
+        Self::arrange((title, back, footer), scale, dlu)
+    }
+
+    /// The heading, Back and status line, and the controls where `dlu` puts
+    /// their templates.
+    fn arrange(
+        (title, back, footer): (RectPx, RectPx, RectPx),
+        scale: ShellScale,
+        dlu: impl Fn(RectPx) -> RectPx,
+    ) -> Self {
         let rects = super::layout_data::map("0xA3", dlu);
         let rect = |id| rects.get(id).unwrap_or_default();
         let control = |control: KeyboardControl| rect(control.id());
@@ -825,5 +863,52 @@ mod tests {
         assert!(!state.current_owner_visible);
         assert!(state.selected_command().is_none());
         assert_eq!(state.rows, [1]);
+    }
+
+    /// The wide page docks the family panel and keeps every control, at its
+    /// size, in the middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_controls_beside_the_docked_panel() {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = KeyboardLayout::wide(w, h).unwrap();
+            let page = KeyboardLayout::responsive(w, h);
+            assert!(wide.is_wide() && !page.is_wide(), "{w}x{h}");
+            let docked = crate::ui::shell::menu_page::compute_wide_layout(
+                &KEYBOARD_PAGE,
+                w as u32,
+                h as u32,
+            )
+            .unwrap();
+            assert_eq!(wide.back, docked.buttons[0].rect, "{w}x{h}");
+            assert_eq!(wide.title, docked.title, "{w}x{h}");
+            assert_eq!(wide.footer, docked.status_help, "{w}x{h}");
+            let step = wide.scale.factor().ceil() as i32 + 1;
+            let panel_x = docked.right_panel.top.x;
+            let mut parts = vec![
+                (wide.category, page.category),
+                (wide.commands, page.commands),
+                (wide.group, page.group),
+                (wide.description, page.description),
+                (wide.capture, page.capture),
+                (wide.assign, page.assign),
+                (wide.reset, page.reset),
+                (wide.current_owner, page.current_owner),
+                (wide.current_shortcut, page.current_shortcut),
+                (wide.error, page.error),
+            ];
+            parts.extend((wide.labels.iter().zip(&page.labels)).map(|(a, b)| (a.1, b.1)));
+            for (placed, centred) in parts {
+                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
+                assert!(placed.x + placed.w < panel_x, "{w}x{h}");
+            }
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
+            assert!(KeyboardLayout::wide(w, h).is_none(), "{w}x{h}");
+        }
     }
 }

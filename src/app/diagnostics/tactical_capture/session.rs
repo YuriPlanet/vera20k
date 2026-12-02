@@ -956,7 +956,7 @@ impl TacticalCaptureSession {
             }
         }
         let ready_buildings: Vec<String> =
-            production::ready_buildings_for_owner(sim, rules, &owner)
+            production::ready_buildings_for_owner(sim.interner(), sim.production(), rules, &owner)
                 .iter()
                 .map(|ready| sim.interner().resolve(ready.type_id).to_owned())
                 .collect();

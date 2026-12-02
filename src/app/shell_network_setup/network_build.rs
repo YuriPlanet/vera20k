@@ -8,7 +8,7 @@ use std::io::BufRead;
 /// Appends the enabled Cargo features to the build hash's input and returns
 /// them, sorted. `variables` are the names of build.rs's environment
 /// variables, where Cargo sets `CARGO_FEATURE_<NAME>` for each enabled
-/// feature. Two kinds stay out, since neither changes how the game plays, so
+/// feature. Three kinds stay out, since none changes how the game plays, so
 /// builds that differ only in them play together:
 ///
 /// - the test groups, which choose the tests compiled (src/test_group_cfgs.rs);
@@ -17,7 +17,11 @@ use std::io::BufRead;
 ///   runs, and without it `sim::parallel_web`, which returns the same results
 ///   in the same order. A launcher seats a threaded browser package and a
 ///   desktop build of the package's other features in one room, and every
-///   network start compares this hash (`StartupAgreement`).
+///   network start compares this hash (`StartupAgreement`);
+/// - `ui-fonts`, which the Android app library turns on and only its
+///   map-picture helper, which never plays, leaves off: every other build has
+///   the fallback fonts whatever its features
+///   (docs/android.md#hd-map-previews), so an APK meets a desktop build.
 pub fn add_features(
     input: &mut Vec<u8>,
     variables: impl IntoIterator<Item = String>,
@@ -28,7 +32,10 @@ pub fn add_features(
             name.starts_with("CARGO_FEATURE_")
                 && !name.starts_with("CARGO_FEATURE_TEST_FOCUS")
                 && !name.starts_with("CARGO_FEATURE_TESTS_")
-                && name != "CARGO_FEATURE_WASM_THREADS"
+                && !matches!(
+                    name.as_str(),
+                    "CARGO_FEATURE_WASM_THREADS" | "CARGO_FEATURE_UI_FONTS"
+                )
         })
         .collect();
     features.sort();
@@ -108,5 +115,23 @@ fn the_thread_pool_and_the_test_groups_add_no_feature() {
             "CARGO_FEATURE_WASM_NET",
         ]),
         desktop
+    );
+}
+
+/// The Android app library names the fallback fonts that a desktop build
+/// always has, and adds what a desktop build of its other features does; its
+/// dev chord still counts.
+#[test]
+fn the_android_librarys_fonts_add_no_feature() {
+    let add = |variables: &[&str]| {
+        let mut input = Vec::new();
+        add_features(&mut input, variables.iter().map(|name| name.to_string()));
+        input
+    };
+    let android = add(&["CARGO_FEATURE_UI_FONTS"]);
+    assert_eq!(android, add(&[]));
+    assert_ne!(
+        add(&["CARGO_FEATURE_UI_FONTS", "CARGO_FEATURE_DEV_OVERLAYS"]),
+        android
     );
 }

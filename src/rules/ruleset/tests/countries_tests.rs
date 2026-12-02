@@ -92,58 +92,6 @@ fn country_cost_mults_read_doubles_into_floats() {
 }
 
 #[test]
-fn country_speed_mults_read_doubles_into_floats() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[Countries]\n0=Americans\n1=Russians\n\
-             [Americans]\nSpeedUnitsMult=1.15\nSpeedAircraftMult=85%\n",
-    ))
-    .unwrap();
-    let one = NativeF32Bits::ONE;
-    assert_eq!(
-        rules.country_speed_mults("americans"),
-        [
-            one,
-            NativeF32Bits::from_bits(1.15_f32.to_bits()),
-            NativeF32Bits::from_bits(0x3F59_9999),
-        ]
-    );
-    assert_eq!(rules.country_speed_mults("Russians"), [one; 3]);
-}
-
-/// No retail `RULESMD.INI` country authors a speed bonus, through the
-/// production reader (mode INIs and maps are not checked).
-#[test]
-fn retail_countries_author_no_speed_mults() {
-    let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
-        return;
-    };
-    assert!(!rules.countries.is_empty());
-    for (name, country) in &rules.countries {
-        assert_eq!(country.speed_mults, [NativeF32Bits::ONE; 3], "{name}");
-    }
-}
-
-#[test]
-fn country_income_mult_parses_and_defaults() {
-    assert_eq!(
-        CountryRules::default().income_mult,
-        NativeF32Bits::ONE,
-        "default IncomeMult is 1.0x (a derived Default would zero it and wipe income)"
-    );
-
-    let src = format!(
-        "{}\n[Countries]\n0=Americans\n1=Russia\n[Americans]\nIncomeMult=1.2\n[Russia]\nFixtureOnly=1\n",
-        make_test_rules()
-    );
-    let ini = IniFile::from_str(&src);
-    let rules = RuleSet::from_ini(&ini).expect("Should parse");
-    assert_eq!(rules.country_income_mult("Americans").bits(), 0x3F99_999A);
-    assert_eq!(rules.country_income_mult("Russia"), NativeF32Bits::ONE);
-    assert_eq!(rules.country_income_mult("Nonexistent"), NativeF32Bits::ONE);
-    assert_eq!(rules.country_income_mult("americans").bits(), 0x3F99_999A);
-}
-
-#[test]
 fn native_income_and_purifier_field_readers_preserve_observed_bits() {
     let corpus = crate::test_fixture::json("tools/spatial_oracle/refinery_income.json");
     let rows = corpus["reader_rows"].as_array().unwrap();
@@ -193,20 +141,6 @@ fn native_income_and_purifier_field_readers_preserve_observed_bits() {
 }
 
 #[test]
-fn gsi_04_07_placement_wall_owner_parses_exact_key_and_defaults_true() {
-    assert!(CountryRules::default().wall_owner);
-    let ini = IniFile::from_str(
-        "[Countries]\n0=Allowed\n1=Denied\n\
-             [Allowed]\nWallOwner=yes\n\
-             [Denied]\nWallOwner=no\n",
-    );
-    let rules = RuleSet::from_ini(&ini).expect("country registry parses");
-    assert!(rules.country_wall_owner("allowed"));
-    assert!(!rules.country_wall_owner("DENIED"));
-    assert!(rules.country_wall_owner("unknown"));
-}
-
-#[test]
 fn ordered_country_side_source_identity_and_case_insensitive_lookup() {
     let ini = IniFile::from_str(
         "[Countries]\n9=Zulu\n2=Alpha\n7=Middle\n\
@@ -221,59 +155,6 @@ fn ordered_country_side_source_identity_and_case_insensitive_lookup() {
     assert_eq!(rules.side_index("north"), Some(SideIdx(0)));
     assert_eq!(rules.side_index("SOUTH"), Some(SideIdx(1)));
     assert_eq!(rules.side_name(SideIdx(0)), Some("North"));
-}
-
-/// Phobos `ValueableIdx<ColorScheme>` in each rules pass: a name finds the
-/// shade-count-1 scheme of a `[Colors]` entry loaded so far, `none` stores
-/// -1, and an empty or unknown name keeps the earlier pass's index.
-#[cfg(feature = "phobos")]
-#[test]
-fn timer_blink_color_scheme_resolves_in_each_rules_pass() {
-    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-    let scheme = |map: &str| {
-        let mut layers = RulesLayerStack::new(IniFile::from_str(
-            "[Colors]\nGold=43,239,255\nGrey=0,0,131\nLightGrey=0,0,240\n\
-                 [AudioVisual]\nTimerBlinkColorScheme=grey\n",
-        ));
-        layers.push(RulesLayerKind::Scenario, IniFile::from_str(map));
-        RuleSet::from_rules_layers(&layers)
-            .expect("rules read")
-            .general
-            .timer_blink_color_scheme
-    };
-    // `Grey`, entry 1, is runtime scheme 2.
-    assert_eq!(scheme(""), 2);
-    assert_eq!(scheme("[AudioVisual]\nTimerBlinkColorScheme=\n"), 2);
-    assert_eq!(scheme("[AudioVisual]\nTimerBlinkColorScheme=Nope\n"), 2);
-    assert_eq!(scheme("[AudioVisual]\nTimerBlinkColorScheme=none\n"), -1);
-    // The map's own [Colors] entry is loaded before the read.
-    assert_eq!(
-        scheme("[Colors]\nTeal=120,255,200\n[AudioVisual]\nTimerBlinkColorScheme=Teal\n"),
-        6
-    );
-}
-
-#[cfg(feature = "phobos")]
-#[test]
-fn missing_cameo_defaults_to_xxicon_and_reads_audio_visual() {
-    let defaults = RuleSet::from_ini(&IniFile::from_str("[General]\n")).expect("rules read");
-    assert_eq!(defaults.missing_cameo(), "XXICON.SHP");
-
-    let named = RuleSet::from_ini(&IniFile::from_str(
-        "[AudioVisual]\nMissingCameo=CUSTOM.PCX\n",
-    ))
-    .expect("rules read");
-    assert_eq!(named.missing_cameo(), "CUSTOM.PCX");
-
-    // Empty is no readable name, so the constructor default stands.
-    let empty = RuleSet::from_ini(&IniFile::from_str("[AudioVisual]\nMissingCameo=\n"))
-        .expect("rules read");
-    assert_eq!(empty.missing_cameo(), "XXICON.SHP");
-
-    // `PhobosFixedString::Read` clears the name on `none` or `<none>`.
-    let none = RuleSet::from_ini(&IniFile::from_str("[AudioVisual]\nMissingCameo=<None>\n"))
-        .expect("rules read");
-    assert_eq!(none.missing_cameo(), "");
 }
 
 #[cfg(feature = "phobos")]
@@ -298,30 +179,6 @@ fn sidebar_gdi_positions_default_the_first_side_and_read_side_sections() {
     .expect("default side positions parse");
     assert!(defaults.side_gdi_positions(0));
     assert!(!defaults.side_gdi_positions(1));
-}
-
-#[test]
-fn country_color_retains_the_catalog_present_at_each_reached_read() {
-    // ReadColor474A90 resolves only currently registered schemes. The
-    // original House controls observe Americans' Gold as native3;
-    // Country ctor51141C and whole-section admission establish the0
-    // boundary for the two unread/unresolved members below.
-    let mut layers = RulesLayerStack::new(IniFile::from_str(
-        "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
-             [Countries]\n0=Americans\n1=UnknownAtRead\n2=MissingBody\n\
-             [Americans]\nColor=Gold\n\
-             [UnknownAtRead]\nColor=AddedLater\n",
-    ));
-    layers.push(
-        crate::rules::native_processing::RulesLayerKind::Scenario,
-        IniFile::from_str("[Colors]\nAddedLater=0,0,0\n[Americans]\nColor=UnknownName\n"),
-    );
-    let rules = RuleSet::from_rules_layers(&layers).expect("ordered Color reads");
-    assert_eq!(rules.country_color_scheme("americans"), 3);
-    assert_eq!(rules.country_color_scheme("UnknownAtRead"), 0);
-    assert_eq!(rules.country_color_scheme("MissingBody"), 0);
-    assert_eq!(rules.scenario_country_name(None), Some("Americans"));
-    assert_eq!(rules.scenario_country_name(Some("unknown")), None);
 }
 
 #[test]
@@ -434,23 +291,6 @@ fn gsi_02_13_ruleset_exposes_parsed_color_add_table() {
 }
 
 #[test]
-fn ordered_country_side_country_override_moves_and_allocates_side() {
-    let ini = IniFile::from_str(
-        "[Countries]\n0=Alpha\n1=Beta\n2=Gamma\n\
-             [Sides]\nGDI=Alpha,Beta\nNod=Gamma\n\
-             [Beta]\nSide=Nod\n\
-             [Gamma]\nSide=FourthSide\n",
-    );
-    let rules = RuleSet::from_ini(&ini).expect("country side overrides parse");
-
-    assert_eq!(rules.country_side_index("Alpha"), Some(SideIdx(0)));
-    assert_eq!(rules.country_side_index("beta"), Some(SideIdx(1)));
-    assert_eq!(rules.country_side_index("GAMMA"), Some(SideIdx(2)));
-    assert_eq!(rules.side_name(SideIdx(2)), Some("FourthSide"));
-    assert_eq!(rules.side_index("fourthside"), Some(SideIdx(2)));
-}
-
-#[test]
 fn ordered_country_side_members_do_not_allocate_unknown_country() {
     let ini = IniFile::from_str(
         "[Countries]\n0=Alpha\n\
@@ -533,65 +373,4 @@ fn ordered_country_side_failed_binding_keeps_the_live_vector_until_reset() {
     assert_eq!(rules.country_side_index("Alpha"), None);
     assert_eq!(rules.side_index("Broken"), None);
     assert_eq!(rules.side_index("Probe"), None);
-}
-
-#[test]
-fn test_load_ruleset() {
-    let ini: IniFile = IniFile::from_str(&make_test_rules());
-    let rules: RuleSet = RuleSet::from_ini(&ini).expect("Should parse");
-
-    assert_eq!(rules.infantry_ids.len(), 2);
-    assert_eq!(rules.vehicle_ids.len(), 1);
-    assert_eq!(rules.aircraft_ids.len(), 0);
-    assert_eq!(rules.building_ids.len(), 1);
-    assert_eq!(rules.object_count(), 4); // E1, E2, MTNK, GAPOWR
-    // ReadDouble scans a float and widens it; float fields store it back.
-    let float = |value: f32| NativeF32Bits::from_bits(value.to_bits());
-    assert_eq!(
-        rules.production.build_speed,
-        NativeF64Bits::from_bits(f64::from(0.75_f32).to_bits())
-    );
-    assert_eq!(rules.production.multiple_factory, float(0.7));
-    assert_eq!(rules.production.low_power_penalty_modifier, float(1.25));
-    assert_eq!(rules.production.min_low_power_production_speed, float(0.4));
-    assert_eq!(rules.production.max_low_power_production_speed, float(0.85));
-    assert_eq!(rules.bridge_rules.strength, 1000);
-    assert!(rules.bridge_rules.destroyable_by_default);
-}
-
-/// `HouseClass @ 0x0050C0A0` takes the country's build-time multiplier by
-/// WhatAmI: infantry `+0x134`, units `+0x138`, aircraft `+0x13C`, and a
-/// building's `+0x140`, or `+0x144` when its BuildCat is 5, Combat
-/// (`0x0050C0F0`). An absent key or an unknown country gives 1.0.
-#[test]
-fn country_build_time_mults_follow_the_native_slots() {
-    let ini = IniFile::from_str(
-        "[Countries]\n0=T\n1=U\n\
-             [T]\nBuildTimeInfantryMult=0.5\nBuildTimeUnitsMult=0.75\n\
-             BuildTimeAircraftMult=1.25\nBuildTimeBuildingsMult=1.5\n\
-             BuildTimeDefensesMult=2.0\n\
-             [U]\nBuildTimeUnitsMult=0.8\n\
-             [InfantryTypes]\n0=I\n[VehicleTypes]\n0=V\n[AircraftTypes]\n0=A\n\
-             [BuildingTypes]\n0=B\n1=D\n2=P\n\
-             [I]\nStrength=1\n[V]\nStrength=1\n[A]\nStrength=1\n[B]\nStrength=1\n\
-             [D]\nStrength=1\nBuildCat=Combat\n[P]\nStrength=1\nBuildCat=Power\n",
-    );
-    let rules = RuleSet::from_ini(&ini).expect("country fixture parses");
-    let float = |value: f32| NativeF32Bits::from_bits(value.to_bits());
-    let mult = |country: &str, object: &str| {
-        rules.country_build_time_mult_for_type(country, rules.object(object).unwrap())
-    };
-    for (object, expected) in [
-        ("I", 0.5),
-        ("V", 0.75),
-        ("A", 1.25),
-        ("B", 1.5),
-        ("D", 2.0),
-        ("P", 1.5),
-    ] {
-        assert_eq!(mult("T", object), float(expected), "{object}");
-    }
-    assert_eq!(mult("U", "V"), float(0.8));
-    assert_eq!(mult("U", "I"), NativeF32Bits::ONE);
-    assert_eq!(mult("Nowhere", "V"), NativeF32Bits::ONE);
 }

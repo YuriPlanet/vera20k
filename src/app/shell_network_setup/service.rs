@@ -1539,7 +1539,8 @@ fn invalidate_local_acceptance(
 
 /// MPGameOptions5E3D10's material-change report consumed by5E3AB0.
 /// Human color and AI color/difficulty are deliberately outside this test.
-/// VERA's room adds its own options: bridges, allying and the bans.
+/// VERA's room adds its own options: bridges, allying, the bans and No
+/// Harvester Auto-Attack.
 fn settings_materially_changed(old: &SkirmishLaunchSession, new: &SkirmishLaunchSession) -> bool {
     let a = &old.options;
     let b = &new.options;
@@ -1554,6 +1555,7 @@ fn settings_materially_changed(old: &SkirmishLaunchSession, new: &SkirmishLaunch
         || a.bridges_destroyable != b.bridges_destroyable
         || a.ally_change_allowed != b.ally_change_allowed
         || a.bans != b.bans
+        || a.no_harvester_auto_attack != b.no_harvester_auto_attack
         || old.humans.len() != new.humans.len()
         || old
             .humans

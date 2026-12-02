@@ -274,13 +274,15 @@ pub(super) fn apply_response(
                     );
                 }
             }
+            // A match to watch comes before one that only runs.
+            let (watchable, running) = matches
+                .map(|list| (list.matches, list.running))
+                .unwrap_or_default();
             service_event(
                 state,
                 WolServiceEvent::Matches(
-                    matches
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(Into::into)
+                    (watchable.into_iter().map(Into::into))
+                        .chain(running.into_iter().map(Into::into))
                         .collect(),
                 ),
             );
@@ -419,13 +421,13 @@ pub(super) fn apply_response(
             }
             "options" if failure == http::CommandFailure::InvalidOptions => {
                 if service.is_room_publication(id)
-                    && let Some(key) = crate::app::shell_network_setup::lobby_refused_building_queue(
+                    && let Some(key) = crate::app::shell_network_setup::lobby_refused_newest_option(
                         &mut state.frontend.network_setup_protocol,
                         &mut state.match_state.session,
                     )
                 {
-                    // The newest room rule first: a lobby from before it lists
-                    // matches, so the capability check below cannot tell.
+                    // The newest room options first: a lobby from before them
+                    // lists matches, so the capability check below cannot tell.
                     notice(
                         &mut state.frontend,
                         &state.platform.window,

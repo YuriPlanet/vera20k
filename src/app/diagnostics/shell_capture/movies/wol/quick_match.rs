@@ -260,6 +260,18 @@ impl WolCapture {
                     last: lines.last().map_or(0, |line| line.encode_utf16().count()),
                 });
             }
+            WolTarget::ModernQuickMatch => {
+                (state.frontend.wol.as_mut())
+                    .context("Quick Match visit")?
+                    .set_legacy_ui(false);
+                MoviesCapture::restore_neutral_pointer(
+                    &state.renderer.gpu,
+                    &mut state.match_state.input,
+                );
+                App::handle_wol_mouse_move(state);
+                self.event(frame, "0x117 as the normal visit shows it");
+                self.settle();
+            }
             WolTarget::QmMatchbotLines => self.qm_lines(state, frame)?,
             WolTarget::QmTimeout | WolTarget::QmTimeoutOk => {
                 qm::expire_stage(state.frontend.wol.as_mut());
@@ -267,7 +279,7 @@ impl WolCapture {
                 self.phase = WolPhase::Qm(QmPhase::Box("WOL:MatchTimeout"));
             }
             WolTarget::QmCancel => {
-                let layout = qm::layout(&state.renderer.gpu);
+                let layout = qm::layout(state.frontend.wol.as_ref(), &state.renderer.gpu);
                 let cancel = layout
                     .page
                     .button_rect(crate::ui::wol_quick_match::CANCEL)

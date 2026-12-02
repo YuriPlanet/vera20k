@@ -485,7 +485,7 @@ pub(crate) mod tests {
             &sim.session,
             &mut sim.substrate,
             &mut sim.sound_events,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             crate::sim::movement::target_cell_coord(20, 15, None),
             None,
@@ -508,7 +508,7 @@ pub(crate) mod tests {
         // Should trigger ascending.
         let loco = e.locomotor.as_ref().expect("has loco");
         assert_eq!(
-            loco.air_phase(current_fly_height(e, sim.resolved_terrain.as_ref())),
+            loco.air_phase(current_fly_height(e, sim.map.resolved_terrain.as_ref())),
             AirMovePhase::Ascending
         );
     }
@@ -571,7 +571,7 @@ pub(crate) mod tests {
             e.locomotor
                 .as_ref()
                 .unwrap()
-                .air_phase(current_fly_height(e, sim.resolved_terrain.as_ref())),
+                .air_phase(current_fly_height(e, sim.map.resolved_terrain.as_ref())),
             AirMovePhase::Landed
         );
     }
@@ -589,7 +589,7 @@ pub(crate) mod tests {
             &sim.session,
             &mut sim.substrate,
             &mut sim.sound_events,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             crate::sim::movement::target_cell_coord(10, 10, None),
             None,

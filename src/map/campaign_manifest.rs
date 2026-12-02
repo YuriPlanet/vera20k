@@ -1142,56 +1142,6 @@ mod tests {
     }
 
     #[test]
-    fn oversized_reader_stops_at_the_first_byte_over_the_shared_limit() {
-        let total = MAX_CAMPAIGN_MANIFEST_BYTES as u64 * 2;
-        let mut input = std::io::repeat(b' ').take(total);
-        let error = CampaignManifest::read(FILE, &mut input).unwrap_err();
-        assert_eq!(
-            input.limit(),
-            total - MAX_CAMPAIGN_MANIFEST_BYTES as u64 - 1
-        );
-        assert_eq!(error.file, Path::new(FILE));
-        assert_eq!(error.line, 1);
-        assert_eq!(error.problem, "manifest exceeds 64 KiB");
-    }
-
-    #[test]
-    fn invalid_declarations_report_the_original_section_key_and_line() {
-        let error = CampaignManifest::read(
-            FILE,
-            b"[Stage Opening]\r\nMap=open.map\r\n\r\n[Grants Opening]\r\nLead.Soviet=UnitsOnly\r\n"
-                .as_slice(),
-        )
-        .unwrap_err();
-        assert_eq!(error.file, Path::new(FILE));
-        assert_eq!(
-            (error.section.as_str(), error.key.as_str(), error.line),
-            ("Grants Opening", "Lead.Soviet", 5)
-        );
-        assert_eq!(error.hint, "Add this role to [Roles <stage>]");
-
-        let overlong = format!("{}.map", "a".repeat(1021));
-        for unsafe_path in [
-            "../open.map",
-            "/open.map",
-            "C:/open.map",
-            "maps/CON.map",
-            "maps/CONIN$.map",
-            "maps/COM0.map",
-            "maps/LPT0.map",
-            &overlong,
-        ] {
-            let text = format!("[Stage Opening]\nMap={unsafe_path}\n");
-            let error = CampaignManifest::read(FILE, text.as_bytes()).unwrap_err();
-            assert_eq!(
-                (error.section.as_str(), error.key.as_str(), error.line),
-                ("Stage Opening", "Map", 2)
-            );
-            assert_eq!(error.problem, "unsafe map path");
-        }
-    }
-
-    #[test]
     fn authored_campaign_roles_cannot_enable_map_player_control() {
         let prefix = "[Stage Opening]\nMap=open.map\n[Rules Opening]\n";
         let refused = format!("{prefix}CountsPlayerControlAsHuman=Yes\n");

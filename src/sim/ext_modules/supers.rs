@@ -34,10 +34,10 @@ const ACTION_SET_CHARGE: i32 = 129;
 impl Reader<'_> {
     /// House `house`'s Super of type `index`, with the type's name.
     fn super_weapon(&self, house: usize, index: usize) -> Option<(&SuperWeaponInstance, &str)> {
-        let owner = *self.sim.houses.order().get(house)?;
+        let owner = *self.houses.order().get(house)?;
         let name = self.rules.super_weapon_order.get(index)?;
-        let type_id = self.sim.interner.get(name)?;
-        let instance = self.sim.super_weapons.get(&owner)?.get(&type_id)?;
+        let type_id = self.interner.get(name)?;
+        let instance = self.super_weapons.get(&owner)?.get(&type_id)?;
         Some((instance, name.as_str()))
     }
 
@@ -67,7 +67,7 @@ impl Reader<'_> {
                 if recharge <= 0 {
                     100
                 } else {
-                    let frame = self.sim.session.binary_frame() as i32;
+                    let frame = self.session.binary_frame() as i32;
                     let left = i64::from(instance.charge_remaining(frame)).clamp(0, recharge);
                     (recharge - left) * 100 / recharge
                 }
@@ -139,8 +139,8 @@ impl Reader<'_> {
             }
         };
         let houses = match decode_ref(query.owner)? {
-            None => 0..self.sim.houses.order().len(),
-            Some(Ref::House(index)) if index < self.sim.houses.order().len() => index..index + 1,
+            None => 0..self.houses.order().len(),
+            Some(Ref::House(index)) if index < self.houses.order().len() => index..index + 1,
             Some(Ref::House(_)) => return Ok((FindPage::default(), Status::Gone)),
             Some(_) => {
                 return Err(Invalid(format!(

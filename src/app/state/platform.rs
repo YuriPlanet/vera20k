@@ -1,9 +1,9 @@
 //! Process-local platform lifecycle and frame-pacing state.
 
-use std::sync::Arc;
-
 use winit::dpi::PhysicalSize;
-use winit::window::{UserAttentionType, Window};
+use winit::window::UserAttentionType;
+
+use super::PlatformWindow;
 
 use crate::app::frontend::startup_options::ScreenSize;
 use crate::app::match_runtime::frame_pacer::LocalFramePacer;
@@ -13,7 +13,7 @@ use crate::app::match_runtime::frame_pacer::LocalFramePacer;
 /// This state is process-local: it is never serialized, hashed, or read by the
 /// deterministic simulation.
 pub(crate) struct PlatformState {
-    pub(crate) window: Arc<Window>,
+    pub(crate) window: PlatformWindow,
     /// Whether the OS cursor is clipped to the window rectangle
     /// edge-scroll lock), so it cannot leave the game while the player scrolls
     /// the map. Off until startup copies the player's saved `LockCursor`
@@ -69,6 +69,9 @@ pub(crate) struct PlatformState {
     /// freezes the match is `focus_freeze_active`; input admission and the
     /// `WM_ACTIVATEAPP` audio-output gate read this flag directly.
     pub(crate) window_active: bool,
+    /// Recheck X11 input focus while a keyboard grab masks real focus events.
+    #[cfg(target_os = "linux")]
+    pub(crate) x11_focus_recheck: Option<crate::util::time::Instant>,
     /// `[gameplay] pause_on_focus_loss`: whether a deactivated window freezes
     /// the match the way native does. Off, the match runs on in the background.
     pub(crate) pause_on_focus_loss: bool,
@@ -152,7 +155,7 @@ impl Default for CapturePresentation {
 
 impl PlatformState {
     pub(crate) fn new(
-        window: Arc<Window>,
+        window: PlatformWindow,
         game_config: Option<crate::util::config::GameConfig>,
         capture_client_size: Option<PhysicalSize<u32>>,
         launch_window_size: ScreenSize,
@@ -172,6 +175,8 @@ impl PlatformState {
             ime: Default::default(),
             touch_send: true,
             window_active: true,
+            #[cfg(target_os = "linux")]
+            x11_focus_recheck: None,
             pause_on_focus_loss,
             window_hidden: false,
             attention_requested: false,

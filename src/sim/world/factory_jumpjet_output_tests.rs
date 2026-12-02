@@ -25,6 +25,9 @@ use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_ASCEND, STATE_HOLD};
 use crate::sim::production::ProductionCategory;
 use crate::sim::radio;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use serde_json::json;
 
 const TICK_MS: u32 = 67;
@@ -59,8 +62,8 @@ fn two_paid_rocketeers(rally: Option<(u16, u16)>) {
     let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let terrain_rules = TerrainRules::from_ini(&retail.processed_rules);
     let mut sim = Simulation::with_seed(2);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     install_ground(&mut sim, &rules, &terrain_rules, None);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(owner), true, 10_000, 10);
@@ -130,7 +133,7 @@ fn two_paid_rocketeers(rally: Option<(u16, u16)>) {
     let golden = &native["products"][0];
 
     for _ in 0..3_000 {
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         let visits = sim.production.factories().strip_visits_for_test(owner);
         let mut effects = super::FrameEffects::default().with_production_strip(&visits);
         let output = sim

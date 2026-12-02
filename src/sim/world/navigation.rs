@@ -16,7 +16,6 @@ use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::util::forked::Forked;
 
 /// The cells one marked structure blocks for movement: its base foundation
 /// with the bib edge relaxed. Every structure-presence reader uses this rule.
@@ -92,8 +91,8 @@ pub(super) fn structure_blocked_among(
 /// (`util::forked`), so a publication that finds a cell current only reads
 /// them.
 pub(super) struct NavigationCaches<'a> {
-    pub(super) zones: &'a mut Forked<Option<ZoneGrid>>,
-    pub(super) path: &'a mut Forked<Option<Arc<PathGrid>>>,
+    pub(super) zones: &'a mut Option<ZoneGrid>,
+    pub(super) path: &'a mut Option<Arc<PathGrid>>,
     /// The live overlay surface the path projection reads for bridge sprites.
     pub(super) overlays: Option<&'a OverlayGrid>,
     /// Current operation's world bounds; this borrowed view is never retained.
@@ -165,7 +164,7 @@ impl NavigationCaches<'_> {
                     .unwrap_or(&[]),
                 self.playfield_bounds,
             )?;
-            **self.path = Some(Arc::new(grid));
+            *self.path = Some(Arc::new(grid));
         } else {
             self.rebuild_zones(Arc::new(grid), terrain, bridges);
         }
@@ -249,7 +248,7 @@ impl NavigationCaches<'_> {
         {
             // PathGrid does not carry CellClass reduced zone type.
             // Both path state and retained base classes must match.
-            **self.path = Some(path_grid);
+            *self.path = Some(path_grid);
             return;
         }
         self.rebuild_zones_full(path_grid, terrain, bridges);
@@ -263,7 +262,7 @@ impl NavigationCaches<'_> {
         terrain: &ResolvedTerrainGrid,
         bridges: Option<&BridgeRuntimeState>,
     ) {
-        **self.zones = Some(
+        *self.zones = Some(
             ZoneGrid::build_with_native_map_context(
                 &path_grid,
                 terrain,
@@ -275,6 +274,6 @@ impl NavigationCaches<'_> {
             )
             .into(),
         );
-        **self.path = Some(path_grid);
+        *self.path = Some(path_grid);
     }
 }

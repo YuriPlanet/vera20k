@@ -225,54 +225,72 @@ impl ResponseSelection {
     /// The returned local sum is diagnostic; it adds no retained state.
     fn dispatch(
         self,
-        world: &mut Simulation,
+        entities: &mut EntityStore,
+        call_follow_ups: &mut CallFollowUps,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        alliances: &HouseAlliances,
+        teams: &TeamScriptVm,
+        houses: &Houses,
+        map: &WorldMap,
         rules: &RuleSet,
         victim_id: u64,
         attacker_id: u64,
     ) -> i32 {
-        let current_frame = world.session.binary_frame() as i32;
+        let current_frame = session.binary_frame() as i32;
         let (budget, responders) = self.into_ranked();
         let mut accumulated = 0;
         // `0x0070863F`: a nonpositive budget skips the sort and assignments.
         if budget > 0 {
             for responder in responders {
-                let in_base_defense_team = world
-                    .team_script_vm
+                let in_base_defense_team = teams
                     .team_for_member(responder.entity_id)
                     .is_some_and(|(_, is_base_defense)| is_base_defense);
-                let draw = world.scenario_rng.next_range_u32_inclusive(0, 99);
+                let draw = rng.next_range_u32_inclusive(0, 99);
                 let mission = match response_mission(draw, in_base_defense_team) {
                     ResponseMission::Rescue => MissionType::Rescue,
                     ResponseMission::AreaGuard => MissionType::AreaGuard,
                 };
-                let Some(responder_entity) = world.substrate.entities.get_mut(responder.entity_id)
-                else {
+                let Some(responder_entity) = entities.get_mut(responder.entity_id) else {
                     continue;
                 };
                 queue_entity_mission_deferred(responder_entity, MissionId::from_known(mission));
                 responder_entity.set_archive_target(Some(TargetKind::Entity(victim_id)));
-                world
-                    .assign_target_represented(
-                        responder.entity_id,
-                        Some(TargetKind::Entity(attacker_id)),
-                        rules,
-                        &mut FrameEffects::default(),
-                    )
-                    .expect(
-                        "selected responder remains present during synchronous target assignment",
-                    );
-                let Some(responder_entity) = world.substrate.entities.get(responder.entity_id)
-                else {
+                // Sim-scale deviation (notes wait for the world caller): the
+                // responders' Target setters apply after the loop, so a
+                // setter's own Scenario draw (a Boris responder's airstrike
+                // picking an attack cell, a Wasm module) follows the later
+                // responders' draws above (0x007086DB) instead of preceding
+                // them. Rare: no other setter arm draws.
+                crate::sim::mission::authority::leave_target_represented(
+                    &*entities,
+                    &mut *call_follow_ups,
+                    voxel_anims,
+                    interner,
+                    terrain_objects,
+                    session,
+                    alliances,
+                    houses,
+                    map.resolved_terrain.as_ref(),
+                    map.overlay_grid.as_ref(),
+                    responder.entity_id,
+                    Some(TargetKind::Entity(attacker_id)),
+                    rules,
+                    true,
+                )
+                .expect("selected responder remains present during synchronous target assignment");
+                let Some(responder_entity) = entities.get(responder.entity_id) else {
                     continue;
                 };
                 let threat = live_threat_posed(
                     responder_entity,
-                    world
-                        .interner
-                        .object_type(responder_entity.type_ref(), rules),
-                    &world.substrate.entities,
+                    interner.object_type(responder_entity.type_ref(), rules),
+                    &*entities,
                     rules,
-                    &world.interner,
+                    interner,
                 );
                 let (next, overshot) = add_assigned_threat(accumulated, threat, budget);
                 accumulated = next;
@@ -285,7 +303,7 @@ impl ResponseSelection {
         // cooldown whenever the sum strictly exceeds the budget, so a budget
         // that engaged defenders drove negative arms it with no assignment.
         if accumulated > budget
-            && let Some(attacker) = world.substrate.entities.get_mut(attacker_id)
+            && let Some(attacker) = entities.get_mut(attacker_id)
         {
             attacker.seldom.base_defense_response.cooldown.start(
                 current_frame,
@@ -321,6 +339,19 @@ pub(crate) fn add_assigned_threat(accumulated: i32, threat: i32, budget: i32) ->
 mod admission;
 
 use super::combat_weapon::is_armed;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_should_be_on_bridge;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::WorldMap;
+use crate::sim::world::owner_is_human;
 use admission::{
     candidate_admitted, current_target_disposition, destination_cell, primary_range_leptons,
 };
@@ -454,7 +485,7 @@ pub(crate) fn respond_to_base_attack(
         // gamemd.exe, RespondToBaseAttack @ 0x00708080 (call at 0x007080F9):
         // HouseClass::IsControlledByHuman @ 0x0050B730 also rejects campaign
         // PlayerControl, before suspension, responder RNG and cooldown writes.
-        || world.owner_is_human(victim_owner)
+        || owner_is_human(&world.session, &world.houses, victim_owner)
         || attacker.lifecycle.in_limbo()
         // `0x00708114`: `[g_GameMode 0x00A8B238] == 0 && this->Is_Armed
         // (vt+0x2AC)` — an armed victim in that game mode defends itself
@@ -478,8 +509,8 @@ pub(crate) fn respond_to_base_attack(
     // scan cannot be exact without both authorities; fail atomically before the
     // native Team suspension point instead of partially mutating the response.
     if budget > 0
-        && (world.zone_grid.is_none()
-            || world.resolved_terrain.is_none()
+        && (world.map.zone_grid.is_none()
+            || world.map.resolved_terrain.is_none()
             || world.playfield_bounds().is_none()
             || world.playfield_size_height().is_none())
     {
@@ -505,7 +536,8 @@ pub(crate) fn respond_to_base_attack(
     else {
         return;
     };
-    let attacker_coord = ground_pose::object_get_coords(attacker, sim.resolved_terrain.as_ref());
+    let attacker_coord =
+        ground_pose::object_get_coords(attacker, sim.map.resolved_terrain.as_ref());
     let attacker_coord = [attacker_coord.x, attacker_coord.y, attacker_coord.z];
     let victim_is_self_anchor = victim.archive_target() == Some(TargetKind::Entity(victim_id));
     for class in [ResponderClass::Infantry, ResponderClass::Unit] {
@@ -529,7 +561,20 @@ pub(crate) fn respond_to_base_attack(
                 continue;
             };
             if !candidate_admitted(
-                sim,
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                &sim.power_states,
                 rules,
                 candidate,
                 candidate_object,
@@ -541,25 +586,42 @@ pub(crate) fn respond_to_base_attack(
             }
 
             let terrain = sim
+                .map
                 .resolved_terrain
                 .as_ref()
                 .expect("positive scan validated terrain");
             // Original70829C/7082DB (Infantry) and7084F4/708533 (Unit)
             // resolve the victim before the candidate. Source-layer queries
             // use the same Foot/ground owners as movement, never NavCom.
-            let Ok(victim_destination) =
-                destination_cell(victim, sim, Some(terrain), rules, &sim.interner)
-            else {
+            let Ok(victim_destination) = destination_cell(
+                victim,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                Some(terrain),
+                rules,
+                &sim.interner,
+            ) else {
                 continue;
             };
-            let Ok(destination) =
-                destination_cell(candidate, sim, Some(terrain), rules, &sim.interner)
-            else {
+            let Ok(destination) = destination_cell(
+                candidate,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                Some(terrain),
+                rules,
+                &sim.interner,
+            ) else {
                 continue;
             };
             let cells = NativeCellQuery::canonical(terrain);
             // Foot4DDC40 short-circuits before virtual+4C in a Tube.
-            let Ok(source_should_be_on_bridge) = sim.foot_should_be_on_bridge(candidate_id) else {
+            let Ok(source_should_be_on_bridge) = foot_should_be_on_bridge(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                candidate_id,
+            ) else {
                 continue;
             };
             let bounds = sim
@@ -571,6 +633,7 @@ pub(crate) fn respond_to_base_attack(
                     .expect("positive scan validated Size"),
             );
             if !sim
+                .map
                 .zone_grid
                 .as_ref()
                 .expect("positive scan validated zone grid")
@@ -647,7 +710,23 @@ pub(crate) fn respond_to_base_attack(
         }
     }
 
-    selection.dispatch(world, rules, victim_id, attacker_id);
+    selection.dispatch(
+        &mut world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        &world.session,
+        &mut world.scenario_rng,
+        &world.house_alliances,
+        &world.team_script_vm,
+        &world.houses,
+        &world.map,
+        rules,
+        victim_id,
+        attacker_id,
+    );
+    world.apply_call_follow_ups(rules, frame_effects);
 }
 
 #[cfg(all(test, tests_sim_combat_a_c))]

@@ -191,22 +191,31 @@ impl ModuleFacts {
     fn capture(entity: &GameEntity, at: &Capture<'_>, seen: Seen) -> Option<Box<Self>> {
         let facts = Self {
             tint: entity.module_tint(),
-            image: at.sim.ext_module_image(entity.stable_id()).and_then(|name| at.sim.interner().get(name)),
+            image: at
+                .sim
+                .ext_module_image(entity.stable_id())
+                .and_then(|name| at.sim.interner().get(name)),
             local_look: at
                 .local_looks
                 .get(&entity.stable_id())
                 .filter(|_| {
                     // A tracked object disguised as terrain offers no decoration anchor.
-                    !seen.disguise_hides_house && (!seen.disguised_to_observer
-                        || at.sim.forced_disguise_type(entity.stable_id(), at.rules())
-                            .and_then(|kind| at.sim.interner().object_type(kind, at.rules())).is_some())
+                    !seen.disguise_hides_house
+                        && (!seen.disguised_to_observer
+                            || at
+                                .sim
+                                .forced_disguise_type(entity.stable_id(), at.rules())
+                                .and_then(|kind| at.sim.interner().object_type(kind, at.rules()))
+                                .is_some())
                 })
                 .copied()
                 .unwrap_or_default(),
             status: at.status_amounts.then(|| StatusFacts::capture(entity, at)),
         };
-        let plain = facts.tint.is_none() && facts.image.is_none()
-            && facts.local_look == LocalLook::default() && facts.status.is_none();
+        let plain = facts.tint.is_none()
+            && facts.image.is_none()
+            && facts.local_look == LocalLook::default()
+            && facts.status.is_none();
         (!plain).then(|| Box::new(facts))
     }
 }
@@ -489,6 +498,8 @@ pub(crate) struct StructureArt {
     /// How a Wasm module's `DoorOpen` write holds its door drawn
     /// (`Simulation::ext_module_door`).
     pub(crate) module_door: Option<bool>,
+    /// The roof/front choice retained for the current factory Unload.
+    pub(crate) factory_unload_roof: Option<bool>,
 }
 
 impl StructureArt {
@@ -536,6 +547,7 @@ impl StructureArt {
                 }
             }),
             module_door: at.sim.ext_module_door(entity.stable_id()),
+            factory_unload_roof: entity.building_art.factory_unload_roof(),
         })
     }
 }
@@ -598,7 +610,13 @@ impl Place {
                         && locomotor == Some(LocomotorKind::Jumpjet)
                 })
                 .and_then(|target| {
-                    crate::sim::movement::turret::facing_toward_target(entity, &target, sim)
+                    crate::sim::movement::turret::facing_toward_target(
+                        entity,
+                        &target,
+                        sim.entities(),
+                        sim.terrain_objects(),
+                        sim.resolved_terrain(),
+                    )
                 }),
             structure: StructureArt::of(entity, at),
             airstrike_designation: AirstrikeDesignation::of(entity, at),
@@ -654,7 +672,7 @@ impl Seen {
         let sim = at.sim;
         let rules = at.rules();
         let observer = crate::app::presentation::instances::observer_draw_context(
-            sim,
+            sim.client_world(),
             entity,
             at.observer,
             at.observer_id,
@@ -758,7 +776,7 @@ impl ObjectRecord {
             // the frame reaches the screen. Only a Structure holds art.
             building_art: entity.building_art.clone(),
             animation: entity.animation,
-            miner: entity.miner.as_deref().map(|miner| Miner {
+            miner: entity.miner().map(|miner| Miner {
                 harvesting_at_rest: miner.harvesting()
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
@@ -770,12 +788,12 @@ impl ObjectRecord {
                         at.binary_frame.wrapping_sub(1),
                     ),
             }),
-            cloak: entity.cloak.as_deref().map(|cloak| Cloak {
+            cloak: entity.cloak().map(|cloak| Cloak {
                 state: cloak.state(),
                 depth: cloak.depth(),
             }),
-            capture_manager: entity.capture_manager.as_ref().map(|_| ()),
-            spawn_manager: entity.spawn_manager.as_deref().map(|manager| SpawnManager {
+            capture_manager: entity.capture_manager().map(|_| ()),
+            spawn_manager: entity.spawn_manager().map(|manager| SpawnManager {
                 docked: manager.count_docked_spawns(),
             }),
             invulnerability: entity.invulnerability,
@@ -972,13 +990,17 @@ impl ObjectRecord {
 
     /// A client module's local look of it.
     pub(crate) fn local_look(&self) -> LocalLook {
-        self.module.as_ref().map_or_else(LocalLook::default, |module| module.local_look)
+        self.module
+            .as_ref()
+            .map_or_else(LocalLook::default, |module| module.local_look)
     }
 
     /// What status templates read of it; `None` in a match without
     /// templates.
     pub(crate) fn status(&self) -> Option<&StatusFacts> {
-        self.module.as_ref().and_then(|module| module.status.as_ref())
+        self.module
+            .as_ref()
+            .and_then(|module| module.status.as_ref())
     }
 
     #[cfg(feature = "phobos")]
@@ -1119,8 +1141,14 @@ impl Mission {
 /// `GameEntity::miner` as drawing reads it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Miner {
+    harvesting_at_rest: bool,
+}
+
+impl Miner {
     /// The ore-gathering overlay reads Is_Moving_Now at the display frame (0x0073D114).
-    pub(crate) harvesting_at_rest: bool,
+    pub(crate) fn is_harvesting_at_rest(self) -> bool {
+        self.harvesting_at_rest
+    }
 }
 
 /// `GameEntity::cloak` as drawing reads it.
@@ -1466,7 +1494,13 @@ impl PresentationFrame {
         sidebar_types: &crate::app::sidebar_projection::SidebarTypes,
         status_rows: bool,
     ) -> Self {
-        Self::capture_with_looks(runtime, sidebar_types, status_rows, &LocalLooks::new(), false)
+        Self::capture_with_looks(
+            runtime,
+            sidebar_types,
+            status_rows,
+            &LocalLooks::new(),
+            false,
+        )
     }
 
     /// [`Self::capture`] with the client modules' local looks of objects.

@@ -17,6 +17,10 @@ use crate::sim::movement::{ground_pose, infantry_entry::InfantryEntryArgs};
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_mark_host::SimulationMarkHost;
 use crate::sim::world::lifecycle::RevealFailure;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::shroud_refresh::fog_viewers;
+use crate::sim::world::shroud_refresh::sight_height_grid;
+use crate::sim::world::shroud_refresh::sight_reveal_config;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 impl Simulation {
@@ -60,7 +64,7 @@ impl Simulation {
             return rejected;
         };
         let coord = ground_pose::position_world_coord(&requested);
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return rejected;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -69,7 +73,22 @@ impl Simulation {
         //receiver, including its foundation/query order and scope admission.
         if !matches!(
             super::super::object_entry::classify_object(
-                self,
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
                 cell,
@@ -91,14 +110,29 @@ impl Simulation {
             return rejected;
         }
         self.sell_owned_walls_before_building_unlimbo(id, (rx, ry), rules, registry, effects);
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return rejected;
         };
         let cells = NativeCellQuery::canonical(terrain);
         //4407A0 repeats449440 AFTER sale, separately from Overlay's Track test.
         if !matches!(
             super::super::object_entry::classify_object(
-                self,
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
                 cells.lookup_world(coord.x, coord.y),
@@ -117,6 +151,7 @@ impl Simulation {
             return rejected;
         };
         if !self
+            .map
             .overlay_grid
             .as_ref()
             .is_some_and(|grid| rx < grid.width() && ry < grid.height())
@@ -135,11 +170,11 @@ impl Simulation {
             })
             .expect("wall Overlay constructor joins its existing registries");
         if self.terrain_objects.cell_index().contains_key(&(rx, ry))
-            || (!self.object_placement_scope_active()
+            || (!object_placement_scope_active(self.object_placement_scope.depth())
                 && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                     (i32::from(rx), i32::from(ry)),
                     *self.playfield_bounds,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                 ))
         {
             self.load_objects
@@ -168,11 +203,30 @@ impl Simulation {
         };
         let outcome = match mark_overlay(
             &mut SimulationMarkHost::new(
-                self,
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.map,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 registry,
                 crate::sim::overlay_mark_host::OverlayRecalc::Immediate,
-                effects.reborrow(),
             ),
             &request,
         ) {
@@ -212,16 +266,24 @@ impl Simulation {
             .get(id)
             .expect("pending wall constructor retained")
             .owner();
-        self.overlay_grid
+        self.map
+            .overlay_grid
             .as_mut()
             .unwrap()
             .set_wall_owner(rx, ry, owner);
-        crate::sim::radio::transmit_to_contact(
-            self,
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             id,
             crate::sim::radio::RadioMessage::Break,
             rules,
-            effects,
         );
         let mut context = UninitContext::new(rules).with_effects(effects);
         //44082D/440856 reread type/owner for the final0/final1 pair. No live
@@ -238,9 +300,19 @@ impl Simulation {
                 .unwrap()
                 .sight
                 .clamp(0, i32::from(u16::MAX)) as u16;
-            let config = self.sight_reveal_config(rules);
-            let heights = self.sight_height_grid(&config);
-            let clients = self.fog_viewers();
+            let config = sight_reveal_config(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.houses,
+                rules,
+            );
+            let heights = sight_height_grid(
+                &self.fog,
+                &self.map.path_grid,
+                self.map.resolved_terrain.as_ref(),
+                &config,
+            );
+            let clients = fog_viewers(&self.session, &self.houses, &self.reveal_viewers);
             let viewers = self.reveal_viewers.direct(
                 self.house_alliances.as_map(),
                 owner,
@@ -309,7 +381,7 @@ impl Simulation {
         if !(wall_tower || ty.to_overlay.is_some() || ty.gate || ty.laser_fence_post) {
             return;
         }
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -317,7 +389,22 @@ impl Simulation {
         let cell = cells.lookup_world(coord.x, coord.y);
         if !matches!(
             super::super::object_entry::classify_object(
-                self,
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
                 cell,
@@ -438,7 +525,7 @@ impl Simulation {
                 continue;
             };
             // Off the map `cell` answers an empty cell, which no house owns.
-            let owned = self.overlay_grid.as_ref().is_some_and(|grid| {
+            let owned = self.map.overlay_grid.as_ref().is_some_and(|grid| {
                 let cell = grid.cell(x, y);
                 cell.wall_owner == Some(owner)
                     && if any_wall {

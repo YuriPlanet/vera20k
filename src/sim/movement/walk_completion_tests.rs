@@ -9,6 +9,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionLeafState};
+use crate::sim::movement::walk_host::run_walk_boundary;
 use crate::sim::movement::{locomotion::LocomotorRuntimePayload, locomotor::LocomotorState};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
@@ -168,7 +169,7 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
             id,
             &sim.substrate.occupancy,
             &mut sim.substrate.raw_cell_occupation,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             None,
             Some(&rules),
             &sim.interner,
@@ -303,8 +304,7 @@ fn post_percell_completion_matches_original_setter_refusal_and_stop_order() {
             .register(HouseState::new(owner, 0, None, input["human"] == 1, 0, 0));
         sim.substrate.entities.insert(actor);
 
-        sim.finish_walk_navigation(1, &rules, &mut crate::sim::world::FrameEffects::default())
-            .unwrap();
+        sim.finish_walk_navigation(1, &rules).unwrap();
 
         let actor = sim.substrate.entities.get(1).unwrap();
         // This existing native corpus ends before final Mark(PUT). Neither
@@ -446,22 +446,32 @@ fn paid_walk_world_scold_tails_match_original_boundaries() {
                         .cell_marked()
                 );
             }
-            "common_return" => sim.run_walk_boundary(
+            "common_return" => run_walk_boundary(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.houses,
+                &mut sim.map.zone_grid,
+                &mut sim.map.path_grid,
+                &sim.map.structure_navigation_cells,
+                &mut sim.map.resolved_terrain,
+                &mut sim.map.overlay_grid,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
                 1,
                 head,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
                 None,
-                &mut crate::sim::world::FrameEffects::default(),
             ),
             _ => {
                 // Supplied post-PerCell liveness is the native corpus boundary;
                 // these rows do not claim to execute a death/limbo producer.
-                sim.finish_walk_navigation(
-                    1,
-                    crate::rules::ruleset::RuleSet::empty_for_test(),
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+                sim.finish_walk_navigation(1, crate::rules::ruleset::RuleSet::empty_for_test())
+                    .unwrap();
             }
         }
         assert_eq!(

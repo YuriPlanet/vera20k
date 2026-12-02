@@ -65,6 +65,7 @@ fn native_e2_category_gates(phase_name: &str, ares: bool) -> Vec<ProductionCateg
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn pending_first_e2_right_holds_one_real_head_then_resumes_its_paid_exit() {
     for ares_way in [false, true] {
         let _ares = crate::rules::ares_switch::read_ares_way(ares_way);

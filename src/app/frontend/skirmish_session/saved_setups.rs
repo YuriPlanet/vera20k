@@ -216,6 +216,10 @@ fn setup_values(setup: &SkirmishSavedSetup) -> Vec<(String, String)> {
             "HarvesterTruce",
             yes_no(setup.session.harvester_truce).to_owned(),
         ),
+        (
+            "NoHarvesterAutoAttack",
+            yes_no(setup.session.no_harvester_auto_attack).to_owned(),
+        ),
     ] {
         values.push((key.to_owned(), value));
     }
@@ -260,6 +264,8 @@ fn read_setup(section: &IniSection) -> Option<SkirmishSavedSetup> {
             fog_of_war: section.read_bool("FogOfWar", session.fog_of_war),
             multi_engineer: section.read_bool("MultiEngineer", session.multi_engineer),
             harvester_truce: section.read_bool("HarvesterTruce", session.harvester_truce),
+            no_harvester_auto_attack: section
+                .read_bool("NoHarvesterAutoAttack", session.no_harvester_auto_attack),
         },
     })
 }
@@ -400,6 +406,7 @@ mod tests {
                     fog_of_war: true,
                     multi_engineer: false,
                     harvester_truce: true,
+                    no_harvester_auto_attack: true,
                 },
             },
         };

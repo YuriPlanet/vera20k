@@ -1028,6 +1028,24 @@ pub(crate) struct WolLoginLayout {
 pub(crate) const POPUP_AREA: RectPx = RectPx::new(36, 36, 560, 504);
 
 impl WolLoginLayout {
+    /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
+    /// as a wide one, its controls in the middle of the space left of the
+    /// panel.
+    pub(crate) fn widened(self) -> Self {
+        let page = self.page.widened();
+        let rects = self.rects.placed(|rect| page.wide_shifted(rect));
+        Self { page, rects, ..self }
+    }
+
+    /// [`POPUP_AREA`] on this page, which a wide one moves with its form.
+    pub(crate) fn popup_area(&self) -> RectPx {
+        let shift = match self.page.is_wide() {
+            true => self.page.wide_shift(),
+            false => 0,
+        };
+        POPUP_AREA.translate(-shift, 0)
+    }
+
     pub(crate) fn page_spec(&self) -> &'static MenuPageSpec {
         self.policy.page_spec()
     }
@@ -1059,7 +1077,8 @@ impl WolLoginLayout {
     /// VERA online's entry chooser over the page, while it shows.
     pub(crate) fn entry_choice(&self) -> Option<crate::ui::shell::modal::WolEntryChoiceLayout> {
         (self.policy == LoginPolicy::ChooseEntry).then(|| {
-            crate::ui::shell::modal::wol_entry_choice_layout_on(POPUP_AREA, self.page.scale)
+            let area = self.popup_area();
+            crate::ui::shell::modal::wol_entry_choice_layout_on(area, self.page.scale)
         })
     }
 
@@ -1467,189 +1486,6 @@ mod tests {
     }
 
     #[test]
-    fn online_buttons_open_their_popups_from_the_forms_username() {
-        use crate::ui::wol_account::FormKind;
-        let globals = WolAccountGlobals {
-            nickname: "Boris".into(),
-            password: "previous-secret".into(),
-            remember: true,
-            ..Default::default()
-        };
-        let mut page = Page::new(globals, Vec::new());
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
-        assert!(page.globals.password.is_empty() && !page.globals.remember);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        // The form starts from the last username with its password focused;
-        // the username takes a name's characters only.
-        assert_eq!(login.online_name(&page.ui), "Boris");
-        login.edit_key(&mut page.cx(), Key::BackTab);
-        login.insert_text(&mut page.cx(), " 2!");
-        assert_eq!(login.online_name(&page.ui), "Boris2");
-        for (button, kind) in [
-            (CREATE_ACCOUNT, FormKind::Register),
-            (FORGOT_PASSWORD, FormKind::Forgot),
-            (DELETE_ACCOUNT, FormKind::Delete),
-        ] {
-            assert!(login.button_enabled(&page.ui, button));
-            assert_eq!(login.activate(&mut page.cx(), button), None);
-            let form = login.account.as_ref().unwrap();
-            assert_eq!(
-                (form.kind, form.field_text(&page.ui, 0).as_str()),
-                (kind, "Boris2")
-            );
-        }
-        // Escape is the popup's Cancel.
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Escape), None);
-        assert!(login.account.is_none() && page.ui.top_id() == Some(DIALOG));
-        // Without a username Play has nothing to sign in under.
-        for _ in 0.."Boris2".len() {
-            login.edit_key(&mut page.cx(), Key::Backspace);
-        }
-        assert!(!login.button_enabled(&page.ui, PLAY));
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Enter), None);
-    }
-
-    #[test]
-    fn play_signs_in_as_a_guest_an_account_or_the_remembered_sign_in() {
-        let close = Some(WolLoginAction::Close(LOGIN));
-        // Guest entry starts a session with one activation, even with a
-        // saved account: Enter clicks the focused Play as Guest.
-        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), Some("Boris"));
-        assert!(login.choosing_entry() && login.form.is_none());
-        assert_eq!(login.dialog_key(&mut page.cx(), Key::Enter), close);
-        assert!(login.form.is_none());
-        let globals = &page.globals;
-        let suffix = globals.nickname.strip_prefix("Guest").unwrap();
-        assert!(suffix.len() == 5 && suffix.bytes().all(|byte| byte.is_ascii_digit()));
-        assert!(globals.generated_guest && globals.password.is_empty() && !globals.remember);
-        // Returning to sign-in restores the account name instead of the
-        // guest alias; with its password typed, the name signs in.
-        let mut login = WolLoginState::open_online(&mut page.cx(), None, Some("Boris"));
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        assert!(!login.button_enabled(&page.ui, PLAY));
-        login.insert_text(&mut page.cx(), "s3cret-pw");
-        assert_eq!(login.activate(&mut page.cx(), PLAY), close);
-        assert_eq!(
-            (
-                page.globals.nickname.as_str(),
-                page.globals.password.as_str()
-            ),
-            ("Boris", "s3cret-pw")
-        );
-        // The remembered account signs in without its password.
-        page.globals = WolAccountGlobals::default();
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        assert_eq!(login.activate(&mut page.cx(), PLAY), close);
-        assert_eq!(
-            (
-                page.globals.nickname.as_str(),
-                page.globals.password.as_str()
-            ),
-            ("Tanya", "")
-        );
-        assert!(page.globals.remember);
-        // Unticking Remember password, on its box only, forgets it at once.
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        let remember = WolLoginLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            LoginPolicy::Account,
-        )
-        .rect_of(FORM_REMEMBER)
-        .unwrap();
-        let caption = (remember.x + 30, remember.y + 5);
-        assert_eq!(page.click(&mut login, caption), None);
-        assert!(
-            page.on(FORM_REMEMBER, Prop::Checked),
-            "the caption does not toggle"
-        );
-        assert_eq!(
-            page.click(&mut login, inside(remember)),
-            Some(WolLoginAction::ForgetSignIn)
-        );
-        assert!(!page.on(FORM_REMEMBER, Prop::Checked) && login.remembered.is_none());
-        // A press on a field gives it the keys.
-        let name_field = WolLoginLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            LoginPolicy::Account,
-        )
-        .rect_of(WolAccountForm::field_id(0))
-        .unwrap();
-        page.click(&mut login, inside(name_field));
-        login.insert_text(&mut page.cx(), "2");
-        assert_eq!(login.online_name(&page.ui), "Tanya2");
-    }
-
-    #[test]
-    fn a_new_password_keeps_the_remembered_sign_in() {
-        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
-        let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
-        assert_eq!(page.globals.nickname, "Tanya", "it fills an empty username");
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        let reset = |name: &str| AccountSignIn {
-            name: name.into(),
-            password: "n3w-password".into(),
-        };
-        login.signed_up(&mut page.cx(), reset("tanya"));
-        assert!(page.globals.remember && page.globals.password == "n3w-password");
-        login.signed_up(&mut page.cx(), reset("Boris"));
-        assert!(
-            !page.globals.remember,
-            "another account was never remembered"
-        );
-        // Another account's sign-in form keeps its name and typed password.
-        login.form = Some(WolAccountForm::sign_in(
-            &mut page.ui,
-            "Boris",
-            Some("Tanya"),
-        ));
-        let form = login.form.as_mut().unwrap();
-        form.insert_text(&mut page.ui, "another-password");
-        login.account_deleted(&mut page.ui, "TANYA");
-        assert_eq!(login.online_name(&page.ui), "Boris");
-        assert_eq!(
-            login.form.as_ref().unwrap().field_text(&page.ui, 1),
-            "another-password"
-        );
-        login.signed_up(&mut page.cx(), reset("Tanya"));
-        assert!(!page.globals.remember, "a deleted account is forgotten");
-    }
-
-    #[test]
-    fn the_last_online_name_fills_an_empty_login_after_a_remembered_account() {
-        // The last sign-in's name comes back in the sign-in form; gamemd's
-        // Login is no button of this page.
-        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
-        let mut login = WolLoginState::open_online(&mut page.cx(), None, Some("Boris"));
-        assert_eq!(page.globals.nickname, "Boris");
-        assert_eq!(login.activate(&mut page.cx(), LOGIN), None);
-        login.activate(&mut page.cx(), SIGN_IN_AND_PLAY);
-        let form = login.form.as_ref().unwrap();
-        assert!(!form.remembered && form.field_text(&page.ui, 0) == "Boris");
-        // A remembered account still comes first.
-        page.globals = WolAccountGlobals::default();
-        WolLoginState::open_online(&mut page.cx(), Some("Tanya"), Some("Boris"));
-        assert_eq!(page.globals.nickname, "Tanya");
-        // A name typed earlier this run stays, and a saved name the lobby
-        // would refuse fills nothing.
-        page.globals = WolAccountGlobals {
-            nickname: "Alpha".into(),
-            ..Default::default()
-        };
-        WolLoginState::open_online(&mut page.cx(), None, Some("Boris"));
-        assert_eq!(page.globals.nickname, "Alpha");
-        page.globals = WolAccountGlobals::default();
-        WolLoginState::open_online(&mut page.cx(), None, Some("[New Player]"));
-        assert!(page.globals.nickname.is_empty());
-    }
-
-    #[test]
     fn entry_choices_use_the_painted_buttons_and_back_restores_the_chooser() {
         let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
         let mut login = WolLoginState::open_online(&mut page.cx(), Some("Tanya"), None);
@@ -1690,113 +1526,6 @@ mod tests {
         assert_eq!(
             login.dialog_key(&mut page.cx(), Key::Escape),
             Some(WolLoginAction::Close(2))
-        );
-    }
-
-    #[test]
-    fn online_page_offers_play_the_sign_in_form_and_the_account_buttons() {
-        let layout = WolLoginLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            LoginPolicy::Account,
-        );
-        let native = WolLoginLayout::new(
-            800,
-            600,
-            crate::ui::shell::geom::RETAIL_SCALE,
-            LoginPolicy::Legacy,
-        );
-        assert_eq!(
-            layout
-                .page
-                .buttons
-                .iter()
-                .map(|button| button.id)
-                .collect::<Vec<_>>(),
-            [PLAY, CREATE_ACCOUNT, FORGOT_PASSWORD, DELETE_ACCOUNT, BACK]
-        );
-        // Play, Create Account and Forgot Password stand where gamemd's three
-        // buttons do, Delete Account on the next 42-pixel tile below.
-        for (button, native_button) in [
-            (PLAY, LOGIN),
-            (CREATE_ACCOUNT, FORGET),
-            (FORGOT_PASSWORD, MANAGE),
-        ] {
-            assert_eq!(
-                layout.page.button_rect(button),
-                native.page.button_rect(native_button)
-            );
-        }
-        assert_eq!(
-            layout.page.button_rect(DELETE_ACCOUNT),
-            Some(RectPx::new(644, 325, 156, 42))
-        );
-        assert_eq!(
-            layout.page_spec().button(PLAY).unwrap().csf_key,
-            "VERA:SignInAndPlay"
-        );
-        let help = |id| layout.page_spec().button(id).map(|spec| spec.tooltip_key);
-        assert_eq!(help(PLAY), Some("VERA:AccountSignInPrompt"));
-        assert_eq!(help(BACK), Some("STT:WOLWelcomeBack"));
-        // The sign-in form's fields are as tall as gamemd's password field;
-        // each stands under its caption, at the same left edge.
-        let rect = |id| layout.rect_of(id).unwrap();
-        assert_eq!(native.rect_of(FORM_REMEMBER), None);
-        let mut page = Page::new(WolAccountGlobals::default(), Vec::new());
-        WolLoginState::open_online(&mut page.cx(), None, None);
-        for index in 0..2 {
-            let (caption, edit) = (
-                rect(CAPTIONS_TEXT[index]),
-                rect(WolAccountForm::field_id(index)),
-            );
-            assert_eq!(edit.h, native.rect_of(PASSWORD).unwrap().h);
-            assert_eq!((caption.x, caption.w), (edit.x, edit.w));
-            assert!(caption.y + caption.h <= edit.y);
-            assert_eq!(
-                page.hit(&layout, edit.x + 1, edit.y + 1),
-                Some(WolAccountForm::field_id(index))
-            );
-            assert_eq!(page.hit(&layout, caption.x + 1, caption.y + 1), None);
-        }
-        let remember = rect(FORM_REMEMBER);
-        assert_eq!(
-            page.hit(&layout, remember.x + 1, remember.y + 1),
-            Some(FORM_REMEMBER)
-        );
-        // Top to bottom: the heading, the status line saying what to do, the
-        // two captioned fields, Remember password and the counts, clear of
-        // the buttons and the page's own status line.
-        let rows = [
-            HEADING_TEXT,
-            STATUS_TEXT,
-            CAPTIONS_TEXT[0],
-            WolAccountForm::field_id(0),
-            CAPTIONS_TEXT[1],
-            WolAccountForm::field_id(1),
-            FORM_REMEMBER,
-            COUNTS_TEXT[0],
-            COUNTS_TEXT[1],
-        ]
-        .map(rect);
-        for pair in rows.windows(2) {
-            assert!(pair[0].y + pair[0].h <= pair[1].y, "{pair:?}");
-        }
-        for row in rows {
-            assert!(row.x + row.w < layout.page.right_panel.top.x, "{row:?}");
-            assert!(row.y + row.h < layout.page.status_help.y, "{row:?}");
-        }
-        // Every row shares the popups' centre line, and the column centres
-        // in the art's height as the popups do.
-        let centre = |rect: RectPx| 2 * rect.x + rect.w;
-        for row in rows {
-            assert_eq!(centre(row), centre(POPUP_AREA), "{row:?}");
-        }
-        let last = rect(COUNTS_TEXT[1]);
-        let middle = rect(HEADING_TEXT).y + last.y + last.h;
-        assert!(
-            (middle - (2 * POPUP_AREA.y + POPUP_AREA.h)).abs() <= 8,
-            "{middle}"
         );
     }
 

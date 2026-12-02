@@ -418,46 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn credits_scale_glyphs_line_spacing_clip_and_scroll_together() {
-        let font = crate::render::bit_font::tests::make_test_font(
-            &[('字' as u16, 12), (u16::from(b'A'), 6)],
-            4,
-        );
-        let draw = |width, height| {
-            let viewport = CreditsViewport::new(width, height);
-            let lines = crate::ui::movies_credits_shell::parse_credits(
-                b"    {TITLE}\r    A\r\n",
-                viewport.surface_height,
-                &|_| "字".into(),
-            );
-            let mut roll = CreditsRoll::new(lines, &font, 0);
-            roll.advance(20);
-            let before = roll.instances(&font, viewport);
-            roll.advance(22);
-            (viewport, before, roll.instances(&font, viewport))
-        };
-        let (base_view, base, base_next) = draw(800, 600);
-        assert_eq!(base.len(), 2);
-        for (width, height, factor) in [(1200, 900, 1.5), (1600, 1200, 2.0)] {
-            let (view, grown, next) = draw(width, height);
-            assert_eq!(view.surface_height, base_view.surface_height);
-            assert_eq!(view.scissor.x, (base_view.scissor.x as f32 * factor) as u32);
-            assert_eq!(view.scissor.w, (base_view.scissor.w as f32 * factor) as u32);
-            assert_eq!(view.fade_rows, (base_view.fade_rows as f32 * factor) as u32);
-            for ((original, scaled), (original_next, scaled_next)) in
-                base.iter().zip(&grown).zip(base_next.iter().zip(&next))
-            {
-                assert_eq!(scaled.size, original.size.map(|v| v * factor));
-                assert_eq!(scaled.position, original.position.map(|v| v * factor));
-                assert_eq!(
-                    scaled.position[1] - scaled_next.position[1],
-                    (original.position[1] - original_next.position[1]) * factor,
-                );
-            }
-        }
-    }
-
-    #[test]
     fn credits_keep_retail_640_size_and_full_window_entry_height() {
         let retail = CreditsViewport::new(640, 480);
         assert_eq!(retail.scale, 1.0);

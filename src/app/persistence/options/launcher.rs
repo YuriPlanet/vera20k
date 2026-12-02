@@ -36,6 +36,8 @@ fn stored_box(profile: &mut RetailOptionsProfile, id: C) -> Option<&mut bool> {
         #[cfg(target_os = "android")]
         C::Ra2Mode => &mut profile.ra2_mode,
         C::MouseWheelZoom => &mut profile.mouse_wheel_zoom,
+        #[cfg(target_os = "android")]
+        C::TouchControls => &mut profile.touch_controls,
         C::RightClickOrders => &mut profile.right_click_orders,
         C::MinimapBeacons => &mut profile.minimap_beacons,
         C::LockCursor => &mut profile.lock_cursor,
@@ -43,6 +45,7 @@ fn stored_box(profile: &mut RetailOptionsProfile, id: C) -> Option<&mut bool> {
         C::HdRadar => &mut profile.hd_radar,
         C::SmoothSidebar => &mut profile.smooth_sidebar,
         C::SmoothOnlineMenus => &mut profile.smooth_online_menus,
+        C::WideMainMenu => &mut profile.wide_main_menu,
         C::VSync => &mut profile.vsync,
         C::RenderInterpolation => &mut profile.render_interpolation,
         C::HighRefreshRateInBattle => &mut profile.high_refresh_rate_in_battle,
@@ -181,6 +184,12 @@ pub(crate) fn dispatch_launcher_preview_event(
             profile.display = display.clone();
             let displays = crate::app::display_target::current_displays(&platform.window);
             crate::app::display_target::apply(&platform.window, &displays, &display);
+        }
+        // Both outputs move at their next service pass; the pick is kept even
+        // for a device unplugged later, which plays on the default meanwhile.
+        E::AudioOutputSelected(id) => {
+            audio.set_output_device(&id);
+            profile.audio_output = id;
         }
         // The open Options page reads its captions again once the events
         // have run.

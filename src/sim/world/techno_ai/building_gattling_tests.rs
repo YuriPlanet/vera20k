@@ -17,11 +17,16 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::gattling::{GattlingState, gattling_sound_owner};
 use crate::sim::combat::receiver_fixture::with_building_fire_stub;
 use crate::sim::combat::veterancy::RANK_ELITE_U16;
-use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::command::Command;
+use crate::sim::command::CommandEnvelope;
 use crate::sim::mission::MissionDispatchTimer;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::rng::SimRng;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 /// The oracle weapons' ROF by slot (retail `[YAGGUN]`'s: the AA weapon of
 /// each stage fires faster than the last).
@@ -33,7 +38,7 @@ const ROF: [i32; 6] = [16, 16, 16, 8, 16, 4];
 #[test]
 fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
     use crate::sim::anim_class::AnimWorldCoord;
-    use crate::sim::world::{FrameEffects, SoundBoundary, TickLane};
+    use crate::sim::world::{ClientWorld, FrameEffects, SoundBoundary, TickLane};
     use std::cell::{Cell, RefCell};
 
     struct Heard {
@@ -42,7 +47,7 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         calls: RefCell<Vec<(&'static str, Option<AnimWorldCoord>)>>,
     }
     impl SoundBoundary for Heard {
-        fn consume(&mut self, _: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, _: ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 if matches!(event, SimSoundEvent::GattlingLoopRelease { owner } if *owner == self.owner)
                 {
@@ -54,7 +59,7 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         fn delivered(&self) -> usize {
             self.delivered.get()
         }
-        fn update_looping_sound(&mut self, _: &Simulation, owner: u64, world: AnimWorldCoord) {
+        fn update_looping_sound(&mut self, _: ClientWorld<'_>, owner: u64, world: AnimWorldCoord) {
             if owner == self.owner {
                 self.calls.borrow_mut().push(("position", Some(world)));
             }
@@ -79,8 +84,8 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         .bind_effect_assets(&assets, theater.extension, "TEMPERATE");
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6f9ea8);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let cannon = sim
         .spawn_object("YAGGUN", "Americans", 12, 12, 0, &rules)
         .unwrap();
@@ -434,7 +439,20 @@ fn gattling_attack_matches_the_original() {
         let events = row["events"].as_array().unwrap();
         let (returns, fire_calls) = with_building_fire_stub(None, || {
             with_draws(&mut sim, row, |sim| {
-                let Some((target, weapon)) = attack_prelude(sim, building, &rules) else {
+                let prelude = attack_prelude(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.map,
+                    &mut sim.planning,
+                    building,
+                    &rules,
+                );
+                sim.apply_call_follow_ups_for_test(&rules);
+                let Some((target, weapon)) = prelude else {
                     return 1;
                 };
                 let asked = events
@@ -500,7 +518,20 @@ fn gattling_attack_matches_the_original() {
             let (mut live, firer, victim) = fixture(&rules, kind(input), (8, 5));
             prepare(&mut live, firer, input);
             aim_at(&mut live, firer, victim);
-            let (aimed, weapon) = attack_prelude(&mut live, firer, &rules).unwrap();
+            let (aimed, weapon) = attack_prelude(
+                &mut live.substrate,
+                &live.interner,
+                &live.terrain_objects,
+                &live.session,
+                &live.house_alliances,
+                &live.houses,
+                &live.map,
+                &mut live.planning,
+                firer,
+                &rules,
+            )
+            .unwrap();
+            live.apply_call_follow_ups_for_test(&rules);
             attack_arm(
                 &mut live,
                 firer,
@@ -555,7 +586,20 @@ fn building_fire_finishes_before_the_mission_returns() {
     let rules = rules(36, 50, true);
     let (mut sim, building, target) = fixture(&rules, "GAT", (8, 5));
     aim_at(&mut sim, building, target);
-    let (aimed, weapon) = attack_prelude(&mut sim, building, &rules).unwrap();
+    let (aimed, weapon) = attack_prelude(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        &mut sim.planning,
+        building,
+        &rules,
+    )
+    .unwrap();
+    sim.apply_call_follow_ups_for_test(&rules);
     attack_arm(
         &mut sim,
         building,
@@ -728,7 +772,17 @@ fn gattling_cadence_matches_the_original() {
         assert_eq!(input["seed"], 1, "{name}");
         let rules = row_rules(input);
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            test_flat_ground_grid(16),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let building = sim
             .spawn_object("GAT", "Americans", 5, 5, 0, &rules)
@@ -784,12 +838,21 @@ fn gattling_cadence_matches_the_original() {
                     .unwrap();
                 }
                 Some(Event::Override) => {
-                    assert!(sim.override_mission_on_damage_response(
+                    assert!(override_mission_on_damage_response(
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        &sim.map,
                         building,
                         target,
                         &rules,
-                        &mut crate::sim::world::FrameEffects::default(),
                     ));
+                    sim.apply_call_follow_ups_for_test(&rules);
                 }
                 Some(Event::OutOfRange) => aim_at(&mut sim, building, far),
                 None => {}

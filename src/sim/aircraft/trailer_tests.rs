@@ -2,6 +2,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::retail_ini_fixture::{art_registry, retail_assets, retail_rules_and_art};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::trailer::emit_aircraft_trailer;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::DriveCoord;
 use crate::sim::mission::{MissionId, MissionType};
@@ -85,7 +86,7 @@ fn authored_retail_trailer_keeps_global_cadence_and_outlives_its_aircraft() {
     assert_eq!((first.owner_entity(), first.owner_house()), (None, None));
 
     // Preserve the still-delayed child through the normal snapshot restore.
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let saved = GameSnapshot::save(&sim, 0, 0, "aircraft trailer", 0);
     let mut sim = GameSnapshot::load(&saved).unwrap().sim;
     sim.restore_after_snapshot_load().unwrap();
@@ -131,6 +132,7 @@ fn authored_retail_trailer_keeps_global_cadence_and_outlives_its_aircraft() {
 /// AircraftAI414EFC skips division for null Trailer. Reached IDIV414F06
 /// rejects zero and signed overflow before Anim421EA0 spends an ID or RNG.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
     let Some((mut sim, rules, plane)) = retail_trailer_world("none", 0) else {
         return;
@@ -143,15 +145,59 @@ fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
         )
     };
     let before = constructor_state(&sim);
-    sim.emit_aircraft_trailer(plane, &rules, &mut FrameEffects::default())
-        .expect("null Trailer bypasses division by zero");
+    emit_aircraft_trailer(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        plane,
+        &rules,
+    )
+    .expect("null Trailer bypasses division by zero");
     assert_eq!(constructor_state(&sim), before);
 
     let (mut sim, rules, plane) = retail_trailer_world("SMKPUFF", 0).unwrap();
     let before = constructor_state(&sim);
     assert!(
-        sim.emit_aircraft_trailer(plane, &rules, &mut FrameEffects::default())
-            .is_err()
+        emit_aircraft_trailer(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            plane,
+            &rules
+        )
+        .is_err()
     );
     assert_eq!(constructor_state(&sim), before);
     let error = sim
@@ -171,8 +217,30 @@ fn trailer_invalid_divisors_stop_before_construction_and_fail_the_frame() {
     sim.session.set_binary_frame_for_test(0x8000_0000);
     let before = constructor_state(&sim);
     assert!(
-        sim.emit_aircraft_trailer(plane, &rules, &mut FrameEffects::default())
-            .is_err()
+        emit_aircraft_trailer(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            plane,
+            &rules
+        )
+        .is_err()
     );
     assert_eq!(constructor_state(&sim), before);
 }

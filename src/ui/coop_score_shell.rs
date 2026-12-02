@@ -171,6 +171,21 @@ impl CoopScoreLayout {
         Self { page, controls }
     }
 
+    /// VERA's wide page: the panel, with the map it shows, docked to the
+    /// window's right edge, the rest in the middle of the space beside it.
+    /// None in a window no wider than 4:3.
+    pub fn wide(width: i32, height: i32) -> Option<Self> {
+        let docked = menu_page::wide_scale(width, height)?;
+        let (page, controls) =
+            layout_data::menu_page(&COOP_SCORE_PAGE, "0xBC6", docked, width, height);
+        let page = page.widened();
+        let controls = controls.placed(|rect| match rect.x < page.right_panel.top.x {
+            true => page.wide_shifted(rect),
+            false => rect,
+        });
+        Some(Self { page, controls })
+    }
+
     pub fn control_rect(&self, id: u16) -> Option<RectPx> {
         self.controls.get(id).or_else(|| self.page.button_rect(id))
     }
@@ -424,5 +439,33 @@ mod tests {
         assert!(hidden_on_final_mission(COUNTRIES[1]));
         assert!(!hidden_on_final_mission(QUIT));
         assert!(!hidden_on_final_mission(ROW_CELLS[0][4]));
+    }
+
+    /// VERA: the wide page docks the panel with its map, and keeps the rest in
+    /// the middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_body_beside_the_docked_panel() {
+        for (w, h) in [(1280, 720), (1920, 1080), (1920, 1200), (3440, 1440)] {
+            let wide = CoopScoreLayout::wide(w, h).unwrap();
+            let page = CoopScoreLayout::new(w, h, true);
+            let panel_x = wide.page.right_panel.top.x;
+            let step = wide.page.scale.factor().ceil() as i32 + 1;
+            let moved = wide.page.scale.dialog_rect().x - page.page.scale.dialog_rect().x;
+            for (id, fitted) in page.controls.iter() {
+                let placed = wide.controls.get(id).unwrap();
+                assert_eq!((placed.y, placed.h), (fitted.y, fitted.h));
+                if [PREVIEW, MODE_LABEL, MAP_LABEL].contains(&id) {
+                    assert!((placed.x - fitted.x - moved).abs() <= 1, "{id:#x} at {w}x{h}");
+                    assert!(placed.x >= panel_x, "{id:#x} at {w}x{h}");
+                } else {
+                    assert!((placed.x - fitted.x).abs() <= step, "{id:#x} at {w}x{h}");
+                    assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{w}x{h}");
+                }
+            }
+            for id in [CONTINUE, QUIT] {
+                assert!(wide.control_rect(id).unwrap().x >= panel_x, "{w}x{h}");
+            }
+        }
+        assert!(CoopScoreLayout::wide(1024, 768).is_none());
     }
 }

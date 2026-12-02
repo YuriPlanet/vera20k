@@ -16,12 +16,16 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.text.InputType
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.RoundedCorner
@@ -31,6 +35,7 @@ import android.view.inputmethod.InputMethodManager
 import com.google.androidgamesdk.GameActivity
 import android.app.ProgressDialog
 import android.content.DialogInterface
+import androidx.activity.OnBackPressedCallback
 import androidx.core.content.FileProvider
 import java.io.BufferedOutputStream
 import java.io.File
@@ -67,6 +72,18 @@ class VeraActivity : GameActivity() {
     fun displayInsetTop(): Int = displayInsetTop
 
     /**
+     * Starts the map-picture helper, [MapPictureService] in the `:mappic`
+     * process, which draws the request the menus wrote. Called from Rust
+     * through `util::mappic`'s hook. Android cannot re-execute the game binary
+     * for a hidden map-picture run, so the helper loads a library of its own.
+     * A service, not an activity: an activity would pause this one, and the
+     * game would freeze for the picture's few seconds.
+     */
+    fun startMapPicture() {
+        startService(Intent(this, MapPictureService::class.java))
+    }
+
+    /**
      * Mark the focused edit as a password box (or not), so the keyboard's
      * dictionary and suggestions never learn it. Called from Rust through
      * [org.vera20k]'s `ime_secret` hook as the login page's focus moves.
@@ -101,14 +118,34 @@ class VeraActivity : GameActivity() {
             EditorInfo.IME_FLAG_NO_FULLSCREEN,
         )
         super.onCreate(savedInstanceState)
+        // BACK always goes to the game: a match takes it as the Escape key (the
+        // pause menu's key), a shell page as its own Back, and a score page as
+        // its Continue. The activity never finishes the task on BACK; the
+        // game's own Exit confirmation does. The dispatcher covers the key on
+        // API 26-32 and the predictive-back gesture on API 33+
+        // (`enableOnBackInvokedCallback` in the manifest).
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    nativeBackPressed()
+                }
+            },
+        )
         window.decorView.setOnApplyWindowInsetsListener { _, insets ->
             updateDisplayInsets(insets)
+            if (gestureExcluded) setBackGestureExcluded(true)
             insets
         }
         window.decorView.requestApplyInsets()
+        // Only a match keeps the system's edge gestures off the game surface; a
+        // menu keeps the system back gesture. `onResume` starts the poll that
+        // follows the match state, and `dispatchKeyEvent` below drops the BACK
+        // keys hardware pointers produce as well.
+        setBackGestureExcluded(false)
         window.decorView.setOnHoverListener { _, event ->
-            if (isHardwarePointer(event)) {
-                forwardPointer(event)
+            if (stylusInput.isHardwarePointer(event)) {
+                stylusInput.forward(event)
                 true
             } else {
                 false
@@ -425,20 +462,19 @@ class VeraActivity : GameActivity() {
         startActivityForResult(intent, REQUEST_PICK_FOLDER)
     }
 
-    /** Whether the event came from a hardware mouse or a touchpad. */
-    private fun isHardwarePointer(event: MotionEvent): Boolean {
-        val source = event.source
-        val mouse = source and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE
-        val touchpad = source and InputDevice.SOURCE_TOUCHPAD == InputDevice.SOURCE_TOUCHPAD
-        return mouse || touchpad || event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
-    }
+    private val stylusInput = StylusInput(
+        this,
+        pointer = { event, pencil -> forwardPointer(event, pencil) },
+        assist = { nativePencilAssist(it) },
+        hold = { x, y, eventTime -> nativePencilHold(x, y, eventTime) },
+    )
 
     /**
      * Hardware pointing devices bypass winit's Android backend, which reads
      * every MotionEvent as a touch and drops hover, wheel and button actions.
      * They go to Rust, which turns them back into cursor and mouse events.
      */
-    private fun forwardPointer(event: MotionEvent) {
+    private fun forwardPointer(event: MotionEvent, pencil: Boolean) {
         nativeMouseEvent(
             event.deviceId,
             event.actionMasked,
@@ -451,24 +487,137 @@ class VeraActivity : GameActivity() {
             event.getAxisValue(MotionEvent.AXIS_SCROLL),
             event.eventTime,
             event.getToolType(0),
+            event.getAxisValue(MotionEvent.AXIS_PRESSURE),
+            event.getAxisValue(MotionEvent.AXIS_TILT),
+            event.getAxisValue(MotionEvent.AXIS_ORIENTATION),
+            pencil,
         )
     }
 
+    override fun onResume() {
+        super.onResume()
+        touchHudForeground = true
+        touchHud?.setForeground(true)
+        stylusInput.register()
+        gestureHandler.post(gesturePoll)
+    }
+
+    /**
+     * Whether a match keeps the system's edge gestures off the game surface:
+     * the whole window is the match, so a palm or a pen stroke along an edge
+     * must not leave it. A menu clears the exclusion, so the system back gesture
+     * still works there. The system clamps each edge to 200 dp;
+     * [dispatchKeyEvent] covers the rest.
+     */
+    private fun setBackGestureExcluded(excluded: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val view = window?.decorView ?: return
+        val width = view.width
+        val height = view.height
+        if (width <= 0 || height <= 0) return
+        gestureExcluded = excluded
+        view.systemGestureExclusionRects =
+            if (excluded) listOf(Rect(0, 0, width, height)) else emptyList()
+    }
+
+    private val gestureHandler = Handler(Looper.getMainLooper())
+    private var gestureExcluded = false
+
+    /** Follows the match: only a match keeps the edges excluded. */
+    private val gesturePoll = object : Runnable {
+        override fun run() {
+            setBackGestureExcluded(nativeInMatch())
+            gestureHandler.postDelayed(this, 500)
+        }
+    }
+
+    /**
+     * BACK as a key goes to the game, one press on release: some ROMs turn
+     * predictive back off and deliver the gesture as this key, and
+     * GameActivity's surface would consume it before the dispatcher in
+     * [onCreate] ran. In a match, BACK that a mouse, pen or touchpad produced is
+     * that device's own button, not navigation: the pointer bridge already
+     * handled it, and Android also raises one for a mouse's right click, which
+     * must not open the pause menu. A menu keeps such a key, so a mouse's back
+     * button or right click still leaves the page.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.isFromHardwarePointer() && nativeInMatch()) return true
+            if (event.action == KeyEvent.ACTION_UP) nativeBackPressed()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun KeyEvent.isFromHardwarePointer(): Boolean {
+        val pointerMask = InputDevice.SOURCE_MOUSE or
+            InputDevice.SOURCE_STYLUS or
+            InputDevice.SOURCE_TOUCHPAD
+        if (source and pointerMask != 0) return true
+        val device = InputDevice.getDevice(deviceId) ?: return false
+        return device.sources and pointerMask != 0
+    }
+
+    override fun onPause() {
+        touchHudForeground = false
+        touchHud?.setForeground(false)
+        stylusInput.pause()
+        gestureHandler.removeCallbacks(gesturePoll)
+        super.onPause()
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-        if (event != null && isHardwarePointer(event)) {
-            forwardPointer(event)
+        if (event != null && stylusInput.isHardwarePointer(event)) {
+            if (touchHud?.ownsHardwarePress(event) == true) return super.dispatchTouchEvent(event)
+            stylusInput.forward(event)
             return true
         }
         return super.dispatchTouchEvent(event)
     }
 
+    private var touchHudForeground = false
+    private var touchHud: TouchHud? = null
+
+    /** Called by the game thread after it registers the HUD's JNI methods. */
+    fun installTouchHud() = runOnUiThread {
+        if (isDestroyed || touchHud != null) return@runOnUiThread
+        val hud = TouchHud(this, ::nativeHudState, ::nativeHudCommand, ::nativeHudPicture)
+        val content = findViewById<android.view.ViewGroup>(android.R.id.content)
+        // Give the whole touch stream to its initial target. A second finger
+        // over a HUD button must still reach the battlefield during a pinch.
+        content.isMotionEventSplittingEnabled = false
+        window.addContentView(hud, android.widget.FrameLayout.LayoutParams(-1, -1))
+        touchHud = hud
+        nativeHudReady()
+        hud.setForeground(touchHudForeground)
+    }
+
+    private external fun nativeHudReady()
+    private external fun nativeHudState(): String?
+    private external fun nativeHudCommand(json: String)
+    private external fun nativeHudPicture(id: String): IntArray?
+
     override fun dispatchGenericMotionEvent(event: MotionEvent?): Boolean {
-        if (event != null && isHardwarePointer(event)) {
-            forwardPointer(event)
+        if (event != null && stylusInput.isHardwarePointer(event)) {
+            stylusInput.forward(event)
             return true
         }
         return super.dispatchGenericMotionEvent(event)
     }
+
+    private external fun nativePencilAssist(eventTime: Long)
+
+    private external fun nativePencilHold(x: Float, y: Float, eventTime: Long)
+
+    /**
+     * BACK: the game always takes it, so the press is queued for the next frame
+     * and the activity never finishes the task on its own.
+     */
+    private external fun nativeBackPressed(): Boolean
+
+    /** Whether a match is up, for the edge-gesture exclusion. */
+    private external fun nativeInMatch(): Boolean
 
     private external fun nativeMouseEvent(
         deviceId: Int,
@@ -482,7 +631,41 @@ class VeraActivity : GameActivity() {
         scroll: Float,
         eventTime: Long,
         tool: Int,
+        pressure: Float,
+        tilt: Float,
+        orientation: Float,
+        pencil: Boolean,
     )
+
+    /**
+     * Immersive full screen: the system's status,
+     * navigation and task bars would otherwise sit over the game's bottom
+     * edge (the command bar in a match, Exit Game at the main menu). A swipe
+     * from the edge shows them for a moment. Re-applied on every focus gain,
+     * because a dialog or the app switcher brings them back.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let {
+                it.hide(android.view.WindowInsets.Type.systemBars())
+                it.systemBarsBehavior =
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+    }
 
     /**
      * Ends the process with the task.
@@ -769,13 +952,13 @@ class VeraActivity : GameActivity() {
         }
     }
 
-    /** Implemented in `android/src/lib.rs`; the import flow's entry. */
+    /** Implemented in `android/lib_main/src/lib.rs`; the import flow's entry. */
     private external fun nativeOnFolderPicked(treeUri: String)
 
-    /** Implemented in `android/src/lib.rs`; reports the copy's outcome. */
+    /** Implemented in `android/lib_main/src/lib.rs`; reports the copy's outcome. */
     private external fun nativeImportFinished(result: String)
 
-    /** Implemented in `android/src/lib.rs`; bytes copied so far. */
+    /** Implemented in `android/lib_main/src/lib.rs`; bytes copied so far. */
     private external fun nativeImportProgress(copiedBytes: Long)
 
     /** Uses the engine's config editor, retaining the player's other settings. */

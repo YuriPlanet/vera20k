@@ -12,6 +12,7 @@ use crate::sim::world::Simulation;
 /// (`0x0043D6DB..0x0043D712`) and hides the slot anims once the build-up runs
 /// backwards in BState 0 (`0x0043D2C1..0x0043D306`), not before.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_sale_hides_slot_anims_in_its_build_down_and_drops_the_zshape_move() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

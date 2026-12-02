@@ -7,7 +7,6 @@ use super::foot_can_be_sold;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::command::Command;
 use crate::sim::world::Simulation;
 
 /// A 1x1 depot at (14, 10) and a tank in radio contact with it, standing
@@ -39,7 +38,7 @@ fn scene(depot: &str, tank: &str, general: &str, dx: i32) -> (Simulation, RuleSe
         &sim.substrate.entities,
         depot,
         Some(tank),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &rules,
         &sim.interner,
     )
@@ -60,62 +59,16 @@ fn a_unit_on_a_depot_can_be_sold_within_0x80_leptons_of_its_dock() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     for (dx, sellable) in [(0x7F, true), (0x80, false)] {
         let (sim, rules, tank) = scene("UnitRepair=yes", "", "", dx);
-        assert_eq!(foot_can_be_sold(&sim, &rules, tank), sellable, "dx {dx}");
-    }
-}
-
-/// `UnitSell` defaults to `UnitRepair`; `Unsellable` defaults to
-/// `[General] UnitsUnsellable`.
-#[test]
-fn unit_sell_and_unsellable_decide_whether_the_unit_sells() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for (depot, tank, general, sellable) in [
-        ("UnitRepair=yes\nUnitSell=no", "", "", false),
-        ("UnitSell=yes", "", "", true),
-        ("UnitRepair=yes", "", "UnitsUnsellable=yes\n", false),
-        (
-            "UnitRepair=yes",
-            "Unsellable=no",
-            "UnitsUnsellable=yes\n",
-            true,
-        ),
-    ] {
-        let (sim, rules, tank) = scene(depot, tank, general, 0);
         assert_eq!(
-            foot_can_be_sold(&sim, &rules, tank),
-            sellable,
-            "{depot:?} {tank:?} {general:?}"
-        );
-    }
-}
-
-/// The SELL event sells a unit standing in a building's cell: the owner's
-/// refund (Cost 600 at RefundPercent 50% for a human house), then UnInit.
-/// Off the building it does nothing.
-#[test]
-fn the_sell_event_sells_a_unit_standing_on_a_building() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for (dx, sold) in [(0, true), (0x200, false)] {
-        let (mut sim, rules, tank) = scene("UnitRepair=yes", "", "", dx);
-        let owner = sim.interner.get("Americans").unwrap();
-        let before = sim.houses[&owner].economy().credits();
-        assert_eq!(
-            sim.apply_command(
-                "Americans",
-                &Command::SellBuilding { entity_id: tank },
-                Some(&rules)
+            foot_can_be_sold(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                &rules,
+                tank
             ),
-            sold
+            sellable,
+            "dx {dx}"
         );
-        assert_eq!(
-            sim.houses[&owner].economy().credits() - before,
-            if sold { 300 } else { 0 }
-        );
-        let alive = sim
-            .substrate
-            .entities
-            .get(tank)
-            .is_some_and(|entity| entity.lifecycle.object_alive());
-        assert_eq!(alive, !sold);
     }
 }

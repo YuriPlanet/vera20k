@@ -7,10 +7,13 @@ use super::TargetKind;
 use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
 use crate::map::bridge_facts::BridgeStampSlot;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
 use crate::sim::runtime::SimRuntime;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::TickLane;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::retain_process_state_for_load;
 use crate::util::save_codec;
 use std::collections::BTreeMap;
 
@@ -18,7 +21,7 @@ use std::collections::BTreeMap;
 /// The loaded geometry must provide this shot; no terrain or rules are edited.
 fn firing_sites(scenario: &HeadlessScenario) -> Vec<((u16, u16), (u16, u16))> {
     let sim = scenario.sim();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let navigation = sim.path_grid().unwrap();
     let mut sites = Vec::new();
     for target in terrain.cells() {
@@ -90,14 +93,33 @@ fn restore_saved_scenario(
     // The simulation-owned portion of the app's PreparedLoad transaction:
     // detached Resize dummy, stable-reference fixups, pristine map caches,
     // then saved overlay/bridge authority and canonical navigation.
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(live));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(live),
+    );
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    restored.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.substrate.base_reservations,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
+        &mut restored.trigger_runtime,
+    );
     restored
         .restore_after_snapshot_load()
         .expect("saved object identities restore");
-    crate::sim::production::validate_restored_factory_state(&restored, &resources.rules)
-        .expect("saved production identities restore");
+    crate::sim::production::validate_restored_factory_state(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.production,
+        &resources.rules,
+    )
+    .expect("saved production identities restore");
     restored.rebuild_caches_after_load(
         template.clone(),
         live.terrain_speed_config().clone(),
@@ -111,7 +133,13 @@ fn restore_saved_scenario(
         )
         .expect("saved map and bridge authority restore");
     restored.resolve_type_handles(&resources.rules);
-    restored.rebuild_lighting_sources_after_load(&resources.rules);
+    rebuild_lighting_sources_after_load(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &mut restored.lighting_sources,
+        &resources.rules,
+    );
     restored
 }
 
@@ -139,8 +167,8 @@ fn assert_collapsed_bridge_restores(
     );
     let restored = restore_saved_scenario(scenario, template, &bytes);
 
-    let terrain = live.resolved_terrain.as_ref().unwrap();
-    let restored_terrain = restored.resolved_terrain.as_ref().unwrap();
+    let terrain = live.map.resolved_terrain.as_ref().unwrap();
+    let restored_terrain = restored.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(
         restored_terrain
             .cell(target.0, target.1)
@@ -443,7 +471,13 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
         .expect("production retail Hills load");
     // The headless loader omits the app's retained restore template. Capture
     // the pristine production load before any spawn or damage, as the app does.
-    let pristine_terrain = scenario.sim().resolved_terrain.as_ref().unwrap().clone();
+    let pristine_terrain = scenario
+        .sim()
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .clone();
     let owner = scenario
         .sim()
         .houses
@@ -498,7 +532,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             .wall
     );
     let expected_aim = crate::sim::projectile::cell_target_coord(
-        simulation.resolved_terrain.as_ref(),
+        simulation.map.resolved_terrain.as_ref(),
         target.0,
         target.1,
     );
@@ -645,6 +679,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
         );
         let cell = scenario
             .sim()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -654,6 +689,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             cell.bridge_facts.raw_flags,
             scenario
                 .sim()
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -687,6 +723,7 @@ fn retail_bridge_forcefire_chain(vehicle_name: &str, weapon_name: &str, projecti
             assert!(
                 !scenario
                     .sim()
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()

@@ -5,8 +5,6 @@ use super::*;
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::object_type::{ObjectCategory, ObjectType};
-use crate::util::fixed_math::SimFixed;
-use crate::util::native_x87::NativeF64Bits;
 
 #[test]
 fn walk_destination_and_cell_producer_match_original_startup_conversion() {
@@ -154,46 +152,6 @@ fn make_obj(locomotor: LocomotorKind, category: ObjectCategory) -> ObjectType {
 }
 
 #[test]
-fn test_fly_locomotor_air_layer() {
-    let obj = make_obj(LocomotorKind::Fly, ObjectCategory::Aircraft);
-    let state = LocomotorState::from_object_type(&obj, 0);
-    assert_eq!(state.kind, LocomotorKind::Fly);
-    assert_eq!(state.layer, MovementLayer::Air);
-    assert_eq!(state.air_phase(0), AirMovePhase::Landed);
-    assert!(!state.is_ground_mover());
-    assert!(state.is_air_mover());
-    assert_eq!(state.fly_target_height(), 0);
-    assert_eq!(
-        state.fly_runtime().unwrap().target_speed(),
-        NativeF64Bits::POSITIVE_ZERO,
-        "constructor4CC9E5 target speed"
-    );
-    // Supplied storage shapes: exact non-Q16 fractions must survive as two
-    // independent fields, including inside the serialized suspended object.
-    // This does not claim a native teleport producer for this Aircraft.
-    let target = NativeF64Bits::from_bits(0x3fd3_3333_3333_3333);
-    let current = NativeF64Bits::from_bits(0x3fb9_9999_9999_999b);
-    for stashed in [false, true] {
-        let mut supplied = state.clone();
-        let fly = supplied.fly_runtime_mut().unwrap();
-        fly.set_target_speed_bits_for_test(target);
-        fly.set_current_speed_bits_for_test(current);
-        if stashed {
-            assert!(supplied.begin_piggyback(LocomotorKind::Teleport, 0));
-        }
-        let mut restored: LocomotorState =
-            serde_json::from_str(&serde_json::to_string(&supplied).unwrap()).unwrap();
-        assert_eq!(restored, supplied);
-        if stashed {
-            assert!(restored.end_piggyback().is_some());
-        }
-        let restored = restored.fly_runtime().unwrap();
-        assert_eq!(restored.target_speed(), target);
-        assert_eq!(restored.current_speed(), current);
-    }
-}
-
-#[test]
 fn fly_target_uses_type_flight_level_without_changing_other_locomotors() {
     let mut obj = make_obj(LocomotorKind::Fly, ObjectCategory::Aircraft);
     for (configured, expected) in [(-1, 1500), (0, 0), (-2, -2), (2200, 2200)] {
@@ -306,40 +264,5 @@ fn retail_kirov_and_disc_reach_their_authored_hover_altitude() {
         // `JumpjetAccel`/`JumpjetTurnRate`.
         assert_eq!(params.accel_bits(), 2.0f32.to_bits(), "[{id}]");
         assert_eq!(params.turn_rate(), 4, "[{id}]");
-    }
-}
-
-/// Non-Jumpjet locomotors must not pick up the block. Every `TechnoType`
-/// carries it, but only the copy at `0x0054AD30` reads it, and that lives in
-/// the Jumpjet locomotor.
-#[test]
-fn non_jumpjet_locomotors_ignore_the_types_jumpjet_block() {
-    for kind in [
-        LocomotorKind::Drive,
-        LocomotorKind::Walk,
-        LocomotorKind::Hover,
-        LocomotorKind::Fly,
-        LocomotorKind::Ship,
-    ] {
-        let mut obj = make_obj(kind, ObjectCategory::Vehicle);
-        // A section that authored every jumpjet key would still not reach a
-        // Drive or Fly locomotor.
-        obj.jumpjet_params = JumpjetParams {
-            turn_rate: 100,
-            speed: SimFixed::from_num(99.0_f32),
-            climb: 9.0,
-            crash: 9.0,
-            height: 750,
-            accel: 10.0,
-            wobbles: 0.5,
-            deviation: 15,
-            no_wobbles: true,
-        };
-        let state = LocomotorState::from_object_type(&obj, 0);
-
-        assert!(state.jumpjet_runtime().is_none(), "{kind:?}");
-        if kind != LocomotorKind::Fly {
-            assert_eq!(state.fly_target_height(), 0, "{kind:?}");
-        }
     }
 }

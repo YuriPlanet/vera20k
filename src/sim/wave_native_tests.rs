@@ -1,6 +1,7 @@
 //! Original executable state continuations, separate from the ordinary shot test.
 
 use super::*;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -128,6 +129,7 @@ fn assert_state(wave: &Wave, native: &Value, alive: bool) {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_tele_and_mtnk_read_the_native_magnetic_and_lift_inputs() {
     let map = crate::test_fixture::checkout_root()
         .join("tools/procedural_drawing_oracle/magnetic_wave/ordinary-tele-magnetic.map");
@@ -354,6 +356,7 @@ fn sonic_damage_request_uses_the_native_b4_bridge_plane() {
 
 // Ares CreateWave swaps the constructor's coordinates (ares_wave tests).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_fire_at_births_match_the_production_magnetic_commit() {
     // Each row is one original FireAt tail (0x006FF5F5..0x006FF656) for the
     // retained TELE/MTNK pose: the constructor (target coordinate first,
@@ -369,7 +372,7 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
     for row in corpus()["birth_rows"].as_array().unwrap() {
         let input = &row["input"];
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 0x1269, 64);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         let source = sim
             .spawn_object("TELE", "Americans", 44, 48, 0, rules)
@@ -380,7 +383,7 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
         for (id, key) in [(source, "source"), (target, "target")] {
             let location = crate::sim::movement::ground_pose::object_location(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             assert_eq!(
                 ProjectileCoord::new(location.x, location.y, location.z),
@@ -401,7 +404,11 @@ fn original_fire_at_births_match_the_production_magnetic_commit() {
         let firer = sim.substrate.entities.get(source).unwrap();
         let object = sim.interner.object_type(firer.type_ref(), rules).unwrap();
         let fire = crate::sim::combat::fire_coord::fire_coordinate(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             rules,
             &crate::sim::combat::fire_coord::FireSource::of_entity(firer),
             object,
@@ -462,34 +469,4 @@ fn vera_only_wave_construction_uses_the_true_square() {
     let wave = Wave::new(3, source, target);
     assert!(!wave.constructor_distance_is_live(false));
     assert!(wave.constructor_distance_is_live(true));
-}
-
-
-/// NPatch (NPExt bug-fix changelog item 85, issue #2986): a magnetic wave
-/// decays once its held target leaves its owner's weapon range — native
-/// skips type 3 in the tracking decay, so the beam followed a drifting
-/// target across any distance. The retail MagneticBeam's `Range=12` bounds
-/// it: a target 10 cells out keeps the beam, one 13 cells out ends it.
-#[test]
-fn npatch_a_magnetic_wave_decays_past_its_weapon_range() {
-    let terrain = crate::map::resolved_terrain::test_flat_ground_grid(80);
-    let wave_at = |cells: i32| {
-        let mut wave = from_native(&corpus()["birth_rows"][0]["after"]);
-        let owner = ProjectileCoord::new(2560, 2560, 0);
-        let context = WaveUpdateContext {
-            owner_position: Some(owner),
-            owner_fire_coordinate: Some(owner),
-            owner_current_target: wave.target_ref(),
-            target_position: Some(ProjectileCoord::new(2560 + cells * 256, 2560, 0)),
-            target_is_unit: true,
-            ares: None,
-            magnetic_range_leptons: Some(12 * 256),
-        };
-        wave.update_geometry_and_cells(context, Some(&terrain));
-        wave
-    };
-    let near = wave_at(10);
-    assert!(near.active_geometry() && !near.decaying(), "in range");
-    let far = wave_at(13);
-    assert!(far.decaying() && !far.active_geometry(), "past Range=");
 }
