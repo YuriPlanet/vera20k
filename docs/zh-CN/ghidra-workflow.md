@@ -26,7 +26,7 @@ lang: zh-CN
 
 GhidraMCP 5.14.2 headless 会在发出标头前放弃大型 P-Code 回复。在 `0x675210`，完整导出在 Gson 序列化中耗尽 2 GB Java 堆；客户端等待时，替换的 HTTP 工作线程处于空闲。仅凭超时不能断定反编译或服务器已停。`granularity=basic` 返回完整的 248,735 个操作图，且每个操作只导出一次。在这个已安装的 Ghidra 12.1.2 路径中，两种模式都会取得新的 `HighFunction`；其 AST 解码器把每个已解码操作链接进一个块。这些块操作保留反编译的 SSA 视图。拒绝导出错误和不完整的块，并保留所有操作和变量节点宽度。这种等价只适用于未改动的解码图：经过一般编辑的 `PcodeSyntaxTree` 也可能在块外含死操作。比较工具使用块导出，仍需完整读取和原生帧检查。
 
-该导出忽略 SSA 定义身份和块边缘。重复的 `(space, offset, size, merge_group)` 值可能描述不同的定义；不要把它们当作同一个值全局合并。分支方向还要靠原生指令和 C：在 `0x740E2B`，导出的 `INT_NOTEQUAL`/`CBRANCH` 目标相对原始 `JE` 和匹配的 C 是反的。只看谓词和目标，无法确定执行哪个分支。
+该导出忽略 SSA 定义身份和块边缘。重复的 `(space, offset, size, merge_group)` 值可能描述不同的定义；不要把它们当作同一个值全局合并。分支方向还要靠原生指令和 C：在 `0x740E2B`，导出的 `INT_NOTEQUAL`/`CBRANCH` 目标相对原始 `JE` 和匹配的 C 方向相反。只看谓词和目标，无法确定执行哪个分支。
 
 原始元组也能在一条指令内复用。在 `0x6F188A`，一个地址输入与后面某个 `LOAD` 输出具有相同的唯一元组。在该指令内，每次使用前只解析此前的定义；靠后的输出不能确立该输入。除非原始指令和相连的 C 确立了入口值的角色，否则保持其不透明。
 
@@ -190,83 +190,83 @@ UnitTypeClass 遍历还更正了两个错名：LandType 名称转换器 0x48DFD0
 
 ## 保留发现而不污染共享分析
 
-在授权的逆向工程过程中，通过重点标签、评论和缺失的参考来保留经过验证的身份和有用的证据。只读请求或`--no-sync-ghidra-labels`禁用这些写入； `--sync-ghidra-labels` 明确请求它们。此策略对于串行工作和委派工作是相同的。当简明的发现就足够时，不需要单独的候选人分类账。
+在获授权的逆向工程中，用聚焦的标签、注释和缺失的引用保留已证实的身份和有用证据。只读请求或 `--no-sync-ghidra-labels` 会关闭这些写入；`--sync-ghidra-labels` 明确请求写入。串行工作和委派工作适用同一策略。简明结论足够时，不需要另设候选台账。
 
-对不确定的身份保持匿名。引用需要解码端点、操作数和引用类型；检查是否有重复项。类型、原型或边界修复属于授权的分析修复任务，可以恢复先前的定义。一旦授予该范围，就不必为每次编辑都请求许可。立即回读结构修复，包括布局/偏移和受影响的反编译。字节补丁、批量重新分析和不相关的数据库更改需要自己的任务范围。
+身份不确定就保持无名。引用需要已解码的端点、操作数和引用类型；检查是否重复。类型、原型或边界修复属于获授权的分析修复任务，且先前的定义可恢复。该范围一经授予，不必为每次编辑请求许可。结构修复后立即读回，包括布局/偏移和受影响的反编译。字节补丁、批量重分析和无关的数据库改动需要各自的任务范围。
 
-存在数据库的多个副本。将遍历记录为[`ApplyGhidraPass.java`](../../tools/ghidra_pass.md) 的分类帐，以便其他副本可以回放它而不是重做它。
+数据库存在多个副本。把一次遍历记录为 [`ApplyGhidraPass.java`](../../tools/ghidra_pass.md) 的台账，让其他副本回放而不是重做。
 
-每个共享程序使用一名编写者并协调影响其他工作人员证据的更改。允许小的连贯注释批次。检查每个项目的结果，显式保存预期的程序，并在不相关的工作或移交之前读回更改。提交的分析事务不是磁盘保存。超时后，在重试之前检查实际状态；准确报告部分或未保存的工作。
+每个共享程序只用一个写入者，并协调会影响他人证据的改动。允许小而连贯的注释批次。逐项检查结果，显式保存目标程序，并在做无关工作或移交之前读回改动。已提交的分析事务不等于磁盘保存。超时后先查实际状态再重试；如实报告部分完成或未保存的工作。
 
-静默窗口检查和冻结本地文件不会使数据库证据保持最新状态。未保存的签名、调用约定、清除或存储更改可能会使项目文件哈希值保持不变；名称/正文哈希也忽略了这些属性。备份或任何等待后，在最终预写边界处重新读取受影响的函数元数据和完整的 C/P-Code。在干预更改或批次后使该准入无效。
+静默窗口检查和冻结的本地文件不能保证数据库证据是最新的。未保存的签名、调用约定、栈清除或存储改动可能让项目文件哈希保持不变；名称/函数体哈希也忽略这些属性。备份或任何等待之后，在最终写入前的边界重新读取受影响的函数元数据和完整 C/P-Code。其间发生改动或批次后，该准入失效。
 
-标签/类型更改影响分析，而不影响可执行字节。相关时检查当前分析仪设置；不要假设历史设置仍然有效，也不要在没有证据的情况下将漂移归咎于分析仪。
+标签/类型改动影响分析，不影响可执行字节。相关时查看当前分析器设置；不要假定历史设置仍生效，也不要无证据地把漂移归咎于分析器。
 
-于 2026 年 9 月 4 日根据已安装的 GhidraMCP 5.14.2 桥（`connect_instance`、`check_tools`）和插件（`CommentService`、`ProgramScriptService.saveCurrentProgram`）检查了工具行为。没有可用于实时持久性测试的连接实例；在对抗时重复能力检查。
+工具行为于 2026-09-04 对照已安装的 GhidraMCP 5.14.2 桥（`connect_instance`、`check_tools`）和插件（`CommentService`、`ProgramScriptService.saveCurrentProgram`）检查过。当时没有可用的连接实例做实时持久性测试；对着实例工作时重做能力检查。
 
-2026 年 9 月 30 日针对无头 GhidraMCP 5.14.2 服务器进行了检查：
+2026-09-30 对照无头 GhidraMCP 5.14.2 服务器检查：
 
-- `get_plate_comment` 和 `set_plate_comment` 仅适用于函数。对于数据地址，用`audit_global` (`plate_comment`)读取板并用`batch_set_comments`写入，这会拒绝短于四个字的第一行。
-- `rename_data` 拒绝没有 `g_` 前缀的全局名称； `rename_or_label` 接受每次调用`strict_mode`（`enforce`、`warn`、`off`）。
-- `can_rename_at_address` 在未定义的地址处省略当前名称； `audit_global` 报告了这一情况。
-- thunk 会显示其目标的名称，直到它获得自己的名称，因此重命名目标会重命名 thunk 的显示名称。在目标之前重命名 thunk。
-- thunk 还获取其目标的返回值和参数，因此写入 thunk 的原型会重写目标的原型：写入 thunk 0x44B760 (`jmp 0x5B2E50`) 的原型为 MissionClass__Mission_Capture 提供了 `int` 返回值（暂存，2026 年 10 月 12 日）。输入目标，而不是它的重击声。
-- `rename_function_by_address` 加上函数自己的默认名称（`FUN_` 及其地址）会将名称恢复为默认符号。它拒绝空名称。
-- `create_label` 在已有标签的地址添加第二个标签；第一个仍然是主要的。 `audit_global` 仅报告主标签； `list_globals` 和`name_substring` 找到其他的。
-- `set_global` 对照 `NamingConventions.java` 检查名称：在 `g_` 之后，它需要一个可识别的匈牙利语前缀（`p`、`n`、`dw`、`sz`、`ab`，...），并且服务器将前缀映射到类型时，类型必须适合。没有前缀代表结构，因此它在 2026-10-07 拒绝了`g_MouseCursorTimer`（CDTimerClass）和`g_aMouseCursors`（结构数组）。只有没有类型映射的前缀（例如`ab`）才能通过，并且它错误地描述了类型。 `apply_data_type` 输入一个全局变量并保留其标签；默认`DAT_` 标签将显示为类型和地址 (`CDTimerClass_00abf2a0`)。
-- `set_global` 还会根据前缀检查类型文本。 `pp` 名称中需要`**`：`VocClass **` 通过，并且读回拼写`VocClass * *` 被拒绝。 `f` 名称需要以 `bool`、`byte` 或 `BOOL` 开头的文本，但类型解析器（如下）将裸露的 `BOOL` 转换为 1 字节 `bool`，而 `WinDef.h/BOOL` 无法通过文本检查。对于 4 字节标志，首先使用 `apply_data_type` (`WinDef.h/BOOL`) 键入全局，然后使用空 `type_name` 调用 `set_global`：然后检查读取全局已有的类型（已检查 2026-10-08）。
-- `set_global` 接受另一个全局已有的名称：在 2026 年 10 月 8 日，0xB0B468 和 0xB0FA70 都是`g_pSIDE1_SHP`。在命名全局之前，使用`name_substring` 搜索`list_globals`。
-- 结构类型全局内的标签在反编译中停止显示。一旦输入 g_DisplaySingleton (0x87F7E8) MouseClass，CreditsClass__AI 对 0x884B90 的写入将读取 `...base_SidebarClass.fCreditsChanged = true`，而不是该地址处的标签 `g_SidebarNeedsRedraw`（已检查 2026-10-07）。名称搜索仍然可以找到此类标签，因此在输入全局名称时，请根据其所在的字段检查每个标签。
-- `find_code_gaps`记录携带相邻的函数名称；在重命名过程中比较间隙位置和大小，而不是文本。
-- 较长的名称可以重新包装调用者 C，而基本 P-Code 保持不变（在 2026 年 10 月 6 日的 Ghidra 12.1.2/MCP 5.14.2 中检查：0x4144B0 对 0x4DB0D0 的调用）。对于仅重命名检查，将 C 令牌与仅承认的标识符替换进行比较。保留文字内容和运算符边界；分别比较注释、警告和 P-Code。
-- 反编译器导出块注释内的板文本。内部注释（例如`/*ECX*/`或`/*bridge*/`）会提前关闭导出的注释，并且可以使完整的读者拒绝完整的函数代码。在板文本中使用普通括号。修复分隔符时保留失败的原始导出；语法修复不会建立注释的声明或通过之前的比较。
-- 尽管提供了脚本路径，但在多个脚本目录中具有相同 Java 文件名的已保存副本读取器仍可以分派较旧的副本。为修改后的私有读取器提供唯一的文件名和匹配的公共类名。根据固定的读卡器源检查实际的 `SCRIPT:` 路径和输出标记；早期成功的后记脚本并不能确定最终读者是否已运行。
+- `get_plate_comment` 和 `set_plate_comment` 只对函数有效。数据地址的板块用 `audit_global`（`plate_comment`）读，用 `batch_set_comments` 写；后者拒绝少于四个词的首行。
+- `rename_data` 拒绝没有 `g_` 前缀的全局名；`rename_or_label` 接受每次调用的 `strict_mode`（`enforce`、`warn`、`off`）。
+- `can_rename_at_address` 在未定义地址处不给出当前名；`audit_global` 会报告。
+- thunk 在获得自己的名字之前显示目标名，因此重命名目标会改掉 thunk 的显示名。先重命名 thunk，再改目标。
+- thunk 也继承目标的返回值和参数，因此写给 thunk 的原型会改写目标的原型：写给 thunk 0x44B760（`jmp 0x5B2E50`）的原型使 MissionClass__Mission_Capture 得到 `int` 返回值（暂存，2026-10-12）。要给目标定类型，不要给 thunk。
+- `rename_function_by_address` 配上函数自己的默认名（`FUN_` 加地址）会把名字恢复成默认符号。它拒绝空名。
+- `create_label` 在已有标签的地址再加一个标签；第一个仍是主标签。`audit_global` 只报告主标签；`list_globals` 配合 `name_substring` 能找到其余的。
+- `set_global` 按 `NamingConventions.java` 检查名称：`g_` 之后需要可识别的匈牙利前缀（`p`、`n`、`dw`、`sz`、`ab`……），服务器把前缀映射到类型时，类型还必须匹配。没有哪个前缀代表结构体，所以 2026-10-07 它拒绝了 `g_MouseCursorTimer`（CDTimerClass）和 `g_aMouseCursors`（结构体数组）。只有没有类型映射的前缀（如 `ab`）能通过，但它会错误描述类型。`apply_data_type` 给全局变量定类型并保留其标签；默认的 `DAT_` 标签随后显示为类型加地址（`CDTimerClass_00abf2a0`）。
+- `set_global` 还按前缀检查类型文本。`pp` 名里需要 `**`：`VocClass **` 能过，读回拼写 `VocClass * *` 被拒。`f` 名需要以 `bool`、`byte` 或 `BOOL` 开头的文本，但类型解析器（见下）会把裸 `BOOL` 变成 1 字节 `bool`，而 `WinDef.h/BOOL` 又过不了文本检查。对 4 字节标志，先用 `apply_data_type`（`WinDef.h/BOOL`）给全局定类型，再用空 `type_name` 调 `set_global`：此时检查读取全局已有的类型（2026-10-08 核对）。
+- `set_global` 接受另一个全局已用的名字：2026-10-08，0xB0B468 和 0xB0FA70 都是 `g_pSIDE1_SHP`。给全局命名前，用 `name_substring` 搜 `list_globals`。
+- 结构体类型全局变量内部的标签不再显示在反编译里。g_DisplaySingleton（0x87F7E8）定为 MouseClass 后，CreditsClass__AI 对 0x884B90 的写入读作 `...base_SidebarClass.fCreditsChanged = true`，而不是该地址的标签 `g_SidebarNeedsRedraw`（2026-10-07 核对）。名称搜索仍能找到这类标签，因此给全局定类型时，要按它落入的字段逐个检查。
+- `find_code_gaps` 的记录带有相邻函数名；跨重命名比较间隙位置和大小，不要比较文本。
+- 更长的名字可能让调用者 C 重新换行，而基本 P-Code 不变（2026-10-06 在 Ghidra 12.1.2/MCP 5.14.2 中核对：0x4144B0 对 0x4DB0D0 的调用）。只查重命名时，只允许已确认的标识符替换，再比较 C 词法单元。保留字面内容和运算符边界；注释、警告和 P-Code 分别比较。
+- 反编译器把板块文本导出在块注释里。`/*ECX*/` 或 `/*bridge*/` 这类内部注释会提前关闭导出的注释，可能让完整函数体读取器拒绝完好的函数代码。板块文本里用普通圆括号。修分隔符时保留失败的原始导出；语法修复不能确立注释的主张，也不能让之前的比较通过。
+- 多个脚本目录里同名的 Java 已保存副本读取器，可能无视给定脚本路径而分派旧副本。给修改过的私有读取器唯一文件名和匹配的公共类名。对照固定的读取器源码检查实际 `SCRIPT:` 路径和输出标记；早先后置脚本成功，不能证明最终读取器运行过。
 
-检查2026-10-01，结构工具：
+检查 2026-10-01，结构工具：
 
-- 以 JSON 字符串形式发送 `create_struct` 和 `recreate_struct` `fields`。在 JSON 数组中，每个偏移量作为 Gson 双精度 (`3589.0`) 到达解析器，`Integer.parseInt` 会拒绝。然后该字段会被附加，因此布局会打包。
-- `create_struct` 在结构存在之前解析每个字段类型，因此指向正在创建的结构（列表链接）的字段被写入 `void *` 而不会出现错误（已检查 2026-10-08）。将其创建为`void *`，然后使用`modify_struct_field`（`new_type` 和`new_name`）重新输入。
-- 当项目没有`.ghidra-mcp/conventions.json`时，默认为严格命名。它在创建时在结构字段名称上添加匈牙利类型前缀，`add_struct_field` 和`modify_struct_field`，并且每次调用`strict_mode` 不会改变这一点。结构类型、`sbyte` 和普通`pointer` 类型保留给定的名称。 `uint` 字段获取`dw`，`char *` 字段`p`: `pszFilename` 返回为`pPszFilename`。读回将 `unsigned char` 拼写为 `uchar`，将指向指针的指针拼写为 `T * *`，因此与读回相比的计划必须使用这些拼写。
-- 重新输入会清除字段名称。将`new_name`传递给`modify_struct_field`； `modify_struct_field_type` 总是删除名字。
-- 没有结构工具可以清除适当的字段。 `remove_struct_field` 删除该组件并将后面的每个字段向下移动（暂存副本上的 FootClass 从 0x6C0 缩小到 0x6BC 字节）。 `add_struct_field` 拒绝覆盖已定义的字段（“没有足够的未定义字节”），`modify_struct_field` 拒绝 `undefined`（“未找到新数据类型”）。仅通过填充未定义的字节并就地重新键入或重命名来更改实时布局；重新类型为较小的类型会释放尾部字节。
+- `create_struct` 和 `recreate_struct` 的 `fields` 要以 JSON 字符串发送。放进 JSON 数组时，每个偏移到达解析器会变成 Gson 双精度（`3589.0`），`Integer.parseInt` 拒绝它。字段于是被追加，布局就排紧了。
+- `create_struct` 在结构体存在之前解析每个字段类型，因此指向正在创建的结构体（列表链接）的字段会被写成 `void *` 而不报错（2026-10-08 核对）。先建成 `void *`，再用 `modify_struct_field`（`new_type` 和 `new_name`）改类型。
+- 项目没有 `.ghidra-mcp/conventions.json` 时默认严格命名。它在创建、`add_struct_field` 和 `modify_struct_field` 时给结构体字段名加匈牙利类型前缀，每次调用的 `strict_mode` 改变不了这一点。结构体类型、`sbyte` 和普通 `pointer` 类型保留给定名称。`uint` 字段得到 `dw`，`char *` 字段得到 `p`：`pszFilename` 读回为 `pPszFilename`。读回把 `unsigned char` 拼作 `uchar`，把指向指针的指针拼作 `T * *`，因此与读回比对时计划必须用这些拼写。
+- 改类型会清掉字段名。把 `new_name` 传给 `modify_struct_field`；`modify_struct_field_type` 总会丢掉名字。
+- 没有结构工具能原地清除字段。`remove_struct_field` 删除该成员并把后面每个字段下移（暂存副本上 FootClass 从 0x6C0 缩到 0x6BC 字节）。`add_struct_field` 拒绝覆盖已定义字段（“Not enough undefined bytes”），`modify_struct_field` 拒绝 `undefined`（“New data type not found”）。只能通过填充未定义字节并原地改类型或改名来改现有布局；改成更小的类型会释放尾部字节。
 
 接收器工具，在暂存副本上检查：
 
-- 传入的 ECX 值不会建立对象接收器。类名前缀、约定生成的 auto `this` 和 `lea ecx, [esp + ...]` 都不能证明其指针身份。在分配对象 `this` 或类命名空间之前，确认输入在原始主体中的使用及其在调用者处的生成者；区分完整对象和有偏差的接口指针。 `BuildingTypeClass__FindIndexByName` (`0x45E7B0`) 和 `BuildingTypeClass__FindOrAllocate` (`0x4653C0`) 消耗 ECX 中的名称字节，包括调用者本地文本缓冲区，并将它们与 BuildingType ID 进行比较。它们兼容的单寄存器`__fastcall`视图使`char *pName`在`ECX:4`中显式保留并使用全局命名空间。它对检查的参数存储进行建模，并且不建立原始的 C++ 静态/成员声明。
-- 从不读取 ECX 的主体仍然可以是 `__thiscall` 成员。当每个调用者在调用之前加载 ECX 并且没有其他东西使用该加载时，ECX 是接收者： DisplayClass__UpdateCellLighting (0x4AE4C0) 的两个调用者都加载屏幕单例 0x87F7E8 并在调用后再次加载它，而主体直接命名该单例。它的类仍然需要其他证据（这里是它在 DisplayClass 成员中的位置）。
-- `set_function_this_type` 首先需要`__thiscall` 或`__fastcall` 约定。它将函数移动到以结构命名的类命名空间中，然后 auto `this` 获取该结构。它留下了一个显式的自定义存储 `this` 及其旧类型。 `set_function_prototype`应用动态存储，所以先运行它。没有端点将函数移回全局命名空间。
-- 在已安装的无头 GhidraMCP 5.14.2 中，`set_variable_storage` 在打印当前/请求的存储和手动说明后报告`success=true`；它不会改变存储。这是根据源代码进行检查的，并于 2026 年 10 月 3 日安装了字节码。在存储相关的写入之后读取`get_function_variables`并验证每个寄存器和堆栈槽。原型使用约定派生的动态存储；它无法表达每个自定义 ABI。保持不可表示的原生合约合格，而不是将其输入分配给不受支持的寄存器或发明对象接收器。
-- `get_function_variables` 将存储的元数据与反编译器提示混合在一起。本地`name`、`type`和`storage`来自数据库； `is_phantom` 取决于当前反编译是否公开该本地名称，并控制 `needs_type`、`needs_rename` 和建议的类型/前缀。被调用方签名更改可以更改这些提示，同时每个存储的本地元组保持相同（在 2026 年 10 月 4 日在 5.14.2 中检查）。保留原始回复，分别比较存储的元组，并在接受提示更改之前检查更改的调用者的 C 和原生操作数流。
-- `get_function_by_address`通过`getSignature()`呈现有效签名；保存的富读者和`SignatureCensus`使用`getPrototypeString(true, false)`作为正式签名。因此，自动参数和约定文本可能有所不同。对于不带参数的 DEFAULT 签名，HTTP 呈现`(void)`，而保存的阅读器可以呈现`()`。 HTTP 名称不合格；普查名称包括命名空间。于 2026 年 10 月 4 日签入 Ghidra 12.1.2/MCP 5.14.2。保留每个字面视图并将其与之前/之后的相同生产者进行比较；分别验证存储和标志。这些格式差异不会建立原生 ABI 或源声明。
-- `__thiscall` 原型必须声明与函数的 RET 弹出一样多的堆栈字节。 `ret 0xC` 函数上的 `(void)` 会破坏其调用者的堆栈分析。仅声明 `this` 的自定义原型使每个直接调用者的反编译都会删除参数。
-- Ghidra 将 8 字节堆栈参数（`double`、`longlong`、`undefined8`）放置在从第一个堆栈参数（条目 ESP+4、+0xC、+0x14 ...）开始计数的 8 字节边界上，而 MSVC 将其打包在下一个双字中。原生偏移量为 0 mod 8 的一个向上移动 4 个字节并移动后面的每个参数：ProgressMeterClass__SetPercent (0x643C50) 在 ESP+8 处读取其双精度值，`double` 变为 Stack[0xC]（暂存，2026 年 10 月 12 日）。输入数据库的 `double_align4` 这样的参数，这是一个包含 Ghidra 不进行 8 对齐的双精度型的结构。一位 4 mod 8 可以入住`double`。
-- Ghidra的`__fastcall`将前两个4字节或更少的参数按顺序提供给ECX和EDX。接受 ECX 和堆栈参数但不接受 EDX 的函数不能写为`__fastcall`：它的第一个堆栈参数位于 EDX 中。如果没有自定义存储（请参见上面的`set_variable_storage`），请保留`__thiscall`和`void * this`，并在盘上说出ECX携带的内容（0x5BF260的电影索引，0x6AE6E0的HWND）。单独使用 ECX 并且没有堆栈参数的 `__fastcall` 就可以了。
-- 低字节读取不会建立字节大小的参数。在缩小其类型之前，跟踪全字副本并稍后重用同一条目堆栈槽。团队的 `Script_Move_To_Own_Building` 将条目 ESP+8 作为字节读取 `0x6EE5C3`，然后使用该槽作为带符号的双字和打包单位对 (`0x6EE5FB..0x6EE6F3`)。 `bool` 正式使得 Ghidra 发明了一个扩大的 `_NewStep` 别名。当源声明未经证实时，保留`undefined4`存储，并限定板中传入的低字节标志。检查排练中扩大的别名以及`in_stack_` 警告。
-- 按值传递的结构被复制到 ESP 下面的传出参数区域。当接收调用为非类型化时，键入构建它的复制构造函数可能会破坏调用者：在 MPCooperative__vt_entry_A8 (0x5C42D0) 中，在 0x5C4437..0x5C4441 处为非类型化虚拟调用构建的 DynamicVectorClass 副本（0x5C4449，被调用者弹出 0x28）使 5 个早期非类型化调用丢失一次参数输入了 0x5C4F30。调用覆盖和被调用者的 40 字节原型不会恢复它们，因此构造函数在键入这些调用之前一直没有原型。
-- 输入被调用者可以让反编译器折叠构建在堆栈上的对象的 vtable。然后，它通过该对象解析对插槽函数的虚拟调用，并显示直接调用。如果该函数没有原型，则调用会丢失 `this` 及其参数，并且对象的字段保留之前存储的值。一旦 2026-10-08 CRT 通过输入 strtok 和 atoi，UnitClass__Read_INI (0x743270) 在 0x74355F 处调用 `DynamicVectorClass<int>__SetCapacity` (0x477E10)，不带任何参数，并将其本地向量的 Items 设为 0；输入 0x477E10 恢复通话。通过后，比较为成为直接调用的槽调用构建此类对象的调用者，并键入它们现在到达的函数。
-- 锁定的 8 字节返回可以停止调用者的反编译器。 StreamPlayer__GetEndTime (0x408140) 返回 EDX:EAX (`mov eax, [ecx+0x20]; mov edx, [ecx+0x24]`)。在任何约定下键入 `ulonglong`、`longlong` 或 `undefined8`，它都会使其唯一的调用者 VoxClass__PlayNextQueued（0x752760，它用 ADC 添加一半，并将无符号总和与另一个调用的 64 位结果进行比较）失败，并显示 `Free varnode has multiple descendants` ([Varnode::addDescend](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/varnode.cc#L330-L340))。 4 字节返回显示高半部分为`extraout_EDX`。默认的 `undefined` 返回将大小留给反编译器，反编译器推断出其中的 64 位值（暂存，2026 年 10 月 12 日）。输入 64 位返回值后反编译调用者。
-- 主体作为整个寄存器转发的寄存器`bool`（`mov ebx, ecx`，后来的`push ebx`）在转发时将其高字节显示为`in_register_`，例如`CONCAT31(in_register_00000005, fOfficial)` 在 ScenarioClass__Post_Map_Init (0x68692A) 中。调用者仅设置 CL，因此 `bool` 保留； PRE 评论解释了转发。 `BOOL` 会将工件移至每个调用者中。
-- 对于主体是裸 RET (Stub__DebugLog 0x4068E0) 的 printf 样式接收器，`void __cdecl (char * pszFormat, ...)` 将每个调用的参数保留在其调用者的反编译中。
-- 新的 `Type propagation algorithm not settling` 警告需要本地生产者和消费者检查以及工件和帧比较。 Ghidra 12.1.2 的 [seven-round guard](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/coreaction.cc#L5425-L5467) 可以在检查下一轮是否改变任何内容之前停止推理。仅删除警告后，`0x574600` 的匹配私有回放与相同的最终 P-Code 和 C 收敛；该结果仅涵盖该候选人。其他调用者反复在 8 和 12 字节之间交替推断的坐标位置。这些推断的宽度不会建立原生写入跨度：`0x4C93D0` 和 `0x565660` 各自将一个 DWORD 写入其输出缓冲区。检查每个警告函数中的实际字节偏移量、结果使用者和分支输入，并记录未解析的虚拟目标或生命周期。保持既定的本地接收者、争论和返回契约；更改它们以消除警告可以隐藏潜在的分析问题。在屏幕级遍历（2026-10-07）中，警告遵循基础链的深度。 `TabClass__RemoveCommandBarButtons`，它只通过vtable调用，用`this`类型的TabClass发出警告，其`pVtable`向下六个碱基。它反编译干净类型的 SidebarClass 或 PowerClass，并且展平基础没有帮助。键入屏幕单例 MouseClass 会向 1,082 个读者中的 9 个发出警告，但没有其他任何信息。
-- `set_function_prototype` 根据函数的旧约定应用参数，然后设置新约定。 Ghidra 仅存储没有堆栈清除的函数，并从第一步开始计算它。因此，没有存储清除的函数上的 `__fastcall` 原型也会为每个寄存器参数计算 4 个字节，并且调用者在每次调用后读取堆栈那么多字节（ECX 和 EDX 为 8 个字节）。首先仅使用堆栈参数编写`__stdcall`，然后编写`__fastcall` 原型。没有端点读取清除；暂存副本的签名普查确实如此。也没有端点写入清除或调用修复程序，并且在修复程序的目标（`__alloca_probe`）之后命名函数不会安装修复程序：只有分析会安装。两者都需要 `analyzeHeadless` 脚本并停止共享服务器，调用的签名覆盖也是如此；签名研究文件夹（参见`LOCAL.md`）有`SetPurge.java`、`SetCallFixup.java` 和`SetCallOverride.java`。对于清除未知的原生调用者清理 `__cdecl` 帮助程序，请在完整 `__cdecl` 原型之前使用零参数 `__stdcall` 前奏。 2026 年 10 月 3 日，直接输入比较器 `0x52B6A0`/`0x52B720` 存储了 8，尽管它们是裸露的原生 RET；签名和参数读回看起来正确。通过普查检查存储的清除。进一步的原型写入保留了已经有效的清除，因此此前奏无法修复现有的不正确的存储值。
-- `set_function_prototype` 在应用 `calling_convention` 之前提交已解析的签名。当第二步失败时，回复以 `Failed to set function prototype` 开头，但新签名仍保留在旧约定下。服务器仅提供 `__stdcall`、`__cdecl`、`__fastcall` 和 `__thiscall`，并且没有端点返回从未键入的 `unknown` 约定的函数：0x4093B0 在尝试恢复后保留了 `__cdecl`（暂存，2026 年 10 月 12 日）。在临时副本上尝试原型实验。
-- 服务器按位置对名为`param_N` 的参数重新编号。
-- `set_function_prototype` 将仍然具有默认 `FUN_` 名称的函数重命名为原型文本中的名称，尽管工具说明说该名称仅被解析。在原型中使用预期的名称，或稍后重命名。
-- `set_function_prototype` 写入 `void *` 时不会出现指向找不到类型名称的指针的错误。在写入之前检查每个命名类型是否存在，并读回签名。
-- `create_function_signature` 不存储任何调用约定和参数名称，也不会读回其参数；通过调用者的反编译来检查类型。
-- PRE 注释仅在反编译中显示其指令保留其 P-Code 的语句上方。反编译器折叠起来的寄存器副本上的一个不会出现；将其放在语句的调用、存储或转换中。
-- 仅返回类型的写入可以传递元数据读回，同时使反编译无法使用。在 2026 年 10 月 3 日的 INI 排练中，`undefined1` 留下 8 个推断的完整 EAX 返回不变；具体的 `byte` 然后锁定了它们仍然未知的签名并删除了推断的 ECX/堆栈输入。在锁定签名之前建立完整的原生输入和返回存储，然后检查新的 C 和高层 P-Code 以及存储的参数并清除。
-- 中性`undefined`可以使用Ghidra的`DefaultDataType`；它的长度为 1 不会建立一字节原生结果或 `AL:1` 存储。在 Ghidra 12.1.2 上，`0x5687F0` 保留了 `<UNASSIGNED>`，在检查的 `__thiscall` 接收器写入之前和之后没有返回变量节点。检查保存的返回数据类型和存储，并建立来自其生产者和消费者的任何原生结果。
-- 中立的`undefined4`返回仍然可以强制`EAX:4`。当原生出口仅定义 `AL` 时，工厂 AI `0x004C9B20` 使用 `in_EAX` 获得了 `CONCAT31` 表达式，而高 EAX 位保持不变。在分配宽度之前检查每个出口和使用结果的调用者；当尚未建立共同返回约定时，保留未分配的元数据。调用者丢弃结果并不能证明 `void` 声明。
-- 通过 Ghidra 的 Java API 检查保存的存储时，`VariableStorage.toString()` 包含 ` (auto)` 作为自动参数，例如 `ECX:4 (auto)`。将文字存储和 `isAutoParameter()` 放在一起比较。仅从预期字符串中删除标记会拒绝正确存储的自动`this`。
-- 堆栈清理总数不会建立每个参数的物理存储。研究助手`protos.slot` 将宽度舍入为四字节起始位，因此`Stack[0x4]:1` 和`Stack[0x4]:4` 具有相同的`stack_end`；重复的阵营也使该上限保持不变。根据原生合约检查每个保存的数据类型、存储变量节点宽度、序数、自动参数标志和不同的主目录。四字节数据类型显示和匹配的 `RET` 清理不能接受缩小的原生四字节参数。
-- 结构体、数据和变量端点（`create_struct`、`add_struct_field`、`modify_struct_field`、`apply_data_type`、`set_global`、`create_function_signature` 和变量类型设置器）按此顺序解析类型名称（`ServiceUtils.resolveDataType`、GhidraMCP 5.14.2）：
-  1. 固定的 C 名称列表，匹配时忽略大小写，因此 `BOOL` 是 1 字节 `bool`；
-  2. 根类别，如给定，然后为小写；
-  3. 每个类别，取名称匹配的第一个类型，忽略大小写；
+- 传入的 ECX 值不确立对象接收器。类名前缀、约定生成的 auto `this`、`lea ecx, [esp + ...]` 都不能证明其指向对象的身份。在赋予对象 `this` 或类命名空间之前，确认该输入在原始函数体中的用途及调用者处的生产者；区分完整对象与偏移过的接口指针。`BuildingTypeClass__FindIndexByName`（`0x45E7B0`）和 `BuildingTypeClass__FindOrAllocate`（`0x4653C0`）消耗 ECX 中的名称字节（包括调用者本地文本缓冲区），并与 BuildingType ID 比较。它们兼容的单寄存器 `__fastcall` 视图把 `char *pName` 显式放在 `ECX:4`，并使用全局命名空间。它只模拟已核对的参数存储，不确立原始 C++ 静态/成员声明。
+- 从不读 ECX 的函数体仍可能是 `__thiscall` 成员。若每个调用者都在调用前加载 ECX，且没有别处使用该加载，ECX 就是接收器：DisplayClass__UpdateCellLighting（0x4AE4C0）的两个调用者都加载屏幕单例 0x87F7E8 并在调用后再次加载，而函数体直接命名该单例。它的类仍需其他证据（这里是它在 DisplayClass 成员中的位置）。
+- `set_function_this_type` 先要求 `__thiscall` 或 `__fastcall` 约定。它把函数移进以结构体命名的类命名空间，auto `this` 随后取该结构体类型。它会留下一个显式自定义存储的 `this` 及其旧类型。`set_function_prototype` 会应用动态存储，所以先运行它。没有端点能把函数移回全局命名空间。
+- 在已安装的无头 GhidraMCP 5.14.2 中，`set_variable_storage` 打印当前/请求的存储和手动说明后报告 `success=true`；它并不改存储。这是 2026-10-03 对照源码和已安装字节码核对的。与存储有关的写入之后，读取 `get_function_variables` 并核对每个寄存器和栈槽。原型使用约定派生的动态存储；它无法表达所有自定义 ABI。无法表示的原生约定要注明，而不是把其输入分配给不支持的寄存器或臆造对象接收器。
+- `get_function_variables` 把存储的元数据与反编译器提示混在一起。局部 `name`、`type`、`storage` 来自数据库；`is_phantom` 取决于当前反编译是否暴露该局部名，并控制 `needs_type`、`needs_rename` 和建议的类型/前缀。被调者签名变化可能改变这些提示，而每个已存局部元组保持不变（2026-10-04 在 5.14.2 中核对）。保留原始回复，单独比较已存元组，并在接受提示变化前检查变化调用者的 C 与原生操作数流。
+- `get_function_by_address` 经 `getSignature()` 呈现有效签名；已保存的富读取器和 `SignatureCensus` 用 `getPrototypeString(true, false)` 作为正式签名。因此自动参数和约定文本可能不同。对无参数的 DEFAULT 签名，HTTP 呈现 `(void)`，已保存读取器可呈现 `()`。HTTP 名称不带限定；普查名称包含命名空间。2026-10-04 在 Ghidra 12.1.2/MCP 5.14.2 中核对。保留每种字面视图，并与同一生产者的前后结果比较；分别核对存储和标志。这些格式差异不确立原生 ABI 或源码声明。
+- `__thiscall` 原型声明的栈字节数必须等于函数 RET 弹出的字节数。`ret 0xC` 函数上的 `(void)` 会破坏其调用者的栈分析。只声明 `this` 的自定义原型会让每个直接调用者的反编译丢掉参数。
+- Ghidra 把 8 字节栈参数（`double`、`longlong`、`undefined8`）放在从第一个栈参数起算的 8 字节边界上（入口 ESP+4、+0xC、+0x14……），而 MSVC 把它压在下一个双字。原生偏移为 0 mod 8 的参数上移 4 字节，并移动其后每个参数：ProgressMeterClass__SetPercent（0x643C50）在 ESP+8 读取其 double，那里的 `double` 变成 Stack[0xC]（暂存，2026-10-12）。这类参数要定成数据库里的 `double_align4`，即含一个 Ghidra 不做 8 对齐的 double 的结构体。位于 4 mod 8 的可以保持 `double`。
+- Ghidra 的 `__fastcall` 按顺序把前两个不超过 4 字节的参数给 ECX 和 EDX。一个取 ECX 和栈参数、但不取 EDX 的函数不能写成 `__fastcall`：它的第一个栈参数会落进 EDX。没有自定义存储时（见上面的 `set_variable_storage`），保留 `__thiscall` 和 `void * this`，并在板块上说明 ECX 携带什么（0x5BF260 的电影索引，0x6AE6E0 的 HWND）。只有 ECX、没有栈参数的 `__fastcall` 则没问题。
+- 低字节读取不确立字节大小的参数。缩小类型之前，跟踪全字复制以及同一入口栈槽的后续复用。Team 类的 `Script_Move_To_Own_Building` 在 `0x6EE5C3` 把入口 ESP+8 按字节读取，随后又把该槽当作有符号双字和打包单元格对使用（`0x6EE5FB..0x6EE6F3`）。`bool` 形参让 Ghidra 造出一个加宽的 `_NewStep` 别名。源码声明未证实时保留 `undefined4` 存储，并在板块中限定传入的低字节标志。演练中既查加宽别名，也查 `in_stack_` 警告。
+- 按值传递的结构体会被复制到 ESP 下方的传出参数区。当接收调用未定类型时，给在那里构建它的复制构造函数定类型可能破坏调用者：MPCooperative__vt_entry_A8（0x5C42D0）中，为无类型虚调用在 0x5C4437..0x5C4441 构建的 DynamicVectorClass 副本（0x5C4449，被调者弹出 0x28），在 0x5C4F30 定类型后让五个更早的无类型调用丢掉了参数。调用覆盖和被调者的 40 字节原型都没能恢复，因此在这些调用定类型之前，该构造函数保持无原型。
+- 给被调者定类型可能让反编译器折叠栈上构建对象的 vtable。它随后经该对象把虚调用解析到槽函数，并显示为直接调用。若该函数没有原型，调用会丢掉 `this` 和参数，对象字段保留此前存入的值。2026-10-08 的 CRT 遍历给 strtok 和 atoi 定类型后，UnitClass__Read_INI（0x743270）在 0x74355F 调用 `DynamicVectorClass<int>__SetCapacity`（0x477E10）时不带参数，并把本地向量的 Items 当成 0；给 0x477E10 定类型后调用恢复。一次遍历后，要比较那些为槽调用构建对象、而槽调用已变成直接调用的调用者，并给它们现在到达的函数定类型。
+- 锁定的 8 字节返回可能让反编译器在调用者处失败。StreamPlayer__GetEndTime（0x408140）返回 EDX:EAX（`mov eax, [ecx+0x20]; mov edx, [ecx+0x24]`）。在任何约定下定为 `ulonglong`、`longlong` 或 `undefined8`，都会让它唯一的调用者 VoxClass__PlayNextQueued（0x752760，用 ADC 相加两半，并把无符号和与另一次调用的 64 位结果比较）以 `Free varnode has multiple descendants` 失败（[Varnode::addDescend](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/varnode.cc#L330-L340)）。4 字节返回则把高半部分显示为 `extraout_EDX`。默认 `undefined` 返回把大小留给反编译器，它推断出那里的 64 位值（暂存，2026-10-12）。给 64 位返回定类型后要反编译调用者。
+- 函数体把寄存器 `bool` 整体转发（`mov ebx, ecx`，随后 `push ebx`）时，转发处会把其高位显示为 `in_register_`，例如 ScenarioClass__Post_Map_Init（0x68692A）中的 `CONCAT31(in_register_00000005, fOfficial)`。调用者只设置 CL，因此 `bool` 保留；一条 PRE 注释解释该转发。用 `BOOL` 会把这个痕迹带进每个调用者。
+- 对函数体是裸 RET 的 printf 风格接收器（Stub__DebugLog 0x4068E0），`void __cdecl (char * pszFormat, ...)` 能让每次调用的参数留在其调用者的反编译里。
+- 新的 `Type propagation algorithm not settling` 警告需要同时检查原生生产者/消费者和痕迹/帧比较。Ghidra 12.1.2 的 [seven-round guard](https://github.com/NationalSecurityAgency/ghidra/blob/c0f584bf229fffba61b36431f3ce30c0c3e4e682/Ghidra/Features/Decompiler/src/decompile/cpp/coreaction.cc#L5425-L5467) 可能在检查下一轮是否会改变任何东西之前就停止推断。只去掉警告后，`0x574600` 的匹配私有回放收敛到相同的最终 P-Code 和 C；该结果只覆盖这一个候选。其他调用者在 8 和 12 字节之间反复交替推断坐标位置。这些推断宽度不确立原生写入跨度：`0x4C93D0` 和 `0x565660` 都向输出缓冲区写一个 DWORD。在每个告警函数中检查实际字节偏移、结果使用者和分支输入，并记录未解析的虚目标或生命周期。保持已确立的原生接收器、参数和返回约定；为消除警告而改它们可能掩盖底层分析问题。在屏幕类遍历（2026-10-07）中，警告随基类链深度出现。`TabClass__RemoveCommandBarButtons` 只经 vtable 调用，在 `this` 定为 TabClass 时告警，而它的 `pVtable` 在六个基类之下。把它定为 SidebarClass 或 PowerClass 时反编译干净，压平基类也没有帮助。把屏幕单例定为 MouseClass，只给它 1,082 个读取者中的 9 个带来该警告，别无其他。
+- `set_function_prototype` 先按函数旧约定应用参数，再设置新约定。Ghidra 只为没有栈清除的函数存储清除，并从第一步计算它。因此，对一个没有已存清除的函数写 `__fastcall` 原型，也会为每个寄存器参数计 4 字节，调用者在每次调用后把栈多读那么多字节（ECX 和 EDX 共 8 字节）。先只带栈参数写 `__stdcall`，再写 `__fastcall` 原型。没有端点读取清除；暂存副本的签名普查会读。也没有端点写入清除或调用修复，且按修复目标（`__alloca_probe`）给函数命名不会安装修复：只有分析会安装。这两者都需要在共享服务器停止时运行 `analyzeHeadless` 脚本，调用的签名覆盖也一样；签名研究文件夹（见 `LOCAL.md`）里有 `SetPurge.java`、`SetCallFixup.java` 和 `SetCallOverride.java`。对清除未知、由调用者清理的 `__cdecl` 助手，在完整 `__cdecl` 原型之前先用零参数 `__stdcall` 前奏。2026-10-03，直接给比较器 `0x52B6A0`/`0x52B720` 定类型后存了 8，尽管它们的原生 RET 是裸的；签名和参数读回看起来正确。用普查检查已存清除。后续原型写入会保留已有效的清除，因此这个前奏修不了现有的错误存储值。
+- `set_function_prototype` 在应用 `calling_convention` 之前就提交已解析的签名。第二步失败时，回复以 `Failed to set function prototype` 开头，但新签名仍以旧约定保留。服务器只提供 `__stdcall`、`__cdecl`、`__fastcall` 和 `__thiscall`，也没有端点把函数退回从未定类型的 `unknown` 约定：0x4093B0 在尝试恢复后仍保留 `__cdecl`（暂存，2026-10-12）。原型实验要在暂存副本上做。
+- 服务器按位置给名为 `param_N` 的参数重新编号。
+- `set_function_prototype` 会把仍有默认 `FUN_` 名的函数改成原型文本中的名字，尽管工具说明称该名字只被解析。在原型里写想用的名字，或事后重命名。
+- `set_function_prototype` 写入指向找不到的类型名的指针时，会不报错地写成 `void *`。写入前确认每个具名类型存在，并读回签名。
+- `create_function_signature` 不存调用约定和参数名，也没有东西读回其参数；通过调用者的反编译检查类型。
+- PRE 注释只在语句的指令保留其 P-Code 时显示在反编译中该语句上方。放在被反编译器折叠掉的寄存器复制上不会出现；要放在该语句的调用、存储或转换上。
+- 只写返回类型可以通过元数据读回，却让反编译不可用。2026-10-03 的 INI 演练中，`undefined1` 让八个推断的完整 EAX 返回保持不变；具体的 `byte` 随后锁定了它们仍未知的签名，并删掉了推断的 ECX/栈输入。锁定签名前先确立完整的原生输入和返回存储，然后检查新的 C、高层 P-Code 以及已存参数和清除。
+- 中性的 `undefined` 可以用 Ghidra 的 `DefaultDataType`；其长度 1 不确立一字节原生结果或 `AL:1` 存储。在 Ghidra 12.1.2 上，`0x5687F0` 在核对过的 `__thiscall` 接收器写入前后都保留 `<UNASSIGNED>`，没有返回变量节点。检查已保存的返回数据类型和存储，并从其生产者和消费者确立原生结果。
+- 中性的 `undefined4` 返回仍可能强制 `EAX:4`。当原生出口只定义 `AL` 时，工厂 AI `0x004C9B20` 得到了使用 `in_EAX` 的 `CONCAT31` 表达式，EAX 高位保持不变。分配宽度前检查每个出口和使用结果的调用者；尚未确立共同返回约定时，保留未分配的元数据。调用者丢弃结果不能证明声明为 `void`。
+- 通过 Ghidra 的 Java API 检查已存存储时，`VariableStorage.toString()` 对自动参数包含 ` (auto)`，如 `ECX:4 (auto)`。把字面存储和 `isAutoParameter()` 放在一起比较。只从期望字符串里删掉标记，会把正确存储的自动 `this` 判为错误。
+- 栈清理总数不确立每个参数的物理存储。研究助手 `protos.slot` 把宽度舍入到四字节位置，因此 `Stack[0x4]:1` 和 `Stack[0x4]:4` 的 `stack_end` 相同；重复位置也不会改变该最大值。对照原生约定检查每个已存数据类型、存储变量节点宽度、序号、自动参数标志和不同位置。四字节数据类型显示加上匹配的 `RET` 清理，不能接纳被缩窄的原生四字节参数。
+- 结构体、数据和变量端点（`create_struct`、`add_struct_field`、`modify_struct_field`、`apply_data_type`、`set_global`、`create_function_signature` 和变量类型设置器）按以下顺序解析类型名（`ServiceUtils.resolveDataType`，GhidraMCP 5.14.2）：
+  1. 固定的 C 名称表，忽略大小写匹配，因此 `BOOL` 是 1 字节 `bool`；
+  2. 根类别，先按给定形式，再按小写；
+  3. 每个类别，取名称忽略大小写匹配的第一个类型；
   4. 数组和指针语法。
 
-类型为 `char[260]` 的结构字段于 2026 年 10 月 8 日作为 WinNT.h 的 `CHAR[260]` 返回：在读取数组语法之前匹配的现有类型。给出一个 4 字节的 BOOL 作为`WinDef.h/BOOL`，并将每个读回与服务器选择的类型进行比较。 `set_function_prototype` 改为解析 C。
-- `delete_data_type` 采用任何类别中该名称的第一个类型，匹配忽略大小写，Ghidra 删除仍在使用的类型（`DataTypeManager.remove`：结构或联合字段将其名称和长度保留为 `BadDataType`，函数定义获取 `undefined`）。删除之前，请检查是否只有一种类型具有该名称，并且没有任何内容使用它：在 2026 年 10 月 12 日，过时的 `/RA2/AbstractType`（被认为未使用）仍然输入了参数 `CellClass__FindOccupierByRTTI` (0x47C4D0)。签名研究文件夹（请参阅`LOCAL.md`）有`TypeUses.java`，其中列出了类型的每个使用。
-- 成功的类型大小查找或 `validate_function_prototype` 回复并不表明签名解析器可以解析数据类型。验证器检查格式和约定，而不解析类型。 2026 年 10 月 2 日，两个 `GUID` 条目导致暂存的 `GUID *` 原型因 `Can't resolve datatype: GUID *` 而失败，尽管大小查找返回了 16 个字节并且预验证返回了 `valid: true`。 `search_data_types`暴露了两个名字； `get_struct_layout` 检查了唯一命名的现有 16 字节 `_GUID` 视图，其指针解析成功。检查兼容的唯一类型并排练实际写入；保留不明确的别名，而不是删除或重新创建它们。 `validate_data_type_exists` 在 2026 年 10 月 8 日对现有类型回答为 false；使用`search_data_types` 测试是否存在（`pattern=`，一个大`limit`，名称完全匹配）。 `get_type_size` 不区分大小写地匹配名称，并用它找到的类型进行答案：在 2026-10-08 `point2d` 给出了 `Type: Point2D`，`bool`、`byte` 和 `uint` 给出了 Windows typedefs `BOOL`、`BYTE` 和 `UINT`。 `Type:` 回复仅在完全重复该名称时才确认该名称。
-- `set_function_no_return` 使反编译器在调用 (`/* WARNING: Subroutine does not return */`) 处结束每个调用者的路径，并删除仅在其之后到达的块。它还删除了反编译器错误地将错误分支折叠为始终采用的实时代码。当函数将 ECX 中的堆栈对象地址传递给没有原型的被调用者时，就会发生这种情况：反编译不会显示被调用者写入该对象。以这种方式标记 `_com_issue_error` 会花费 12 个调用者代码。原型可以做同样的事情：只需输入`_com_issue_error`，调用之后的堆栈就会被跟踪，并且两个调用者会丢失块。在暂存副本上，标记不会更改服务器解析到该函数的间接调用。在写入之前比较调用者对副本的反编译。
+  2026-10-08，一个定为 `char[260]` 的结构体字段读回成 WinNT.h 的 `CHAR[260]`：在读取数组语法之前就匹配到了现有类型。4 字节 BOOL 要写成 `WinDef.h/BOOL`，并把每次读回与服务器选中的类型比较。`set_function_prototype` 改为解析 C。
+- `delete_data_type` 取任意类别中该名称的第一个类型，匹配忽略大小写；Ghidra 会删除仍在使用的类型（`DataTypeManager.remove`：结构体或联合字段保留名称和长度，变成 `BadDataType`；函数定义得到 `undefined`）。删除前确认只有一种类型用该名称，且无人使用：2026-10-12，过时的 `/RA2/AbstractType`（原以为未使用）仍在给 `CellClass__FindOccupierByRTTI`（0x47C4D0）的参数定类型。签名研究文件夹（见 `LOCAL.md`）有 `TypeUses.java`，列出类型的每处使用。
+- 类型大小查找成功或 `validate_function_prototype` 回复成功，不表示签名解析器能解析该数据类型。验证器只查格式和约定，不解析类型。2026-10-02，两个 `GUID` 条目让暂存的 `GUID *` 原型以 `Can't resolve datatype: GUID *` 失败，尽管大小查找返回 16 字节、预验证返回 `valid: true`。`search_data_types` 暴露了两个名字；`get_struct_layout` 检查了唯一具名、现有的 16 字节 `_GUID` 视图，其指针解析成功。检查兼容的唯一类型并演练实际写入；保留有歧义的别名，不要删除或重建。`validate_data_type_exists` 在 2026-10-08 对现有类型回答 false；用 `search_data_types` 测存在性（`pattern=`、较大的 `limit`、名称完全匹配）。`get_type_size` 忽略大小写匹配名称，并用找到的类型作答：2026-10-08，`point2d` 给出 `Type: Point2D`，`bool`、`byte` 和 `uint` 给出 Windows typedef `BOOL`、`BYTE` 和 `UINT`。`Type:` 回复只有在完全重复该名称时才确认它。
+- `set_function_no_return` 让反编译器在每个调用者的路径于调用处结束（`/* WARNING: Subroutine does not return */`），并删除只在其后到达的块。它还会删掉反编译器错误地把错误分支折叠为始终采用而留下的实时代码。函数把栈对象地址放在 ECX 传给无原型的被调者时就会这样：反编译不显示被调者写入该对象。这样标记 `_com_issue_error` 让它的 12 个调用者丢了代码。原型也能造成同样结果：只给 `_com_issue_error` 定类型，调用之后的栈会被跟踪，两个调用者丢了块。在暂存副本上，标记没有改变服务器解析到该函数的间接调用。写入前先比较副本上调用者的反编译。
