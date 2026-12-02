@@ -628,9 +628,6 @@ fn client_owner_slots_are_owner_types_or_pinned_open() {
 /// owner: (struct, field), sorted.
 #[rustfmt::skip]
 const OPEN_SLOTS: &[(&str, &str)] = &[
-    ("AppAudioRuntime", "launcher_audio_available"),
-    ("AppAudioRuntime", "restore_muted"),
-    ("AppAudioRuntime", "theme_startup_suppressed"),
     ("FrontendState", "browser_exit_pending"),
     ("FrontendState", "campaign_art"),
     ("FrontendState", "campaign_score_art"),

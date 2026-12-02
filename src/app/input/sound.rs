@@ -56,7 +56,7 @@ pub(crate) fn open(
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
 ) {
-    if !audio.launcher_audio_available {
+    if !audio.launcher_audio_available() {
         return;
     }
     // 4E2370 -> accepted4E1D9A: parent apply/write precede state6/B8. The

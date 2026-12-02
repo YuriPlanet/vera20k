@@ -23,7 +23,7 @@ pub(crate) fn apply_volume(
     channel: AudioVolume,
     volume: f32,
 ) {
-    if !audio.launcher_audio_available {
+    if !audio.launcher_audio_available() {
         return;
     }
     set_volume(audio, profile, channel, volume);
