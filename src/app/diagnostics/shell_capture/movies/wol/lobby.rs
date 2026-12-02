@@ -1046,7 +1046,7 @@ impl WolCapture {
         self.event(frame, "0x113 settled");
         if self.target.options() {
             self.options_before = Some((
-                read_settings(state.platform.game_config())?,
+                read_settings(state.config.game_config())?,
                 state.frontend.wol_preferences,
             ));
             lobby_button(state, &layout, lobby_ui::OPTIONS)?;

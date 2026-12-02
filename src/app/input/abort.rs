@@ -127,6 +127,7 @@ pub(crate) fn sync(
 /// One pointer message on B6 (`down`: `None` moves).
 pub(super) fn pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -170,6 +171,7 @@ pub(super) fn pointer(
         {
             activate(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -190,6 +192,7 @@ pub(super) fn pointer(
 /// Leave6C9 `[0xA8EE7C]` (2, or 3 beside Observe), 712 `[0xA8EE80]`.
 pub(crate) fn activate(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -216,6 +219,7 @@ pub(crate) fn activate(
     };
     App::apply_in_game_modal_outcome(
         platform,
+        config,
         renderer,
         diag,
         frontend,

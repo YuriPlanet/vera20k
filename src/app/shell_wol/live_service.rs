@@ -762,7 +762,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
     for (lobby, name) in std::mem::take(&mut state.frontend.online_cleanup.deleted_accounts) {
         forget_deleted_account(
             &mut state.frontend,
-            state.platform.game_config(),
+            state.config.game_config(),
             &mut state.settings,
             &lobby,
             &name,
@@ -1023,6 +1023,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             &mut state.frontend,
             &state.maps,
             &state.platform,
+            &state.config,
             &mut state.match_state,
             &state.process_assets,
             &state.strings,
@@ -1102,6 +1103,7 @@ fn poll_maps(
     frontend: &mut FrontendState,
     maps: &Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -1113,6 +1115,7 @@ fn poll_maps(
             frontend,
             maps,
             platform,
+            config,
             match_state,
             process_assets,
             strings,

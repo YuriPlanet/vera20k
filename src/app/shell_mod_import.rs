@@ -826,6 +826,7 @@ impl App {
     /// Escape), 2 the third.
     pub(super) fn answer_mod_import(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -865,6 +866,7 @@ impl App {
             {
                 Self::prepare_mod_import(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     process_assets,
@@ -889,6 +891,7 @@ impl App {
             ),
             0 => Self::open_mods_folder(
                 platform,
+                config,
                 renderer,
                 frontend,
                 process_assets,
@@ -976,6 +979,7 @@ impl App {
 
     fn prepare_mod_import(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -985,7 +989,7 @@ impl App {
         play: bool,
         append: Option<String>,
     ) {
-        let Some(config) = platform.game_config() else {
+        let Some(config) = config.game_config() else {
             Self::mod_import_failed(
                 &platform.window,
                 renderer,
@@ -1037,6 +1041,7 @@ impl App {
 
     pub(super) fn poll_mod_import(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
@@ -1087,7 +1092,7 @@ impl App {
         }) {
             Ok((folder, Some(count))) => {
                 Self::select_installed_mod(
-                    platform.game_config(),
+                    config.game_config(),
                     saved_games,
                     frontend,
                     movies,
@@ -1108,6 +1113,7 @@ impl App {
             }
             Ok((folder, None)) => Self::mod_imported(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,
@@ -1137,6 +1143,7 @@ impl App {
 
     fn mod_imported(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
@@ -1153,20 +1160,15 @@ impl App {
     ) {
         // Android: the folder gets the id a pinned shortcut finds it by.
         #[cfg(target_os = "android")]
-        if let Some(config) = platform.game_config() {
+        if let Some(config) = config.game_config() {
             let _ = crate::app::mods::ensure_mod_id(&config.paths.mods_dir().join(&folder));
         }
-        Self::select_installed_mod(
-            platform.game_config(),
-            saved_games,
-            frontend,
-            movies,
-            &folder,
-        );
+        Self::select_installed_mod(config.game_config(), saved_games, frontend, movies, &folder);
         let selected = Self::mods_selected(&frontend.shell_controller);
         if play && frontend.mods.switch_to(selected).is_some() {
             Self::answer_mod_restart(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,

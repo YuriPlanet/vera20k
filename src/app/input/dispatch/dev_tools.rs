@@ -198,6 +198,7 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
             // Diagnostic shortcut shares the retail browser and modal owner.
             crate::app::App::open_saved_game_browser(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,

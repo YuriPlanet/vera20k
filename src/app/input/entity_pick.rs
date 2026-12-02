@@ -8,7 +8,6 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::unit_motion::UnitMotion;
@@ -197,7 +196,7 @@ impl PickWorld for PresentedWorld<'_> {
     }
 }
 pub(crate) fn presented<'a>(
-    platform: &'a PlatformState,
+    config: &'a crate::app::config::Config,
     frontend: &'a FrontendState,
     match_state: &'a MatchState,
     sim: &'a crate::sim::world::Simulation,
@@ -207,7 +206,7 @@ pub(crate) fn presented<'a>(
         rules: crate::app::state::active_rules(frontend, match_state),
         unit_motion: Some(&match_state.match_presentation.unit_motion),
         translucent_viewer: crate::app::presentation::instances::translucent_fog_viewer(
-            platform,
+            config,
             match_state,
             sim,
         ),
@@ -359,7 +358,7 @@ fn may_pick(span: crate::app::presentation::display_members::ScreenSpan, x: f32,
 /// hover health bar read. With the world home the frame is the home
 /// world's, so the pick asks only the objects near the cursor.
 pub(crate) fn cursor_hover_object(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
 ) -> Option<HoverObject> {
@@ -373,7 +372,7 @@ pub(crate) fn cursor_hover_object(
         match_state.input.cursor_y,
     );
     tactical_hover_object_at_point(
-        presented(platform, frontend, match_state, sim),
+        presented(config, frontend, match_state, sim),
         frame,
         world_x,
         world_y,

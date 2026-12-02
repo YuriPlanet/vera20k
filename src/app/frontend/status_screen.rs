@@ -94,6 +94,7 @@ impl Action {
             Self::BackToMenu => App::leave_mission_result_screen(state),
             Self::Resume => App::enter_in_game_menu_state(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -107,6 +108,7 @@ impl Action {
             ),
             Self::Abort => App::enter_in_game_menu_state(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &mut state.match_state,
@@ -120,6 +122,7 @@ impl Action {
             ),
             Self::Leave => App::apply_in_game_modal_outcome(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,

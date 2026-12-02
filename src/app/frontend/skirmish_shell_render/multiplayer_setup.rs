@@ -43,6 +43,7 @@ use vera20k_gui::NodeId;
 
 pub(crate) fn render_multiplayer_setup<R>(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -116,6 +117,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     if let Some(index) = view.selected_map_index {
         ensure_map_preview_texture(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -131,6 +133,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     }
     let zoom_layout = ensure_zoom_texture(
         platform,
+        config,
         renderer,
         frontend,
         maps,

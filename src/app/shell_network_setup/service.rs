@@ -331,7 +331,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 // The part sink 0x785740 played PlayerLeft and clears the
                 // acceptances itself (super::wol::user_left).
                 super::cooperative::guest_left(
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &mut state.frontend,
                     &state.maps,
                     &mut state.match_state.session,
@@ -362,7 +362,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
                 UiSound::PlayerLeft.into(),
             );
             super::cooperative::guest_left(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &mut state.frontend,
                 &state.maps,
                 &mut state.match_state.session,
@@ -484,7 +484,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             room.validate()?;
             let speed = options.launch.options.game_speed;
             let verified = campaign_room::verify_current(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.process_assets,
                 &room,
             );
@@ -576,7 +576,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // otherwise the accepted host metadata remains sufficient for BD.
             let local_map = if map_changed {
                 launch.selected_map_file.as_deref().and_then(|file| {
-                    let config = state.platform.game_config()?;
+                    let config = state.config.game_config()?;
                     let assets = state.process_assets.manager()?;
                     state
                         .maps
@@ -643,7 +643,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
             // 0x5E542B..0x5E5466: a changed mode's +9C/+20, then +7C.
             if mode_changed {
                 super::cooperative::mode_entered(
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &mut state.frontend,
                     &state.maps,
                     &mut state.match_state.session,
@@ -849,7 +849,7 @@ pub(crate) fn service_event(state: &mut AppState, event: NetworkSetupEvent) -> a
         }
         NetworkSetupEvent::ControlledGoCompleted => {
             prepare_local_map_for_handoff(
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.frontend,
                 &state.maps,
                 &mut state.match_state.session,
@@ -1246,7 +1246,7 @@ pub(crate) fn prepare_lan_guest_handoff(state: &mut AppState) -> anyhow::Result<
         "no guest GO map preparation is pending"
     );
     if let Err(error) = prepare_local_map_for_handoff(
-        state.platform.game_config(),
+        state.config.game_config(),
         &state.frontend,
         &state.maps,
         &mut state.match_state.session,
@@ -1646,7 +1646,7 @@ fn choices_material(a: &SkirmishLocalSlot, b: &SkirmishLocalSlot) -> bool {
 }
 
 pub(crate) fn poll(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &Maps,
@@ -1664,7 +1664,7 @@ pub(crate) fn poll(
     );
     seat_queue(frontend, match_state);
     point_out_briefing(
-        platform,
+        config,
         renderer,
         frontend,
         maps,
@@ -1766,7 +1766,7 @@ const BRIEFING_HINT: &str = "VERA:MapHasBriefing";
 /// the room's map has a briefing: when they enter the room on such a map and
 /// when the room changes to one. Nothing is sent to the others.
 fn point_out_briefing(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     maps: &Maps,
@@ -1792,8 +1792,7 @@ fn point_out_briefing(
         .multiplayer_setup
         .as_mut()
         .is_some_and(|ui| ui.first_briefing_check(&record.file_name))
-        || crate::app::map_library::briefing(platform, maps, process_assets, strings, index)
-            .is_none()
+        || crate::app::map_library::briefing(config, maps, process_assets, strings, index).is_none()
     {
         return;
     }

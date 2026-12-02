@@ -164,7 +164,7 @@ pub(crate) fn cancel_build_by_type(
 
 /// Stable id of the visible object selected by the tactical object picker.
 pub(super) fn visible_object_under_point(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     world_x: f32,
@@ -173,7 +173,7 @@ pub(super) fn visible_object_under_point(
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation)?;
     let owner = preferred_local_owner(match_state)?;
     crate::app::input::entity_pick::hover_target_at_point(
-        crate::app::input::entity_pick::presented(platform, frontend, match_state, sim),
+        crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
         world_x,
         world_y,
         &owner,
@@ -210,7 +210,7 @@ fn super_weapon_pointer_target_is_valid(
 /// Reuse the ordinary visible-object picker; do not prefer a building behind
 /// the object the pointer actually selects. No target or alliance is retained.
 pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     section: &str,
@@ -238,7 +238,7 @@ pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
         &runtime.simulation,
         viewer,
         sw.kind,
-        visible_object_under_point(platform, frontend, match_state, world.0, world.1),
+        visible_object_under_point(config, frontend, match_state, world.0, world.1),
     )
 }
 
@@ -264,7 +264,7 @@ fn own_building_id(sim_runtime: &SimHost, stable_id: u64) -> Option<u64> {
 /// Shared by the repair cursor feedback (`input::cursor`) and the repair
 /// click handler below so the two never disagree about the target.
 pub(crate) fn own_repairable_building_under_point(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     world_x: f32,
@@ -273,7 +273,7 @@ pub(crate) fn own_repairable_building_under_point(
     own_repairable_building_id(
         frontend,
         match_state,
-        visible_object_under_point(platform, frontend, match_state, world_x, world_y)?,
+        visible_object_under_point(config, frontend, match_state, world_x, world_y)?,
     )
 }
 
@@ -297,7 +297,7 @@ fn own_repairable_building_id(
 /// cursor takes it: `DisplayClass::DetermineAction 0x006929F2` asks the
 /// building's `CanSell` (`production::can_sell_building`).
 pub(crate) fn own_sellable_building_under_point(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     world_x: f32,
@@ -306,7 +306,7 @@ pub(crate) fn own_sellable_building_under_point(
     own_sellable_building_id(
         frontend,
         match_state,
-        visible_object_under_point(platform, frontend, match_state, world_x, world_y)?,
+        visible_object_under_point(config, frontend, match_state, world_x, world_y)?,
     )
 }
 
@@ -331,7 +331,7 @@ fn own_sellable_building_id(
 /// 0x006929F2` found the object's owner the player and its CanBeSold
 /// (`production::foot_can_be_sold`) true, while Ares plays.
 pub(crate) fn own_sellable_unit_under_point(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
     world_x: f32,
@@ -340,7 +340,7 @@ pub(crate) fn own_sellable_unit_under_point(
     own_sellable_unit_id(
         frontend,
         match_state,
-        visible_object_under_point(platform, frontend, match_state, world_x, world_y)?,
+        visible_object_under_point(config, frontend, match_state, world_x, world_y)?,
     )
 }
 
@@ -367,7 +367,7 @@ fn own_sellable_unit_id(
 }
 
 pub(crate) fn sell_wall_under_cursor_is_eligible(
-    platform: &PlatformState,
+    config: &crate::app::config::Config,
     frontend: &FrontendState,
     match_state: &MatchState,
 ) -> bool {
@@ -376,7 +376,7 @@ pub(crate) fn sell_wall_under_cursor_is_eligible(
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
-    if visible_object_under_point(platform, frontend, match_state, world_x, world_y).is_some() {
+    if visible_object_under_point(config, frontend, match_state, world_x, world_y).is_some() {
         return false;
     }
     let (rx, ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
@@ -458,6 +458,7 @@ fn sell_wall_command_for_cell(
 /// whether it landed on a building), `false` when neither mode is on.
 pub(crate) fn try_repair_sell_mode_click(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -483,7 +484,7 @@ pub(crate) fn try_repair_sell_mode_click(
         match_state.input.cursor_y,
     );
     let object_under_cursor =
-        visible_object_under_point(platform, frontend, match_state, world_x, world_y);
+        visible_object_under_point(config, frontend, match_state, world_x, world_y);
     let building = object_under_cursor.and_then(|id| {
         if repair {
             own_repairable_building_id(frontend, match_state, id)
@@ -696,6 +697,7 @@ pub(crate) fn place_ready_building_at_cell(
 /// 0x006CEF80`), which [`special_place_type`] maps to the type it names.
 pub(crate) fn launch_super_weapon_at_cursor(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
@@ -725,7 +727,7 @@ pub(crate) fn launch_super_weapon_at_cursor(
     // invalid pointer target. FindFirstOfAction6CEEB0 then finds no retail
     // type, so BandBox_LeftUp4AC20C queues no SPECIAL_PLACE and keeps the
     // selected Super. Do not move this UI-only gate into the launch receiver.
-    if !super_weapon_pointer_target_at_cursor_is_valid(platform, frontend, match_state, section) {
+    if !super_weapon_pointer_target_at_cursor_is_valid(config, frontend, match_state, section) {
         return;
     }
 

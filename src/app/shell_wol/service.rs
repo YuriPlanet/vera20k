@@ -909,7 +909,7 @@ fn after_server_list(state: &mut AppState) {
     {
         super::login::open(
             &mut state.frontend,
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.process_assets,
             &state.renderer,
             &state.settings,
@@ -917,7 +917,7 @@ fn after_server_list(state: &mut AppState) {
         return;
     }
     let auto_name =
-        super::persona::info_file(state.frontend.wol.as_ref(), state.platform.game_config())
+        super::persona::info_file(state.frontend.wol.as_ref(), state.config.game_config())
             .map(|file| file.auto_login())
             .unwrap_or_default();
     if !auto_name.is_empty() {
@@ -939,7 +939,7 @@ fn after_server_list(state: &mut AppState) {
                 globals.changed = false;
                 let persona = super::persona::load(
                     state.frontend.wol.as_ref(),
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.strings,
                     &auto_name,
                 );
@@ -962,10 +962,10 @@ fn after_server_list(state: &mut AppState) {
             }
         }
     }
-    prepare_login_dialog(&mut state.frontend, state.platform.game_config());
+    prepare_login_dialog(&mut state.frontend, state.config.game_config());
     super::login::open(
         &mut state.frontend,
-        state.platform.game_config(),
+        state.config.game_config(),
         &state.process_assets,
         &state.renderer,
         &state.settings,
@@ -988,7 +988,7 @@ fn prepare_login_dialog(frontend: &mut FrontendState, game_config: Option<&GameC
 /// is set only for the Yes/No results, which return 0; otherwise `0x10F`
 /// opens after the LastValid and AutoLogin steps.
 fn auto_login_failed(state: &mut AppState) {
-    prepare_login_dialog(&mut state.frontend, state.platform.game_config());
+    prepare_login_dialog(&mut state.frontend, state.config.game_config());
     let visit = state.frontend.wol.as_mut().expect("WOL visit");
     let step = match visit.last_error {
         Some(key) => {
@@ -1022,7 +1022,7 @@ pub(super) fn begin_connect(state: &mut AppState) {
     } else {
         super::persona::load(
             state.frontend.wol.as_ref(),
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.strings,
             &nickname,
         )
@@ -1051,7 +1051,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             let step = super::login::account_answered(
                 &mut state.frontend,
                 &state.renderer,
-                state.platform.game_config(),
+                state.config.game_config(),
                 result,
             );
             if let Some(step) = step {
@@ -1123,7 +1123,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             super::lobby::message_received(
                 &mut state.frontend,
                 &state.maps,
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -1155,7 +1155,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             super::lobby::message_received(
                 &mut state.frontend,
                 &state.maps,
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.match_state,
                 &state.process_assets,
                 &state.strings,
@@ -1258,7 +1258,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             // Event 14 ends the locale wait (0x00786AB2).
             if super::persona::user_locales(
                 &mut state.frontend,
-                state.platform.game_config(),
+                state.config.game_config(),
                 &state.strings,
                 result,
             ) {
@@ -1275,7 +1275,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
             if super::my_info::page_open(state.frontend.wol.as_ref()) {
                 super::my_info::locale_count(
                     &mut state.frontend,
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.strings,
                     &state.renderer,
                     count,
@@ -1420,7 +1420,7 @@ fn apply(state: &mut AppState, step: WolStep) {
                 visit.page = WolPage::Backdrop { wait: None };
                 super::my_info::open(
                     &mut state.frontend,
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.match_state,
                     &state.process_assets,
                     &state.strings,
@@ -1433,7 +1433,7 @@ fn apply(state: &mut AppState, step: WolStep) {
         }
         WolStep::OpenLogin => super::login::open(
             &mut state.frontend,
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.process_assets,
             &state.renderer,
             &state.settings,
@@ -1489,7 +1489,7 @@ fn connect_succeeded(state: &mut AppState) {
         .as_ref()
         .filter(|_| matches!(visit.mode.map(WolMode::native), Some(4 | 5)))
         .map(|flow| flow.server.clone());
-    let file = super::persona::info_file(state.frontend.wol.as_ref(), state.platform.game_config());
+    let file = super::persona::info_file(state.frontend.wol.as_ref(), state.config.game_config());
     let persona = connected_persona(
         file.as_ref(),
         &nickname,
@@ -1573,7 +1573,7 @@ fn locale_decided(state: &mut AppState) {
                 persona.set_locale(locale, 2);
                 super::persona::save(
                     state.frontend.wol.as_ref(),
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.strings,
                     &mut persona,
                     &nickname,
@@ -1606,7 +1606,7 @@ pub(super) fn locale_chosen(state: &mut AppState, locale: i32) {
     persona.set_locale(locale, 3);
     super::persona::save(
         state.frontend.wol.as_ref(),
-        state.platform.game_config(),
+        state.config.game_config(),
         &state.strings,
         &mut persona,
         &nickname,
@@ -1665,7 +1665,7 @@ fn connect_returned(state: &mut AppState) {
                 .multiplayer_shell_runtime
                 .persist_local_preferences();
         }
-        if super::persona::info_file(state.frontend.wol.as_ref(), state.platform.game_config())
+        if super::persona::info_file(state.frontend.wol.as_ref(), state.config.game_config())
             .is_some_and(|file| file.ask_auto_login())
         {
             super::persona::open_auto_login_query(

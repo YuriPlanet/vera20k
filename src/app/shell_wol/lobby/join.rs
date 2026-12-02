@@ -222,7 +222,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
         super::quick_match::lobby_users_listed(
             &mut state.frontend,
             &state.maps,
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.match_state,
             &state.process_assets,
             &state.strings,
@@ -306,7 +306,7 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
     ) {
         super::persona::take_side_and_color(
             &mut state.frontend,
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.strings,
             &me,
         );

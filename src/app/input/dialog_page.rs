@@ -217,6 +217,7 @@ pub(crate) fn layout<L>(
 /// dialog `menu` shows, if it is one of these.
 pub(crate) fn in_game_pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -235,6 +236,7 @@ pub(crate) fn in_game_pointer(
     match menu {
         InGameMenuState::Menu => super::pause_menu::pointer(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -250,6 +252,7 @@ pub(crate) fn in_game_pointer(
         ),
         InGameMenuState::AbortConfirm => super::abort::pointer(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -264,6 +267,7 @@ pub(crate) fn in_game_pointer(
         ),
         InGameMenuState::Surrender => super::surrender::pointer(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -278,6 +282,7 @@ pub(crate) fn in_game_pointer(
         ),
         InGameMenuState::Sound => super::sound::pointer(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -291,6 +296,7 @@ pub(crate) fn in_game_pointer(
         ),
         InGameMenuState::Diplomacy => super::diplomacy::pointer(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -305,6 +311,7 @@ pub(crate) fn in_game_pointer(
         ),
         InGameMenuState::MissionBriefing => super::restate::pointer(
             platform,
+            config,
             renderer,
             frontend,
             match_state,

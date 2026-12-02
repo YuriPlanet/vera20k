@@ -706,7 +706,7 @@ pub(crate) fn drop_modules(match_state: &mut MatchState) {
 /// `wasm-storage/` in the user's VERA profile folder (RFC 10, "Storage").
 fn storage_root(state: &AppState) -> PathBuf {
     state
-        .platform
+        .config
         .game_config()
         .map(|config| config.paths.wasm_storage_dir())
         .unwrap_or_else(|| PathBuf::from("wasm-storage"))

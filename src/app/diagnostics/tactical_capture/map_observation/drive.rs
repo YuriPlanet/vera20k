@@ -43,6 +43,7 @@ impl TacticalCaptureSession {
     pub(in crate::app::diagnostics::tactical_capture::session) fn prepare_map_observation(
         &mut self,
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &mut RendererState,
         diag: &mut DiagnosticsState,
         match_state: &mut MatchState,
@@ -73,7 +74,7 @@ impl TacticalCaptureSession {
             match_state.configured_input_delay_ticks == u64::from(profile.input_delay_ticks),
             "configured input delay differs from observation profile"
         );
-        platform
+        config
             .game_config()
             .context("map observation requires config.toml")?;
         ensure!(
@@ -637,6 +638,7 @@ impl TacticalCaptureSession {
                     state.match_state.input.cursor_y = y as f32;
                     crate::app::input::tooltips::on_mouse_move(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
@@ -751,6 +753,7 @@ impl TacticalCaptureSession {
                     let shown = |state: &mut AppState| {
                         crate::app::presentation::ui_overlays::shown_cursor_id(
                             &state.platform,
+                            &state.config,
                             &state.renderer,
                             &state.frontend,
                             &mut state.match_state,

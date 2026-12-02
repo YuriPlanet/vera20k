@@ -1265,6 +1265,7 @@ impl App {
     /// file and the new export gets a hash suffix. Choose Map lists the result.
     fn export_generated_map(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -1300,6 +1301,7 @@ impl App {
         let stem = format!("rmap{seed}");
         match crate::app::shell_maps::keep_map(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -1578,6 +1580,7 @@ impl App {
                 Box::new(|state: &mut AppState| {
                     App::accept_random_map_setup(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.maps,
@@ -1632,13 +1635,14 @@ impl App {
     /// and the one deferred behind a generation.
     pub(super) fn accept_random_map_setup(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
     ) {
-        let dir = Self::random_map_dir(platform.game_config());
+        let dir = Self::random_map_dir(config.game_config());
         let options = {
             accept_random_map_setup_owners(
                 &mut frontend.multiplayer_shell_runtime,
@@ -1653,6 +1657,7 @@ impl App {
         frontend.random_map_generation = None;
         match Self::commit_random_map_setup(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -1715,6 +1720,7 @@ impl App {
     /// different map than the one the player configured.
     fn commit_random_map_setup(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -1722,7 +1728,7 @@ impl App {
         process_assets: &ProcessAssets,
         options: &crate::map::rmg::RmgOptions,
     ) -> anyhow::Result<()> {
-        let dir = Self::random_map_dir(platform.game_config())
+        let dir = Self::random_map_dir(config.game_config())
             .ok_or_else(|| anyhow::anyhow!("no game config; cannot locate VERA's Maps folder"))?;
         let ares = process_assets.reads_ares_way();
         crate::util::file_system::create_dir_all(&dir)?;
@@ -1761,7 +1767,7 @@ impl App {
                 return Ok(());
             }
             Self::commit_choose_map_use(
-                platform.game_config(),
+                config.game_config(),
                 frontend,
                 maps,
                 match_state,
@@ -1898,6 +1904,7 @@ impl App {
     #[must_use]
     pub(super) fn handle_random_map_setup_mouse_up(
         platform: &mut PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         maps: &mut Maps,
@@ -1940,7 +1947,7 @@ impl App {
         let description =
             strings.label(RANDOM_MAP_DESCRIPTION_KEY, RANDOM_MAP_DESCRIPTION_FALLBACK);
         // VERA: where the Extras view keeps the player's own presets.
-        let preset_dir = Self::random_map_dir(platform.game_config());
+        let preset_dir = Self::random_map_dir(config.game_config());
         let Some(modal) = frontend
             .skirmish_shell_state
             .random_map_setup_modal
@@ -2092,20 +2099,20 @@ impl App {
         }
 
         if let Some(mode) = open_browser {
-            Self::open_saved_seed_browser(
-                platform.game_config(),
-                renderer,
-                frontend,
-                strings,
-                mode,
-            );
+            Self::open_saved_seed_browser(config.game_config(), renderer, frontend, strings, mode);
             return Vec::new();
         }
         if export_requested {
             // The file goes to VERA's Maps folder, not the game folder, so the
             // dialog says where it went, or that it did not.
-            let exported =
-                Self::export_generated_map(platform, renderer, frontend, maps, process_assets);
+            let exported = Self::export_generated_map(
+                platform,
+                config,
+                renderer,
+                frontend,
+                maps,
+                process_assets,
+            );
             let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(std::path::PathBuf::from);
             if let Some(modal) = random_map_dialog(&mut frontend.skirmish_shell_state) {
@@ -2157,6 +2164,7 @@ impl App {
                 Box::new(|state: &mut AppState| {
                     App::accept_random_map_setup(
                         &state.platform,
+                        &state.config,
                         &state.renderer,
                         &mut state.frontend,
                         &mut state.maps,
@@ -2170,7 +2178,7 @@ impl App {
             leaves.push(ClientStep::Leave(
                 slide,
                 Box::new(|state: &mut AppState| {
-                    App::cancel_random_map_setup(state.platform.game_config(), &mut state.frontend)
+                    App::cancel_random_map_setup(state.config.game_config(), &mut state.frontend)
                 }),
             ));
         }

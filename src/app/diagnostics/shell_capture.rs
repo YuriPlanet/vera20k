@@ -3128,6 +3128,7 @@ impl ShellCaptureSession {
     pub(crate) fn complete(
         &mut self,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &FrontendState,
         maps: &Maps,
@@ -3267,6 +3268,7 @@ impl ShellCaptureSession {
                 pixels,
                 self.frames_seen,
                 platform,
+                config,
                 renderer,
                 frontend,
                 movie_player,

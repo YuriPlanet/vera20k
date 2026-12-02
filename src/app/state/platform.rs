@@ -49,11 +49,6 @@ pub(crate) struct PlatformState {
     /// release still read as held, so passes beside the tick queue no
     /// keyboard scroll. Presentation-only.
     window_events_held: bool,
-    /// Loaded GameConfig — missing config.toml falls back to the executable
-    /// root; `None` only when config loading or executable-root discovery
-    /// fails. Set once at process start from `GameConfig::load()`; not
-    /// mutated afterwards.
-    game_config: Option<crate::util::config::GameConfig>,
     /// A sealed capture's surface and its presentation choices.
     pub(crate) capture: CaptureRun,
     /// The window as a launch opens it, and the windowed placement leaving
@@ -210,15 +205,14 @@ impl LaunchWindow {
 }
 
 impl PlatformState {
+    /// `pause_on_focus_loss` is config.toml's choice
+    /// (`Config::pauses_on_focus_loss`).
     pub(crate) fn new(
         window: PlatformWindow,
-        game_config: Option<crate::util::config::GameConfig>,
+        pause_on_focus_loss: bool,
         capture_client_size: Option<PhysicalSize<u32>>,
         launch_window_size: ScreenSize,
     ) -> Self {
-        let pause_on_focus_loss = game_config
-            .as_ref()
-            .is_some_and(|config| config.gameplay.pause_on_focus_loss);
         Self {
             window,
             pointer: OsPointer::default(),
@@ -233,7 +227,6 @@ impl PlatformState {
             frame_pacer: LocalFramePacer::new(),
             redraw_gate: crate::app::match_runtime::redraw_gate::RedrawGate::from_environment(),
             window_events_held: false,
-            game_config,
             capture: CaptureRun {
                 client_size: capture_client_size,
                 presentation: CapturePresentation::default(),
@@ -251,23 +244,10 @@ impl PlatformState {
         }
     }
 
-    /// The loaded GameConfig; `None` only when config loading or
-    /// executable-root discovery failed.
-    pub(crate) fn game_config(&self) -> Option<&crate::util::config::GameConfig> {
-        self.game_config.as_ref()
-    }
-
     /// Whether the shell shows the LAN chat's send key and the narrower chat
     /// edit beside it.
     pub(crate) fn touch_send(&self) -> bool {
         self.touch_send
-    }
-
-    /// Client presentation preference; the simulation never reads this option.
-    pub(crate) fn translucent_fog_enabled(&self) -> bool {
-        self.game_config
-            .as_ref()
-            .is_some_and(|config| config.graphics.translucent_fog)
     }
 
     /// Window events wait for a tick on the simulation thread.

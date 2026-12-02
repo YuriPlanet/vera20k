@@ -175,6 +175,7 @@ pub(super) fn poll(
     frontend: &mut FrontendState,
     maps: &Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -187,6 +188,7 @@ pub(super) fn poll(
             frontend,
             maps,
             platform,
+            config,
             match_state,
             process_assets,
             strings,
@@ -324,6 +326,7 @@ impl Transfers {
         frontend: &mut FrontendState,
         maps: &Maps,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -375,6 +378,7 @@ impl Transfers {
                 frontend,
                 maps,
                 platform,
+                config,
                 match_state,
                 process_assets,
                 strings,
@@ -458,6 +462,7 @@ impl Transfers {
         frontend: &mut FrontendState,
         maps: &Maps,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -467,13 +472,13 @@ impl Transfers {
     ) -> Result<()> {
         let key = self.key.as_ref().expect("transfer key");
         let (digest, total) = key.asset(resource);
-        let config = platform
+        let game_config = config
             .game_config()
             .ok_or_else(|| anyhow!("no asset directory"))?;
-        let directory = config.paths.settings_dir().join("NetworkMaps");
+        let directory = game_config.paths.settings_dir().join("NetworkMaps");
         let host = match_state.session.host();
         let local = shared_maps::local_transfer_source(
-            platform.game_config(),
+            config.game_config(),
             frontend,
             maps,
             &match_state.session,
@@ -705,6 +710,7 @@ impl Transfers {
         frontend: &mut FrontendState,
         maps: &mut Maps,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -714,6 +720,7 @@ impl Transfers {
     ) -> Result<()> {
         shared_maps::accept_transfer_asset(
             platform,
+            config,
             renderer,
             frontend,
             maps,
@@ -746,6 +753,7 @@ impl Transfers {
         frontend: &mut FrontendState,
         maps: &mut Maps,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         match_state: &mut MatchState,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -786,6 +794,7 @@ impl Transfers {
                 frontend,
                 maps,
                 platform,
+                config,
                 match_state,
                 process_assets,
                 strings,
@@ -855,7 +864,7 @@ impl Transfers {
                 );
                 if completed == total {
                     if resource == TransferResource::Preview {
-                        let config = platform
+                        let config = config
                             .game_config()
                             .ok_or_else(|| anyhow!("no asset directory"))?;
                         let source = crate::map::source::transfer_file_source(
@@ -933,6 +942,7 @@ pub(super) fn response(
     frontend: &mut FrontendState,
     maps: &mut Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
@@ -946,6 +956,7 @@ pub(super) fn response(
             frontend,
             maps,
             platform,
+            config,
             match_state,
             process_assets,
             strings,

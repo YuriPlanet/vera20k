@@ -624,6 +624,7 @@ pub(in crate::app::input) fn ready_cameo_factory(
 
 pub(crate) fn apply_sidebar_action(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -638,6 +639,7 @@ pub(crate) fn apply_sidebar_action(
 ) {
     apply_sidebar_action_inner(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -655,6 +657,7 @@ pub(crate) fn apply_sidebar_action(
 
 fn apply_sidebar_action_inner(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -677,6 +680,7 @@ fn apply_sidebar_action_inner(
         // through the diplomacy owner's state 8/9 choice.
         SidebarAction::OpenPauseMenu => open_pause_menu(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -689,6 +693,7 @@ fn apply_sidebar_action_inner(
         ),
         SidebarAction::OpenDiplomacy => crate::app::input::diplomacy::open(
             platform,
+            config,
             renderer,
             frontend,
             match_state,

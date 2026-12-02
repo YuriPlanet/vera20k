@@ -240,6 +240,7 @@ pub(crate) fn options_page_layout(
 /// path. A match has to be fitted to a new frame as a window resize does.
 fn run_options_page(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -287,6 +288,7 @@ fn run_options_page(
     });
     let language = App::run_launcher_options_events(
         platform,
+        config,
         renderer,
         frontend,
         maps,
@@ -322,6 +324,7 @@ fn run_options_page(
     match child {
         Some(InGameMenuState::Keyboard) => crate::app::input::keyboard::open(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -335,6 +338,7 @@ fn run_options_page(
         ),
         Some(InGameMenuState::Sound) => crate::app::input::sound::open(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -352,6 +356,7 @@ fn run_options_page(
     if edit_layout {
         activate(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -390,6 +395,7 @@ fn run_options_page(
 /// it: an open list or a held slider has the pointer, or the page has gone.
 fn options_page_pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -425,6 +431,7 @@ fn options_page_pointer(
     }
     run_options_page(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -456,6 +463,7 @@ pub(crate) fn back_from_options(presentation: &mut MatchPresentationState) -> bo
 /// Esc closes the page's open list before anything else hears it.
 pub(crate) fn close_options_list(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -476,6 +484,7 @@ pub(crate) fn close_options_list(
     if closed {
         run_options_page(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -693,6 +702,7 @@ pub(crate) fn on_open(
 /// next page reads those values.
 pub(crate) fn on_close(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -705,6 +715,7 @@ pub(crate) fn on_close(
 ) {
     close_page(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -724,6 +735,7 @@ pub(crate) fn on_close(
 /// does neither, and a speed command would reach a session that is over.
 pub(crate) fn on_match_end(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -736,6 +748,7 @@ pub(crate) fn on_match_end(
 ) {
     close_page(
         platform,
+        config,
         renderer,
         frontend,
         match_state,
@@ -751,6 +764,7 @@ pub(crate) fn on_match_end(
 
 fn close_page(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -791,6 +805,7 @@ fn close_page(
     if speed.is_some() || !page.untouched(settings) {
         App::commit_in_game_options_page(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -935,6 +950,7 @@ pub(crate) fn sync(
 /// sees it first; a disabled button neither hovers nor takes a press.
 pub(super) fn pointer(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -953,6 +969,7 @@ pub(super) fn pointer(
     };
     if options_page_pointer(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -1011,6 +1028,7 @@ pub(super) fn pointer(
                 if let Some(button) = template.button(id) {
                     activate(
                         platform,
+                        config,
                         renderer,
                         diag,
                         frontend,
@@ -1053,6 +1071,7 @@ pub(super) fn pointer(
 
 fn activate(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
@@ -1094,6 +1113,7 @@ fn activate(
             );
             App::enter_in_game_menu_state(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -1116,6 +1136,7 @@ fn activate(
             {
                 crate::app::input::surrender::open(
                     platform,
+                    config,
                     renderer,
                     diag,
                     frontend,
@@ -1130,6 +1151,7 @@ fn activate(
             } else {
                 App::enter_in_game_menu_state(
                     platform,
+                    config,
                     renderer,
                     frontend,
                     match_state,
@@ -1145,6 +1167,7 @@ fn activate(
         }
         PauseMenuButton::Load => App::open_saved_game_browser(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1158,6 +1181,7 @@ fn activate(
         ),
         PauseMenuButton::Save => App::open_saved_game_browser(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1171,6 +1195,7 @@ fn activate(
         ),
         PauseMenuButton::Delete => App::open_saved_game_browser(
             platform,
+            config,
             renderer,
             frontend,
             match_state,
@@ -1188,6 +1213,7 @@ fn activate(
         // BBB's 0x52C: A3 opens over the menu and comes back to it.
         PauseMenuButton::Keyboard => crate::app::input::keyboard::open(
             platform,
+            config,
             renderer,
             frontend,
             match_state,

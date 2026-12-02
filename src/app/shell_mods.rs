@@ -246,6 +246,7 @@ impl App {
                     && id != mods_shell::NAME_CLOSE => {}
             Some(mods_shell::USE) => Self::use_picked_mod(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
@@ -311,6 +312,7 @@ impl App {
             #[cfg(target_os = "android")]
             Some(mods_shell::PIN) => Self::pin_picked_mod(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
@@ -328,6 +330,7 @@ impl App {
             #[cfg(not(target_os = "android"))]
             Some(mods_shell::OPEN_FOLDER) => Self::open_mods_folder(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
@@ -336,6 +339,7 @@ impl App {
             ),
             Some(mods_shell::CHECK) => Self::check_picked_mod(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.process_assets,
@@ -350,6 +354,7 @@ impl App {
             #[cfg(not(target_os = "android"))]
             Some(mods_shell::NEW) => Self::make_new_mod(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.movies,
@@ -441,6 +446,7 @@ impl App {
     #[cfg(target_os = "android")]
     pub(super) fn answer_mod_delete(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
@@ -455,10 +461,10 @@ impl App {
         if !delete {
             return;
         }
-        let Some(config) = platform.game_config() else {
+        let Some(game_config) = config.game_config() else {
             return;
         };
-        let dir = config.paths.mods_dir().join(folder);
+        let dir = game_config.paths.mods_dir().join(folder);
         // The id goes with the folder: read it first.
         let id = crate::app::mods::mod_id(&dir).unwrap_or_default();
         let text = match std::fs::remove_dir_all(&dir) {
@@ -467,9 +473,10 @@ impl App {
                 if !crate::util::mod_actions::forget(folder, &id) {
                     log::warn!("Mods: the shortcuts of {folder} were not dropped");
                 }
-                if config.paths.mod_name() == Some(folder) {
+                if game_config.paths.mod_name() == Some(folder) {
                     let _ = Self::keep_mod_choice(
                         platform,
+                        config,
                         renderer,
                         frontend,
                         process_assets,
@@ -485,7 +492,7 @@ impl App {
                 tr("VERA:ModActionFailed")
             }
         };
-        Self::refresh_mods_page(platform.game_config(), saved_games, frontend, movies);
+        Self::refresh_mods_page(config.game_config(), saved_games, frontend, movies);
         Self::mods_notice(
             &platform.window,
             renderer,
@@ -567,6 +574,7 @@ impl App {
     #[cfg(target_os = "android")]
     fn pin_picked_mod(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -576,7 +584,7 @@ impl App {
         let Some(folder) = Self::picked_folder(frontend) else {
             return;
         };
-        let id = platform
+        let id = config
             .game_config()
             .and_then(|config| {
                 crate::app::mods::ensure_mod_id(&config.paths.mods_dir().join(&folder))
@@ -600,13 +608,14 @@ impl App {
     /// is.
     pub(super) fn open_mods_folder(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) {
-        let opened = platform
+        let opened = config
             .game_config()
             .map(|config| crate::app::mods::open_folder(&config.paths));
         if let Some(Err(folder)) = opened {
@@ -701,6 +710,7 @@ impl App {
     /// shows the answer).
     fn check_picked_mod(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -708,7 +718,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
     ) {
         let selected = Self::mods_selected(&frontend.shell_controller);
-        let picked = platform
+        let picked = config
             .game_config()
             .and_then(|config| frontend.mods.picked_mod(&config.paths, selected));
         let Some((title, dir)) = picked else {
@@ -911,6 +921,7 @@ impl App {
     /// the page's name dialog first.
     fn make_new_mod(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
@@ -920,10 +931,10 @@ impl App {
         saved_games: &SavedGamesPage,
         name: &str,
     ) {
-        let Some(config) = platform.game_config() else {
+        let Some(game_config) = config.game_config() else {
             return;
         };
-        let paths = &config.paths;
+        let paths = &game_config.paths;
         let mods_dir = paths.mods_dir();
         crate::app::mods::prepare_folder(&mods_dir);
         // The game folder with no mod on it, whatever this run plays: the
@@ -961,7 +972,7 @@ impl App {
         #[cfg(target_os = "android")]
         let _ = crate::app::mods::ensure_mod_id(&made.dir);
         Self::select_installed_mod(
-            platform.game_config(),
+            config.game_config(),
             saved_games,
             frontend,
             movies,
@@ -1172,6 +1183,7 @@ impl App {
                 };
                 Self::make_new_mod(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &state.movies,
@@ -1184,6 +1196,7 @@ impl App {
             }
             crate::app::mods::NameDialog::Rename(from) => Self::rename_mod(
                 &state.platform,
+                &state.config,
                 &state.renderer,
                 &mut state.frontend,
                 &state.movies,
@@ -1205,6 +1218,7 @@ impl App {
     #[cfg(target_os = "android")]
     fn rename_mod(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
@@ -1215,10 +1229,10 @@ impl App {
         from: &str,
         typed: &str,
     ) {
-        let Some(config) = platform.game_config() else {
+        let Some(game_config) = config.game_config() else {
             return;
         };
-        let mods_dir = config.paths.mods_dir();
+        let mods_dir = game_config.paths.mods_dir();
         let name = typed.trim();
         if name.is_empty() || name == from {
             return;
@@ -1247,9 +1261,10 @@ impl App {
         log::info!("Mods: renamed {from} to {name}");
         set_mod_name(&mods_dir.join(name), name);
         let _ = crate::util::mod_actions::forget(from, "");
-        if config.paths.mod_name() == Some(from) {
+        if game_config.paths.mod_name() == Some(from) {
             let _ = Self::keep_mod_choice(
                 platform,
+                config,
                 renderer,
                 frontend,
                 process_assets,
@@ -1258,7 +1273,7 @@ impl App {
                 Some(name),
             );
         }
-        Self::select_installed_mod(platform.game_config(), saved_games, frontend, movies, name);
+        Self::select_installed_mod(config.game_config(), saved_games, frontend, movies, name);
     }
 
     /// Android: paints the name dialog over the finished page, in the same
@@ -1473,6 +1488,7 @@ impl App {
     /// none: it only becomes the choice for the next start.
     fn use_picked_mod(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -1488,6 +1504,7 @@ impl App {
         if mods.in_use(row) {
             Self::keep_mod_choice(
                 platform,
+                config,
                 renderer,
                 frontend,
                 process_assets,
@@ -1521,6 +1538,7 @@ impl App {
     /// notice names the file.
     fn keep_mod_choice(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -1528,7 +1546,7 @@ impl App {
         options_profile: &RetailOptionsProfile,
         folder: Option<&str>,
     ) -> bool {
-        let kept = match platform.game_config() {
+        let kept = match config.game_config() {
             Some(config) => frontend.mods.keep_choice(&config.paths, folder),
             None => Err(std::io::Error::other("no config was read")),
         };
@@ -1556,6 +1574,7 @@ impl App {
     /// this copy is gone (`app::restart`).
     pub(super) fn answer_mod_restart(
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
@@ -1573,6 +1592,7 @@ impl App {
         }
         if Self::keep_mod_choice(
             platform,
+            config,
             renderer,
             frontend,
             process_assets,
@@ -1586,6 +1606,7 @@ impl App {
             Self::close_mods_page(frontend);
             Self::confirm_quit(
                 platform,
+                config,
                 renderer,
                 diag,
                 frontend,

@@ -402,7 +402,7 @@ impl WolCapture {
         let options = crate::app::shell_wol::test_service_matchbot_options(
             &state.frontend,
             &state.maps,
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.match_state,
             &state.process_assets,
             NICKNAME,
@@ -650,7 +650,7 @@ impl WolCapture {
         let mut options = crate::app::shell_wol::test_service_matchbot_options(
             &state.frontend,
             &state.maps,
-            state.platform.game_config(),
+            state.config.game_config(),
             &state.match_state,
             &state.process_assets,
             PEER,
@@ -754,7 +754,7 @@ impl WolCapture {
             self.event(frame, json!({"host C0": text}));
             options.launch.selected_map_file = Some(QC_HOST_MAP.to_owned());
             options.map_metadata = crate::app::shell_network_setup::local_map_metadata(
-                state.platform.game_config(),
+                state.config.game_config(),
                 state.maps.catalog(),
                 &state.process_assets,
                 QC_HOST_MAP,

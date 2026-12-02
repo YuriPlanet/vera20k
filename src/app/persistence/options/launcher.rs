@@ -106,6 +106,7 @@ pub(crate) fn launcher_dialog_from_profile(
 /// [`apply_volume`] so a forged or stale audio event stores nothing.
 pub(crate) fn dispatch_launcher_preview_event(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -173,6 +174,7 @@ pub(crate) fn dispatch_launcher_preview_event(
             settings.tick_box(id, on);
             apply_box(
                 platform,
+                config,
                 renderer,
                 frontend,
                 maps,
@@ -209,6 +211,7 @@ pub(crate) fn dispatch_launcher_preview_event(
 /// A VERA box's change beyond the profile value it stores.
 fn apply_box(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -237,7 +240,7 @@ fn apply_box(
             settings,
         ),
         C::LockCursor => platform.choose_cursor_lock(on),
-        C::VeraIcon => show_vera_icon(platform, settings, on),
+        C::VeraIcon => show_vera_icon(platform, config, settings, on),
         C::VSync => App::sync_present_mode(platform, &mut renderer.gpu, settings),
         // Live state only; no profile stores it, so each launch starts hidden.
         C::PerformanceStats => renderer.performance_overlay.set_visible(on),
@@ -267,6 +270,7 @@ fn apply_box(
 /// starts with the program's own.
 fn show_vera_icon(
     platform: &crate::app::PlatformState,
+    config: &crate::app::config::Config,
     profile: &RetailOptionsProfile,
     vera_icon: bool,
 ) {
@@ -276,7 +280,7 @@ fn show_vera_icon(
     // window below and keeps its own write timing.
     #[cfg(target_os = "android")]
     {
-        crate::app::persistence::options::persist_options_profile(platform, profile);
+        crate::app::persistence::options::persist_options_profile(config, profile);
         crate::util::app_icon::apply(vera_icon);
     }
     #[cfg(not(target_os = "android"))]
@@ -284,7 +288,7 @@ fn show_vera_icon(
     if platform.window.is_visible() == Some(false) {
         return;
     }
-    let ra2_dir = platform
+    let ra2_dir = config
         .game_config()
         .map(|config| config.paths.ra2_dir.as_path());
     if let Some(icon) = crate::app::window_icon::WindowIcon::chosen(vera_icon, ra2_dir) {
@@ -384,6 +388,7 @@ fn apply_launcher_parent(
 /// final write. Keyboard then rebuilds a fresh primary without writing.
 pub(crate) fn dispatch_launcher_parent_result(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -408,12 +413,13 @@ pub(crate) fn dispatch_launcher_parent_result(
     drop(dialog);
     match result {
         LauncherParentResult::Back | LauncherParentResult::Terminal => {
-            super::persist_options_profile(platform, settings);
+            super::persist_options_profile(config, settings);
         }
         LauncherParentResult::Keyboard => {
             use crate::ui::shell::keyboard::KeyboardParent;
             crate::app::input::keyboard::open(
                 platform,
+                config,
                 renderer,
                 frontend,
                 match_state,
@@ -442,8 +448,8 @@ pub(crate) fn dispatch_launcher_parent_result(
         // VERA's own. Written first: Use This Mod leaves the game from the
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
-            super::persist_options_profile(platform, settings);
-            App::open_mods_page(platform.game_config(), &renderer.gpu, frontend);
+            super::persist_options_profile(config, settings);
+            App::open_mods_page(config.game_config(), &renderer.gpu, frontend);
         }
     }
 }

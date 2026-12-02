@@ -240,6 +240,7 @@ pub(crate) enum ContextClick {
 /// clicks instead.
 pub(crate) fn try_queue_context_order(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -253,6 +254,7 @@ pub(crate) fn try_queue_context_order(
     let mut selects = false;
     if queue_context_order(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -277,6 +279,7 @@ pub(crate) fn try_queue_context_order(
 /// answered Select or 0 ([`LeftRelease::Select`]).
 fn queue_context_order(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -330,7 +333,7 @@ fn queue_context_order(
         .unwrap_or_default();
     let translucent_viewer = match_state.sim_runtime.runtime().and_then(|rt| {
         crate::app::presentation::instances::translucent_fog_viewer(
-            platform,
+            config,
             match_state,
             &rt.simulation,
         )

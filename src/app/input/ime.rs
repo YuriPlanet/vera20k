@@ -657,7 +657,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
             } else {
                 let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::App::handle_saved_seed_browser_key(
-                    state.platform.game_config(),
+                    state.config.game_config(),
                     &state.renderer,
                     &mut state.frontend,
                     &state.maps,

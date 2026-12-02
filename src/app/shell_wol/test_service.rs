@@ -354,7 +354,7 @@ fn host_options(
     }
     launch.selected_map_file = Some(file.clone());
     let map_metadata = crate::app::shell_network_setup::local_map_metadata(
-        state.platform.game_config(),
+        state.config.game_config(),
         state.maps.catalog(),
         &state.process_assets,
         &file,
@@ -815,7 +815,7 @@ fn match_requested(state: &mut AppState) {
     let options = match matchbot_options(
         &state.frontend,
         &state.maps,
-        state.platform.game_config(),
+        state.config.game_config(),
         &state.match_state,
         &state.process_assets,
         &local,

@@ -33,6 +33,7 @@ const WIDE_SCORE_PLACE: RectPx = RectPx::new(0, 0, 632, 568);
 
 pub(crate) fn render_coop_score<R>(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     frontend: &mut FrontendState,
     maps: &mut Maps,
@@ -72,6 +73,7 @@ pub(crate) fn render_coop_score<R>(
             let preview = layout.control_rect(PREVIEW).unwrap_or_default();
             ensure_map_preview_texture(
                 platform,
+                config,
                 renderer,
                 frontend,
                 maps,

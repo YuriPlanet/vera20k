@@ -298,7 +298,7 @@ impl WolCapture {
                 session.choose_network_row_kind(1, NetworkRowKind::Open)?;
                 setup_requests(&mut state.frontend.network_setup_protocol);
                 crate::app::shell_network_setup::poll(
-                    &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &state.maps,
@@ -458,7 +458,7 @@ impl WolCapture {
             "Accept did not send A1"
         );
         let options = unverified_host_options(
-            state.platform.game_config(),
+            state.config.game_config(),
             state.maps.catalog(),
             &state.match_state.session,
             &state.process_assets,
@@ -556,7 +556,7 @@ impl WolCapture {
             }
             WolTarget::ClanChooseMap => {
                 crate::app::shell_network_setup::open_choose_map(
-                    &state.platform,
+                    &state.config,
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.maps,

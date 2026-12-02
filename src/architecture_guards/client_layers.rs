@@ -95,12 +95,12 @@ enum Layer {
     /// match, beacons, narrative sync, scenario pause, match audio,
     /// diagnostics and bootstrap), and the network setup vocabulary.
     Match,
-    /// One-job owners and shared vocabulary: settings, diagnostics, the
-    /// platform and the OS glue it holds or calls (the quit guard, the macOS
-    /// pointer), renderer, audio runtime, strings, process assets, rules
-    /// parts, the process leaves, mods, maps, the movie player, the credits
-    /// roll and the Movies & Credits page's state, shell layout, multiplayer,
-    /// `types.rs` and the browser glue.
+    /// One-job owners and shared vocabulary: settings, the config,
+    /// diagnostics, the platform and the OS glue it holds or calls (the quit
+    /// guard, the macOS pointer), renderer, audio runtime, strings, process
+    /// assets, rules parts, the process leaves, mods, maps, the movie player,
+    /// the credits roll and the Movies & Credits page's state, shell layout,
+    /// multiplayer, `types.rs` and the browser glue.
     Leaf,
     /// `render/` and the browser GPU files it calls.
     Render,

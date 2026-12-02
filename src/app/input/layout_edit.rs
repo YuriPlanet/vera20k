@@ -130,6 +130,7 @@ pub(crate) fn active(presentation: &MatchPresentationState) -> bool {
 /// exists in a match only.
 pub(crate) fn toggle(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -142,6 +143,7 @@ pub(crate) fn toggle(
     if active(&match_state.match_presentation) {
         finish(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -220,6 +222,7 @@ pub(crate) fn start(
 /// Esc while the mode is on: leave it without saving.
 pub(crate) fn cancel(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -231,6 +234,7 @@ pub(crate) fn cancel(
 ) {
     finish(
         platform,
+        config,
         renderer,
         diag,
         frontend,
@@ -247,6 +251,7 @@ pub(crate) fn cancel(
 /// the mode started from.
 fn finish(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -264,7 +269,11 @@ fn finish(
     presentation.dialog_ui.close(EDIT_DIALOG);
     let changed = presentation.player_layout_text != edit.before;
     if edit.leave(&mut presentation.player_layout_text, save) {
-        crate::app::presentation::player_layout::write(platform, &match_state.match_presentation);
+        crate::app::presentation::player_layout::write(
+            platform,
+            config,
+            &match_state.match_presentation,
+        );
     } else if changed {
         // The parts go back where the mode found them.
         relayout(
@@ -660,6 +669,7 @@ fn pressed_button(presentation: &MatchPresentationState) -> Option<EditButton> {
 /// under the cursor. Letting go over the held button runs it.
 pub(crate) fn mouse(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
@@ -714,6 +724,7 @@ pub(crate) fn mouse(
     match ran {
         Some(EditButton::Save) => finish(
             platform,
+            config,
             renderer,
             diag,
             frontend,

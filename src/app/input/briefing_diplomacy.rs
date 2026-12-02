@@ -87,6 +87,7 @@ fn role_rows(sim: &Simulation) -> Vec<RoleRow> {
 /// Houses. Use the same command projection as ordinary in-game controls.
 pub(crate) fn open(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
@@ -149,6 +150,7 @@ pub(crate) fn open(
     match_state.match_presentation.restate_text = lines.join("\n");
     App::enter_in_game_menu_state(
         platform,
+        config,
         renderer,
         frontend,
         match_state,

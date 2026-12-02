@@ -588,6 +588,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     } else if from_browser {
         crate::app::App::finish_saved_game_load(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &mut state.frontend,
             &mut state.saved_games,

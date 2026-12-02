@@ -1034,6 +1034,7 @@ pub(crate) fn mouse_button(
     if let Some((node, right)) = fired
         && !apply_sw(
             &mut state.platform,
+            &state.config,
             &state.renderer,
             &state.diag,
             &mut state.frontend,
@@ -1201,6 +1202,7 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
 fn apply_result(state: &mut AppState, id: u16, right: bool) {
     if command_bar::apply(
         &mut state.platform,
+        &state.config,
         &mut state.renderer,
         &state.diag,
         &mut state.frontend,
@@ -1255,6 +1257,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
             let tab = SidebarTab::all()[(id - ID_TAB_BASE) as usize];
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1280,6 +1283,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         ID_DIPLOMACY => {
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1296,6 +1300,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         ID_OPTIONS => {
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1312,6 +1317,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         ID_REPAIR => {
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1337,6 +1343,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         ID_SELL => {
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
+                &state.config,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
@@ -1396,6 +1403,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
             if let Some(action) = action {
                 crate::app::input::dispatch::apply_sidebar_action(
                     &mut state.platform,
+                    &state.config,
                     &state.renderer,
                     &state.diag,
                     &mut state.frontend,
@@ -1421,6 +1429,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
 #[cfg(feature = "phobos")]
 fn apply_sw(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     frontend: &mut FrontendState,
@@ -1462,6 +1471,7 @@ fn apply_sw(
     if let Some(section) = section {
         crate::app::input::dispatch::apply_sidebar_action(
             platform,
+            config,
             renderer,
             diag,
             frontend,
@@ -1481,6 +1491,7 @@ fn apply_sw(
 #[cfg(not(feature = "phobos"))]
 fn apply_sw(
     _: &mut PlatformState,
+    _: &crate::app::config::Config,
     _: &RendererState,
     _: &crate::app::diagnostics::state::DiagnosticsState,
     _: &mut FrontendState,
