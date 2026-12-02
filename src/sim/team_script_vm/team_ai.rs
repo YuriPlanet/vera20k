@@ -48,6 +48,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::actions::patrol_scan_due;
 use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::follow_friendlies::team_follow_friendly_center;
+use crate::sim::team_script_vm::membership::destroy_team;
 use crate::sim::team_script_vm::orders::team_member_clear_target;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
 use crate::sim::team_script_vm::orders::team_member_set_destination;
@@ -567,7 +568,17 @@ impl Simulation {
                     frame_effects,
                 );
             }
-            self.destroy_team(team_id, rules, frame_effects);
+            destroy_team(
+                &mut self.substrate,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                team_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
             return;
         }
         // The head member's warp-in (`vt+0x1D8`, Techno `+0x271`).
@@ -685,7 +696,17 @@ impl Simulation {
                         frame_effects,
                     );
                 }
-                self.destroy_team(team_id, rules, frame_effects);
+                destroy_team(
+                    &mut self.substrate,
+                    &self.session,
+                    &self.object_placement_scope,
+                    &mut self.team_script_vm,
+                    &self.houses,
+                    &mut self.trigger_runtime,
+                    team_id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
                 return false;
             }
         } else {

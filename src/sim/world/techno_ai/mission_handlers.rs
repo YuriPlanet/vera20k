@@ -7,6 +7,7 @@ use super::{Simulation, can_acquire_target};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_entry::foot_enter_battle_bunker;
 use crate::sim::building_entry::foot_enter_bio_reactor;
 use crate::sim::building_entry::foot_enter_nearest_occupiable;
@@ -39,6 +40,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::begin_slave_hunt;
+use crate::sim::slave_manager::infantry_mission_harvest;
 use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -49,6 +51,7 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::unit_repair_seek::unit_mission_repair;
 use crate::sim::world::world_spawn::building_enter_idle_mode;
@@ -1012,7 +1015,34 @@ pub(crate) fn dispatch_foot_mission(
         // `InfantryClass::Mission_Harvest @ 0x00522E70` (Infantry `vt+0x224`),
         // the slave's dig (`sim::slave_manager`).
         (EntityCategory::Infantry, Some(MissionType::Harvest)) => {
-            match sim.infantry_mission_harvest(id, rules, ctx.overlay_registry, &mut ctx.effects)? {
+            let harvest = infantry_mission_harvest(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                id,
+                rules,
+                ctx.overlay_registry,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            match harvest? {
                 (delay, true) => MissionHandlerEvaluation::queue(delay, MissionType::Guard),
                 (delay, false) => MissionHandlerEvaluation::cadence(delay),
             }
@@ -2675,8 +2705,28 @@ pub(super) fn evaluate_foot_area_guard(
         );
         return MissionHandlerEvaluation::cadence(1);
     }
-    if let Some(head) = foot_building_entry_head(sim, rules, id, MissionType::AreaGuard, ctx) {
-        return head;
+    if foot_building_entry_head(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
+        rules,
+        id,
+    ) {
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        return foot_building_entry_cadence(
+            &sim.substrate.entities,
+            rules,
+            id,
+            MissionType::AreaGuard,
+        );
     }
     area_guard_navigation_head(
         &sim.substrate.entities,
@@ -2926,77 +2976,97 @@ pub(super) fn evaluate_foot_area_guard(
 /// once a garrison seek has commenced it. `+0x691` (vt+0x34C) follows,
 /// seeking across the entire Building registry for script64's civilian
 /// garrison teams (`sim::building_entry`).
+///
+/// Answers whether a seek ran. Its notes are left for the caller, which
+/// applies them and then answers [`foot_building_entry_cadence`], as the
+/// seek's own calls finish before gamemd reads the mission.
 fn foot_building_entry_head(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &AresTunnels,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    let latches = entity.seldom.building_entry;
+    if latches.should_enter_absorber() {
+        let _ = foot_enter_bio_reactor(
+            &mut *substrate,
+            interner,
+            terrain_objects,
+            session,
+            alliances,
+            &mut *lifecycle_test_events,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            ares_tunnels,
+            id,
+            rules,
+        );
+    } else if latches.should_enter_occupiable() {
+        let _ = foot_enter_battle_bunker(
+            playfield_bounds,
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map.resolved_terrain.as_ref(),
+            map.overlay_grid.as_ref(),
+            id,
+            rules,
+        );
+    } else if latches.should_enter_nearest_occupiable() {
+        let _ = foot_enter_nearest_occupiable(
+            playfield_bounds,
+            &mut substrate.entities,
+            &mut substrate.call_follow_ups,
+            &substrate.voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            alliances,
+            houses,
+            map,
+            id,
+            rules,
+        );
+    } else {
+        return false;
+    }
+    true
+}
+
+/// The building-entry head's answer once its seek's notes are applied: the
+/// then-current mission's `ftol(Rate × 900)` (`0x005B3A00`), `mission`'s
+/// when the object has none.
+fn foot_building_entry_cadence(
+    entities: &crate::sim::entity_store::EntityStore,
     rules: &RuleSet,
     id: u64,
     mission: MissionType,
-    ctx: &mut super::ObjectAiCtx<'_>,
-) -> Option<MissionHandlerEvaluation> {
-    let latches = sim.substrate.entities.get(id)?.seldom.building_entry;
-    if latches.should_enter_absorber() {
-        let _ = foot_enter_bio_reactor(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_tunnels,
-            id,
-            rules,
-        );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    } else if latches.should_enter_occupiable() {
-        let _ = foot_enter_battle_bunker(
-            sim.playfield_bounds(),
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            id,
-            rules,
-        );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    } else if latches.should_enter_nearest_occupiable() {
-        let _ = foot_enter_nearest_occupiable(
-            sim.playfield_bounds(),
-            &mut sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            &sim.map,
-            id,
-            rules,
-        );
-        sim.apply_call_follow_ups(rules, &mut ctx.effects);
-    } else {
-        return None;
-    }
-    let current = sim
-        .substrate
-        .entities
+) -> MissionHandlerEvaluation {
+    let current = entities
         .get(id)
         .and_then(|entity| entity.mission.current().known())
         .unwrap_or(mission);
-    Some(MissionHandlerEvaluation::cadence(mission_cadence(
-        rules, current,
-    )))
+    MissionHandlerEvaluation::cadence(mission_cadence(rules, current))
 }
 
 /// `FootClass::Mission_Guard` 0x004D5070, the body Guard(5) and Sticky(6) share.
@@ -3050,8 +3120,23 @@ pub(super) fn evaluate_foot_guard_cadence(
     mission: MissionType,
     ctx: &mut super::ObjectAiCtx<'_>,
 ) -> MissionHandlerEvaluation {
-    if let Some(head) = foot_building_entry_head(sim, rules, id, mission, ctx) {
-        return head;
+    if foot_building_entry_head(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_tunnels,
+        rules,
+        id,
+    ) {
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
+        return foot_building_entry_cadence(&sim.substrate.entities, rules, id, mission);
     }
     // FootGuard4D50DB: a held Target takes the HoverAttack arm (4D51E0);
     // none, the adjacency scan and idle action. Both precede the rearm-timer

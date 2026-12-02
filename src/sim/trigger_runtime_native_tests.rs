@@ -5,6 +5,7 @@ use super::*;
 
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
 use crate::sim::trigger_runtime::events::has_occurred;
 use crate::sim::trigger_runtime::events::register_live_trigger_event;
@@ -3208,7 +3209,31 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
             SimRng::from_native_state_hex_for_test(rng_before["mapgen"].as_str().unwrap());
         let (added, add_draws) = crate::sim::rng::trace_draws(|| {
             sim.with_object_placement_scope(|sim| {
-                sim.team_add_member(team, member, false, &rules, &mut FrameEffects::default())
+                team_add_member(
+                    sim.playfield_bounds(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.object_placement_scope,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.team_script_vm,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.ares_firestorm,
+                    &mut sim.trigger_runtime,
+                    team,
+                    member,
+                    false,
+                    &rules,
+                )
             })
         });
         assert_eq!(i32::from(added), integer(&control["added_al"]), "{input}");

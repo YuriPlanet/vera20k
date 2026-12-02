@@ -596,6 +596,8 @@ pub(crate) use display_registry::picture_draw_order;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use display_registry::resubmit_entity_display_for_test;
 pub(crate) use expiry_listeners::ExpiryListeners;
+pub(crate) use fly_landing::ares_hunter_seeker_reacquire;
+pub(crate) use fly_landing::ares_hunter_seeker_resume;
 pub(crate) use fly_orders::aircraft_edge_cell;
 pub(crate) use fly_orders::aircraft_house_waypoint_edge;
 pub(crate) use fly_orders::aircraft_locomotor_move_to;
@@ -619,6 +621,7 @@ pub(crate) use house_base::house_grinders;
 pub(crate) use house_base::house_occupiables;
 pub(crate) use house_base::house_random_cell_in_zone;
 pub(crate) use house_base::house_return_cell;
+#[cfg(test)]
 pub(crate) use house_base::trigger_auto_base_building;
 pub(crate) use house_defeat::civilian_side_house;
 #[cfg(test)]
@@ -803,6 +806,7 @@ pub(crate) use sinking::begin_ship_sinking;
 pub(crate) use spotlight::SpotlightStore;
 #[cfg(test)]
 pub(crate) use spotlight::building_spotlight;
+pub(crate) use spotlight::construct_spotlight;
 pub(crate) use spotlight::set_spotlight_behavior;
 pub(crate) use spotlight::spotlight_object_coord;
 pub(crate) use spotlight::validate_restored_spotlights;

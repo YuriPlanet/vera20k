@@ -1089,7 +1089,30 @@ mod receiver {
                         .unwrap()
                         .archive_target()
                 });
-                self.techno_reactivate(target, rules, effects);
+                crate::sim::powered_unit::techno_reactivate(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.object_placement_scope,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_firestorm,
+                    &self.ares_tunnels,
+                    &self.trigger_runtime,
+                    target,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
                 if let Some(focus) = focus {
                     self.substrate
                         .entities

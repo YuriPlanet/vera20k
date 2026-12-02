@@ -37,6 +37,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::aircraft_fire_location::fire_location_center;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::object_entry::aircraft_can_enter;
@@ -82,6 +83,14 @@ impl Simulation {
     }
 }
 
+/// Whether the hunter `id` holds a Target (`+0x2B4`), which its landing
+/// and Process block test before and after the search (1004D8A0).
+fn hunter_has_target(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .is_some_and(|entity| entity.attack_target.target().is_some())
+}
+
 pub(super) fn fly_building_at(
     occupancy: &OccupancyGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -95,93 +104,117 @@ pub(super) fn fly_building_at(
     occupancy.first_building_on_layer(x as u16, y as u16, MovementLayer::Ground)
 }
 
-impl Simulation {
-    /// Ares 3.0 FlyLocomotionClass_UpdateLanding 1004D8A0 (hook 0x4CE85A)
-    /// replaces a `HunterSeeker=` type's landing (to 0x4CE852): it never
-    /// lands. Without a Target (+0x2B4) it asks Acquire_Hunter_Seeker_Target
-    /// (Fly vt+0x94, [`crate::sim::hunter_seeker::acquire_hunter_seeker_target`]); when that
-    /// finds one, the Fly stops landing (+0x51) and takes the type's flight
-    /// level (vt+0xBC into +0x38), the hunter sends NotifyUnlink to its first
-    /// contact (vt+0x274(3)), queues Attack (vt+0x1E8(1, 0)) and commences
-    /// it (vt+0x1EC). Process (1004D7A0, hook 0x4CCB84) runs the same block.
-    pub(crate) fn ares_hunter_seeker_reacquire(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::sim::mission::{MissionId, MissionType};
-        let has_target = |sim: &Self| {
-            sim.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.attack_target.target().is_some())
-        };
-        if has_target(self) {
-            return;
-        }
-        acquire_hunter_seeker_target(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &mut self.scenario_rng,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            id,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, frame_effects);
-        if !has_target(self) {
-            return;
-        }
-        let flight_level = self.substrate.entities.get(id).map_or(0, |entity| {
-            air_movement::type_flight_level(entity, Some((rules, &self.interner)))
-        });
-        if let Some(fly) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
-            .and_then(|locomotor| locomotor.fly_runtime_mut())
-        {
-            fly.resume_hunt(flight_level);
-        }
-        crate::sim::radio::transmit_object_message_to_contact(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &self.houses,
-            &self.ares_tunnels,
-            &self.terrain_objects,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            &mut self.lifecycle_test_events,
-            id,
-            crate::sim::radio::RadioMessage::Break,
-            rules,
-        );
-        let frame = self.session.binary_frame();
-        let _ = mission_queue_exact(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            id,
-            MissionId::from_known(MissionType::Attack),
-            0,
-            frame,
-            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-        );
-        let _ = self.substrate.mission_commence_exact(id, frame);
+/// Ares 3.0 FlyLocomotionClass_UpdateLanding 1004D8A0 (hook 0x4CE85A)
+/// replaces a `HunterSeeker=` type's landing (to 0x4CE852): it never
+/// lands. Without a Target (+0x2B4) it asks Acquire_Hunter_Seeker_Target
+/// (Fly vt+0x94, [`crate::sim::hunter_seeker::acquire_hunter_seeker_target`]); when that
+/// finds one, the Fly stops landing (+0x51) and takes the type's flight
+/// level (vt+0xBC into +0x38), the hunter sends NotifyUnlink to its first
+/// contact (vt+0x274(3)), queues Attack (vt+0x1E8(1, 0)) and commences
+/// it (vt+0x1EC). Process (1004D7A0, hook 0x4CCB84) runs the same block.
+///
+/// Answers whether it asked. What the search leaves is left for the
+/// caller, which applies it and then calls
+/// [`Self::ares_hunter_seeker_resume`] for the rest of the block.
+pub(crate) fn ares_hunter_seeker_reacquire(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if hunter_has_target(entities, id) {
+        return false;
     }
+    acquire_hunter_seeker_target(
+        entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        &mut *rng,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        id,
+        rules,
+    );
+    true
+}
 
+/// The rest of [`Self::ares_hunter_seeker_reacquire`]'s block once what
+/// the search left is applied: with a Target now, the Fly stops landing
+/// and takes the flight level, the hunter sends NotifyUnlink to its
+/// first contact, and queues and commences Attack (1004D8A0).
+pub(crate) fn ares_hunter_seeker_resume(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    use crate::sim::mission::{MissionId, MissionType};
+    if !hunter_has_target(&substrate.entities, id) {
+        return;
+    }
+    let flight_level = substrate.entities.get(id).map_or(0, |entity| {
+        air_movement::type_flight_level(entity, Some((rules, interner)))
+    });
+    if let Some(fly) = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.fly_runtime_mut())
+    {
+        fly.resume_hunt(flight_level);
+    }
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut *substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        &mut *lifecycle_test_events,
+        id,
+        crate::sim::radio::RadioMessage::Break,
+        rules,
+    );
+    let frame = binary_frame;
+    let _ = mission_queue_exact(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        interner,
+        houses,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
+        id,
+        MissionId::from_known(MissionType::Attack),
+        0,
+        frame,
+        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+    );
+    let _ = substrate.mission_commence_exact(id, frame);
+}
+
+impl Simulation {
     /// Fly takeoff (`0x004CE696..0x004CE6DF`) and landing (`0x004CE8AF`)
     /// use height over the structural deck when the aircraft has reached it.
     /// The stock landing branch also subtracts the rise for OnBridge owners.
@@ -231,7 +264,35 @@ impl Simulation {
                 .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
                 .is_some_and(|object| object.hunter_seeker)
         {
-            self.ares_hunter_seeker_reacquire(id, rules, frame_effects);
+            if ares_hunter_seeker_reacquire(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &self.house_alliances,
+                &self.houses,
+                &self.map,
+                id,
+                rules,
+            ) {
+                self.apply_call_follow_ups(rules, frame_effects);
+                ares_hunter_seeker_resume(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &self.houses,
+                    &self.map,
+                    &self.ares_tunnels,
+                    self.session.binary_frame(),
+                    id,
+                    rules,
+                );
+            }
             return;
         }
         let entity = self

@@ -56,7 +56,10 @@ pub(crate) use actions::team_assign_mission_target;
 pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_leader;
 pub(crate) use actions::team_scan_limit;
+pub(crate) use membership::destroy_team;
 pub(crate) use membership::leave_team;
+pub(crate) use membership::suspend_teams_for_base_defense;
+pub(crate) use membership::team_add_member;
 #[cfg(test)]
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_has_entered_map;

@@ -1309,7 +1309,8 @@ impl Simulation {
                 let type_id = self
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
-                self.destroy_teams_of_type(type_id, rules, frame_effects);
+                self.destroy_teams_of_type(type_id, rules);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             104 => {
                 //6DF562 ->6F1F30 ->6EF5F0: signed+90 writes each member's

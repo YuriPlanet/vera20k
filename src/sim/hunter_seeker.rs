@@ -15,6 +15,8 @@ use crate::sim::superweapon::ares_house_relation;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::ares_hunter_seeker_reacquire;
+use crate::sim::world::ares_hunter_seeker_resume;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::map_coordinates_legal;
 
@@ -265,7 +267,35 @@ impl crate::sim::world::Simulation {
         if lost {
             let _ = self.assign_target_represented(id, None, rules, effects);
         }
-        self.ares_hunter_seeker_reacquire(id, rules, effects);
+        if ares_hunter_seeker_reacquire(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            id,
+            rules,
+        ) {
+            self.apply_call_follow_ups(rules, effects);
+            ares_hunter_seeker_resume(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                &self.map,
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                id,
+                rules,
+            );
+        }
         true
     }
 }
