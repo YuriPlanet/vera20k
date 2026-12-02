@@ -767,3 +767,38 @@ fn a_large_sparse_graph_uses_by_name_alliances() {
         "a sparse graph needs no large bitmap"
     );
 }
+
+/// `Apply_Squad_Alliances` (0x0069B170) runs while Read_Scenario holds
+/// ScenarioInit, but its GameMode 4 pairs still take Make_Ally's live tail
+/// (`0x004F9C1F..0x004F9C28` skips the initialization bypass). The squad's
+/// humans ally, and the computer turns on them.
+#[test]
+fn wol_squad_alliances_run_make_ally_live_tail_inside_scenario_init() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("A", "Americans", true),
+            ("B", "Americans", true),
+            ("C", "Russians", false),
+        ],
+    );
+    for (id, name) in ids.iter().zip(["Ann", "Bob", "Cid"]) {
+        sim.houses
+            .get_mut(id)
+            .unwrap()
+            .initialize_scenario_name(name);
+    }
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.session
+        .install_wol_start(2, [vec!["Ann".into(), "Bob".into()], vec!["Cid".into()]]);
+    sim.with_object_placement_scope(|sim| sim.apply_squad_alliances(&rules, None));
+
+    assert_eq!(allies(&sim, "A"), set(&["B"]));
+    assert_eq!(allies(&sim, "B"), set(&["A"]));
+    // Make_Ally's live tail reached Computer_Paranoid for both humans; each
+    // pair direction runs it once.
+    assert_eq!(sim.houses[&ids[2]].grudge_scores().get(&ids[0]), Some(&2));
+    assert_eq!(sim.houses[&ids[2]].grudge_scores().get(&ids[1]), Some(&2));
+}
