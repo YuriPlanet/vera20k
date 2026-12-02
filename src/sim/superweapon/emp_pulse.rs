@@ -65,6 +65,7 @@ pub(super) fn launch(
     let ignore_range = emp.linked || emp.target_self;
     let target = (i32::from(cell.0), i32::from(cell.1));
     let super_target = sim
+        .map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
@@ -90,7 +91,7 @@ pub(super) fn launch(
             &sim.interner,
             &sim.session,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             rules,
@@ -129,7 +130,7 @@ pub(super) fn launch(
             &mut sim.substrate,
             &sim.interner,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             id,
             MissionType::Missile,

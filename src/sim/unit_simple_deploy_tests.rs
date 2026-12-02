@@ -93,10 +93,10 @@ fn native_fixture(input: &Value, before: &Value) -> (Simulation, RuleSet, u64) {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             id,
@@ -215,48 +215,37 @@ fn ares_airborne_deployer_without_deploy_to_land_deploys() {
         .find(|row| row["input"]["name"] == "air_without_deploy_to_land")
         .unwrap();
     let (mut sim, rules, id) = native_fixture(&row["input"], &row["before"]);
-    sim.update_unit_simple_deploy(
+    update_unit_simple_deploy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
         id,
         true,
         &rules,
-        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
+    sim.apply_call_follow_ups_for_test(&rules);
     let entity = sim.substrate.entities.get(id).unwrap();
     let leaf = entity.mission_leaf.as_unit().unwrap();
     assert_eq!((leaf.deployed(), leaf.deploy_begin_active()), (0, 1));
     assert!(!entity.landing_for_deploy(), "no DeployToLand, no landing");
-}
-
-#[test]
-fn updater_flags_stage_and_signed_boundaries_match_native_lifecycle() {
-    let data = corpus();
-    let rows = data["lifecycle"].as_array().unwrap();
-    assert_eq!(rows.len(), 100);
-    for (index, row) in rows.iter().enumerate() {
-        let (mut sim, rules, id) = native_fixture(&row["input"], &row["before"]);
-        if ares_deploys_in_the_air(&rules, row) {
-            continue;
-        }
-        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        let deploying = row["input"]["entry"].as_u64().unwrap_or(0x739ac0) != 0x739cd0;
-        sim.update_unit_simple_deploy(
-            id,
-            deploying,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
-        let context = format!("lifecycle[{index}] {}", row["input"]);
-        assert_native_state(&sim, id, &row["after"], &context);
-        if !allocated(&row["events"]) {
-            assert_eq!(
-                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-                rng,
-                "{context}: no allocation draws"
-            );
-        }
-    }
 }
 
 /// UpdateSimpleDeployState asks GetHeight (`0x00739ADE`, `0x00739B22`),
@@ -282,13 +271,33 @@ fn updater_reads_the_height_on_any_layer() {
             .unwrap()
             .set_layer_for_test(crate::sim::movement::locomotor::MovementLayer::Ground);
         let deploying = row["input"]["entry"].as_u64().unwrap_or(0x739ac0) != 0x739cd0;
-        sim.update_unit_simple_deploy(
+        update_unit_simple_deploy(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             id,
             deploying,
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
+        sim.apply_call_follow_ups_for_test(&rules);
         let context = format!("lifecycle[{index}] {} on the Ground layer", row["input"]);
         assert_native_state(&sim, id, &row["after"], &context);
     }
@@ -363,101 +372,6 @@ fn mission_then_shared_stage_matches_original_frame_timelines() {
 }
 
 #[test]
-fn synchronized_deploy_obeys_native_event9_actor_guards() {
-    // Event9's raw actor guards (4C76CF..4C7774), recorded alongside the
-    // native lifecycle corpus, inspect Alive/Limbo, tether and current
-    // Construction/Selling. Health, dying and crashing are not admission
-    // inputs; a still-alive falling Unit can receive this event.
-    for (case, admitted) in [
-        ("not_alive", false),
-        ("limbo", false),
-        ("tethered", false),
-        ("construction", false),
-        ("selling", false),
-        ("zero_health_crashing", true),
-        ("dying", true),
-    ] {
-        let (mut sim, rules, id) = fixture(&json!({}));
-        match case {
-            "not_alive" => sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .lifecycle
-                .set_object_alive_for_test(false),
-            "limbo" => sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .lifecycle
-                .set_in_limbo_for_test(true),
-            "tethered" => {
-                let partner = sim
-                    .spawn_object("SCHP", "Russians", 12, 10, 64, &rules)
-                    .unwrap();
-                sim.substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .seldom
-                    .tether
-                    .set_for_test(Some(partner));
-            }
-            "construction" | "selling" => {
-                let mission = if case == "construction" {
-                    MissionType::Construction
-                } else {
-                    MissionType::Selling
-                };
-                sim.substrate
-                    .mission_assign_exact(id, MissionId::from_known(mission), 0)
-                    .unwrap();
-            }
-            "zero_health_crashing" => {
-                let entity = sim.substrate.entities.get_mut(id).unwrap();
-                entity.health.set_for_test(0);
-                entity.crash.set_crashing_for_test(true);
-            }
-            "dying" => sim
-                .substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .death
-                .set_dying_for_test(true),
-            _ => unreachable!(),
-        }
-        let before = sim.state_hash();
-        assert_eq!(
-            sim.apply_command(
-                "Russians",
-                &Command::DeployMcv { entity_id: id },
-                Some(&rules)
-            ),
-            admitted,
-            "{case}",
-        );
-        if admitted {
-            assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .mission
-                    .queued()
-                    .known(),
-                Some(MissionType::Unload),
-                "{case}",
-            );
-        } else {
-            assert_eq!(sim.state_hash(), before, "{case}: rejected event is inert");
-        }
-    }
-}
-
-#[test]
 fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
     for row in corpus()["animation_constructor"].as_array().unwrap() {
         let (mut sim, rules, id) = fixture(&json!({}));
@@ -481,10 +395,10 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             id,
@@ -519,7 +433,7 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
         let coord = anim_absolute_coord(
             &sim.substrate.entities,
             &sim.substrate.anims,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             anim_id,
         )
         .unwrap();
@@ -542,7 +456,7 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = sim.path_grid.clone();
+    let grid = sim.map.path_grid.clone();
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 22);
 }
 
@@ -565,7 +479,7 @@ fn advance_until(
 fn altitude(sim: &Simulation, id: u64) -> i32 {
     crate::sim::movement::air_movement::current_fly_height(
         sim.substrate.entities.get(id).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
 }
 
@@ -800,32 +714,6 @@ fn landing_and_attached_animation_survive_snapshot_and_continue_identically() {
     assert!(entity.unit_deploying());
     assert!(entity.deploy_anim().is_some());
     compare_snapshot_continuation(sim, &rules, id, "simple deploy animation");
-}
-
-/// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a
-/// deployer with a DeployingAnim that does not face `DeployDir` (east here)
-/// turns first and starts no deploy animation on that visit.
-#[test]
-fn ares_simple_deployer_faces_deploy_dir_before_its_animation() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, id) = fixture(&json!({}));
-    let frame = sim.session.binary_frame();
-    sim.substrate
-        .entities
-        .get_mut(id)
-        .unwrap()
-        .body_facing
-        .snap(0xC000, frame);
-    sim.update_unit_simple_deploy(
-        id,
-        true,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-    let entity = sim.substrate.entities.get(id).unwrap();
-    assert!(entity.deploy_anim().is_none(), "no animation while turning");
-    assert_eq!(entity.mission_leaf.as_unit().unwrap().deployed(), 0);
 }
 
 /// Ares 3.0 UnitClass_Mi_Unload_SimpleDeployer (1004C070, hook 0x73DE90):

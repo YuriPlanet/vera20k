@@ -9,6 +9,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 /// first-AI/delay gates, sets inactive on a mismatch, and still runs this
 /// visit's frame work. The next visit retires it through ordinary UnInit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_visit() {
     let Some((mut root, mut art)) = retail_rules_and_art() else {
         return;
@@ -64,10 +65,10 @@ fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_v
         &mut sim.sound_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
         &mut sim.dirty_cells,
         &mut sim.alpha_shapes,
         &rules,
@@ -87,7 +88,7 @@ fn animated_tiberium_checks_live_cell_identity_after_delay_without_cutting_the_v
         &mut sim.substrate,
         &sim.interner,
         &mut sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         Some(owner),
         &rules
@@ -198,10 +199,10 @@ fn inactive_tiberium_anim_lands_before_retirement_without_an_ordinary_trailer() 
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,

@@ -65,6 +65,7 @@ impl SoundBoundary for Heard {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
     // Retail Tech Hospitals only grant passive self-heal. Author the active
     // Hospital arm and InitialAmmo through the actual scenario/type readers.

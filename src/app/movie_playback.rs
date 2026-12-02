@@ -504,6 +504,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_movie_soundtrack_feed_matches_external_packet_pcm() {
         let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

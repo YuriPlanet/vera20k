@@ -98,7 +98,7 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
         &loaded.projectiles,
         &loaded.waves,
         &loaded.houses,
-        loaded.smudge_grid.as_ref(),
+        loaded.map.smudge_grid.as_ref(),
         loaded.session.binary_frame(),
     )
     .unwrap()
@@ -135,7 +135,7 @@ fn pending_group_assignment_survives_save_and_commits_as_local_ingress() {
             &loaded.projectiles,
             &loaded.waves,
             &loaded.houses,
-            loaded.smudge_grid.as_ref(),
+            loaded.map.smudge_grid.as_ref(),
             loaded.session.binary_frame()
         )
         .unwrap()

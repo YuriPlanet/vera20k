@@ -103,6 +103,14 @@ const fn building_frame(band: HealthBand) -> u32 {
     }
 }
 
+/// How far right of its first pip's middle the middle of a unit bar's full
+/// row of `pips` pips lies. Under wheel zoom the strip keeps its pixels, grown
+/// by whole steps, and puts that middle where the world puts it
+/// (`ui_overlays`).
+pub(crate) fn unit_row_half_width(pips: u32) -> f32 {
+    UNIT_PIP_STEP as f32 * pips.saturating_sub(1) as f32 / 2.0
+}
+
 const BANDS: [HealthBand; 3] = [HealthBand::Green, HealthBand::Yellow, HealthBand::Red];
 
 /// `values[HEALTH]`: the row's pips (`max`) and how many are full (`value`).

@@ -3,7 +3,7 @@
 //! in the positive controls is authored [Harvest] Recruitable=yes. These are
 //! Rust composition regressions, not a joined original-executable replay.
 
-use super::{FrameEffects, SimSoundEvent, Simulation};
+use super::{SimSoundEvent, Simulation};
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -15,6 +15,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::team_script_vm::trigger_create_team;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_team_ai_registry;
@@ -114,10 +115,10 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
     let ore = overlays.id_for_name("TIB01").expect("retail ore overlay");
     for y in 10..=16 {
         for x in 17..=21 {
-            let grid = sim.overlay_grid.as_mut().unwrap();
+            let grid = sim.map.overlay_grid.as_mut().unwrap();
             grid.place_overlay(x, y, ore, 11);
             grid.recalculate_runtime_cell(
-                sim.resolved_terrain.as_mut().unwrap(),
+                sim.map.resolved_terrain.as_mut().unwrap(),
                 &overlays,
                 (x, y),
             );
@@ -184,7 +185,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
 impl Scene {
     fn frame(&mut self) {
         let commands = take_due_commands(&self.sim.session, &mut self.sim.pending_commands);
-        let grid = path_grid_snapshot(&self.sim.path_grid);
+        let grid = path_grid_snapshot(&self.sim.map.path_grid);
         self.sim.advance_tick(
             &commands,
             Some(&self.rules),
@@ -212,14 +213,19 @@ impl Scene {
     fn create_team(&mut self) -> u64 {
         // Enter the existing Action4 creator once all five are harvesting;
         // early Guard/Move recruitment would evade the Harvest admission.
-        self.sim
-            .trigger_create_team(
-                self.team_type,
-                &self.rules,
-                Some(&self.overlays),
-                &mut FrameEffects::default(),
-            )
-            .expect("authored TeamType and Country resolve")
+        trigger_create_team(
+            &self.sim.interner,
+            &self.sim.session,
+            &mut self.sim.object_placement_scope,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            &self.sim.map,
+            &mut self.sim.trigger_runtime,
+            self.team_type,
+            &self.rules,
+        )
+        .expect("authored TeamType and Country resolve")
     }
 
     fn recruit(&mut self, tagged: bool) {
@@ -342,6 +348,7 @@ impl Scene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
     let Some(mut s) = scene(true, true) else {
         return;
@@ -388,6 +395,7 @@ fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generated_slaves_without_a_team_tag_all_pass_to_the_killer() {
     let Some(mut s) = scene(true, false) else {
         return;

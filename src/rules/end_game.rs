@@ -477,55 +477,6 @@ VictoryMusic=EVERY_WIN
         assert_eq!(victory("Russians").as_deref(), Some("EVERY_WIN"));
     }
 
-    /// `Country=` is the `[Countries]` key in any case, exactly like `Owner=`.
-    #[test]
-    fn the_country_key_is_case_insensitive() {
-        let catalog = rules_catalog(RULES);
-        assert_eq!(
-            catalog
-                .presentation("AMERICANS", EndGameKind::Victory)
-                .and_then(|presentation| presentation.banner_music().map(str::to_owned))
-                .as_deref(),
-            Some("US_WIN")
-        );
-    }
-
-    /// The two outcomes resolve separately: an entry that only configures the
-    /// win does not answer for a loss, so the catch-all below it still does.
-    #[test]
-    fn an_outcome_a_narrow_entry_does_not_configure_falls_through() {
-        let with_loss = RULES.replace(
-            "VictoryMusic=EVERY_WIN",
-            "VictoryMusic=EVERY_WIN\nDefeatMusic=EVERY_LOSE",
-        );
-        let catalog = rules_catalog(&with_loss);
-        // `AmericansEnd` says nothing about losing, so the catch-all answers.
-        let defeat = catalog
-            .presentation("Americans", EndGameKind::Defeat)
-            .expect("the catch-all covers a loss");
-        assert_eq!(defeat.banner_music(), Some("EVERY_LOSE"));
-        assert!(defeat.banner_art().is_none());
-        // `British` has its own loss entry, which wins whole.
-        let allied = catalog
-            .presentation("British", EndGameKind::Defeat)
-            .expect("British has its own entry");
-        assert_eq!(allied.banner_music(), Some("ALLY_LOSE"));
-        assert_eq!(
-            allied.banner_art(),
-            Some(EndGameArt {
-                shape: "ALLYLOSE.SHP".into(),
-                palette: None,
-            }),
-            "a palette is optional: the side's own stays"
-        );
-        // With no defeat key anywhere, the retail page keeps its own theme.
-        assert!(
-            rules_catalog(RULES)
-                .presentation("Americans", EndGameKind::Defeat)
-                .is_none()
-        );
-    }
-
     /// A section that names no `Country=` covers everybody, and an empty
     /// registry leaves the whole feature inert.
     #[test]

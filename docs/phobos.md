@@ -19,23 +19,21 @@ match reach the same answer from the same rules, mode and map
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
 
-The rest needs a build with the `phobos` feature, which plays Phobos in every game:
+The rest is not ported yet, so no build has it. Its code is still behind
+`cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build
+behind the Phobos switch as it is ported.
 
-```sh
-cargo run --release --bin vera20k --features phobos
-```
-
-The capability is independent of Ares and NPatch: a Phobos build needs neither, since both are
+Phobos is independent of Ares and NPatch and needs neither, since both are
 in every build and a game's data switches them on ([Ares](ares.md),
 [NPatch](npatch.md)). Every implemented Phobos chain must keep working when Ares or NPatch
 plays, or the other capabilities are compiled in — the compatibility rule and the pattern for two
 extensions touching one native site are in
 [NPatch](npatch.md#cross-extension-compatibility).
 
-Phobos builds identify themselves in the window title, the startup log, and the build description
-drawn at the tactical view's top right during a match. That description is Phobos's own text: the
-product name, the version and the build-type warning derived exactly as `Phobos.version.h` derives
-them, so a Phobos build prints
+The unported code marks a Phobos build in the window title, the startup log, and the build
+description drawn at the tactical view's top right during a match. That description is Phobos's own
+text: the product name, the version and the build-type warning derived exactly as `Phobos.version.h`
+derives them, so a Phobos build prints
 
 ```
 Phobos v0.5.0.0-alpha1. Please test the build before shipping.

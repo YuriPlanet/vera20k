@@ -348,7 +348,7 @@ impl attack_mission::ExitHost for WorldExit<'_> {
         if let Some((rx, ry)) = aircraft_edge_cell(
             self.sim.playfield_bounds(),
             &mut self.sim.scenario_rng,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             edge,
         ) {
             self.sim.assign_aircraft_destination(

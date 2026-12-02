@@ -284,7 +284,7 @@ impl Simulation {
             &self.substrate.spotlights,
             &self.interner,
             &self.fog,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.power_states,
             self.session.binary_frame(),
             id,
@@ -495,14 +495,14 @@ impl Simulation {
             &mut self.substrate,
             &self.interner,
             &mut self.terrain_objects,
-            *self.object_placement_scope_depth,
+            self.object_placement_scope.depth(),
             &mut self.native_unique_ids,
             &mut self.lifecycle_test_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
-            self.smudge_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            self.map.smudge_grid.as_ref(),
             self.session.binary_frame(),
             parent_id,
             rules,
@@ -650,7 +650,7 @@ impl Simulation {
             &mut self.terrain_objects,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            self.map.smudge_grid.as_ref(),
             id,
         );
         self.substrate.spotlights.objects.remove(&id);
@@ -809,7 +809,7 @@ impl Simulation {
         };
         let parent_id = parent.stable_id();
         let parent_raw = raw(parent);
-        let parent_coord = coords(parent, self.resolved_terrain.as_ref());
+        let parent_coord = coords(parent, self.map.resolved_terrain.as_ref());
         let owner = parent.owner();
         let params = rules.general.spotlight;
         let mut lost_target = false;
@@ -878,7 +878,7 @@ impl Simulation {
                     .filter(|t| {
                         crate::util::native_x87::distance_3d_leptons(
                             parent_coord,
-                            coords(t, self.resolved_terrain.as_ref()),
+                            coords(t, self.map.resolved_terrain.as_ref()),
                         ) < params.movement_radius
                     })
                 {
@@ -917,8 +917,8 @@ impl Simulation {
                 &mut self.substrate.spotlights,
                 &self.interner,
                 &self.house_alliances,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 id,
                 1,
             );
@@ -934,8 +934,8 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.house_alliances,
-                self.resolved_terrain.as_ref(),
-                &self.shared_cell_dummy,
+                self.map.resolved_terrain.as_ref(),
+                &self.map.shared_cell_dummy,
                 coord,
                 owner,
             )
@@ -945,7 +945,7 @@ impl Simulation {
                     coord,
                     coords(
                         self.substrate.entities.get(candidate).unwrap(),
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                     ),
                 ) < threshold
             });

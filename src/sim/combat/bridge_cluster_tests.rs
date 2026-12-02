@@ -77,8 +77,8 @@ fn world(rules: &RuleSet, input: &Value) -> Simulation {
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.install_resolved_terrain_for_new_map(terrain);
-    *sim.bridge_state = Some(bridges);
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.bridge_state = Some(bridges);
+    *sim.map.overlay_grid = Some(overlays);
     sim.session
         .set_no_damage_for_test(input["no_damage"].as_bool().unwrap());
     sim

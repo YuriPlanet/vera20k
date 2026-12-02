@@ -208,7 +208,19 @@ impl Simulation {
         // Iterate the original payload, not the membership set: source order is
         // authoritative even though this sim layer stores only selected bits.
         for &stable_id in stable_ids {
-            self.try_select_object(stable_id, context.reborrow());
+            try_select_object(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                stable_id,
+                context.reborrow(),
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         true
     }
@@ -307,38 +319,45 @@ pub fn can_select_object(
         && !entity.is_warped_out()
 }
 
-impl Simulation {
-    /// Commit an input-admitted Techno selection through Object5F4520, then
-    /// its successful Techno6FBFD0..6FBFE4 Event33 callback (Steam gamemd).
-    /// The app's input ledger applies TechnoClass::Select's gate
-    /// ([`Self::techno_select_admits`]) and Unselect_All
-    /// ([`Self::select_unselects_all`]) before emitting the ordered Select
-    /// command. Keep the graphical-client B73550 gate there: replaying this
-    /// command must not depend on a renderer.
-    /// The MCV deploy and undeploy reselections still write the byte
-    /// directly ([`Selection::select`]) and raise no event 33.
-    pub(crate) fn try_select_object(
-        &mut self,
-        stable_id: u64,
-        mut context: super::super::UninitContext<'_>,
-    ) -> bool {
-        let selected = object_select(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.lifecycle_outputs,
-            &self.houses,
-            stable_id,
-            false,
-            context.reborrow(),
-        );
-        self.apply_call_follow_ups(context.rules(), context.effects());
-        selected
-    }
+/// Commit an input-admitted Techno selection through Object5F4520, then
+/// its successful Techno6FBFD0..6FBFE4 Event33 callback (Steam gamemd).
+/// The app's input ledger applies TechnoClass::Select's gate
+/// ([`techno_select_admits`]) and Unselect_All
+/// ([`select_unselects_all`]) before emitting the ordered Select
+/// command. Keep the graphical-client B73550 gate there: replaying this
+/// command must not depend on a renderer.
+/// The MCV deploy and undeploy reselections still write the byte
+/// directly ([`Selection::select`]) and raise no event 33.
+pub(crate) fn try_select_object(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut crate::sim::world::FrameChannel<
+        crate::sim::world::lifecycle::LifecycleOutput,
+    >,
+    houses: &Houses,
+    stable_id: u64,
+    mut context: super::super::UninitContext<'_>,
+) -> bool {
+    object_select(
+        entities,
+        call_follow_ups,
+        interner,
+        session,
+        fog,
+        alliances,
+        lifecycle_outputs,
+        houses,
+        stable_id,
+        false,
+        context.reborrow(),
+    )
+}
 
+impl Simulation {
     /// `TechnoClass::Select @ 0x006FBFA0`'s gate (`0x006FBFA3..0x006FBFC3`):
     /// the current house has discovered the object (`+0x41B`) or its owner
     /// is the human player (`HouseClass::IsHumanPlayer @ 0x0050B6F0`). Its
@@ -536,8 +555,8 @@ impl Simulation {
     /// ObjectClass::Select and the tag event ([`Self::object_select`]),
     /// left for the world caller with the rest of the Select after it
     /// ([`crate::sim::world::CallFollowUp::SelectTail`]), which reads what the
-    /// event's actions changed: so the caller applies both right after this
-    /// returns. The rest is, for a human player's
+    /// event's actions changed: so the caller applies both when its
+    /// call returns. The rest is, for a human player's
     /// or passive house's object while the selection-voice latch
     /// `0x00822CF2` is set (`0x006FBFE9..0x006FC018`), VoiceSelect (vt+0x360)
     /// through [`Self::selection_voice_request`]; last, the planning-node add
@@ -572,8 +591,8 @@ impl Simulation {
 /// ObjectClass::Select and the tag event ([`Self::object_select`]),
 /// left for the world caller with the rest of the Select after it
 /// ([`crate::sim::world::CallFollowUp::SelectTail`]), which reads what the
-/// event's actions changed: so the caller applies both right after this
-/// returns. The rest is, for a human player's
+/// event's actions changed: so the caller applies both when its
+/// call returns. The rest is, for a human player's
 /// or passive house's object while the selection-voice latch
 /// `0x00822CF2` is set (`0x006FBFE9..0x006FC018`), VoiceSelect (vt+0x360)
 /// through [`Self::selection_voice_request`]; last, the planning-node add

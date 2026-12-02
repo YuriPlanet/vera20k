@@ -26,6 +26,7 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
 use crate::sim::world::sim_map_services::map_cell_in_bounds;
 use crate::sim::world::sim_object_admission::construct_projectile;
 use crate::util::retail_trig::TrigTable;
@@ -101,11 +102,11 @@ impl RocketHost for RocketProcessHost<'_> {
             &self.sim.fog,
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.houses,
-            &mut self.sim.zone_grid,
-            &mut self.sim.path_grid,
-            &self.sim.structure_navigation_cells,
-            &mut self.sim.resolved_terrain,
-            &mut self.sim.overlay_grid,
+            &mut self.sim.map.zone_grid,
+            &mut self.sim.map.path_grid,
+            &self.sim.map.structure_navigation_cells,
+            &mut self.sim.map.resolved_terrain,
+            &mut self.sim.map.overlay_grid,
             &mut self.sim.power_states,
             &self.sim.trigger_runtime,
             self.id,
@@ -117,7 +118,7 @@ impl RocketHost for RocketProcessHost<'_> {
     fn height(&self) -> i32 {
         crate::sim::movement::air_movement::current_fly_height(
             self.owner(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         )
     }
     fn type_speed(&self) -> i32 {
@@ -151,11 +152,11 @@ impl RocketHost for RocketProcessHost<'_> {
                 &self.sim.fog,
                 &mut self.sim.lifecycle_test_events,
                 &mut self.sim.houses,
-                &mut self.sim.zone_grid,
-                &mut self.sim.path_grid,
-                &self.sim.structure_navigation_cells,
-                &mut self.sim.resolved_terrain,
-                &mut self.sim.overlay_grid,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
                 &mut self.sim.power_states,
                 &self.sim.trigger_runtime,
                 self.id,
@@ -168,11 +169,11 @@ impl RocketHost for RocketProcessHost<'_> {
                 &mut self.sim.substrate,
                 &self.sim.interner,
                 &mut self.sim.lifecycle_test_events,
-                &mut self.sim.zone_grid,
-                &mut self.sim.path_grid,
-                &self.sim.structure_navigation_cells,
-                &mut self.sim.resolved_terrain,
-                &mut self.sim.overlay_grid,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
                 self.id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
@@ -183,7 +184,7 @@ impl RocketHost for RocketProcessHost<'_> {
         Simulation::submit_entity_display(
             &self.sim.interner,
             &mut self.sim.substrate,
-            &self.sim.resolved_terrain,
+            &self.sim.map.resolved_terrain,
             self.id,
             self.rules,
             None,
@@ -235,10 +236,10 @@ impl RocketHost for RocketProcessHost<'_> {
             &mut self.sim.sound_events,
             &mut self.sim.projectiles,
             &mut self.sim.waves,
-            &mut self.sim.resolved_terrain,
-            &self.sim.shared_cell_dummy,
-            &mut self.sim.overlay_grid,
-            &mut self.sim.smudge_grid,
+            &mut self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.map.smudge_grid,
             &mut self.sim.dirty_cells,
             &mut self.sim.alpha_shapes,
             self.rules,
@@ -265,7 +266,7 @@ impl RocketHost for RocketProcessHost<'_> {
         self.sim.sound_events.emit(event);
     }
     fn structural_bridge_floor_and_deck(&self) -> Option<(i32, i32)> {
-        let terrain = self.sim.resolved_terrain.as_ref()?;
+        let terrain = self.sim.map.resolved_terrain.as_ref()?;
         let cells = NativeCellQuery::canonical(terrain);
         let [x, y, _] = self.location();
         let cell = cells.lookup_world(x, y);
@@ -283,15 +284,15 @@ impl RocketHost for RocketProcessHost<'_> {
         };
         let coordinate = ProjectileCoord::new(coord[0], coord[1], coord[2]);
         let land = crate::sim::combat::detonation_anim::land_at(
-            self.sim.resolved_terrain.as_ref(),
-            &self.sim.shared_cell_dummy,
+            self.sim.map.resolved_terrain.as_ref(),
+            &self.sim.map.shared_cell_dummy,
             coordinate,
         );
         if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
             &mut self.sim.interner,
             &mut self.sim.scenario_rng,
-            self.sim.resolved_terrain.as_ref(),
-            &self.sim.shared_cell_dummy,
+            self.sim.map.resolved_terrain.as_ref(),
+            &self.sim.map.shared_cell_dummy,
             &self.sim.lightning_storm,
             self.rules,
             warhead,
@@ -317,10 +318,10 @@ impl RocketHost for RocketProcessHost<'_> {
                 &mut self.sim.waves,
                 &mut self.sim.houses,
                 &self.sim.effect_anims,
-                &mut self.sim.resolved_terrain,
-                &self.sim.shared_cell_dummy,
-                &mut self.sim.overlay_grid,
-                &mut self.sim.smudge_grid,
+                &mut self.sim.map.resolved_terrain,
+                &self.sim.map.shared_cell_dummy,
+                &mut self.sim.map.overlay_grid,
+                &mut self.sim.map.smudge_grid,
                 &mut self.sim.dirty_cells,
                 &mut self.sim.alpha_shapes,
                 self.rules,
@@ -417,8 +418,15 @@ impl RocketHost for RocketProcessHost<'_> {
             &mut self.frame_effects,
         );
         // UnInit (vtable +0xF8) of the never-Fired Bullet.
+        destroy_unfired_projectile(
+            &self.sim.substrate.display,
+            &mut self.sim.substrate.call_follow_ups,
+            &mut self.sim.substrate.pending_delete,
+            &self.sim.projectiles,
+            bullet_id,
+        );
         self.sim
-            .destroy_unfired_projectile(bullet_id, self.rules, &mut self.frame_effects);
+            .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
     fn uninit(&mut self) {
         self.sim.uninit_with_context(
@@ -542,7 +550,7 @@ pub(super) mod retail_tests {
         scenario: &crate::headless_scenario::HeadlessScenario,
     ) -> Vec<((u16, u16), (u16, u16))> {
         let sim = scenario.sim();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let navigation = sim.path_grid().unwrap();
         let in_playfield = |x: u16, y: u16| {
             (i32::from(x) - 3..=i32::from(x) + 13).all(|x| {
@@ -818,7 +826,7 @@ pub(super) mod retail_tests {
                 !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                     (i32::from(*rx), i32::from(*ry)),
                     *sim.playfield_bounds,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 ),
                 "the edge cell lies past the playfield: {moves:?}"
             );
@@ -851,7 +859,7 @@ pub(super) mod retail_tests {
         distance: u16,
     ) -> Vec<((u16, u16), (u16, u16))> {
         let sim = scenario.sim();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let navigation = sim.path_grid().unwrap();
         let in_playfield = |x: i32, y: i32| {
             crate::sim::world::sim_map_services::map_cell_in_bounds(

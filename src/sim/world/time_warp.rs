@@ -35,9 +35,9 @@ impl Simulation {
         trigger_clear_all_smudges(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            self.resolved_terrain.as_ref(),
-            &mut self.native_allocated_cell_cursor,
-            &mut self.smudge_grid,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.map.native_allocated_cell_cursor,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             rules,
         )
@@ -178,7 +178,7 @@ impl Simulation {
             }
             let strength = object.strength;
             if !recreate_all {
-                let Some(terrain) = self.resolved_terrain.as_ref() else {
+                let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                     return false;
                 };
                 let cell = NativeCellQuery::canonical(terrain).lookup(at);
@@ -244,7 +244,7 @@ impl Simulation {
                 return false;
             };
             //50D3E3/50D4C9 query Map5657A0 after the actual constructor callbacks.
-            let coord = self.resolved_terrain.as_ref().and_then(|terrain| {
+            let coord = self.map.resolved_terrain.as_ref().and_then(|terrain| {
                 let cells = NativeCellQuery::canonical(terrain);
                 crate::sim::cell_kernel::native_cell_own_coords(cells.lookup(at), &cells).map(
                     |(x, y, z)| DriveCoord {

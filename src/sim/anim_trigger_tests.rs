@@ -173,7 +173,7 @@ fn simulation_for_history(rules: &RuleSet, row: &Value) -> Simulation {
             ry: y,
         },
     )]));
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     let cell = terrain.native_cell_identity((x as i16, y as i16));
     terrain.write_native_cell_flags(cell, row["input"]["flags"].as_u64().unwrap() as u32);
     sim.session.set_binary_frame_for_test(1000);
@@ -264,6 +264,7 @@ fn assert_sound_calls(rules: &RuleSet, sim: &Simulation, calls: &Value, context:
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup() {
     let Some((retail, art)) = retail_rules_and_art() else {
         return;
@@ -292,10 +293,10 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.houses,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -352,6 +353,7 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
     let Some((retail, art)) = retail_rules_and_art() else {
         return;
@@ -377,10 +379,10 @@ fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,
@@ -423,10 +425,10 @@ fn constructor_zero_z_adjust_uses_type_and_nonzero_overrides_match_original() {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.expiry_listeners,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &sim.power_states,
             &mut sim.alpha_shapes,
@@ -488,10 +490,10 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
             &rules,

@@ -34,7 +34,7 @@ fn guard_pick(patch: &str, wall_owner: &str) -> Option<Option<TargetKind>> {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
     intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     let tank = sim
         .spawn_object_with_overlay_registry("MTNK", "Russians", 16, 16, 64, rules, &registry)
         .expect("scanner");
@@ -54,10 +54,10 @@ fn guard_pick(patch: &str, wall_owner: &str) -> Option<Option<TargetKind>> {
         &sim.active_wave_links,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         rules,
         Some(&registry),
@@ -68,6 +68,7 @@ fn guard_pick(patch: &str, wall_owner: &str) -> Option<Option<TargetKind>> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_computer_tank_picks_an_enemy_wall_where_its_difficulty_destroys_walls() {
     // Retail RULESMD sets `DestroyWalls=no` on every difficulty row.
     let Some(retail) = guard_pick("", "Americans") else {

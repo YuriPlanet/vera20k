@@ -21,7 +21,7 @@ fn pick(water: impl IntoIterator<Item = (u16, u16)>) -> Option<(Option<u64>, u64
     let far = spawn(&mut sim, &rules, "NAREFN", "Russians", 4, 24);
     let miner = spawn(&mut sim, &rules, "HARV", "Russians", 14, 12);
     crate::sim::arena_fixture::flood(&mut sim, &rules, 40, water);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
     for y in 11..=13 {
         for x in 13..=15 {
             place_tiberium_on_map(&mut sim, (x, y), ResourceType::Ore, 5);
@@ -39,8 +39,8 @@ fn pick(water: impl IntoIterator<Item = (u16, u16)>) -> Option<(Option<u64>, u64
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.ares_tunnels,
         &rules,
         miner,
@@ -111,8 +111,8 @@ fn an_extended_map_picks_the_true_nearest_refinery() {
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.ares_tunnels,
         &rules,
         miner,
@@ -157,8 +157,8 @@ fn a_native_readable_map_keeps_the_original_wrapped_distance() {
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &sim.ares_tunnels,
         &rules,
         miner,
@@ -177,6 +177,7 @@ fn a_native_readable_map_keeps_the_original_wrapped_distance() {
 /// only VERA loads, the whole loop must finish at the near refinery: contact
 /// it, dock and empty the hold.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
     let Some((mut sim, rules, grid)) = scene_with_size(300) else {
         return;
@@ -193,7 +194,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
         off_104: 2000,
         off_108: 2000,
     }));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
     let near = spawn(&mut sim, &rules, "NAREFN", "Americans", 20, 20);
     let far = spawn(&mut sim, &rules, "NAREFN", "Americans", 196, 196);
     let pad = crate::sim::radio::receive::dock_pad_cell(20, 20);
@@ -210,8 +211,8 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             &rules,
             miner,
@@ -280,6 +281,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
 /// native 32-bit pair wraps negative. The fixed scan must pick the near
 /// refinery, warp the miner onto its pad and unload the hold.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
     let Some((mut sim, rules, _)) = scene_with_size(300) else {
         return;
@@ -293,7 +295,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
         off_104: 2000,
         off_108: 2000,
     }));
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(300, 300));
     let near = spawn(&mut sim, &rules, "NAREFN", "Americans", 20, 20);
     let _far = spawn(&mut sim, &rules, "NAREFN", "Americans", 196, 196);
     let pad = crate::sim::radio::receive::dock_pad_cell(20, 20);
@@ -310,8 +312,8 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.ares_tunnels,
             &rules,
             miner,
@@ -327,7 +329,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
             .mission_assign_exact(miner, MissionId::from_known(MissionType::Harvest), 100);
     arm_full_ore_return(&mut sim, miner, &rules);
     assert!(sim.rebuild_dynamic_navigation(&rules));
-    let grid = path_grid_snapshot(&sim.path_grid)
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .expect("navigation grid");
 

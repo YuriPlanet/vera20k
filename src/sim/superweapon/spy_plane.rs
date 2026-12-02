@@ -61,7 +61,7 @@ pub(super) fn launch(
         .aircraft_ids
         .iter()
         .any(|id| id.eq_ignore_ascii_case(SPY_PLANE));
-    let real_cell = sim.resolved_terrain.as_ref().is_some_and(|terrain| {
+    let real_cell = sim.map.resolved_terrain.as_ref().is_some_and(|terrain| {
         matches!(
             NativeCellQuery::canonical(terrain).lookup((rx as i16, ry as i16)),
             NativeCellIdentity::Real(_)

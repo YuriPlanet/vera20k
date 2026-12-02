@@ -1,8 +1,9 @@
 # Optional Phobos critical hits
 
-Build with `--features phobos` to give warheads a critical-hit chance: a hit
-can roll extra damage, fire a second warhead at the target and play an
-animation. Default builds never roll a critical.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+give warheads a critical-hit chance: a hit can roll extra damage, fire a second
+warhead at the target and play an animation. Default builds never roll a
+critical.
 
 ```ini
 [WarheadType]                       ; rulesmd.ini

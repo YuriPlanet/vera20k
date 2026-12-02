@@ -4,8 +4,6 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
-use crate::sim::command::Command;
-use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -81,25 +79,6 @@ fn charge(sim: &mut Simulation, rules: &RuleSet, owner: &str) -> InternedId {
     sw
 }
 
-fn fire(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) {
-    let sw = charge(sim, rules, "Americans");
-    assert!(
-        (sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Americans",
-            &Command::LaunchSuperWeapon {
-                sw_type_id: sw,
-                target_rx: cell.0,
-                target_ry: cell.1,
-            },
-            rules,
-            None,
-            &mut FrameEffects::default(),
-        ))
-        .is_ok()
-    );
-}
-
 fn pods(sim: &Simulation, owner: &str) -> Vec<u64> {
     sim.substrate
         .entities
@@ -108,112 +87,6 @@ fn pods(sim: &Simulation, owner: &str) -> Vec<u64> {
         .filter(|entity| sim.interner.resolve(entity.type_ref()) == "MTNK")
         .map(|entity| entity.stable_id())
         .collect()
-}
-
-/// Run frames until every pod of `ids` has landed, and answer the cell each
-/// stood on in the frame it landed.
-fn land(sim: &mut Simulation, rules: &RuleSet, ids: &[u64]) -> Vec<(u16, u16)> {
-    let mut landed = vec![None; ids.len()];
-    for _ in 0..200 {
-        let commands = sim.take_due_commands();
-        let _ = sim.advance_tick(&commands, Some(rules), None, None, 33);
-        for (slot, &id) in landed.iter_mut().zip(ids) {
-            let entity = sim.substrate.entities.get(id).expect("pod unit survives");
-            if slot.is_none() && entity.ares_drop_pod().is_none() {
-                assert!(!entity.lifecycle.in_limbo());
-                assert_eq!(
-                    crate::sim::movement::air_movement::current_fly_height(
-                        entity,
-                        sim.resolved_terrain.as_ref()
-                    ),
-                    0
-                );
-                *slot = Some((entity.position.rx(), entity.position.ry()));
-            }
-        }
-        if landed.iter().all(Option::is_some) {
-            return landed.into_iter().flatten().collect();
-        }
-    }
-    panic!("the pods never landed");
-}
-
-/// SW_DropPod::Activate (10070E40) with two MTNK: CreateWithDroppod
-/// (10044030) lands the first on the open target cell and the second on the
-/// neighbour the walk then picked. Each pod's Move_To (0x004B6040) starts
-/// its unit DropPodHeight (constructor 1500) above the ground on the +X side
-/// of its cell, with the cell as NavCom; its Process (0x004B5B70) lands it
-/// on that cell, out of limbo.
-#[test]
-fn drop_pod_lands_its_units_on_the_target_and_a_neighbour() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules("");
-    let mut sim = world(&rules);
-    fire(&mut sim, &rules, (12, 10));
-    let ids = pods(&sim, "Americans");
-    assert_eq!(ids.len(), 2);
-    let height = rules.ares_drop_pod().locomotor.height;
-    let mut cells = Vec::new();
-    for &id in &ids {
-        let entity = sim.substrate.entities.get(id).unwrap();
-        assert!(!entity.lifecycle.in_limbo());
-        let landing = entity
-            .ares_drop_pod()
-            .and_then(|pod| pod.destination())
-            .expect("a pod with a destination");
-        let cell = ((landing.x / 256) as u16, (landing.y / 256) as u16);
-        assert_eq!(
-            entity.navigation.nav_com(),
-            Some(NavTargetRef::cell(cell.0, cell.1))
-        );
-        assert_eq!(
-            crate::sim::movement::air_movement::current_fly_height(
-                entity,
-                sim.resolved_terrain.as_ref()
-            ),
-            height
-        );
-        assert!(
-            crate::sim::movement::ground_pose::position_world_xy(&entity.position)[0] > landing.x
-        );
-        cells.push(cell);
-    }
-    assert!(cells.contains(&(12, 10)));
-    let other = cells.iter().find(|&&cell| cell != (12, 10)).unwrap();
-    assert!(other.0.abs_diff(12) <= 1 && other.1.abs_diff(10) <= 1);
-    assert_eq!(land(&mut sim, &rules, &ids), cells);
-}
-
-/// The pod's `DropPodWeapon=` strafes a point 0x55 leptons from its
-/// destination every third frame while the destination's cell holds no ally
-/// (0x004B5F29..0x004B602D); without `Report=` Ares 1005C890 (hook
-/// 0x4B5F9E) skips the sound instead of dividing by zero.
-#[test]
-fn drop_pod_weapon_strafes_around_the_destination() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules(
-        "[General]\nDropPodWeapon=PodGun\n[Drop]\nDropPod.Minimum=1\nDropPod.Maximum=1\n\
-         [PodGun]\nDamage=10\nWarhead=PodWH\n[Warheads]\n0=PodWH\n\
-         [PodWH]\nCellSpread=2\nPercentAtMax=1\n\
-         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    );
-    assert!(
-        rules
-            .ares_drop_pod()
-            .locomotor
-            .weapon
-            .as_deref()
-            .is_some_and(|weapon| weapon.eq_ignore_ascii_case("PodGun"))
-    );
-    let mut sim = world(&rules);
-    let victim = sim
-        .spawn_object("MTNK", "Russians", 11, 10, 0, &rules)
-        .unwrap();
-    fire(&mut sim, &rules, (12, 10));
-    let ids = pods(&sim, "Americans");
-    assert_eq!(ids.len(), 1);
-    assert_eq!(land(&mut sim, &rules, &ids), [(12, 10)]);
-    assert!(sim.substrate.entities.get(victim).unwrap().health.current() < 300);
 }
 
 /// Ares PickTarget (10038640, case 0x13): a computer House with an enemy

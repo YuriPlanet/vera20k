@@ -112,13 +112,13 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
     let mut sim = Simulation::new();
     let mut bridge_state = super::BridgeRuntimeState::from_resolved_terrain(&terrain, true, 100);
     bridge_state.test_set_endpoint_records(records.clone());
-    *sim.bridge_state = Some(bridge_state);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(12, 12));
+    *sim.map.bridge_state = Some(bridge_state);
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(12, 12));
     sim.install_resolved_terrain_for_new_map(terrain);
     let before = sim.state_hash();
-    let updates = &mut sim.real_cell_bridge_flags_0x1180;
+    let updates = &mut sim.map.real_cell_bridge_flags_0x1180;
     super::gap_restamp::restamp_inactive_high_records(
-        sim.resolved_terrain.as_mut().unwrap(),
+        sim.map.resolved_terrain.as_mut().unwrap(),
         &records,
         |_, index, flags| {
             if let Some(index) = index {
@@ -132,7 +132,8 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
         "real gap state affects future placement"
     );
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(4, 3)
@@ -144,14 +145,16 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
     // A saved zero must also win over reconstruction; restore cannot just replay
     // fresh-load records. Keep an inactive record but erase one saved cell's gap.
     let index = 3 * 12 + 4;
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(4, 3)
         .unwrap()
         .bridge_facts
         .raw_flags &= !0xC00;
-    sim.real_cell_bridge_flags_0x1180
+    sim.map
+        .real_cell_bridge_flags_0x1180
         .set_allocated_cell(index, 0x80);
     let bytes = GameSnapshot::save(&sim, 0, 0, "gap.map", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -174,6 +177,7 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
         .unwrap();
     assert_eq!(
         restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -185,6 +189,7 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
     );
     assert_eq!(
         restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -194,7 +199,7 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
             & 0xC00,
         0xC00
     );
-    let dummy = restored.shared_cell_dummy.clone();
+    let dummy = restored.map.shared_cell_dummy.clone();
     let clean = restored.state_hash();
     dummy.test_set_retained_bridge_flags(0xC00);
     assert_ne!(restored.state_hash(), clean);
@@ -211,6 +216,7 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
     ));
     assert_eq!(
         restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -221,8 +227,9 @@ fn gap_flags_snapshot_hash_and_later_setter_preserve_value_authority() {
         0
     );
     assert_eq!(
-        *restored.real_cell_bridge_flags_0x1180,
+        *restored.map.real_cell_bridge_flags_0x1180,
         restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()

@@ -162,7 +162,8 @@ fn a_resting_tank_still_samples_a_changed_cell_slope() {
     assert!(quiet.substrate.entities.is_locomotor_resting(1));
     let before = locomotor_rest_visits(&quiet.idle_sleep);
     for sim in [&mut quiet, &mut loud] {
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(10, 10)

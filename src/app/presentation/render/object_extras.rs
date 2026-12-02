@@ -9,8 +9,10 @@ use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::render::terrain_draw::{PackedCompositePiece, PackedSpriteKind, TerrainDrawRenderer};
 
 /// Wheel zoom has no stock YR equivalent. Zoomed health strips draw after the
-/// world, on the frame's pixel lattice: mobile strips keep their pixel size;
-/// building strips follow the projected roof. Keep retained parent order and
+/// world, on the frame's pixel lattice: mobile strips grow by whole steps and
+/// keep their pixel size for the rest, their middle where the world puts it
+/// (`ui_overlays::unit_strip_pixel_zoom`); building strips follow the
+/// projected roof. Keep retained parent order and
 /// one upload; removing these ranges also suppresses the initial Building
 /// Extras visit. At wheel zoom 1 the original interleaved Display replay
 /// stays authoritative (an Options zoom scales it with the world camera).
@@ -54,8 +56,9 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
             .chain(health.fills.clone())
         {
             let instance = &mut layer.extras_instances[index as usize];
-            // The producer compensates mobile pips and zoomed-out building
-            // health by 1/zoom; other building rows retain world dimensions.
+            // The producer keeps mobile pips at their pixels times a whole
+            // step and zoomed-out building health at its pixels; other
+            // building rows retain world dimensions.
             // Snap on the FINAL lattice, never on the native world target.
             // Quantize one common origin and the integer local offsets:
             // independently rounding large world coordinates at a half-pixel

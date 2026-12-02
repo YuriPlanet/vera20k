@@ -6,6 +6,7 @@ use crate::rules::process_owner::NativeScenarioRulesPrefix;
 use crate::sim::campaign_carry_over::CampaignCarryOver;
 use crate::sim::world::TickLane;
 use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::trigger_auto_base_building;
 
 fn campaign_perimeter(
     expansions: usize,
@@ -32,7 +33,7 @@ fn campaign_perimeter(
     let roster = crate::map::houses::parse_house_roster(&ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x5082C0);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
@@ -52,13 +53,34 @@ fn campaign_perimeter(
     let owner = sim.interner.get("WallBase").unwrap();
     sim.spawn_object("GACNST", "WallBase", 12, 12, 0, &rules)
         .unwrap();
-    assert!(sim.trigger_auto_base_building(
+    assert!(trigger_auto_base_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         owner,
         1,
         &rules,
         Some(rules.overlay_registry()),
         &mut FrameEffects::default(),
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
     sim.session.publish_started();
     Some((sim, rules, owner))
 }
@@ -77,6 +99,7 @@ fn frame(sim: &mut Simulation, rules: &RuleSet) {
 /// Original ChooseBuilding4FE4B0..4FE518 removes -3, expands through5082C0,
 /// and returns before selecting a generated wall on a later House visit.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_campaign_perimeter_expands_through_the_ordinary_house_rung() {
     let Some((mut sim, rules, owner)) = campaign_perimeter(1, "") else {
         return;
@@ -151,13 +174,15 @@ fn perimeter_breaks_preserve_short_walls_and_gate_orientation_without_rng() {
     };
     assert_eq!(rules.ns_gate_types, ["GAPILL"]);
     assert_eq!(rules.ew_gate_types, ["GAPOWR"]);
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(14, 10)
         .unwrap()
         .slope_type = 1;
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(17, 10)
@@ -165,7 +190,8 @@ fn perimeter_breaks_preserve_short_walls_and_gate_orientation_without_rng() {
         .land_type = crate::rules::terrain_rules::LandType::Rock.as_index();
     // A short clear run before a hard break is discarded. The remainder of
     // the left edge has length4; it is also too short for a trailing gate.
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(10, 12)
@@ -187,10 +213,10 @@ fn perimeter_breaks_preserve_short_walls_and_gate_orientation_without_rng() {
         &sim.debug_tools,
         &mut sim.scenario_rng,
         &mut sim.houses,
-        sim.zone_grid.as_ref(),
-        sim.path_grid.as_deref(),
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         &sim.trigger_runtime,
         &sim.ext_modules,
@@ -235,6 +261,7 @@ fn perimeter_breaks_preserve_short_walls_and_gate_orientation_without_rng() {
 /// BaseSave42F070/Load42EE30 retain the committed bounds. A second scan
 /// grows those loaded bounds; ordinary FactoryAI4500F0 places its first wall.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn loaded_perimeter_expands_again_and_the_factory_places_a_generated_wall() {
     use crate::sim::snapshot::GameSnapshot;
 
@@ -279,9 +306,22 @@ fn loaded_perimeter_expands_again_and_the_factory_places_a_generated_wall() {
     let overlay = rules.overlay_registry().id_for_name("GAWALL").unwrap();
     for _ in 0..2000 {
         frame(&mut sim, &rules);
-        if sim.overlay_grid.as_ref().unwrap().cell(10, 10).overlay_id == Some(overlay) {
+        if sim
+            .map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(10, 10)
+            .overlay_id
+            == Some(overlay)
+        {
             assert_eq!(
-                sim.overlay_grid.as_ref().unwrap().cell(10, 10).wall_owner,
+                sim.map
+                    .overlay_grid
+                    .as_ref()
+                    .unwrap()
+                    .cell(10, 10)
+                    .wall_owner,
                 Some(owner)
             );
             return;

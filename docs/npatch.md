@@ -403,12 +403,8 @@ source for the `0xC3xxxx` addresses cited above.
 ## Cross-extension compatibility
 
 Ares, Phobos and NPatch are orthogonal and mixable. Ares and NPatch are in every build and a
-game's data switches them on ([Ares](ares.md), `rules::npatch_switch`); Phobos is still a build
-feature:
-
-```sh
-cargo run --release --bin vera20k --features phobos
-```
+game's data switches them on ([Ares](ares.md), `rules::npatch_switch`), as it does the ported part
+of Phobos; the rest of Phobos is not ported yet, so no build has it ([Phobos](phobos.md)).
 
 Every implemented feature must keep working when Ares plays or the other capabilities are
 compiled in. A chain

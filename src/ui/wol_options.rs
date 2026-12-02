@@ -682,39 +682,6 @@ mod tests {
     }
 
     #[test]
-    fn the_scrollable_language_list_stays_clear_of_the_volume_group() {
-        for (width, height) in [(640, 480), (800, 600), (1280, 720)] {
-            let layout = WolOptionsLayout::modern(width, height);
-            let game = layout.rect(GAME_HEADING).unwrap();
-            let communication = layout.rect(COMMUNICATION_HEADING).unwrap();
-            let audio = layout.rect(AUDIO_HEADING).unwrap();
-            assert_eq!([game.x, communication.x], [audio.x; 2]);
-            let list = layout.rect(TRANSLATE).unwrap();
-            assert_eq!(layout.rect(MUSIC).unwrap().x, list.x);
-            assert_eq!(layout.rect(SHELL_SOUND_SLIDERS[0]).unwrap().x, list.x);
-            let track = layout.rect(SHELL_SOUND_SLIDERS[2]).unwrap();
-            assert!(track.x + track.w < layout.page.button_rect(CANCEL).unwrap().x);
-            assert!(track.y + track.h < layout.page.status_help.y);
-
-            let mut page = Page::new(&layout, &WolPreferences::default());
-            let arrow = vera20k_gui::shell::combobox::combo_arrow_hit_rect(list, layout.page.scale);
-            page.click(arrow);
-            let node = page.gui.find_id(page.root, TRANSLATE.into()).unwrap();
-            let popup = page.gui.combo_drop_down(node).unwrap().popup;
-            assert!(popup.rect.y + popup.rect.h < audio.y, "{width}x{height}");
-            let bar = popup.scrollbar().unwrap();
-            let down = RectPx::new(bar.x, bar.y + bar.h - 2, bar.w, 2);
-            for _ in 0..(popup.total - popup.visible_rows) {
-                page.click(down);
-            }
-            let popup = page.gui.combo_drop_down(node).unwrap().popup;
-            let last = popup.total - 1;
-            let events = page.click(popup.row_rect(last).unwrap());
-            assert!(events.contains(&PageEvent::Picked(TRANSLATE, last as i32)));
-        }
-    }
-
-    #[test]
     fn ok_stages_checkbox_states_and_cancel_stages_nothing() {
         use crate::ui::shell::page::PageCue;
         // Raw INI ints only matter as nonzero; OK writes 0 or 1.

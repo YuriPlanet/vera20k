@@ -61,6 +61,7 @@ pub fn placement_preview_for_owner_with_overlays(
     // One fork covers admission, ground/shroud reads and wall filler queries;
     // none of the cursor's nested lookups may stamp simulation's live Dummy.
     let native_cells = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
@@ -77,8 +78,8 @@ pub fn placement_preview_for_owner_with_overlays(
         &sim.debug_tools,
         &sim.house_alliances,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         rules,
         owner,
         type_id,
@@ -168,8 +169,8 @@ pub fn placement_preview_for_owner_with_overlays(
                         &sim.session,
                         &sim.debug_tools,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         rules,
                         overlay_registry,
                         query.lookup((cx as i16, cy as i16)),
@@ -194,6 +195,7 @@ pub fn placement_preview_for_owner_with_overlays(
     let local_owner =
         sim.session.current_house().is_some() && sim.session.current_house() == owner_id;
     let replaces_tile = sim
+        .map
         .resolved_terrain
         .as_ref()
         .is_some_and(|terrain| crate::sim::build_site::resolved_to_tile(terrain, obj));
@@ -220,8 +222,8 @@ pub fn placement_preview_for_owner_with_overlays(
                     &sim.session,
                     &sim.debug_tools,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     obj,
                     (rx, ry),
                     owner_id,
@@ -249,8 +251,8 @@ pub fn placement_preview_for_owner_with_overlays(
                     &sim.session,
                     &sim.debug_tools,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     rules,
                     registry,
                     obj,
@@ -501,7 +503,7 @@ pub(crate) fn place_production_with_overlays<'k>(
             {
                 let coords = crate::sim::movement::ground_pose::object_get_coords(
                     factory_entity,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 );
                 sim.sound_events
                     .emit(crate::sim::world::SimSoundEvent::UnitComplete {
@@ -606,8 +608,8 @@ pub(crate) fn place_production_with_overlays<'k>(
             &sim.debug_tools,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             sim.interner.key_name(owner),
             Some(obj),
@@ -628,7 +630,7 @@ pub(crate) fn place_production_with_overlays<'k>(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ares_tunnels,
                 sim.session.binary_frame(),
                 rules,
@@ -647,7 +649,7 @@ pub(crate) fn place_production_with_overlays<'k>(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ares_tunnels,
                 sim.session.binary_frame(),
                 rules,
@@ -683,7 +685,7 @@ pub(crate) fn place_production_with_overlays<'k>(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ares_tunnels,
                 sim.session.binary_frame(),
                 rules,
@@ -701,7 +703,7 @@ pub(crate) fn place_production_with_overlays<'k>(
         held.entity_id()
     } else {
         let foundation = &obj.foundation;
-        let z: u8 = terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+        let z: u8 = terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         log::info!(
             "Placing building {} at ({},{}) z={} foundation={}",
             sim.interner.resolve(type_id),
@@ -726,8 +728,8 @@ pub(crate) fn place_production_with_overlays<'k>(
             &sim.debug_tools,
             &sim.house_alliances,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             sim.interner.key_name(owner),
             Some(obj),
@@ -748,7 +750,7 @@ pub(crate) fn place_production_with_overlays<'k>(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ares_tunnels,
                 sim.session.binary_frame(),
                 rules,
@@ -778,7 +780,7 @@ pub(crate) fn place_production_with_overlays<'k>(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &sim.ares_tunnels,
                 sim.session.binary_frame(),
                 rules,

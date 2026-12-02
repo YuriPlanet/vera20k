@@ -118,7 +118,7 @@ pub(crate) fn issue_order(
     // state producer in this engine yet.
     if crate::sim::movement::ground_pose::event_hidden_flat_cell(
         &sim.substrate.entities,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
     ) {
         return false;
@@ -165,7 +165,7 @@ pub(crate) fn issue_order(
         &sim.houses,
         &sim.ares_tunnels,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         &mut sim.lifecycle_test_events,
         id,
@@ -189,11 +189,11 @@ pub(crate) fn issue_order(
         &mut sim.sound_events,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &sim.ares_tunnels,
         &sim.trigger_runtime,
@@ -276,11 +276,15 @@ impl Simulation {
         let mut bridge_changed = false;
         // Native always has a cell; without one VERA fires at nothing rather
         // than at a Target the unit held before.
-        let targeted = own_map_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-            .is_some_and(|(rx, ry)| {
-                self.assign_target_represented(id, Some(TargetKind::Cell(rx, ry)), rules, effects)
-                    .is_ok()
-            });
+        let targeted = own_map_cell(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+        )
+        .is_some_and(|(rx, ry)| {
+            self.assign_target_represented(id, Some(TargetKind::Cell(rx, ry)), rules, effects)
+                .is_ok()
+        });
         let shot = targeted
             .then(|| self.substrate.entities.get(id))
             .flatten()
@@ -297,8 +301,8 @@ impl Simulation {
                     alliances: &self.house_alliances,
                     active_wave_links: &self.active_wave_links,
                     houses: &self.houses,
-                    terrain: self.resolved_terrain.as_ref(),
-                    overlays: self.overlay_grid.as_ref(),
+                    terrain: self.map.resolved_terrain.as_ref(),
+                    overlays: self.map.overlay_grid.as_ref(),
                     power_states: &self.power_states,
                     rules,
                     fog: None,
@@ -369,7 +373,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             rules,
@@ -595,7 +599,6 @@ impl Simulation {
         id: u64,
         force: bool,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<Option<bool>, String> {
         if !self.module_allows_deploy(rules, id) {
             return Ok(None);
@@ -616,11 +619,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -628,7 +631,6 @@ impl Simulation {
             force,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
         answer.map(Some)
     }
 
@@ -660,11 +662,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -794,11 +796,11 @@ impl Simulation {
             &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.zone_grid.as_ref(),
-            &self.path_grid,
-            &self.resolved_terrain,
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
+            self.map.zone_grid.as_ref(),
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             &self.trigger_runtime,
             id,
@@ -806,7 +808,11 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_call_follow_ups(rules, effects);
+        // Sim-scale deviation (notes wait for the world caller): what the
+        // receiver leaves (a zero-health re-entry's notes, a Wasm
+        // `DeployAllowed` deploy) applies after this body, where gamemd runs it
+        // before 0x00520B3B: the crush flag, the scan timer and the `Deployed`
+        // event come first.
         answer?;
         //520B3B/520B9A re-read the type AFTER the concrete action receiver.
         let actor = self
@@ -890,11 +896,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
@@ -902,7 +908,10 @@ impl Simulation {
                     true,
                     rules,
                 );
-                self.apply_call_follow_ups(rules, effects);
+                // Sim-scale deviation (notes wait for the world caller):
+                // what Do_Action leaves (a zero-health re-entry's notes, a Wasm
+                // `DeployAllowed` deploy) applies when Mission_Unload (0x0051F6E0) has
+                // returned, after the Ares arm below; the deploy arm's request too.
                 undeploy?;
             }
             // Ares 3.0 InfantryClass_Mi_Unload_Undeploy (1005CD20, hook
@@ -911,10 +920,7 @@ impl Simulation {
             if rules.ares() {
                 delay = 1;
             }
-        } else if self
-            .infantry_request_deploy(id, true, rules, effects)?
-            .is_some()
-        {
+        } else if self.infantry_request_deploy(id, true, rules)?.is_some() {
             //70E120 uses the SprayAttack selector70DD70, not GetCurrentWeapon
             //70E1A0. The shared owner forwards it through GetWeapon70E140.
             let actor = self.substrate.entities.get(id).expect("same Unload actor");
@@ -943,11 +949,12 @@ impl Simulation {
                 } else {
                     let coord = foot_navigation_coordinate(
                         &self.substrate.entities,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         id,
                     )?;
                     let requested = ((coord.x / 256) as i16, (coord.y / 256) as i16);
                     let terrain = self
+                        .map
                         .resolved_terrain
                         .as_ref()
                         .ok_or("AreaFire Unload requires map cells")?;

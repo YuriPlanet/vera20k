@@ -144,6 +144,7 @@ fn records(scene: &HeadlessScenario) -> Vec<Record> {
 /// for; a Harvest; an Enter; a `TakeProduct` with nothing built and a
 /// `SuspendProduction` with nothing building.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn module_orders_raise_commanded_and_order_refused() {
     let Some(mut scene) = scenario_with_computer() else {
         return;

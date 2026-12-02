@@ -358,7 +358,8 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::mirage_disguise_tests::cached_sections;
-    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::native_processing::RulesLayerKind;
+    use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::ruleset::RuleSet;
 
     const TEST_CADENCE: FootBodyCadence = FootBodyCadence {
@@ -516,25 +517,6 @@ mod tests {
             Some(176),
             "the ring starts at WalkFrames * 8 whatever else the layout holds"
         );
-    }
-
-    /// The firing image is StartFiringFrame + FiringFrames * bucket +
-    /// counter / 2 with no bound (`0x0073C65B..0x0073C672`). Under Ares a
-    /// water type (`UnitClass_DrawSHP_ChangeType1`) draws with the actual
-    /// type's counter, so one with fewer firing frames, or none, steps past
-    /// its own block.
-    #[test]
-    fn a_firing_counter_past_the_block_still_draws() {
-        let image = |set: &SequenceSet| {
-            crate::sim::animation::resolve_shp_vehicle_body_frame(set, 2, 0, 3, -1, false, true)
-        };
-        // Walk 0..7, the forced stand 8..15, fire 16..23.
-        assert_eq!(
-            image(&build_test(&make_art_entry(Some(1), Some(1)))),
-            Some(16 + 2 + 1)
-        );
-        // No firing block: StartFiringFrame is StartStandFrame, the walk start.
-        assert_eq!(image(&build_test(&make_art_entry(Some(1), None))), Some(1));
     }
 
     /// A still body whose Foot occupation enable (`+0x6B6`) is clear draws

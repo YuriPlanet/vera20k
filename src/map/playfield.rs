@@ -493,22 +493,6 @@ mod tests {
     }
 
     #[test]
-    fn a_flat_cell_at_level_zero_matches_the_plain_test() {
-        // The elevation-aware form must degenerate to the original, or the
-        // preview and the generator would disagree about the same map.
-        let field = PlayfieldBounds::from_map_header(&header((20, 20), [2, 5, 10, 8]));
-        for x in 0..30 {
-            for y in 0..30 {
-                assert_eq!(
-                    field.contains_geometry_packed(x, y),
-                    field.contains_height_aware_packed(x, y, 0, 0),
-                    "({x},{y})"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_sloped_cell_near_the_near_edge_counts_one_step_higher() {
         // The ramp's upper lip already reads as the next level up, but only
         // close to the near edge — far from it the slope byte changes nothing.

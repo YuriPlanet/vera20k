@@ -1245,10 +1245,10 @@ mod terrain_target_tests {
             Some(&target),
             &world.substrate.entities,
             &world.terrain_objects,
-            world.overlay_grid.as_ref(),
+            world.map.overlay_grid.as_ref(),
             world.session.binary_frame(),
             &world.interner,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
             Some(&world.house_alliances),
         )
         .expect("a live Terrain Object is a selection target");
@@ -1263,8 +1263,8 @@ mod terrain_target_tests {
             alliances: &world.house_alliances,
             active_wave_links: &world.active_wave_links,
             houses: &world.houses,
-            terrain: world.resolved_terrain.as_ref(),
-            overlays: world.overlay_grid.as_ref(),
+            terrain: world.map.resolved_terrain.as_ref(),
+            overlays: world.map.overlay_grid.as_ref(),
             power_states: &world.power_states,
             rules,
             fog: None,
@@ -1282,7 +1282,7 @@ mod terrain_target_tests {
                 &target,
                 &world.substrate.entities,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref()
+                world.map.resolved_terrain.as_ref()
             )
         );
         assert!(

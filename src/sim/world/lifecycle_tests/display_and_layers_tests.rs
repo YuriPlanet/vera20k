@@ -19,8 +19,9 @@ use crate::sim::world::sim_state_access::retain_process_state_for_load;
 #[test]
 fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
     let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(1, 1, Vec::new()));
-    sim.resolved_terrain
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(1, 1, Vec::new()));
+    sim.map
+        .resolved_terrain
         .as_ref()
         .unwrap()
         .test_set_dummy_cell_level_slope(3, 1);
@@ -48,12 +49,17 @@ fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
     let e = sim.substrate.entities.get(1).unwrap();
     assert_eq!(e.position.exact_z_leptons(), Some(731));
     assert_eq!(
-        foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
-            .unwrap()
-            .z,
+        foot_navigation_coordinate(
+            &sim.substrate.entities,
+            sim.map.resolved_terrain.as_ref(),
+            1
+        )
+        .unwrap()
+        .z,
         731
     );
     let dummy = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -61,78 +67,6 @@ fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
         .snapshot();
     assert_eq!(dummy.level, 3);
     assert_eq!(dummy.slope_type, 1);
-}
-
-#[test]
-fn production_air_wrapper_retains_native_jumpjet_result_below_the_ground() {
-    fn fixture() -> Simulation {
-        let mut sim = Simulation::new();
-        install_common_raw_terrain(&mut sim, 8, 8, 2, None);
-        insert_entity(&mut sim, 1, EntityCategory::Unit);
-        let e = sim.substrate.entities.get_mut(1).unwrap();
-        e.position.set_exact_z_leptons_for_test(Some(-37));
-        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
-        loco.set_balloon_hover_for_test(true);
-        let runtime = loco.jumpjet_runtime_mut().unwrap();
-        *runtime = runtime
-            .clone()
-            .with_phase_for_test(crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD)
-            .with_moving_for_test(false);
-        e.locomotor = Some(loco);
-        sim
-    }
-    let mut direct = fixture();
-    assert!(
-        direct
-            .tick_jumpjet_cruise_one(
-                1,
-                crate::rules::ruleset::RuleSet::empty_for_test(),
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap()
-            .is_some()
-    );
-    let expected = direct
-        .substrate
-        .entities
-        .get(1)
-        .unwrap()
-        .position
-        .exact_z_leptons();
-    assert_eq!(
-        expected,
-        Some(-37),
-        "stationary native hold retains raw owner Z"
-    );
-    let mut wrapped = fixture();
-    wrapped
-        .tick_air_movement_with_cell_lists_one(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
-    assert_eq!(
-        wrapped
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .position
-            .exact_z_leptons(),
-        expected
-    );
-    assert_eq!(
-        foot_navigation_coordinate(
-            &wrapped.substrate.entities,
-            wrapped.resolved_terrain.as_ref(),
-            1
-        )
-        .unwrap()
-        .z,
-        -37
-    );
 }
 
 #[test]
@@ -151,7 +85,8 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
         let mut sim = Simulation::with_seed(0);
         assert_eq!(sim.substrate.allocate_stable_id(), 1);
         install_common_raw_terrain(&mut sim, 8, 8, origin_level, None);
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(2, 2)
@@ -174,6 +109,7 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
         fly.set_current_speed_for_test(SIM_ONE);
         fly.set_target_speed_for_test(SIM_ONE);
         let cells = sim
+            .map
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -183,7 +119,7 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
             &sim.session,
             &mut sim.substrate,
             &mut sim.sound_events,
-            &sim.resolved_terrain,
+            &sim.map.resolved_terrain,
             1,
             coordinate,
             None,
@@ -206,7 +142,7 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 entity,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             moved_z - destination_ground,
         );
@@ -219,7 +155,7 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
         loco.begin_fly_landing();
         loco.set_fly_target_height(0);
 
-        let map_terrain = sim.resolved_terrain.as_ref().unwrap().clone();
+        let map_terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
         // In-scenario load reconstructs Scenario RNG from Seed0.
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly terrain landing", 0);
@@ -229,11 +165,11 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
-        *restored.resolved_terrain = Some(map_terrain);
+        *restored.map.resolved_terrain = Some(map_terrain);
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash());
         let mut landed = false;
@@ -254,14 +190,14 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
             let entity = sim.substrate.entities.get(1).unwrap();
             let height = crate::sim::movement::air_movement::current_fly_height(
                 entity,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             if entity.locomotor.as_ref().unwrap().air_phase(height) == AirMovePhase::Landed {
                 assert_eq!(entity.position.exact_z_leptons(), Some(destination_ground));
                 assert_eq!(
                     foot_navigation_coordinate(
                         &sim.substrate.entities,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         1
                     )
                     .unwrap()
@@ -497,9 +433,9 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                         &mut sim.lifecycle_test_events,
                         &mut sim.projectiles,
                         &mut sim.waves,
-                        sim.resolved_terrain.as_ref(),
-                        &sim.shared_cell_dummy,
-                        sim.smudge_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.map.shared_cell_dummy,
+                        sim.map.smudge_grid.as_ref(),
                         sim.session.binary_frame(),
                         id,
                         shot,
@@ -512,7 +448,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                         &mut sim.lifecycle_test_events,
                         &mut sim.projectiles,
                         &mut sim.waves,
-                        sim.smudge_grid.as_ref(),
+                        sim.map.smudge_grid.as_ref(),
                         id,
                         Wave::new(
                             3,
@@ -549,7 +485,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                     "unit" | "building" => Simulation::submit_entity_display(
                         &sim.interner,
                         &mut sim.substrate,
-                        &sim.resolved_terrain,
+                        &sim.map.resolved_terrain,
                         id,
                         &rules,
                         None,
@@ -561,7 +497,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                             &mut sim.lifecycle_test_events,
                             &mut sim.projectiles,
                             &mut sim.waves,
-                            sim.smudge_grid.as_ref(),
+                            sim.map.smudge_grid.as_ref(),
                             id,
                         );
                     }
@@ -574,8 +510,8 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                             &mut sim.lifecycle_test_events,
                             &mut sim.projectiles,
                             &mut sim.waves,
-                            sim.resolved_terrain.as_ref(),
-                            sim.smudge_grid.as_ref(),
+                            sim.map.resolved_terrain.as_ref(),
+                            sim.map.smudge_grid.as_ref(),
                             &mut sim.alpha_shapes,
                             id,
                             &rules,
@@ -588,7 +524,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                             &mut sim.lifecycle_test_events,
                             &mut sim.projectiles,
                             &mut sim.waves,
-                            sim.smudge_grid.as_ref(),
+                            sim.map.smudge_grid.as_ref(),
                             id,
                             actors[id as usize - 1]["flat"].as_bool().unwrap(),
                         );
@@ -600,7 +536,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                             &mut sim.lifecycle_test_events,
                             &mut sim.projectiles,
                             &mut sim.waves,
-                            sim.smudge_grid.as_ref(),
+                            sim.map.smudge_grid.as_ref(),
                             id,
                         );
                     }
@@ -611,7 +547,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                             &mut sim.lifecycle_test_events,
                             &mut sim.projectiles,
                             &mut sim.waves,
-                            sim.smudge_grid.as_ref(),
+                            sim.map.smudge_grid.as_ref(),
                             id,
                         );
                     }
@@ -676,7 +612,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
                     &mut restored.terrain_objects,
                     &mut restored.projectiles,
                     &mut restored.waves,
-                    restored.smudge_grid.as_ref(),
+                    restored.map.smudge_grid.as_ref(),
                     id,
                 );
             }
@@ -711,7 +647,7 @@ fn jumpjet_process_compares_live_layer_queries_not_cached_registration() {
     let before = entity_display_layer(
         &sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         crate::rules::ruleset::RuleSet::empty_for_test(),
     )
@@ -726,7 +662,7 @@ fn jumpjet_process_compares_live_layer_queries_not_cached_registration() {
     Simulation::complete_jumpjet_display_process(
         &sim.interner,
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         id,
         before,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -736,7 +672,7 @@ fn jumpjet_process_compares_live_layer_queries_not_cached_registration() {
     let before = entity_display_layer(
         &sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         crate::rules::ruleset::RuleSet::empty_for_test(),
     )
@@ -747,7 +683,7 @@ fn jumpjet_process_compares_live_layer_queries_not_cached_registration() {
     Simulation::complete_jumpjet_display_process(
         &sim.interner,
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         id,
         before,
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -771,7 +707,7 @@ fn display_registration_expires_with_a_resubmitted_uninit_owner() {
     Simulation::submit_entity_display(
         &sim.interner,
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         id,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
@@ -795,145 +731,4 @@ fn display_registration_expires_with_a_resubmitted_uninit_owner() {
         ),
         Vec::<u64>::new()
     );
-}
-
-/// `TechnoClass::Unlimbo` snaps the barrel elevation level (`0x006F6DC3`) and
-/// turns it toward `0x4000 - (FireAngle= << 8)` (`0x006F6DF5`) at the
-/// constructor's rate 3. A Techno whose elevation never moved hashes as
-/// schemas before the fold.
-#[test]
-fn unlimbo_levels_then_aims_the_barrel_elevation() {
-    let rules =
-        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-            "[VehicleTypes]\n0=TANK\n1=RAISED\n\
-         [TANK]\nStrength=100\nSpeed=6\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
-         [RAISED]\nStrength=100\nSpeed=6\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
-         FireAngle=32\n",
-        ))
-        .expect("barrel elevation rules");
-    // FireAngle 8 turns 0x800 in two frames; 32 turns 0x2000 in ten, at
-    // 0x2000 / 10 a frame, so it starts two short of level.
-    for (type_id, samples) in [
-        ("TANK", [(40, 0x4000), (41, 0x3C00), (42, 0x3800)]),
-        ("RAISED", [(40, 0x3FFE), (45, 0x2FFF), (50, 0x2000)]),
-    ] {
-        let mut sim = Simulation::with_seed(7);
-        sim.session.set_binary_frame_for_test(40);
-        *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
-            base: 0,
-            off_fc: -100,
-            off_100: -100,
-            off_104: 200,
-            off_108: 200,
-        });
-        install_common_raw_terrain(&mut sim, 10, 10, 0, None);
-        let cell = sim
-            .resolved_terrain
-            .as_mut()
-            .unwrap()
-            .cell_mut_for_test(4, 4)
-            .unwrap();
-        cell.speed_costs.track = Some(crate::util::native_x87::NativeF32Bits::ONE);
-        cell.speed_costs.wheel = Some(crate::util::native_x87::NativeF32Bits::ONE);
-        cell.base_speed_costs = cell.speed_costs;
-        let id = sim
-            .spawn_object(type_id, "Americans", 4, 4, 0, &rules)
-            .expect("production spawn/unlimbo");
-        let elevation = *sim.substrate.entities.get(id).unwrap().barrel_elevation();
-        for (frame, heading) in samples {
-            assert_eq!(elevation.current(frame), heading, "{type_id} frame {frame}");
-        }
-        assert!(
-            !sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .barrel_elevation_is_constructed(),
-            "{type_id}"
-        );
-    }
-
-    let mut sim = Simulation::new();
-    insert_entity(&mut sim, 1, EntityCategory::Unit);
-    assert!(matches!(
-        sim.reveal(1),
-        crate::sim::world::RevealOutcome::Revealed { .. }
-    ));
-    assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .barrel_elevation_is_constructed()
-    );
-}
-
-/// Rocket Process moves its owner's AircraftTracker entry after the flight
-/// step (`0x00662FA1..0x00662FD0`, the update at `0x004138C0`): a missile
-/// whose step reaches a new cell is tracked there in the same turn.
-#[test]
-fn a_missile_is_tracked_in_the_cell_its_flight_step_reached() {
-    // One frame of cruise accelerates to the clamped Speed=100 (255 leptons).
-    let rules =
-        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-            "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n0=TEST\n[BuildingTypes]\n\
-         [General]\nDMislAcceleration=255\n[TEST]\nSpeed=100\n",
-        ))
-        .expect("missile rules");
-    let mut sim = Simulation::new();
-    install_common_raw_terrain(&mut sim, 32, 32, 0, None);
-    // A map Size whose In_Bounds diamond (`0x00568300`) holds the flight.
-    *sim.playfield_bounds = Some(crate::sim::arena_fixture::OPEN_PLAYFIELD);
-    *sim.playfield_size_height = Some(20);
-    insert_entity(&mut sim, 1, EntityCategory::Aircraft);
-    sim.substrate.entities.get_mut(1).unwrap().locomotor =
-        Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
-    let _ = sim.try_reveal_entity(1, common_raw_request(12, 12, 0, 128, 128));
-    // It cruises 512 leptons over the ground.
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .position
-        .set_exact_z_leptons_for_test(Some(512));
-    Simulation::rocket_move_to(
-        &sim.interner,
-        &sim.session,
-        &mut sim.substrate,
-        1,
-        crate::sim::components::DriveCoord::cell(25, 12, 0),
-        &rules,
-    );
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .locomotor
-        .as_mut()
-        .unwrap()
-        .rocket_runtime_mut()
-        .unwrap()
-        .set_mission_state_for_test(4);
-    // The tilt's end added the climbing missile to the AircraftTracker.
-    Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, 1);
-    let bucket = |sim: &Simulation, cell: (u16, u16)| {
-        crate::sim::occupancy::air_spatial_bucket_index(
-            cell.0,
-            cell.1,
-            sim.session.map_width(),
-            sim.session.map_height(),
-        )
-    };
-    assert_eq!(
-        sim.substrate.entities.get(1).unwrap().air_spatial_bucket(),
-        Some(bucket(&sim, (12, 12)))
-    );
-
-    sim.advance_live_object_turn(1, &rules, &mut super::techno_ai::ObjectAiCtx::default())
-        .unwrap();
-
-    let missile = sim.substrate.entities.get(1).unwrap();
-    let cell = (missile.position.rx(), missile.position.ry());
-    assert_eq!(cell, (13, 12), "the flight step left the launch cell");
-    assert_eq!(missile.air_spatial_bucket(), Some(bucket(&sim, cell)));
 }

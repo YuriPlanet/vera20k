@@ -235,7 +235,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                 );
                 let target_coord = crate::sim::movement::ground_pose::object_get_coords(
                     target,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                 );
                 for (_, piece) in pieces {
                     assert_eq!(piece.type_id(), tire_id);
@@ -330,12 +330,12 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                 rebuild_caches_after_load(
                     &mut loaded.interner,
                     &loaded.terrain_objects,
-                    &mut loaded.resolved_terrain,
-                    &loaded.shared_cell_dummy,
+                    &mut loaded.map.resolved_terrain,
+                    &loaded.map.shared_cell_dummy,
                     &mut loaded.bridge_explosions,
                     &mut loaded.metallic_debris,
                     &mut loaded.terrain_speed_config,
-                    (*sim.resolved_terrain).clone().unwrap(),
+                    (*sim.map.resolved_terrain).clone().unwrap(),
                     (*sim.terrain_speed_config).clone(),
                     &rules,
                 );
@@ -344,12 +344,12 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                     loaded.playfield_bounds(),
                     &loaded.substrate.entities,
                     &loaded.interner,
-                    &mut loaded.zone_grid,
-                    &mut loaded.path_grid,
-                    &mut loaded.structure_navigation_cells,
-                    loaded.resolved_terrain.as_ref(),
-                    loaded.bridge_state.as_ref(),
-                    loaded.overlay_grid.as_ref(),
+                    &mut loaded.map.zone_grid,
+                    &mut loaded.map.path_grid,
+                    &mut loaded.map.structure_navigation_cells,
+                    loaded.map.resolved_terrain.as_ref(),
+                    loaded.map.bridge_state.as_ref(),
+                    loaded.map.overlay_grid.as_ref(),
                     &rules
                 ));
                 assert_eq!(
@@ -433,7 +433,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
                         &sim.terrain_objects,
                         &sim.projectiles,
                         &sim.waves,
-                        sim.smudge_grid.as_ref(),
+                        sim.map.smudge_grid.as_ref(),
                     );
                     return;
                 }
@@ -451,6 +451,7 @@ fn brute_smash_emits_debris(elite: bool, expected: SmashDebrisExpectation) {
 /// null owner. That scenario authors only the two Smashing list keys; it is
 /// not an unmodified stock Brute effect.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn brute_nonlethal_smash_emits_stock_and_authored_typed_warhead_debris() {
     for (elite, expectation) in [
         (false, SmashDebrisExpectation::StockMetallic),
@@ -631,6 +632,7 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
         assert_eq!(json!(projectile.cluster), input["cluster"]);
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 1);
         for cell in world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -703,9 +705,9 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
             &mut world.lifecycle_test_events,
             &mut world.projectiles,
             &mut world.waves,
-            world.resolved_terrain.as_ref(),
-            &world.shared_cell_dummy,
-            world.smudge_grid.as_ref(),
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            world.map.smudge_grid.as_ref(),
             world.session.binary_frame(),
             id,
             ProjectileSpawn {
@@ -966,6 +968,7 @@ fn compare_native_smashing_tail(retired: bool, typed: bool) {
 // `0x469AF0`) and scatters each animation itself, which shifts the stream.
 #[cfg(not(feature = "phobos"))]
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_smashing_tails_match_native_for_ordinary_retired_and_typed_bullets() {
     for (retired, typed) in [(false, false), (true, false), (false, true)] {
         compare_native_smashing_tail(retired, typed);
@@ -1109,7 +1112,7 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
         assert_eq!(json!(entity.health.current()), prior["health"]);
         let actual_location = crate::sim::movement::ground_pose::object_get_coords(
             entity,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
         );
         assert_eq!(
             json!([actual_location.x, actual_location.y, actual_location.z]),
@@ -1328,7 +1331,7 @@ fn original_fatal_mtnk_tires_precede_the_concrete_death_anim_identity() {
             &world.terrain_objects,
             &world.projectiles,
             &world.waves,
-            world.smudge_grid.as_ref(),
+            world.map.smudge_grid.as_ref(),
         );
     }
 }

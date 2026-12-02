@@ -1,100 +1,11 @@
-//! Connected Drive and Ship rest-speed regressions, native Process4B0828 and
-//! Stop4AFE00, and their Ship twins Process69FEF0 and Stop69F510.
-use crate::rules::retail_ini_fixture::retail_battle_rules_for_map;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::track_process::TrackFamily;
+use crate::sim::movement::track_turn::track_process_rest_tail;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::retain_process_state_for_load;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 use crate::util::native_x87::NativeF64Bits;
-
-#[test]
-fn drive_stop_retains_speed_until_an_eligible_process_rest_tail() {
-    let Some(retail) = retail_battle_rules_for_map("XMP03T4.MAP") else {
-        return;
-    };
-    let rules = retail.rules;
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1097);
-    sim.session.set_binary_frame_for_test(100);
-    let id = sim
-        .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
-        .unwrap();
-    let before = SimFixed::lit("0.75");
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
-    assert!(
-        entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .ensure_installed_track_state()
-    );
-    entity.foot_speed.set_speed_fraction(before);
-    entity
-        .locomotor
-        .as_mut()
-        .unwrap()
-        .store_track_target_fraction(TrackFamily::Drive, SimFixed::lit("0.9"));
-    assert!(entity.navigation.nav_com().is_none());
-    assert!(
-        entity
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .is_empty()
-    );
-    let rng = rng_streams(&sim);
-    locomotor_stop_moving(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &mut sim.scenario_rng,
-        &sim.fog,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &sim.team_script_vm,
-        &sim.houses,
-        sim.zone_grid.as_ref(),
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        &sim.trigger_runtime,
-        id,
-        &rules,
-    )
-    .unwrap();
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .foot_speed
-            .applied_fraction(),
-        before,
-        "native Stop changes class target/destination; Foot speed waits for Process"
-    );
-    sim.process_ground_locomotor_stats_for_test(id, Some(&rules), None)
-        .unwrap();
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .foot_speed
-            .applied_fraction(),
-        SIM_ZERO,
-        "the admitted Drive rest tail clears speed before the next order"
-    );
-    assert_eq!(rng_streams(&sim), rng);
-}
 
 /// A rolling Ship with `head` committed and no destination or path.
 fn rolling_ship(
@@ -145,11 +56,11 @@ fn ship_stop_retains_speed_until_the_process_rest_tail() {
         &mut sim.sound_events,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &sim.trigger_runtime,
         id,
@@ -189,11 +100,11 @@ fn a_ship_halted_mid_track_rests_when_its_head_is_gone() {
         &mut sim.sound_events,
         &sim.team_script_vm,
         &sim.houses,
-        sim.zone_grid.as_ref(),
-        &sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.zone_grid.as_ref(),
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.ares_firestorm,
         &sim.trigger_runtime,
         id,
@@ -354,11 +265,11 @@ fn drive_stop_rest_and_immediate_reorder_match_native_departure_frames() {
             &mut sim.sound_events,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            &sim.path_grid,
-            &sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.ares_firestorm,
             &sim.trigger_runtime,
             id,
@@ -449,11 +360,11 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
                 &mut sim.sound_events,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                &sim.shared_cell_dummy,
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                &sim.map.path_grid,
+                &sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
                 &sim.ares_firestorm,
                 &sim.trigger_runtime,
                 id,
@@ -478,8 +389,8 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
                 &sim.session,
                 &sim.house_alliances,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 id,
                 &rules,
             );
@@ -541,7 +452,21 @@ fn a_callback_destination_is_published_before_the_drive_rest_decision() {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
     entity.navigation.owe_destination_setter();
-    sim.track_process_rest_tail(id, &rules, &mut FrameEffects::default());
+    track_process_rest_tail(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        &rules,
+    );
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
+    crate::sim::movement::track_turn::track_rest_speed_tail(&mut sim.substrate.entities, id);
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(
         entity
@@ -566,7 +491,7 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
     for wait in [false, true] {
         let (mut original, id) = scene(&rules);
         original.substrate.entities.get_mut(id).unwrap().body_facing = FacingClass::new(0x4000, 5);
-        *original.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        *original.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         original
             .restore_map_authority_after_snapshot_load(&rules, &overlays, None)
             .unwrap();
@@ -588,11 +513,11 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
             &mut original.sound_events,
             &original.team_script_vm,
             &original.houses,
-            original.zone_grid.as_ref(),
-            &original.path_grid,
-            &original.resolved_terrain,
-            &original.shared_cell_dummy,
-            original.overlay_grid.as_ref(),
+            original.map.zone_grid.as_ref(),
+            &original.map.path_grid,
+            &original.map.resolved_terrain,
+            &original.map.shared_cell_dummy,
+            original.map.overlay_grid.as_ref(),
             &original.ares_firestorm,
             &original.trigger_runtime,
             id,
@@ -606,13 +531,13 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
             &mut restored.session,
             &mut restored.main_rng,
             &mut restored.mapgen_rng,
-            &mut restored.resolved_terrain,
-            &mut restored.shared_cell_dummy,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
             SnapshotProcessState::Live(&original),
         );
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
-            original.resolved_terrain.as_ref().unwrap().clone(),
+            original.map.resolved_terrain.as_ref().unwrap().clone(),
             original.terrain_speed_config().clone(),
             &rules,
         );

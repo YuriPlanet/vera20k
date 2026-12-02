@@ -1,6 +1,7 @@
 //! Building+660 online state and its explicit map/trigger and Temporal writers.
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
@@ -123,7 +124,22 @@ impl Simulation {
             .toggle(false, rules.ares_form());
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
-        self.set_building_stuff_enabled(id, false, rules);
+        set_building_stuff_enabled(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &mut self.lighting_sources,
+            &self.houses,
+            &self.map.resolved_terrain,
+            &self.power_states,
+            id,
+            false,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         //4523DE speaks before509140; the online arm reverses that order.
         if house_is_human_player(&self.session, &self.houses, owner) {
             self.sound_events.emit(SimSoundEvent::HouseEva {
@@ -168,7 +184,22 @@ impl Simulation {
             .toggle(true, rules.ares_form());
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
-        self.set_building_stuff_enabled(id, true, rules);
+        set_building_stuff_enabled(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &mut self.lighting_sources,
+            &self.houses,
+            &self.map.resolved_terrain,
+            &self.power_states,
+            id,
+            true,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if let Some(category) = factory {
             crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
         }
@@ -180,35 +211,38 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// The Ares temporal factory refreshes
-    /// ([`ObjectSubstrate::set_building_online_for_temporal`]), in the order
-    /// the latch changed, before the factory sweep. A building already gone
-    /// from storage is skipped: its Limbo has refreshed the queues since.
-    ///
-    /// Residual (sim order): natively the refresh runs inside the warp or
-    /// release. Trigger: a factory warped or released by a Temporal weapon
-    /// or an Ares ChronoWarp. Effect: until this sweep, the factory's
-    /// queue keeps its hold state from before; the sweep itself sees the
-    /// refreshed one. Frequency: each such warp and release. Risk: a
-    /// queue order or another refresh in between reads the old hold.
-    ///
-    /// [`ObjectSubstrate::set_building_online_for_temporal`]: crate::sim::world::ObjectSubstrate::set_building_online_for_temporal
-    pub(crate) fn ares_refresh_temporal_factories(
-        &mut self,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        for id in self.substrate.take_ares_temporal_factory_refresh() {
-            ares_update_factory_queues(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                id,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, effects);
-        }
+/// The Ares temporal factory refreshes
+/// ([`ObjectSubstrate::set_building_online_for_temporal`]), in the order
+/// the latch changed, before the factory sweep. A building already gone
+/// from storage is skipped: its Limbo has refreshed the queues since.
+///
+/// Residual (sim order): natively the refresh runs inside the warp or
+/// release. Trigger: a factory warped or released by a Temporal weapon
+/// or an Ares ChronoWarp. Effect: until this sweep, the factory's
+/// queue keeps its hold state from before; the sweep itself sees the
+/// refreshed one. Frequency: each such warp and release. Risk: a
+/// queue order or another refresh in between reads the old hold.
+///
+/// The refreshes are left for the world caller, which applies them, in
+/// this order, when the call returns: each building's read sees only
+/// that building, which no queue refresh changes.
+///
+/// [`ObjectSubstrate::set_building_online_for_temporal`]: crate::sim::world::ObjectSubstrate::set_building_online_for_temporal
+pub(crate) fn ares_refresh_temporal_factories(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) {
+    for id in substrate.take_ares_temporal_factory_refresh() {
+        ares_update_factory_queues(
+            &substrate.entities,
+            &mut substrate.call_follow_ups,
+            interner,
+            id,
+            rules,
+        );
     }
 }
 
@@ -217,7 +251,7 @@ impl Simulation {
 /// `Factory=` type and `Naval=`, BuildCat DontCare; a building with no
 /// `Factory=` or no longer stored does nothing. Callers: the temporal
 /// refresh above, and Ares Activate `1004CCB0` / Deactivate `1004CDC0`
-/// on a Building's transition (`Simulation::techno_reactivate`,
+/// on a Building's transition (`powered_unit::techno_reactivate_tail`,
 /// `Simulation::techno_deactivate`). The refresh is left for the world
 /// caller ([`CallFollowUp::FactoryQueues`](crate::sim::world::CallFollowUp::FactoryQueues)).
 pub(crate) fn ares_update_factory_queues(
@@ -256,7 +290,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// BuildingExt::UpdateFactoryQueues `10013250` runs the owner's
     /// `HouseClass::Update_FactoriesQueues @ 0x00509140` for the building's
     /// `Factory=` type. VERA-only: the building is queued for the next
-    /// factory sweep ([`Simulation::ares_refresh_temporal_factories`]), as
+    /// factory sweep ([`ares_refresh_temporal_factories`]), as
     /// TemporalClass::LetGo's callers hold the substrate apart from the
     /// Simulation, so they pass `ares`, the game's `RuleSet::ares_form`.
     ///

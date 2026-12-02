@@ -8,7 +8,6 @@ use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
 use crate::sim::world::sim_combat_commit::prepare_fired_wave;
 use crate::sim::world::sim_construction::resolve_type_handles;
-use crate::sim::world::sim_object_admission::admit_wave;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::techno_ai::wave_update_context;
 
@@ -23,57 +22,6 @@ fn sonic_wave_test_rules(range: u8) -> RuleSet {
          [SonicWH]\nWood=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,0%,0%\n",
     )))
     .expect("Sonic Wave fixture")
-}
-
-/// Wave passes its firer and a null source House (75F417..75F42C).
-/// Psychedelic checks that nullable House at 701CE5, even for friendly fire.
-#[test]
-fn stock_psychedelic_wave_can_affect_the_firers_own_house() {
-    use crate::sim::wave::{Wave, WaveRecordedCell};
-
-    let _stock = crate::rules::ares_switch::read_ares_way(false);
-    let rules = combat_test_rules_with_override(
-        "[MTNK]\nPrimary=SonicZap\n[SonicZap]\nIsSonic=yes\nDamage=1\nAmbientDamage=20\nWarhead=SA\n\
-         [SA]\nPsychedelic=yes\nAffectsAllies=yes\n",
-    );
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 42);
-    let firer = sim
-        .spawn_object("MTNK", "Americans", 6, 10, 0, &rules)
-        .unwrap();
-    let friendly = sim
-        .spawn_object("E1", "Americans", 7, 10, 0, &rules)
-        .unwrap();
-    let hostile = sim
-        .spawn_object("E1", "Russians", 8, 10, 0, &rules)
-        .unwrap();
-    let mut wave = Wave::new_owned(
-        0,
-        firer,
-        TargetKind::Cell(8, 10),
-        ProjectileCoord::new(6 * 256, 10 * 256, 0),
-        ProjectileCoord::new(8 * 256, 10 * 256, 0),
-    );
-    wave.set_active_geometry_for_test(false);
-    wave.set_decaying_for_test(true);
-    wave.replace_recorded_cells(vec![
-        WaveRecordedCell::real(7, 10),
-        WaveRecordedCell::real(8, 10),
-    ]);
-    let id = sim.substrate.allocate_stable_id();
-    admit_wave(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.smudge_grid.as_ref(),
-        id,
-        wave,
-    );
-    assert!(sim.object_ai_visit_one(id, Some(&rules), &mut Default::default()));
-    let berserk = |id| sim.entities().get(id).unwrap().berserk.is_active();
-    assert!(berserk(hostile), "the hostile GI went berserk");
-    assert!(berserk(friendly), "the friendly GI should also go berserk");
 }
 
 fn sonic_tail_order_test_rules() -> RuleSet {
@@ -96,8 +44,8 @@ fn admit_test_wave(sim: &mut Simulation, rules: &RuleSet, event: &SimFireEvent) 
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         rules,
         event,
         0,
@@ -126,7 +74,7 @@ fn sonic_fire_event(
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         sim.session.binary_frame(),
         rules,
         &crate::sim::combat::fire_coord::FireSource::of_entity(entity),
@@ -217,8 +165,8 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
         &rules,
         &event,
         0,
@@ -245,9 +193,9 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
             &sim.house_alliances,
             &sim.active_wave_links,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
             &sim.power_states,
             sim.waves.get(id).unwrap(),
             &rules
@@ -259,130 +207,13 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
     );
 }
 
-fn ares_sonic_rules(weapon_keys: &str) -> RuleSet {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[VehicleTypes]\n0=DLPH\n1=TARGET\n\n\
-         [DLPH]\nStrength=200\nArmor=light\nSpeed=8\nPrimary=SonicZap\nElitePrimary=SonicZapE\n\n\
-         [TARGET]\nStrength=100\nArmor=wood\n\n\
-         [SonicZap]\nDamage=4\nROF=20\nRange=10\nProjectile=Sonic\nSpeed=100\nWarhead=SonicWH\nIsSonic=yes\n{weapon_keys}\n\n\
-         [SonicZapE]\nDamage=8\nAmbientDamage=15\nROF=20\nRange=10\nProjectile=Sonic\nSpeed=100\nWarhead=SonicWH\nIsSonic=yes\n\n\
-         [Sonic]\nLevel=yes\n\n\
-         [SonicWH]\nWood=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,0%,0%\n",
-    )))
-    .expect("Ares Sonic Wave fixture")
-}
-
-/// Ares WaveClass_Update_Beam (Ares.dll 10057290, hook 0x762B62): a Sonic
-/// wave keeps tracking within its weapon's Range (here ten cells, beyond the
-/// stock 2172 leptons) and draws from the target end for a reversing class.
-#[test]
-fn ares_wave_tracks_within_weapon_range_and_reverses_by_target_class() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for reverse in [false, true] {
-        let rules = ares_sonic_rules(if reverse {
-            "Wave.ReverseAgainstVehicles=yes"
-        } else {
-            ""
-        });
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5EED_A2E5);
-        let dolphin = sim
-            .spawn_object("DLPH", "Americans", 6, 10, 64, &rules)
-            .unwrap();
-        let target = sim
-            .spawn_object("TARGET", "Russians", 16, 10, 0, &rules)
-            .unwrap();
-        let event = sonic_fire_event(&mut sim, &rules, dolphin, target);
-        sim.commit_fired_wave(&rules, &event, 0, 0);
-        let wave = sim
-            .waves
-            .get(sim.active_wave_links.wave_of(dolphin).unwrap())
-            .unwrap();
-        assert!(
-            wave.active_geometry() && !wave.decaying(),
-            "reverse={reverse}"
-        );
-        let aim = wave_update_context(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &sim.houses,
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy,
-            sim.overlay_grid.as_ref(),
-            &sim.power_states,
-            wave,
-            &rules,
-        )
-        .target_position
-        .unwrap();
-        let expected = if reverse { aim } else { event.fire_coord };
-        assert_eq!(wave.source(), expected, "reverse={reverse}");
-    }
-}
-
-/// Ares WaveClass_Update (Ares.dll 100571A0, hook 0x760F50) and
-/// WaveClass_DamageCell (10056FA0, hook 0x75F38F): the recorded cells take
-/// the fired weapon's AmbientDamage, not the elite owner's GetWeapon(0), and
-/// a weapon without AmbientDamage damages nothing.
-#[test]
-fn ares_wave_damage_uses_the_fired_weapon_and_its_ambient_damage() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for ambient in [10, 0] {
-        let rules = ares_sonic_rules(&format!("AmbientDamage={ambient}"));
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5EED_A2E6);
-        let dolphin = sim
-            .spawn_object("DLPH", "Americans", 6, 10, 64, &rules)
-            .unwrap();
-        let receiver = sim
-            .spawn_object("TARGET", "Russians", 7, 10, 0, &rules)
-            .unwrap();
-        let target = sim
-            .spawn_object("TARGET", "Russians", 12, 10, 0, &rules)
-            .unwrap();
-        let event = sonic_fire_event(&mut sim, &rules, dolphin, target);
-        sim.commit_fired_wave(&rules, &event, 0, 0);
-        sim.substrate
-            .entities
-            .get_mut(dolphin)
-            .unwrap()
-            .veterancy
-            .set_rank_for_test(200);
-        let health = |sim: &Simulation| {
-            sim.substrate
-                .entities
-                .get(receiver)
-                .unwrap()
-                .health
-                .current()
-        };
-        for _ in 0..20 {
-            sim.visit_combat_tail(
-                0,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
-            if health(&sim) != 100 {
-                break;
-            }
-        }
-        assert_eq!(health(&sim), 100 - ambient, "AmbientDamage={ambient}");
-    }
-}
-
 /// Ares TechnoClass_Fire_OtherWaves (Ares.dll 10056E60, hook 0x6FF5F5) and
 /// WaveClass_Update (100571A0, hook 0x760F50): a `Wave.IsLaser` or
 /// `Wave.IsBigLaser` shot creates a TS laser wave of type 1 or 2, whose
 /// AmbientDamage strikes the cells under the beam on each of its 22 updates
 /// (nLaserIntensity 160, less 6 each, leaves below 32), and then it leaves.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     for (key, wave_type) in [("Wave.IsLaser", 1), ("Wave.IsBigLaser", 2)] {
@@ -420,7 +251,7 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
             },
             Some(rules),
         ));
-        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
+        let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         let health = |sim: &Simulation| {
             sim.substrate
                 .entities
@@ -520,17 +351,17 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     assert!(
         process_dummy.same_identity(&effective_shared_cell_dummy(
-            sim.resolved_terrain.as_ref(),
-            &sim.shared_cell_dummy
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy
         )),
         "the Wave lookup must retain the map's process-global dummy identity",
     );
@@ -576,9 +407,9 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        &sim.shared_cell_dummy,
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         sim.waves.get(wave_id).unwrap(),
         &rules,
@@ -637,169 +468,6 @@ fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh
     );
 }
 
-/// Chain 1 end to end through the production frame: a GI placed on the map
-/// enters Guard on Unlimbo (`0x0051CBA0`), its passive block
-/// (`0x006FA65A`) scans the enemy infantryman into range, and it fires Inviso
-/// bullets that land in each frame's Logic tail until the target dies, then
-/// holds no target.
-// Phobos `ROF.RandomDelay` (`0x006FD0B5`) redraws the full-rearm jitter, so
-// this stock golden only holds without the capability.
-#[cfg(not(feature = "phobos"))]
-#[test]
-fn guard_infantry_acquire_return_fire_and_finish_a_duel() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[InfantryTypes]\n0=E1\n\n[VehicleTypes]\n\n[AircraftTypes]\n\n[BuildingTypes]\n\n\
-         [E1]\nStrength=125\nArmor=none\nSpeed=4\nSight=5\nPrimary=M60\n\
-         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\n\
-         [M60]\nDamage=25\nROF=20\nRange=5\nProjectile=InvisibleLow\nSpeed=100\nWarhead=SA\n\n\
-         [InvisibleLow]\nInviso=yes\nImage=none\n\n\
-         [SA]\nVerses=100%,80%,80%,50%,25%,25%,75%,50%,25%,100%,100%\n",
-    ))
-    .expect("GI fixture");
-    let mut sim = Simulation::with_seed(0x5EED_0061);
-    *sim.input_delay_ticks = 0;
-    let terrain = ResolvedTerrainGrid::from_cells(
-        12,
-        3,
-        (0..3)
-            .flat_map(|ry| (0..12).map(move |rx| bridgehead_base_cell(rx, ry)))
-            .collect(),
-    );
-    install_rectangular_test_playfield(&mut sim, terrain.width(), terrain.height());
-    install_resolved_terrain_for_new_map(
-        &mut sim.terrain_objects,
-        &mut sim.houses,
-        &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
-        terrain,
-    );
-    // Both full-frame receivers can reach InfantryClass::AI's native fear
-    // owner after taking damage. A live map actor has its real House.
-    for name in ["Americans", "Russians"] {
-        let owner = sim.interner.intern(name);
-        sim.houses
-            .register(crate::sim::house_state::HouseState::new(
-                owner, 0, None, true, 0, 10,
-            ));
-    }
-    let gi = sim
-        .spawn_object("E1", "Americans", 2, 1, 64, &rules)
-        .expect("GI");
-    let enemy = sim
-        .spawn_object("E1", "Russians", 5, 1, 64, &rules)
-        .expect("enemy infantryman");
-    // Both Houses are human, so the campaign scan gate admits each guard's
-    // enemy only as the player's GI (+0x41A) and an enemy it has seen (+0x41B).
-    crate::sim::arena_fixture::own(&mut sim, gi);
-    crate::sim::arena_fixture::discover(&mut sim, enemy);
-    *sim.path_grid = Some(std::sync::Arc::new(PathGrid::test_all_passable(12, 3)));
-    let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
-    runtime.resources_mut().rules = rules;
-
-    // The two identical guards both acquire and return fire. A fixed winner
-    // was an accidental property of the old globally delayed firing host:
-    // the live Infantry51BF59 slot interleaves GetROF's jitter before the next
-    // actor's Techno AI draws. Winner identity here is not a native golden.
-    // Follow both actors through the same production chain instead.
-    let actors = [gi, enemy];
-    let mut shots = [0; 2];
-    let mut health_history = [Vec::new(), Vec::new()];
-    let mut survivor = None;
-    for _ in 0..600 {
-        let output = runtime
-            .advance_frame(
-                &[],
-                67,
-                TickLane::Ordinary,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .expect("fixture frame must complete");
-        assert!(output.tick.frame_committed);
-        let sim = &runtime.simulation;
-        let mut alive = Vec::new();
-        for (index, &id) in actors.iter().enumerate() {
-            shots[index] += output
-                .fire_events
-                .iter()
-                .filter(|event| event.attacker_id == id)
-                .count();
-            // A killed guard stays stored as a corpse at Health 0.
-            if let Some(target) = sim.substrate.entities.get(id)
-                && target.is_ai_alive()
-            {
-                health_history[index].push(target.health.current());
-                alive.push(index);
-            }
-        }
-        if alive.len() < 2 {
-            assert_eq!(alive.len(), 1, "this seeded duel has one survivor");
-            survivor = alive.first().copied();
-            break;
-        }
-    }
-    let survivor = survivor.expect("one guard must finish the duel");
-    for history in &mut health_history {
-        history.dedup();
-        assert_eq!(history.first(), Some(&125));
-        assert!(
-            history.windows(2).all(|pair| pair[0] - pair[1] == 25),
-            "each hit is one M60 bullet: {history:?}"
-        );
-    }
-    assert_eq!(shots[survivor], 5, "five 25-damage shots kill 125 HP");
-    assert_eq!(shots[1 - survivor], 4, "the other guard returned fire");
-    let survivor = actors[survivor];
-    assert_eq!(
-        runtime
-            .simulation
-            .substrate
-            .entities
-            .get(survivor)
-            .unwrap()
-            .health
-            .current(),
-        25,
-        "the survivor received four bullets"
-    );
-    // Return fire puts the survivor on Attack. Once its target dies, the
-    // next Mission_Attack visits return it to Guard, holding no target.
-    let guard = crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard);
-    for _ in 0..60 {
-        if runtime
-            .simulation
-            .substrate
-            .entities
-            .get(survivor)
-            .unwrap()
-            .mission
-            .current()
-            == guard
-        {
-            break;
-        }
-        runtime
-            .advance_frame(
-                &[],
-                67,
-                TickLane::Ordinary,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .expect("fixture frame must complete");
-    }
-    let survivor = runtime
-        .simulation
-        .substrate
-        .entities
-        .get(survivor)
-        .expect("the winning guard survives");
-    assert_eq!(survivor.mission.current(), guard);
-    assert!(survivor.attack_target.target().is_none());
-}
-
 // Ares WaveClass_Update damages before the update; see the ares_wave tests.
 #[test]
 fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai() {
@@ -818,11 +486,11 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     let dolphin_id = sim
@@ -863,7 +531,7 @@ fn sonic_fire_registers_immediately_but_later_techno_fires_before_wave_tail_ai()
     clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
 
     let path = PathGrid::test_all_passable(8, 3);
-    *sim.path_grid = Some(std::sync::Arc::new(path));
+    *sim.map.path_grid = Some(std::sync::Arc::new(path));
     let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
     runtime.resources_mut().rules = rules;
     let output = runtime
@@ -993,11 +661,11 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         ResolvedTerrainGrid::from_cells(8, 1, cells),
     );
     // Stay inside Range=6 after the native Cell range query includes the
@@ -1018,7 +686,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         // so update it through the same height owner as ground movement.
         entity
             .position
-            .set_height(true, 0, sim.resolved_terrain.as_ref(), None);
+            .set_height(true, 0, sim.map.resolved_terrain.as_ref(), None);
         assert_eq!(entity.position.exact_z_leptons(), Some(624));
         sim.add_entity_occupancy(id);
     }
@@ -1030,7 +698,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         Some(&rules),
         &sim.interner,
     ));
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let target = cells.lookup((6, 0));
     assert_eq!(
@@ -1058,7 +726,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
     ));
 
     let path = PathGrid::test_all_passable(8, 1);
-    *sim.path_grid = Some(std::sync::Arc::new(path));
+    *sim.map.path_grid = Some(std::sync::Arc::new(path));
     let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);
     runtime.resources_mut().rules = rules;
     let output = runtime

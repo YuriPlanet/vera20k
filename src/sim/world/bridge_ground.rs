@@ -117,7 +117,7 @@ mod tests {
                 })
             })
             .collect();
-        *sim.resolved_terrain =
+        *sim.map.resolved_terrain =
             Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(8, 8, cells));
         sim
     }
@@ -382,7 +382,7 @@ mod tests {
             &mut sim.lifecycle_outputs,
             &mut sim.sound_events,
             &sim.houses,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             sim.session.binary_frame(),
             bunker,
             occupant,
@@ -554,7 +554,7 @@ mod tests {
                 })
             })
             .collect();
-        *sim.resolved_terrain =
+        *sim.map.resolved_terrain =
             Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(8, 8, cells));
         let mut create = |name, x, marked| {
             let id = sim

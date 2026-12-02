@@ -526,6 +526,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/scenario_sources.rs",
                 "map/source/cache.rs",
+                // Old log archives are pruned by sorted name.
+                "util/logging.rs",
                 // Mod package staging: the game-root check asks whether any
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
@@ -1538,7 +1540,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 1_036;
+const KNOT_COUNT: usize = 869;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2650,6 +2652,7 @@ fn macro_arguments<'a>(source: &'a str, code: &str, start: usize) -> &'a str {
 const ROOTS: &[(&str, &str)] = &[
     ("sim/world/mod.rs", "Simulation"),
     ("sim/world/substrate.rs", "ObjectSubstrate"),
+    ("sim/world/world_map.rs", "WorldMap"),
     ("sim/game_entity.rs", "GameEntity"),
 ];
 
@@ -2670,6 +2673,18 @@ fn composition_root_slots_are_owner_types() {
             "Simulation",
             "substrate",
             "the object root, whose own slots are checked as ObjectSubstrate",
+        ),
+        (
+            "Simulation",
+            "map",
+            "the map root, whose own slots are checked as WorldMap; the object pass counts \
+             it as one owner",
+        ),
+        (
+            "WorldMap",
+            "ice_cracks",
+            "Firestorm's cracked-ice list, private to `sim::world` as it was on the world: \
+             `pub(super)` reaches only that module, whose `ice` part changes it",
         ),
         (
             "GameEntity",

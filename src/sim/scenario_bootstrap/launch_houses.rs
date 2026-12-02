@@ -734,7 +734,14 @@ fn apply_resolved_skirmish_launch_session(
             }
             if ares {
                 ares_settle_starting_construction_yards(
-                    sim,
+                    sim.buildup_bypass_active(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &mut sim.object_placement_scope,
+                    &mut sim.houses,
+                    &sim.map,
+                    sim.session.binary_frame(),
                     &slot.owner_name,
                     saved_spawn_cell,
                     rules,

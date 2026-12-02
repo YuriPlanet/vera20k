@@ -8,8 +8,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::trigger_runtime::install_team_ai_registry;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -74,8 +74,8 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
             &sim.debug_tools,
             &sim.team_script_vm,
             &sim.houses,
-            sim.zone_grid.as_ref(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.zone_grid.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
             &sim.super_weapons,
             &sim.trigger_runtime,
@@ -233,14 +233,38 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         team_type,
         Some(owner),
         &rules,
     )
     .unwrap();
-    assert!(sim.team_add_member(team, member, false, &rules, &mut FrameEffects::default()));
+    assert!(team_add_member(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.object_placement_scope,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.ares_firestorm,
+        &mut sim.trigger_runtime,
+        team,
+        member,
+        false,
+        &rules
+    ));
     assert!(
         !admitted(&sim),
         "an existing team of the same type is no source"
@@ -248,6 +272,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {

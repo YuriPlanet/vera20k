@@ -149,7 +149,7 @@ impl Simulation {
             .ok_or("ChronoWarpTo missing actor")?;
         if super::air_movement::is_high_flying(
             actor,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         ) || crate::sim::superweapon::invulnerability::is_invulnerable(
             actor.invulnerability.as_ref(),
@@ -177,16 +177,16 @@ impl Simulation {
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
                 &mut self.lifecycle_test_events,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 false,
                 rules.ares_form(),
             );
             Self::object_raw_receiver_at(
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 coord,
                 false,
@@ -222,11 +222,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.trigger_runtime,
                 id,
@@ -234,10 +234,13 @@ impl Simulation {
                 rules,
                 registry,
             );
-            self.apply_call_follow_ups(rules, effects);
+            // Sim-scale deviation (notes wait for the world caller): a crate
+            // at the forced spot is picked up after the Teleport is armed below (the
+            // crate deviation of `foot_force_immediate_destination`).
             forced?;
         }
         let terrain = self
+            .map
             .resolved_terrain
             .as_ref()
             .ok_or("ChronoWarpTo needs map cells")?;
@@ -250,8 +253,8 @@ impl Simulation {
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
                 &mut self.lifecycle_test_events,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 false,
                 rules.ares_form(),
@@ -260,21 +263,23 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 id,
                 -1,
                 coord,
                 rules,
                 registry,
             );
-            self.apply_call_follow_ups(rules, effects);
+            // Sim-scale deviation (notes wait for the world caller): Force_Track's
+            // crate pickup (0x004B0D1B) comes after the raw REMOVE and the setters
+            // below.
             Self::object_raw_receiver_at(
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 coord,
                 false,
@@ -325,8 +330,8 @@ impl Simulation {
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
                 &mut self.lifecycle_test_events,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 false,
                 rules.ares_form(),
@@ -419,10 +424,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     id,
@@ -433,11 +438,11 @@ impl Simulation {
                     &mut self.substrate,
                     &self.interner,
                     &mut self.lifecycle_test_events,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &self.structure_navigation_cells,
-                    &mut self.resolved_terrain,
-                    &mut self.overlay_grid,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &self.map.structure_navigation_cells,
+                    &mut self.map.resolved_terrain,
+                    &mut self.map.overlay_grid,
                     id,
                     rules,
                     registry,
@@ -445,7 +450,7 @@ impl Simulation {
                 Self::teleport_warp_sound(
                     &mut self.interner,
                     &self.substrate,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.sound_events,
                     id,
                     WarpSound::Out,
@@ -503,13 +508,13 @@ impl Simulation {
                     &self.fog,
                     &mut self.lifecycle_test_events,
                     &mut self.houses,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &mut self.structure_navigation_cells,
-                    &mut self.resolved_terrain,
-                    self.bridge_state.as_ref(),
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &mut self.map.structure_navigation_cells,
+                    &mut self.map.resolved_terrain,
+                    self.map.bridge_state.as_ref(),
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -533,13 +538,13 @@ impl Simulation {
                     &self.fog,
                     &mut self.lifecycle_test_events,
                     &mut self.houses,
-                    &mut self.zone_grid,
-                    &mut self.path_grid,
-                    &mut self.structure_navigation_cells,
-                    &mut self.resolved_terrain,
-                    self.bridge_state.as_ref(),
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.zone_grid,
+                    &mut self.map.path_grid,
+                    &mut self.map.structure_navigation_cells,
+                    &mut self.map.resolved_terrain,
+                    self.map.bridge_state.as_ref(),
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -551,7 +556,7 @@ impl Simulation {
                 Self::teleport_warp_sound(
                     &mut self.interner,
                     &self.substrate,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     &mut self.sound_events,
                     id,
                     WarpSound::In,
@@ -560,7 +565,7 @@ impl Simulation {
                 chrono_playfield_check(
                     self.playfield_bounds(),
                     &mut self.substrate.entities,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                 );
                 //719AA3..719AC9: a newly reinforced member skips the
@@ -600,11 +605,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -634,10 +639,10 @@ impl Simulation {
                     &mut self.sound_events,
                     &mut self.projectiles,
                     &mut self.waves,
-                    &mut self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    &mut self.overlay_grid,
-                    &mut self.smudge_grid,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
                     &mut self.dirty_cells,
                     &mut self.alpha_shapes,
                     id,
@@ -670,11 +675,11 @@ impl Simulation {
                     &mut self.sound_events,
                     &self.team_script_vm,
                     &self.houses,
-                    self.zone_grid.as_ref(),
-                    &self.path_grid,
-                    &self.resolved_terrain,
-                    &self.shared_cell_dummy,
-                    self.overlay_grid.as_ref(),
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
                     &self.ares_firestorm,
                     &self.ares_tunnels,
                     &self.trigger_runtime,
@@ -867,7 +872,8 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        let location = super::ground_pose::object_location(entity, self.resolved_terrain.as_ref());
+        let location =
+            super::ground_pose::object_location(entity, self.map.resolved_terrain.as_ref());
         let marked = entity
             .locomotor
             .as_ref()
@@ -877,21 +883,26 @@ impl Simulation {
         if place {
             Self::object_raw_receiver_at(
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 marked,
                 false,
                 rules.ares_form(),
             );
-            let (ground, deck) = self.resolved_terrain.as_ref().map_or((0, None), |terrain| {
-                let cells = NativeCellQuery::canonical(terrain);
-                let ground = super::ground_pose::query_ground_height(&cells, coord).unwrap_or(0);
-                let cell = cells.lookup_world(coord.x, coord.y);
-                let deck = (cells.flags(cell) & CELL_FLAG_BRIDGE != 0)
-                    .then(|| super::ground_pose::deck_surface_z(&cells, cell, ground));
-                (ground, deck)
-            });
+            let (ground, deck) = self
+                .map
+                .resolved_terrain
+                .as_ref()
+                .map_or((0, None), |terrain| {
+                    let cells = NativeCellQuery::canonical(terrain);
+                    let ground =
+                        super::ground_pose::query_ground_height(&cells, coord).unwrap_or(0);
+                    let cell = cells.lookup_world(coord.x, coord.y);
+                    let deck = (cells.flags(cell) & CELL_FLAG_BRIDGE != 0)
+                        .then(|| super::ground_pose::deck_surface_z(&cells, cell, ground));
+                    (ground, deck)
+                });
             let Some(entity) = self.substrate.entities.get_mut(id) else {
                 return false;
             };
@@ -912,8 +923,8 @@ impl Simulation {
             }
             Self::object_raw_receiver_at(
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 marked,
                 true,
@@ -921,8 +932,8 @@ impl Simulation {
             );
             Self::object_raw_receiver_at(
                 &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 id,
                 marked,
                 true,
@@ -934,8 +945,8 @@ impl Simulation {
         let target = (coord.x / 256, coord.y / 256);
         let mut blocked = false;
         if let Some((cell, layer)) = crate::sim::superweapon::cell_grid::selected_cell_list(
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
             target.0 as i16,
             target.1 as i16,
         ) {
@@ -954,7 +965,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &mut self.interner,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         id,
                         owner_infantry,
@@ -968,7 +979,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &mut self.interner,
-                        self.resolved_terrain.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
                         self.session.binary_frame(),
                         id,
                         owner_infantry,
@@ -986,12 +997,12 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.entities,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     member,
                 );
             }
         }
-        if let Some(terrain) = self.resolved_terrain.as_ref() {
+        if let Some(terrain) = self.map.resolved_terrain.as_ref() {
             let cells = NativeCellQuery::canonical(terrain);
             let flags = cells.flags(cells.lookup_world(coord.x, coord.y));
             if flags & CELL_FLAG_BRIDGE != 0 && flags & CELL_FLAG_BRIDGE_DECK == 0 {
@@ -1005,10 +1016,10 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &self.terrain_objects,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 id,
                 coord,
@@ -1019,8 +1030,8 @@ impl Simulation {
         }
         Self::object_raw_receiver_at(
             &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             id,
             marked,
             true,
@@ -1282,7 +1293,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -1327,7 +1338,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.entities,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     member,
                 );
             }
@@ -1410,8 +1421,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             (cx, cy),

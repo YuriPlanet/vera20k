@@ -317,7 +317,7 @@ fn flight_fixture(rules: &RuleSet, input: &Value) -> (Simulation, BTreeSet<(u16,
             cell.bridge_facts.native_anchor = Some(anchor);
         }
     }
-    *sim.bridge_state = Some(
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(
             &terrain,
             true,
@@ -328,16 +328,20 @@ fn flight_fixture(rules: &RuleSet, input: &Value) -> (Simulation, BTreeSet<(u16,
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     if bridge {
-        let anchor =
-            overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 0, 0);
+        let anchor = overlay_cell_mut_for_test(
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.map.overlay_grid,
+            0,
+            0,
+        );
         anchor.overlay_id = Some(0x18);
         anchor.overlay_data = 255;
     }
@@ -398,6 +402,7 @@ fn compare_body(body: &BounceState, native: &str, terminal: bool, context: &str)
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn native_bridge_producer_primary_flight_landing_and_rng_continuation() {
     let rows: Vec<Value> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/bridge_debris_flight.json",
@@ -432,10 +437,10 @@ fn native_bridge_producer_primary_flight_landing_and_rng_continuation() {
             &mut sim.sound_events,
             &mut sim.projectiles,
             &mut sim.waves,
-            &mut sim.resolved_terrain,
-            &sim.shared_cell_dummy,
-            &mut sim.overlay_grid,
-            &mut sim.smudge_grid,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
             &sim.bridge_explosions,
             &sim.metallic_debris,
             &mut sim.dirty_cells,

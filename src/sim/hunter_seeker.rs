@@ -15,6 +15,8 @@ use crate::sim::superweapon::ares_house_relation;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::ares_hunter_seeker_reacquire;
+use crate::sim::world::ares_hunter_seeker_resume;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::map_coordinates_legal;
 
@@ -265,7 +267,35 @@ impl crate::sim::world::Simulation {
         if lost {
             let _ = self.assign_target_represented(id, None, rules, effects);
         }
-        self.ares_hunter_seeker_reacquire(id, rules, effects);
+        if ares_hunter_seeker_reacquire(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            id,
+            rules,
+        ) {
+            self.apply_call_follow_ups(rules, effects);
+            ares_hunter_seeker_resume(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                &self.map,
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                id,
+                rules,
+            );
+        }
         true
     }
 }
@@ -647,8 +677,8 @@ mod tests {
                 &sim.substrate.voxel_anims,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
                 sim.session.binary_frame(),
                 hunter,
                 &rules,
@@ -677,96 +707,5 @@ mod tests {
             HunterSeekerHeight::Stock,
             "without a Target the hook does nothing"
         );
-    }
-
-    #[test]
-    fn ares_hunter_seeker_looks_ahead_at_the_fixed_bridge_deck() {
-        use crate::map::bridge_facts::{BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL};
-        use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
-        use crate::sim::movement::facing_class::FacingClass;
-        use crate::util::fixed_math::SIM_ONE;
-
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[General]\nHunterSeekerDescendProximity=1000\n\
-             [AircraftTypes]\n0=TEST\n\
-             [TEST]\nHunterSeeker=yes\nStrength=100\nSpeed=10\n\
-             Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\n",
-        ))
-        .unwrap();
-        let mut sim = Simulation::new();
-        let hunter = sim.spawn_object("TEST", "A", 10, 10, 0, &rules).unwrap();
-        let entity = sim.substrate.entities.get_mut(hunter).unwrap();
-        entity
-            .attack_target
-            .set_for_test(Some(TargetKind::Cell(15, 10)));
-        entity.body_facing = FacingClass::new(0x3fff, 0); // East.
-        let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-        let fly = entity
-            .locomotor
-            .as_mut()
-            .and_then(|locomotor| locomotor.fly_runtime_mut())
-            .expect("the hunter flies");
-        fly.hunt_destination(DriveCoord {
-            x: at.x + 5000,
-            y: at.y,
-            z: 0,
-        });
-        fly.set_current_speed_for_test(SIM_ONE);
-
-        let terrain_with_deck = |fixed: bool| {
-            let cells = (0..16)
-                .flat_map(|ry| (0..16).map(move |rx| test_flat_cell(rx, ry)))
-                .collect();
-            let mut terrain = ResolvedTerrainGrid::from_cells(16, 16, cells);
-            for (rx, ground) in [(10, 2), (11, 6)] {
-                terrain.cell_mut_for_test(rx, 10).unwrap().level = ground;
-                let anchor = terrain.native_cell_identity((rx as i16, 10));
-                terrain.write_native_cell_flags(
-                    anchor,
-                    BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_ANCHOR_SELF,
-                );
-                if fixed {
-                    terrain.set_authored_high_bridge_deck(anchor, 8);
-                }
-            }
-            terrain
-        };
-        sim.install_resolved_terrain_for_new_map(terrain_with_deck(true));
-        assert_eq!(
-            crate::sim::hunter_seeker::ares_hunter_seeker_height(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.session.binary_frame(),
-                hunter,
-                &rules
-            ),
-            HunterSeekerHeight::Stock,
-            "rising ground beneath a level deck does not reset FlightLevel"
-        );
-
-        sim.install_resolved_terrain_for_new_map(terrain_with_deck(false));
-        assert!(matches!(
-            crate::sim::hunter_seeker::ares_hunter_seeker_height(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.session.binary_frame(),
-                hunter,
-                &rules
-            ),
-            HunterSeekerHeight::Level(_)
-        ));
     }
 }

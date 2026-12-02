@@ -68,6 +68,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::{SellOrder, sell_back};
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::Simulation;
 
 /// `0x004FD918..0x004FD928`: `RandomRanged(1, 7) + 105`.
@@ -548,7 +549,18 @@ pub(crate) fn all_to_hunt(
             );
             continue;
         }
-        sim.leave_team(id, false, rules, frame_effects);
+        leave_team(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            &mut sim.trigger_runtime,
+            id,
+            false,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
         let _ = sim.mission_queue_exact(
             id,
             hunt,

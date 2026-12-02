@@ -428,6 +428,31 @@ pub extern "system" fn Java_org_vera20k_VeraActivity_nativePencilHold(
     }
 }
 
+/// The activity's BACK press, queued for the game's next frame
+/// (`app::input::android_back`). Always true: the activity never finishes the
+/// task on BACK.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeBackPressed(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+) -> jni::sys::jboolean {
+    let taken = vera20k::app::android_back::press();
+    if taken && let Some(proxy) = POINTER_WAKE.get() {
+        let _ = proxy.send_event(());
+    }
+    jni::sys::jboolean::from(taken)
+}
+
+/// Whether a match is up: only then does the activity keep the system's edge
+/// gestures off the game surface and drop a pointer's BACK.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraActivity_nativeInMatch(
+    _env: jni::JNIEnv,
+    _activity: JObject,
+) -> jni::sys::jboolean {
+    jni::sys::jboolean::from(vera20k::app::android_back::in_match())
+}
+
 /// The activity's folder-picker answer: the chosen tree as a `content://` URI,
 /// or an empty string when the player cancelled.
 #[unsafe(no_mangle)]

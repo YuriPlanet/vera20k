@@ -71,11 +71,11 @@ fn supplied_world(rules: &RuleSet, case: &Value) -> Simulation {
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         terrain,
     );
     install_playfield_from_map_header(
@@ -145,7 +145,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
     for (index, id, x) in [(0, 1, 10), (1, 2, 12)] {
         let deck = input["on_bridge"][index].as_i64().unwrap_or(0) != 0;
         let flags = input["flags"][index].as_u64().unwrap_or(0x100) as u32;
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let cell = crate::map::cell_index::NativeCellIdentity::Real(20 * 25 + x);
         terrain.write_native_cell_flags(cell, flags);
         let entity = sim.substrate.entities.get_mut(id).unwrap();
@@ -175,7 +175,7 @@ fn supply_step(sim: &mut Simulation, rules: &RuleSet, input: &Value) {
         let alternate = sim.substrate.entities.get_mut(3).unwrap();
         alternate.position.set_ry_for_test(y);
         alternate.position.set_exact_z_leptons_for_test(Some(624));
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         terrain.write_native_cell_flags(
             crate::map::cell_index::NativeCellIdentity::Real(usize::from(y) * 25 + 12),
             input["alternative_flags"].as_u64().unwrap_or(0x100) as u32,
@@ -278,7 +278,8 @@ fn assert_state(sim: &Simulation, state: &Value, label: &str) {
     );
     assert_eq!(
         json!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .shared_cell_dummy()
@@ -522,12 +523,14 @@ fn assert_retail_target_state_restored(live: &Simulation, restored: &Simulation,
     }
     for xy in [(64, 69), (66, 69)] {
         let before = live
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(xy.0, xy.1)
             .unwrap();
         let after = restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -555,7 +558,13 @@ pub(super) fn retail_hills_collapsed_scene(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| crate::test_fixture::game_config().unwrap().paths.ra2_dir);
     let mut scenario = crate::headless_scenario::load(&retail, "Hills.mmx", 0x0B21_D6E5).unwrap();
-    let pristine = scenario.sim().resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scenario
+        .sim()
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .clone();
     observe(scenario.sim(), "initial_loaded");
     for xy in [(64, 69), (66, 69)] {
         let cell = pristine.cell(xy.0, xy.1).unwrap();
@@ -770,6 +779,7 @@ fn collapse_retail_scene(
         collapsed|=crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(&mut runtime.simulation, &runtime.resources.rules, &[event], &mut crate::sim::world::FrameEffects::default());
         if !runtime
             .simulation
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -785,6 +795,7 @@ fn collapse_retail_scene(
     assert!(
         !runtime
             .simulation
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -808,6 +819,7 @@ fn collapse_retail_scene(
     for restored in [&first, &second] {
         assert!(
             !restored
+                .map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()

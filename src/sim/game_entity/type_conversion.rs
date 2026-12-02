@@ -18,6 +18,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
+use crate::sim::temporal::temporal_clear_linked_list;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
@@ -48,7 +49,7 @@ impl Simulation {
         let water = if actor.on_bridge() {
             false
         } else {
-            let Some(terrain) = self.resolved_terrain.as_ref() else {
+            let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                 // Map-less component scenes have no CellClass to sample.
                 return;
             };
@@ -141,7 +142,8 @@ impl Simulation {
         };
         let old_locomotor = source.locomotor;
         if actor.temporal.is_warping_someone() {
-            self.temporal_clear_linked_list(id, rules, effects);
+            temporal_clear_linked_list(&mut self.substrate, id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         if self
             .substrate
@@ -221,10 +223,10 @@ impl Simulation {
             &mut self.projectiles,
             &mut self.waves,
             &mut self.expiry_listeners,
-            &mut self.resolved_terrain,
-            &self.shared_cell_dummy,
-            &mut self.overlay_grid,
-            &mut self.smudge_grid,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
             &mut self.dirty_cells,
             &self.power_states,
             &mut self.alpha_shapes,
@@ -272,7 +274,7 @@ impl Simulation {
             // Reuse the same constructor/link owner rather than fabricate one.
             actor.locomotor = Some(LocomotorState::from_object_type(destination, frame));
         }
-        let coords = ground_pose::object_get_coords(actor, self.resolved_terrain.as_ref());
+        let coords = ground_pose::object_get_coords(actor, self.map.resolved_terrain.as_ref());
         if destination.balloon_hover
             && destination.deploy_to_land
             && destination.locomotor == LocomotorKind::Jumpjet
@@ -286,10 +288,10 @@ impl Simulation {
                 &self.terrain_objects,
                 &mut self.scenario_rng,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 id,
                 DriveCoord {

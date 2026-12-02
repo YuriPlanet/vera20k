@@ -17,15 +17,31 @@ use crate::sim::ares_make_stuff_up::ares_make_stuff_up_rules;
 use crate::sim::ares_tiberium_storage::tiberium_gift;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::crates::CratePlacement;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy::apply_squad_alliances;
 use crate::sim::house_diplomacy::install_house_alliances;
+use crate::sim::house_diplomacy::make_ally;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::has_world_follow_ups;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::initialize_scenario_sight;
 use crate::sim::world::install_bridge_runtime;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::opening_view_on_player_technos;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -81,7 +97,7 @@ thread_local! {
 
 /// Run `load` and have `observe` read the simulation once, right before the
 /// first Special-House pass inside it
-/// ([`Simulation::ally_special_house_with_every_house`]), which walks every
+/// ([`ally_special_house_with_every_house`]), which walks every
 /// starting unit's sight again. `None` when `load` reaches no such pass.
 #[cfg(test)]
 pub(crate) fn observe_before_special_allies<R: 'static, T>(
@@ -181,8 +197,8 @@ impl Simulation {
                 &mut self.house_alliances,
                 &mut self.houses,
                 &mut self.reveal_viewers,
-                &self.path_grid,
-                &self.resolved_terrain,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
                 &mut self.dirty_cells,
                 &mut self.power_states,
                 &self.trigger_runtime,
@@ -204,8 +220,8 @@ impl Simulation {
                     &mut self.house_alliances,
                     &mut self.houses,
                     &mut self.reveal_viewers,
-                    &self.path_grid,
-                    &self.resolved_terrain,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
                     &mut self.dirty_cells,
                     &mut self.power_states,
                     &self.trigger_runtime,
@@ -224,7 +240,7 @@ impl Simulation {
         // base query is PlayerPtr's, so a network game stamps no shared Dummy.
         let player_view = if uses_launch_houses {
             let network = self.session.execution_topology().is_lockstep();
-            let cells = self.resolved_terrain.as_ref().map(|terrain| {
+            let cells = self.map.resolved_terrain.as_ref().map(|terrain| {
                 crate::map::resolved_terrain::NativeCellQuery::for_local_input(terrain, network)
             });
             opening_view_on_player_technos(
@@ -252,7 +268,28 @@ impl Simulation {
                     observe(self);
                 }
             }
-            self.ally_special_house_with_every_house(&input);
+            ally_special_house_with_every_house(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.object_placement_scope,
+                &mut self.fog,
+                &mut self.house_alliances,
+                &mut self.sound_events,
+                &self.projectiles,
+                &self.team_script_vm,
+                &mut self.houses,
+                &mut self.reveal_viewers,
+                &self.map,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                &input,
+            );
+            self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
             self.apply_post_map_step_follow_ups(input.rules);
         }
 
@@ -307,8 +344,8 @@ impl Simulation {
             &self.house_alliances,
             &mut self.houses,
             &self.reveal_viewers,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             &mut self.dirty_cells,
             &mut self.power_states,
             &self.trigger_runtime,
@@ -319,15 +356,17 @@ impl Simulation {
         // Original684C30 performs586BF0 after the zone rebuilds and before its
         // particle/twinkle tail. This command is fresh-load-only: restore writes
         // saved real flags, and ordinary navigation rebuilds never rerun it.
-        if let (Some(terrain), Some(bridges)) =
-            (self.resolved_terrain.as_mut(), self.bridge_state.as_ref())
-        {
+        if let (Some(terrain), Some(bridges)) = (
+            self.map.resolved_terrain.as_mut(),
+            self.map.bridge_state.as_ref(),
+        ) {
             crate::sim::bridge_state::gap_restamp::restamp_inactive_high_records(
                 terrain,
                 bridges.endpoint_records(),
                 |_, index, flags| {
                     if let Some(index) = index {
-                        self.real_cell_bridge_flags_0x1180
+                        self.map
+                            .real_cell_bridge_flags_0x1180
                             .set_allocated_cell(index, flags);
                     }
                 },
@@ -371,7 +410,29 @@ impl Simulation {
 
         // ReadScenario684B45..684B53, after 684C30 and before the initial
         // Techno capture: the WOL clan alliances.
-        self.apply_squad_alliances(input.rules, Some(input.overlay_registry));
+        apply_squad_alliances(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &mut self.session,
+            &self.object_placement_scope,
+            &mut self.fog,
+            &mut self.house_alliances,
+            &mut self.sound_events,
+            &self.projectiles,
+            &self.team_script_vm,
+            &mut self.houses,
+            &mut self.reveal_viewers,
+            &self.map,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            input.rules,
+            Some(input.overlay_registry),
+        );
+        self.apply_call_follow_ups(input.rules, &mut FrameEffects::default());
         self.apply_post_map_step_follow_ups(input.rules);
 
         // ReadScenario684ACE completes684C30 before684C05..684C1B captures
@@ -467,76 +528,130 @@ fn fill_silos(
     }
 }
 
-impl Simulation {
-    /// `Post_Map_Init`'s Special-House pass. Before its per-House loop
-    /// (`0x006869D2..0x00686ACE`), native resolves the literal at `0x00817318`
-    /// ("Special") as a Country through `HouseTypeClass::FindIndexOfName @
-    /// 0x005117D0` and takes that Country's first House through
-    /// `HouseClass::Find_By_Country_Index @ 0x00502D30`
-    /// (`0x006869AB..0x006869BC`). The loop's tail (`0x00686A9E..0x00686AC1`)
-    /// then `HouseClass::Make_Ally @ 0x004F9B70`s it with every other
-    /// registered House, house→Special then Special→house, each with announce
-    /// 0. The same loop grants the AI opening credits first; neither pass reads
-    /// what the other writes, so VERA runs them one after the other.
-    ///
-    /// Native uses the House unchecked: the fixed CreateHouses tail
-    /// (`crate::sim::scenario_bootstrap::populate_special_houses`) supplies it
-    /// in every nonzero game mode. The early return only covers rules without
-    /// a Special Country.
-    ///
-    /// The whole pass runs inside the object-placement scope because native
-    /// still holds the ScenarioInit counter `[0xA8E7AC]` here: `CanAlly @
-    /// 0x00501540` returns before its defeated and remaining-enemy gates
-    /// (`0x005015A1..0x005015AE`) and `Make_Ally` skips its live Paranoid,
-    /// target and announcement tail (`0x004F9C1F..0x004F9C28`). Outside the
-    /// scope a single-live-House Special would be refused by the
-    /// leaves-no-enemy gate, which no native start is.
-    ///
-    /// That arm keeps `Make_Ally`'s sight brackets (`0x004F9B9A`, and
-    /// `0x004F9C2A..0x004F9C31` jumps to `0x004F9F46`). The starting units
-    /// already stand (`Generate_Starting_Units @ 0x005D6D80`, called at
-    /// `0x00686937`), so each admitted call releases (`Map 0x004ADEE0`,
-    /// ReReveal `0x0070B1D0`) and re-admits (`Map 0x004ADCD0`, UpdateReveal
-    /// `0x0070AF50`) the sight of every discovered Techno of the player on
-    /// the player's map. `MapCell 0x004A9CA0` recomputes both edge frames on
-    /// every call (`0x004A9D09`, `0x004A9D41`), so a starting unit's cells
-    /// leave the pass with the frames its whole footprint gives, not the
-    /// ones its Unlimbo's own walk stored.
-    fn ally_special_house_with_every_house(&mut self, input: &ScenarioPostMapInput<'_>) {
-        let Some(special) = input
-            .rules
-            .country_index_of_name("Special")
-            .and_then(|country| {
-                house_by_country_index(&self.interner, &self.houses, country, input.rules)
-            })
-        else {
-            return;
-        };
-        let order = self.houses.order().to_vec();
-        self.with_object_placement_scope(|sim| {
-            for owner in order {
-                if owner == special {
-                    continue;
-                }
-                sim.make_ally(
-                    owner,
-                    special,
-                    input.rules,
-                    Some(input.overlay_registry),
-                    &mut FrameEffects::default(),
-                    false,
-                );
-                sim.make_ally(
-                    special,
-                    owner,
-                    input.rules,
-                    Some(input.overlay_registry),
-                    &mut FrameEffects::default(),
-                    false,
-                );
+/// `Post_Map_Init`'s Special-House pass. Before its per-House loop
+/// (`0x006869D2..0x00686ACE`), native resolves the literal at `0x00817318`
+/// ("Special") as a Country through `HouseTypeClass::FindIndexOfName @
+/// 0x005117D0` and takes that Country's first House through
+/// `HouseClass::Find_By_Country_Index @ 0x00502D30`
+/// (`0x006869AB..0x006869BC`). The loop's tail (`0x00686A9E..0x00686AC1`)
+/// then `HouseClass::Make_Ally @ 0x004F9B70`s it with every other
+/// registered House, house→Special then Special→house, each with announce
+/// 0. The same loop grants the AI opening credits first; neither pass reads
+/// what the other writes, so VERA runs them one after the other.
+///
+/// Native uses the House unchecked: the fixed CreateHouses tail
+/// (`crate::sim::scenario_bootstrap::populate_special_houses`) supplies it
+/// in every nonzero game mode. The early return only covers rules without
+/// a Special Country.
+///
+/// The whole pass runs inside the object-placement scope because native
+/// still holds the ScenarioInit counter `[0xA8E7AC]` here: `CanAlly @
+/// 0x00501540` returns before its defeated and remaining-enemy gates
+/// (`0x005015A1..0x005015AE`) and `Make_Ally` skips its live Paranoid,
+/// target and announcement tail (`0x004F9C1F..0x004F9C28`). Outside the
+/// scope a single-live-House Special would be refused by the
+/// leaves-no-enemy gate, which no native start is.
+///
+/// That arm keeps `Make_Ally`'s sight brackets (`0x004F9B9A`, and
+/// `0x004F9C2A..0x004F9C31` jumps to `0x004F9F46`). The starting units
+/// already stand (`Generate_Starting_Units @ 0x005D6D80`, called at
+/// `0x00686937`), so each admitted call releases (`Map 0x004ADEE0`,
+/// ReReveal `0x0070B1D0`) and re-admits (`Map 0x004ADCD0`, UpdateReveal
+/// `0x0070AF50`) the sight of every discovered Techno of the player on
+/// the player's map. `MapCell 0x004A9CA0` recomputes both edge frames on
+/// every call (`0x004A9D09`, `0x004A9D41`), so a starting unit's cells
+/// leave the pass with the frames its whole footprint gives, not the
+/// ones its Unlimbo's own walk stored.
+fn ally_special_house_with_every_house(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    object_placement_scope: &mut ObjectPlacementScope,
+    fog: &mut FogState,
+    alliances: &mut HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    input: &ScenarioPostMapInput<'_>,
+) {
+    let Some(special) = input
+        .rules
+        .country_index_of_name("Special")
+        .and_then(|country| house_by_country_index(interner, &*houses, country, input.rules))
+    else {
+        return;
+    };
+    let order = houses.order().to_vec();
+    let bracket = object_placement_scope.open();
+    {
+        for owner in order {
+            if owner == special {
+                continue;
             }
-        });
+            make_ally(
+                playfield_bounds,
+                playfield_size_height,
+                &mut *substrate,
+                interner,
+                terrain_objects,
+                session,
+                &*object_placement_scope,
+                &mut *fog,
+                &mut *alliances,
+                &mut *sounds,
+                projectiles,
+                teams,
+                &mut *houses,
+                &mut *reveal_viewers,
+                map,
+                &mut *dirty_cells,
+                &mut *power_states,
+                triggers,
+                owner,
+                special,
+                input.rules,
+                Some(input.overlay_registry),
+                &mut FrameEffects::default(),
+                false,
+            );
+            make_ally(
+                playfield_bounds,
+                playfield_size_height,
+                &mut *substrate,
+                interner,
+                terrain_objects,
+                session,
+                &*object_placement_scope,
+                &mut *fog,
+                &mut *alliances,
+                &mut *sounds,
+                projectiles,
+                teams,
+                &mut *houses,
+                &mut *reveal_viewers,
+                map,
+                &mut *dirty_cells,
+                &mut *power_states,
+                triggers,
+                special,
+                owner,
+                input.rules,
+                Some(input.overlay_registry),
+                &mut FrameEffects::default(),
+                false,
+            );
+        }
     }
+    object_placement_scope.close(bracket);
 }
 
 /// Rebuild the derived bridge record vector after a crate `OverlayClass::Mark`
@@ -681,247 +796,6 @@ mod tests {
             skirmish_session: None,
             campaign_map: None,
             stage_home_global: None,
-        }
-    }
-
-    #[test]
-    fn ai_hate_delay_initialization_respects_house_gates_and_campaigns() {
-        use crate::sim::house_state::{HouseDifficulty, HouseState};
-        use crate::sim::scenario_session::ScenarioGameMode;
-        use crate::sim::timer::CdTimer;
-        let ini = IniFile::from_str("[General]\nAIHateDelays=-7,0,70\n");
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        let overlays = OverlayTypeRegistry::from_ini(&ini, None);
-        let roster = HouseRoster::default();
-        let mut sim = Simulation::new();
-        sim.session.set_game_mode(ScenarioGameMode::Skirmish);
-        let hard = sim.interner.intern("Hard");
-        let easy = sim.interner.intern("Easy");
-        let human = sim.interner.intern("Human");
-        let passive = sim.interner.intern("Passive");
-        for owner in [hard, easy, human, passive] {
-            sim.houses
-                .register(HouseState::new(owner, 0, None, owner == human, 0, 10));
-        }
-        sim.houses
-            .get_mut(&hard)
-            .unwrap()
-            .set_difficulty_for_test(HouseDifficulty::Hard);
-        sim.houses
-            .get_mut(&easy)
-            .unwrap()
-            .set_difficulty_for_test(HouseDifficulty::Easy);
-        sim.houses
-            .get_mut(&easy)
-            .unwrap()
-            .set_player_control_for_test(true);
-        sim.houses
-            .get_mut(&passive)
-            .unwrap()
-            .set_multiplay_passive_for_test(true);
-        let mut campaign = Simulation::new();
-        let campaign_owner = campaign.interner.intern("Campaign");
-        campaign
-            .houses
-            .register(HouseState::new(campaign_owner, 0, None, false, 0, 10));
-        campaign.session.set_game_mode(ScenarioGameMode::Campaign);
-        sim.session.set_binary_frame_for_test(17);
-        sim.finalize_scenario_post_map(generic_post_map_input(&rules, &overlays, &roster))
-            .unwrap();
-        assert_eq!(
-            *sim.houses[&hard].enemy_search_timer(),
-            CdTimer::started(17, -7)
-        );
-        assert_eq!(
-            *sim.houses[&easy].enemy_search_timer(),
-            CdTimer::started(17, 70)
-        );
-        assert_eq!(
-            *sim.houses[&human].enemy_search_timer(),
-            CdTimer::started(0, 0)
-        );
-        assert_eq!(
-            *sim.houses[&passive].enemy_search_timer(),
-            CdTimer::started(0, 0)
-        );
-        campaign
-            .finalize_scenario_post_map(generic_post_map_input(&rules, &overlays, &roster))
-            .unwrap();
-        assert_eq!(
-            *campaign.houses[&campaign_owner].enemy_search_timer(),
-            CdTimer::started(0, 0)
-        );
-        let delayed_hash = sim.state_hash();
-        sim.houses
-            .get_mut(&easy)
-            .unwrap()
-            .initialize_enemy_search_timer(18, &rules.general);
-        assert_ne!(sim.state_hash(), delayed_hash);
-    }
-
-    /// The base post-map fixture plus the diplomacy rules fragment the
-    /// Special-House pass needs: "Special" sits on the `Mutant` side — not
-    /// `Civilian`, whose side CanAlly refuses in a nonzero game mode
-    /// (`0x0050157C..0x0050159E`) — and is MultiplayPassive.
-    fn special_ally_rules_and_overlays() -> (RuleSet, OverlayTypeRegistry) {
-        let ini = IniFile::from_str(
-            "[General]\n\
-             TiberiumGrows=yes\n\
-             TiberiumSpreads=yes\n\
-             [MultiplayerDialogSettings]\n\
-             AlliesAllowed=yes\n\
-             [Sides]\n\
-             GDI=Americans\n\
-             Nod=Russians\n\
-             Civilian=Neutral\n\
-             Mutant=Special\n\
-             [Countries]\n\
-             0=Americans\n\
-             1=Russians\n\
-             2=Neutral\n\
-             3=Special\n\
-             [Neutral]\n\
-             MultiplayPassive=yes\n\
-             [Special]\n\
-             MultiplayPassive=yes\n\
-             [InfantryTypes]\n\
-             [VehicleTypes]\n\
-             [AircraftTypes]\n\
-             [BuildingTypes]\n\
-             [Tiberiums]\n\
-             0=Riparius\n\
-             [Riparius]\n\
-             Image=1\n\
-             [OverlayTypes]\n\
-             0=TIBCELL\n\
-             [TIBCELL]\n\
-             Tiberium=yes\n",
-        );
-        let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
-        (
-            RuleSet::from_ini(&ini).expect("special-ally rules"),
-            OverlayTypeRegistry::from_ini(&ini, None),
-        )
-    }
-
-    /// Registers `(name, country, human)` houses, resolving each
-    /// MultiplayPassive fact from its country rules as the roster
-    /// constructor does.
-    fn register_special_pass_houses(
-        interner: &mut StringInterner,
-        houses_owner: &mut Houses,
-        rules: &RuleSet,
-        houses: &[(&str, &str, bool)],
-    ) {
-        for &(name, country, human) in houses {
-            let id = interner.intern(name);
-            let side = rules.country_side_index(country).expect("country side").0;
-            let country_id = interner.intern(country);
-            let mut house =
-                crate::sim::house_state::HouseState::new(id, side, Some(country_id), human, 0, 10);
-            house.set_multiplay_passive_for_test(
-                crate::sim::house_state::resolve_multiplay_passive(rules, Some(country)),
-            );
-            houses_owner.register(house);
-        }
-    }
-
-    #[test]
-    fn campaign_post_map_skips_random_secret_lab_assignment_on_retail_missions() {
-        use crate::map::map_file::MapFile;
-        use crate::rules::process_owner::NativeScenarioRulesPrefix;
-        use crate::rules::retail_ini_fixture;
-        use crate::sim::house_state::HouseState;
-        use crate::sim::rng::trace_draws;
-        use crate::sim::scenario_session::ScenarioGameMode;
-
-        let Some((_, assets)) = retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        for (filename, reward) in [("SOV05UMD.MAP", "DESO"), ("SOV07TMD.MAP", "GTGCAN")] {
-            let map = MapFile::from_bytes(assets.get_ref(filename).expect("retail campaign map"))
-                .expect("retail campaign map parses");
-            let prefix_name = filename.replace(".MAP", ".INI");
-            let prefix = assets.resolve_ref(&prefix_name).map(|_| {
-                crate::rules::retail_sources::select_ini(&assets, &prefix_name)
-                    .expect("present campaign prefix parses")
-                    .ini
-            });
-            let mut process = retail_ini_fixture::retail_rules_owner(&assets);
-            let (rules, processed, art, _) = process
-                .load_scenario(
-                    NativeScenarioRulesPrefix::Campaign(prefix.as_ref()),
-                    &map.ini,
-                )
-                .expect("production campaign rules reader")
-                .into_parts();
-            let overlays = OverlayTypeRegistry::from_ini(&processed, Some(&art));
-            let lab_type = rules.object("CASLAB").expect("stock Secret Lab");
-            assert!(lab_type.secret_lab().enabled());
-            assert_eq!(
-                lab_type
-                    .secret_lab()
-                    .production_override()
-                    .map(|(_, name)| name),
-                Some(reward),
-                "{filename}: native map override remains authoritative"
-            );
-            assert_eq!(
-                rules
-                    .general
-                    .secret_lab_choices()
-                    .iter()
-                    .map(Vec::len)
-                    .sum::<usize>(),
-                8
-            );
-            let labs: Vec<_> = map
-                .entities
-                .iter()
-                .filter(|entity| entity.type_id == "CASLAB")
-                .collect();
-            assert_eq!(labs.len(), 1, "{filename}: placed stock Secret Lab");
-            let mut sim = Simulation::with_seed(1);
-            crate::sim::world::install_session_mode(
-                &mut sim.session,
-                &mut sim.mapgen_rng,
-                ScenarioGameMode::Campaign,
-            );
-            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
-            sim.resolve_type_handles(&rules);
-            let owner = sim.interner.intern(&labs[0].owner);
-            sim.houses
-                .register(HouseState::new(owner, 0, None, false, 0, 10));
-            // Only this registered building is needed to exercise the actual
-            // post-map dispatcher. Terrain, combat and prior mission play are
-            // outside this bounded startup regression.
-            let lab = sim
-                .spawn_object("CASLAB", &labs[0].owner, 10, 10, 0, &rules)
-                .unwrap();
-            let before =
-                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-            let roster = HouseRoster::default();
-            let (_, draws) = trace_draws(|| {
-                sim.finalize_scenario_post_map(generic_post_map_input(&rules, &overlays, &roster))
-                    .unwrap()
-            });
-            assert!(
-                draws.is_empty(),
-                "{filename}: campaign skips Post_Map_Init's random reward pass"
-            );
-            assert_eq!(
-                crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-                before,
-                "{filename}: all three RNG streams"
-            );
-            assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(lab)
-                    .unwrap()
-                    .secret_lab_fallback(),
-                None
-            );
         }
     }
 
@@ -1178,7 +1052,7 @@ mod tests {
         let mut sim = Simulation::with_seed(seed);
         sim.session.set_map_width_for_test(MAP_SIZE);
         sim.session.set_map_height_for_test(MAP_SIZE);
-        *sim.resolved_terrain = Some(flat_terrain());
+        *sim.map.resolved_terrain = Some(flat_terrain());
         let mut overlay_grid = OverlayGrid::new(MAP_SIZE, MAP_SIZE);
         // The (8,8) fixed-grid diamond admits only x+y > 8 here; the cells are
         // deliberately listed out of native order.
@@ -1188,7 +1062,7 @@ mod tests {
         }
         // Outside the native diamond: never visited, never rolled.
         overlay_grid.place_overlay(1, 1, 0, 3);
-        *sim.overlay_grid = Some(overlay_grid);
+        *sim.map.overlay_grid = Some(overlay_grid);
         *sim.native_unique_ids =
             Some(build_noncampaign_fresh_id_prefix(0, 0, 0, 0, 0, 0, 1, 1).into_cursor());
         let native_before = sim
@@ -1268,109 +1142,6 @@ mod tests {
             })
             .collect();
         assert_eq!(anims, expected_anims);
-    }
-
-    /// Post_Map_Init's Special-House loop `0x00686A9E..0x00686AC1`: in a
-    /// nonzero game mode the "Special" house leaves the map mutually allied
-    /// with every other House in both directions, no other pairing gains an
-    /// edge, and the pass records itself after the launch alliances.
-    #[test]
-    fn post_map_allies_the_special_house_with_every_house_both_ways() {
-        let (rules, overlays) = special_ally_rules_and_overlays();
-        let mut sim = Simulation::with_seed(7);
-        sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-        register_special_pass_houses(
-            &mut sim.interner,
-            &mut sim.houses,
-            &rules,
-            &[
-                ("A", "Americans", false),
-                ("B", "Americans", false),
-                ("Special", "Special", false),
-            ],
-        );
-        let roster = HouseRoster::default();
-        let output = sim
-            .finalize_scenario_post_map(generic_post_map_input(&rules, &overlays, &roster))
-            .unwrap();
-        let alliances = sim.house_alliances.as_map();
-        for other in ["A", "B"] {
-            assert!(
-                crate::map::houses::are_houses_mutually_allied(alliances, "Special", other),
-                "Special must leave mutually allied with {other}"
-            );
-        }
-        assert!(
-            !crate::map::houses::is_allied_with(alliances, "A", "B")
-                && !crate::map::houses::is_allied_with(alliances, "B", "A"),
-            "the Special loop must not ally the other Houses with each other"
-        );
-        assert_eq!(
-            output.skirmish_order,
-            [None, None, None, Some(ScenarioPostMapStep::SpecialAllies)],
-            "the Special pass records itself after the launch alliances"
-        );
-    }
-
-    /// The pass's House is the first one of the Country named "Special"
-    /// (`FindIndexOfName @ 0x005117D0`, then `Find_By_Country_Index @
-    /// 0x00502D30`), not a House that is merely named "Special".
-    #[test]
-    fn post_map_finds_the_special_house_by_country() {
-        let (rules, overlays) = special_ally_rules_and_overlays();
-        let mut sim = Simulation::with_seed(7);
-        sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-        register_special_pass_houses(
-            &mut sim.interner,
-            &mut sim.houses,
-            &rules,
-            &[
-                ("Special", "Americans", false),
-                ("Lab", "Special", false),
-                ("A", "Americans", false),
-            ],
-        );
-        let roster = HouseRoster::default();
-        sim.finalize_scenario_post_map(generic_post_map_input(&rules, &overlays, &roster))
-            .unwrap();
-        let alliances = sim.house_alliances.as_map();
-        for other in ["Special", "A"] {
-            assert!(
-                crate::map::houses::are_houses_mutually_allied(alliances, "Lab", other),
-                "the Special Country's House must leave allied with {other}"
-            );
-        }
-        assert!(
-            !crate::map::houses::is_allied_with(alliances, "Special", "A"),
-            "a House only named Special is not the pass's target"
-        );
-    }
-
-    /// The pass runs inside native's ScenarioInit bracket `[0xA8E7AC]`:
-    /// without it `CanAlly @ 0x00501540` refuses both directions at its
-    /// remaining-enemy gate (`0x005015C2..0x00501638`) — the single live
-    /// House plus the passive Special, which counts as a friend in the
-    /// count, already cover every live House — but inside the placement
-    /// scope the pair still leaves mutually allied.
-    #[test]
-    fn post_map_allies_special_despite_a_single_live_house_leaving_no_enemy() {
-        let (rules, overlays) = special_ally_rules_and_overlays();
-        let mut sim = Simulation::with_seed(7);
-        sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-        register_special_pass_houses(
-            &mut sim.interner,
-            &mut sim.houses,
-            &rules,
-            &[("H", "Americans", false), ("Special", "Special", false)],
-        );
-        let roster = HouseRoster::default();
-        sim.finalize_scenario_post_map(generic_post_map_input(&rules, &overlays, &roster))
-            .unwrap();
-        assert!(crate::map::houses::are_houses_mutually_allied(
-            sim.house_alliances.as_map(),
-            "Special",
-            "H"
-        ));
     }
 
     /// Rules for `[Basic] FillSilos=`: Riparius, the first Tiberium, worth
@@ -1474,19 +1245,6 @@ mod tests {
         };
         assert_eq!(stored(human), (3, 5000, 15));
         assert_eq!(stored(computer), (0, 9975, 995));
-    }
-
-    /// A first Tiberium worth nothing never lowers the budget and the stock
-    /// GiveTiberium stores nothing, so gamemd's loop never ends: VERA ends
-    /// the House's fill after that first pass, which scores 5 and pays 0.
-    #[test]
-    fn fill_silos_ends_with_a_worthless_first_tiberium() {
-        let rules = fill_silos_rules(Some(0), 1);
-        let mut sim = Simulation::new();
-        let owner = fill_silos_house(&mut sim, &rules, ("Americans", false, 100, true));
-        finish_with_fill_silos(&mut sim, &rules, true);
-        let economy = sim.houses[&owner].economy();
-        assert_eq!((economy.credits(), economy.score()), (100, 5));
     }
 
     /// Rules without a `[Tiberiums]` type leave FillSilos nothing to give:

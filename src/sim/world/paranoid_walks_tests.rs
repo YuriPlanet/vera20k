@@ -3,6 +3,7 @@
 //! and runs Paranoid on both, one walking every map in every bracket as
 //! native does, and compares the worlds they end in.
 use super::*;
+use crate::sim::house_diplomacy::computer_paranoid;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::gap_generator::building_operational_state;
 
@@ -29,7 +30,30 @@ fn walks(setup: impl Fn(&RuleSet, &mut Simulation)) -> Option<(usize, usize)> {
         setup(&rules, &mut sim);
         WALK_EVERY_MAP.set(every);
         let ((), calls) = trace_reveal_calls(|| {
-            sim.computer_paranoid(&rules, None, &mut FrameEffects::default())
+            computer_paranoid(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.fog,
+                &mut sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.projectiles,
+                &sim.team_script_vm,
+                &mut sim.houses,
+                &mut sim.reveal_viewers,
+                &sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
         });
         WALK_EVERY_MAP.set(false);
         assert_eq!(
@@ -102,7 +126,7 @@ fn paranoid_counts_reveal_to_all_sight_in_every_bracket() {
 fn paranoid_leaves_a_held_dummy_cell_where_native_does() {
     walks(|rules, sim| {
         // Only the Size64x64 diamond is real, as a map load leaves it.
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let diamond: Vec<_> = terrain
             .native_cell_iterator(64)
             .map(|cell| (cell.rx, cell.ry))

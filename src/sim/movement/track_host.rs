@@ -21,6 +21,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::mega_mission::foot_refresh_mega_mission;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
@@ -28,6 +29,7 @@ use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::nav_list::handle_navigation_list;
 use crate::sim::movement::track_fresh::scatter_blocked_track_list;
 use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::tube_movement::track_tube_head;
@@ -292,13 +294,13 @@ impl Simulation {
         // One native entry owns admission, scalar prefix and paid loop, in that
         // order. No scalar speed update crosses the world receiver handoff.
         // The prefix also runs for `retry`, whose budget masks its speed.
-        let current_grid = self.path_grid.as_deref();
+        let current_grid = self.map.path_grid.as_deref();
         let (fresh_budget, first_car) = super::track_speed::advance(
             entity,
             object,
             rules,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             current_grid,
         );
         if let Some(first) = first_car {
@@ -317,11 +319,11 @@ impl Simulation {
             &mut self.substrate,
             &self.interner,
             &mut self.lifecycle_test_events,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &self.structure_navigation_cells,
-            &mut self.resolved_terrain,
-            &mut self.overlay_grid,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.overlay_grid,
             invocation.entity_id,
             invocation.family,
             rules,
@@ -484,7 +486,7 @@ impl Simulation {
                     &self.substrate.voxel_anims,
                     &self.interner,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                     family,
                     rules,
@@ -548,8 +550,8 @@ impl Simulation {
             if track_occupation_enabled(&self.substrate.entities, id) {
                 Self::track_raw_mark(
                     &mut self.substrate,
-                    &self.path_grid,
-                    &self.resolved_terrain,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
                     id,
                     false,
                     rules.ares_form(),
@@ -624,8 +626,8 @@ impl Simulation {
                 entity.position.set_height(
                     on_bridge,
                     0,
-                    self.resolved_terrain.as_ref(),
-                    self.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.path_grid.as_deref(),
                 );
             }
             self.substrate.replace_foot_marked_byte(id, marked);
@@ -642,8 +644,8 @@ impl Simulation {
             if call.is_at_occupation_handoff(&live) {
                 Self::track_raw_mark(
                     &mut self.substrate,
-                    &self.path_grid,
-                    &self.resolved_terrain,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
                     id,
                     false,
                     rules.ares_form(),
@@ -702,12 +704,12 @@ impl Simulation {
         };
         if let Some(step) = live.residual_step(family, current, stored_head) {
             let identity = |coord: DriveCoord| {
-                self.resolved_terrain.as_ref().map(|terrain| {
+                self.map.resolved_terrain.as_ref().map(|terrain| {
                     terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16))
                 })
             };
             let matches = |left, right| {
-                if self.resolved_terrain.is_some() {
+                if self.map.resolved_terrain.is_some() {
                     identity(left) == identity(right)
                 } else {
                     cell(left) == cell(right)
@@ -862,7 +864,7 @@ impl Simulation {
             return;
         };
         let warhead_ref = self.interner.intern(&warhead.id);
-        let terrain = self.resolved_terrain.as_ref();
+        let terrain = self.map.resolved_terrain.as_ref();
         let location = super::ground_pose::object_location(train, terrain);
         let layer = if train.on_bridge()
             || location.z
@@ -870,7 +872,7 @@ impl Simulation {
                     [location.x, location.y],
                     true,
                     terrain,
-                    self.path_grid.as_deref(),
+                    self.map.path_grid.as_deref(),
                 )
                 .unwrap_or(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS)
         {
@@ -909,7 +911,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 member,
             );
             match member {
@@ -983,11 +985,11 @@ impl Simulation {
                 &mut self.substrate,
                 &self.interner,
                 &mut self.lifecycle_test_events,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 id,
                 rules,
                 registry,
@@ -1014,14 +1016,14 @@ impl Simulation {
         // Dummy again. Only a crossing paid Drive point reaches4B1999;
         // terminal/residual placements and same-cell points skip this arm.
         let pre_entry_cell = if crossing && paid == Some(TrackFamily::Drive) {
-            self.resolved_terrain.as_ref().map(|terrain| {
+            self.map.resolved_terrain.as_ref().map(|terrain| {
                 crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
                     .lookup((selected_cell.0 as i16, selected_cell.1 as i16))
             })
         } else {
             None
         };
-        let grid = self.path_grid.as_deref();
+        let grid = self.map.path_grid.as_deref();
         if crossing && let Some(entity) = self.substrate.entities.get_mut(id) {
             if !terminal {
                 // Crossing uses actual current cell; this predicate instead
@@ -1031,7 +1033,7 @@ impl Simulation {
                 let update = super::movement_bridge::resolve_cell_transition_bridge_state(
                     &mut entity.position,
                     grid,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     previous_track_cell,
                     selected_cell,
                     on_bridge,
@@ -1046,10 +1048,10 @@ impl Simulation {
             {
                 // The terminal point skips the bridge predicate but still
                 // enters a new cell.
-                let deck = self
-                    .resolved_terrain
-                    .as_ref()
-                    .and_then(|terrain| terrain.corrected_high_bridge_deck_level(selected_cell));
+                let deck =
+                    self.map.resolved_terrain.as_ref().and_then(|terrain| {
+                        terrain.corrected_high_bridge_deck_level(selected_cell)
+                    });
                 entity.position.store_cell_level_on_deck(
                     entered.ground_level,
                     entity.on_bridge(),
@@ -1075,8 +1077,8 @@ impl Simulation {
             entity.position.set_height(
                 on_bridge,
                 0,
-                self.resolved_terrain.as_ref(),
-                self.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.path_grid.as_deref(),
             );
         }
         if let Some(marked) = saved_marked {
@@ -1092,11 +1094,11 @@ impl Simulation {
                 &self.fog,
                 &mut self.lifecycle_test_events,
                 &mut self.houses,
-                &mut self.zone_grid,
-                &mut self.path_grid,
-                &self.structure_navigation_cells,
-                &mut self.resolved_terrain,
-                &mut self.overlay_grid,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                &mut self.map.overlay_grid,
                 &mut self.power_states,
                 &self.trigger_runtime,
                 id,
@@ -1111,8 +1113,8 @@ impl Simulation {
             // SetHeight/track continuation. Type+D2B is TiltsWhenCrushes;
             // target+44/+2A8 is the live overlay/Wall, not a navigation head.
             let wall = cell_overlay(
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 target,
             )
             .overlay_id
@@ -1141,7 +1143,7 @@ impl Simulation {
                 == crate::rules::locomotor_type::MovementZone::CrusherAll
                 && match target {
                     crate::map::cell_index::NativeCellIdentity::Real(index) => {
-                        let cell = &self.resolved_terrain.as_ref().unwrap().cells()[index];
+                        let cell = &self.map.resolved_terrain.as_ref().unwrap().cells()[index];
                         self.substrate
                             .occupancy
                             .first_category_on_layer(
@@ -1320,7 +1322,7 @@ impl Simulation {
         }
         // A component fixture without map cells cannot ask the native
         // predicate; production always has them. It takes no chain.
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return Ok(false);
         };
         let head_cell = super::foot_path::coord_cell(head(entity, family));
@@ -1352,8 +1354,8 @@ impl Simulation {
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             id,
             native,
@@ -1376,7 +1378,7 @@ impl Simulation {
                     &self.interner,
                     &self.terrain_objects,
                     &mut self.sound_events,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     target,
                     rules,
@@ -1390,7 +1392,7 @@ impl Simulation {
                     &self.interner,
                     &self.house_alliances,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     (target.0 as u16, target.1 as u16),
                     id,
@@ -1408,7 +1410,7 @@ impl Simulation {
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.houses,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     id,
                     target,
                     head_cell,
@@ -1493,8 +1495,8 @@ impl Simulation {
         }
         Self::track_apply_occupation(
             &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
+            &self.map.path_grid,
+            &self.map.resolved_terrain,
             id,
             family,
             true,
@@ -1598,7 +1600,19 @@ impl Simulation {
             id,
             rules.ares_form(),
         );
-        if !self.foot_refresh_mega_mission(id, rules, effects) {
+        let refreshed = foot_refresh_mega_mission(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
+        if !refreshed {
             self.planning_enter_idle(id, rules, planning_arrival);
         }
         // Foot4D831A..8376 asks the active IPiggyback, whatever its class,
@@ -1609,7 +1623,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &self.interner,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             self.session.binary_frame(),
             id,
             rules,
@@ -1654,13 +1668,14 @@ impl Simulation {
             }
             let target = entity.archive_target()?;
             let here =
-                super::ground_pose::object_get_coords(entity, self.resolved_terrain.as_ref());
+                super::ground_pose::object_get_coords(entity, self.map.resolved_terrain.as_ref());
             let there = super::ground_pose::target_get_coords(
                 target,
                 &self.substrate.entities,
                 &self.substrate.voxel_anims,
                 &self.terrain_objects,
-                self.resolved_terrain
+                self.map
+                    .resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
@@ -1748,7 +1763,7 @@ impl Simulation {
                     &self.houses,
                     &self.ares_tunnels,
                     &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
+                    self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     &mut self.lifecycle_test_events,
                     id,
@@ -1758,7 +1773,20 @@ impl Simulation {
             }
         }
         // `0x00738A2F`: the navigation list may send it on.
-        self.handle_navigation_list(id, rules, effects);
+        handle_navigation_list(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         let Some(entity) = self.substrate.entities.get(id) else {
             return saved_base_return;
         };
@@ -1828,7 +1856,7 @@ impl Simulation {
                 &self.interner,
                 &self.session,
                 &self.houses,
-                self.resolved_terrain.as_ref(),
+                self.map.resolved_terrain.as_ref(),
                 id,
                 rules,
                 skip_human_land_check,
@@ -1878,11 +1906,11 @@ impl Simulation {
                 &mut self.sound_events,
                 &self.team_script_vm,
                 &self.houses,
-                self.zone_grid.as_ref(),
-                &self.path_grid,
-                &self.resolved_terrain,
-                &self.shared_cell_dummy,
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                self.map.overlay_grid.as_ref(),
                 &self.ares_firestorm,
                 &self.ares_tunnels,
                 &self.trigger_runtime,

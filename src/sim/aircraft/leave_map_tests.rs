@@ -10,6 +10,7 @@ use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::leave_map::aircraft_may_leave_map;
+use crate::sim::aircraft::leave_map::remove_aircraft_off_map;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
@@ -121,8 +122,20 @@ fn removal_past_the_map_matches_native() {
             continue;
         }
         let mut sim = world(&row);
-        let removed =
-            sim.remove_aircraft_off_map(1, &rules, &mut crate::sim::world::FrameEffects::default());
+        let removed = remove_aircraft_off_map(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.team_script_vm,
+            sim.map.resolved_terrain.as_ref(),
+            1,
+            &rules,
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
         assert_eq!(removed, flag(&row, "removed"), "{row}");
         // UnInit: dead, and deleted at the frame's end.
         let alive = sim
@@ -172,14 +185,23 @@ fn removal_releases_the_planes_sounds() {
         &sim.terrain_objects,
         &sim.session,
         &sim.team_script_vm,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         1
     ));
-    assert!(sim.remove_aircraft_off_map(
+    assert!(remove_aircraft_off_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.team_script_vm,
+        sim.map.resolved_terrain.as_ref(),
         1,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
+        &rules
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
     assert!(
         sim.sound_events
             .iter()
@@ -236,7 +258,7 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
     // The packed fixed-stride alias is real (1,1), despite its negative X.
     let alias = NavTargetRef::cell((-511_i16) as u16, 2);
     assert!(matches!(
-        TargetKind::from(alias).cell_identity(sim.resolved_terrain.as_ref().unwrap()),
+        TargetKind::from(alias).cell_identity(sim.map.resolved_terrain.as_ref().unwrap()),
         Some(crate::map::cell_index::NativeCellIdentity::Real(_))
     ));
     for pointer in [None, Some(alias), Some(NavTargetRef::object(plane))] {
@@ -247,7 +269,8 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
             .set_for_test(pointer.map(TargetKind::from));
         let before = entity.navigation.path_runtime().clone();
         let rng = sim.scenario_rng.logical_state();
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .stamp_dummy_cell_requested_coord(700, 701);
@@ -258,7 +281,8 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
         assert_eq!(entity.navigation.path_runtime(), &before);
         assert_eq!(sim.scenario_rng.logical_state(), rng);
         assert_eq!(
-            sim.resolved_terrain
+            sim.map
+                .resolved_terrain
                 .as_ref()
                 .unwrap()
                 .dummy_cell_requested_coord(),
@@ -272,7 +296,8 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
         .flat_map(|y| (0..33).map(move |x| (x, y)))
         .filter(|&at| at != (20, 20))
         .collect();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&cells);

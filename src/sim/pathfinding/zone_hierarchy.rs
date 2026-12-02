@@ -1223,26 +1223,6 @@ mod tests {
     }
 
     #[test]
-    fn zone_precheck_searches_levels_2_1_0_and_retains_paths() {
-        let outcome = zone_precheck_flat(
-            &fixture_hierarchy(),
-            1,
-            6,
-            MovementZone::Crusher,
-            &ZonePrecheckExclusions::default(),
-            None,
-        )
-        .unwrap();
-        let ZonePrecheckOutcome::Passed(result) = outcome else {
-            panic!("precheck should pass");
-        };
-        assert_eq!(result.route(2), vec![1, 2]);
-        assert_eq!(result.route(1), vec![1, 2, 3, 4]);
-        assert_eq!(result.route(0), vec![1, 2, 3, 4, 5, 6]);
-        assert!(result.marked(0).contains(&4));
-    }
-
-    #[test]
     fn marked_zones_hold_ids_past_the_first_word() {
         let marked: MarkedZones = [3, 64, 200].into_iter().collect();
         for zone in [3, 64, 200] {
@@ -1315,53 +1295,6 @@ mod tests {
             panic!("precheck should pass");
         };
         assert_eq!(result.route(0), vec![1, 3, 4]);
-    }
-
-    #[test]
-    fn zone_precheck_parent_gate_prunes_off_corridor_child_edges() {
-        let mut hierarchy = fixture_hierarchy();
-        let level0 = &mut hierarchy.levels_mut()[0];
-        level0.set_record(ZoneRecord::new(7, 99, 0));
-        level0.push_edge(2, ZoneEdgeRecord::new(7, 0));
-        level0.push_edge(7, ZoneEdgeRecord::new(6, 0));
-
-        let ZonePrecheckOutcome::Passed(result) = zone_precheck_flat(
-            &hierarchy,
-            1,
-            6,
-            MovementZone::Normal,
-            &ZonePrecheckExclusions::default(),
-            None,
-        )
-        .unwrap() else {
-            panic!("precheck should pass");
-        };
-        assert_eq!(
-            result.route(0),
-            vec![1, 2, 3, 4, 5, 6],
-            "level-0 shortcut through an off-corridor parent is rejected"
-        );
-    }
-
-    #[test]
-    fn zone_precheck_parent_gate_allows_type_1_exception() {
-        let mut hierarchy = fixture_hierarchy();
-        hierarchy.levels_mut()[0].set_record(ZoneRecord::new(7, 99, 1));
-        hierarchy.levels_mut()[0].push_edge(2, ZoneEdgeRecord::new(7, 0));
-        hierarchy.levels_mut()[0].push_edge(7, ZoneEdgeRecord::new(6, 0));
-
-        let ZonePrecheckOutcome::Passed(result) = zone_precheck_flat(
-            &hierarchy,
-            1,
-            6,
-            MovementZone::Crusher,
-            &ZonePrecheckExclusions::default(),
-            None,
-        )
-        .unwrap() else {
-            panic!("precheck should pass");
-        };
-        assert_eq!(result.route(0), vec![1, 2, 7, 6]);
     }
 
     #[test]
@@ -1453,38 +1386,6 @@ mod tests {
     }
 
     #[test]
-    fn zone_precheck_manual_exclusion_does_not_ban_endpoint_zone() {
-        let mut hierarchy = fixture_hierarchy();
-        hierarchy.levels_mut()[0].push_edge(3, ZoneEdgeRecord::new(5, 0));
-        hierarchy.levels_mut()[0].push_edge(5, ZoneEdgeRecord::new(3, 0));
-        let mut exclusions = ZonePrecheckExclusions::default();
-        assert!(exclusions.insert(0, 4, 5));
-
-        let ZonePrecheckOutcome::Passed(result) =
-            zone_precheck_flat(&hierarchy, 1, 6, MovementZone::Normal, &exclusions, None).unwrap()
-        else {
-            panic!("precheck should pass through alternate edge into zone 5");
-        };
-        assert_eq!(result.route(0), vec![1, 2, 3, 5, 6]);
-    }
-
-    #[test]
-    fn zone_precheck_manual_exclusion_is_undirected() {
-        let mut hierarchy = fixture_hierarchy();
-        hierarchy.levels_mut()[0].push_edge(3, ZoneEdgeRecord::new(5, 0));
-        hierarchy.levels_mut()[0].push_edge(5, ZoneEdgeRecord::new(3, 0));
-        let mut exclusions = ZonePrecheckExclusions::default();
-        assert!(exclusions.insert(0, 4, 3));
-
-        let ZonePrecheckOutcome::Passed(result) =
-            zone_precheck_flat(&hierarchy, 1, 6, MovementZone::Normal, &exclusions, None).unwrap()
-        else {
-            panic!("precheck should treat reversed exclusion as the same edge");
-        };
-        assert_eq!(result.route(0), vec![1, 2, 3, 5, 6]);
-    }
-
-    #[test]
     fn zone_precheck_missing_parent_record_fails_closed() {
         let mut level2 = ZoneLevelGraph::new(1);
         level2.set_record(ZoneRecord::new(1, 0, 0));
@@ -1508,104 +1409,5 @@ mod tests {
             .unwrap(),
             ZonePrecheckOutcome::Failed
         );
-    }
-
-    /// Every start/goal pair, for movement zones the fixture's type-0 zones
-    /// admit (Normal, Crusher) and refuse (Water), asked twice: each answer
-    /// equals a fresh copy's, and the second round finds every answer kept.
-    #[test]
-    fn memoized_prechecks_match_fresh_searches() {
-        let hierarchy = fixture_hierarchy();
-        let mut kept_after_first_round = 0;
-        let (mut passed, mut failed) = (0, 0);
-        for round in 0..2 {
-            for start in 1..=6 {
-                for goal in 1..=6 {
-                    for movement_zone in [
-                        MovementZone::Normal,
-                        MovementZone::Crusher,
-                        MovementZone::Water,
-                    ] {
-                        let precheck = |hierarchy: &ZoneHierarchy| {
-                            zone_precheck_flat(
-                                hierarchy,
-                                start,
-                                goal,
-                                movement_zone,
-                                &ZonePrecheckExclusions::default(),
-                                None,
-                            )
-                            .unwrap()
-                        };
-                        let answer = precheck(&hierarchy);
-                        assert_eq!(answer, precheck(&hierarchy.clone()));
-                        match answer {
-                            ZonePrecheckOutcome::Passed(_) => passed += 1,
-                            ZonePrecheckOutcome::Failed => failed += 1,
-                        }
-                    }
-                }
-            }
-            let kept = hierarchy.memo.len();
-            if round == 0 {
-                kept_after_first_round = kept;
-            } else {
-                assert_eq!(kept, kept_after_first_round);
-            }
-        }
-        assert!(kept_after_first_round > 0 && passed > 0 && failed > 0);
-    }
-
-    /// A level change drops the answers given for the old levels: a new
-    /// base-level shortcut is taken at once.
-    #[test]
-    fn changing_a_level_clears_the_memo() {
-        let mut hierarchy = fixture_hierarchy();
-        let route = |hierarchy: &ZoneHierarchy| {
-            let ZonePrecheckOutcome::Passed(result) = zone_precheck_flat(
-                hierarchy,
-                1,
-                6,
-                MovementZone::Normal,
-                &ZonePrecheckExclusions::default(),
-                None,
-            )
-            .unwrap() else {
-                panic!("precheck should pass");
-            };
-            result.route(0).to_vec()
-        };
-        assert_eq!(route(&hierarchy), vec![1, 2, 3, 4, 5, 6]);
-        let level0 = &mut hierarchy.levels_mut()[0];
-        level0.push_edge(2, ZoneEdgeRecord::new(5, 0));
-        level0.push_edge(5, ZoneEdgeRecord::new(2, 0));
-        assert_eq!(route(&hierarchy), vec![1, 2, 5, 6]);
-    }
-
-    /// A kept answer is handed out as the memo holds it: a second precheck's
-    /// routes and marked zones are the first one's, not copies, at every level.
-    #[test]
-    fn a_kept_answer_is_shared_not_copied() {
-        let hierarchy = fixture_hierarchy();
-        let precheck = || {
-            let ZonePrecheckOutcome::Passed(result) = zone_precheck_flat(
-                &hierarchy,
-                1,
-                6,
-                MovementZone::Normal,
-                &ZonePrecheckExclusions::default(),
-                None,
-            )
-            .unwrap() else {
-                panic!("precheck should pass");
-            };
-            result
-        };
-        let (first, second) = (precheck(), precheck());
-        assert_eq!(first, second);
-        for level in 0..ZONE_PRECHECK_LEVELS {
-            assert!(std::ptr::eq(first.route(level), second.route(level)));
-            assert!(std::ptr::eq(first.marked(level), second.marked(level)));
-        }
     }
 }

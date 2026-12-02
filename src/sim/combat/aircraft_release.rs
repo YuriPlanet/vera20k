@@ -198,6 +198,7 @@ impl CombatStrike<'_, '_, '_> {
         let firer = world.substrate.entities.get(self.id())?;
         let target = self.target()?;
         let cells = world
+            .map
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -209,7 +210,7 @@ impl CombatStrike<'_, '_, '_> {
             Some(&target),
             &world.substrate.entities,
             &world.terrain_objects,
-            world.overlay_grid.as_ref(),
+            world.map.overlay_grid.as_ref(),
             world.session.binary_frame(),
             &world.interner,
             cells.as_ref(),
@@ -225,8 +226,8 @@ impl CombatStrike<'_, '_, '_> {
             alliances: &world.house_alliances,
             active_wave_links: &world.active_wave_links,
             houses: &world.houses,
-            terrain: world.resolved_terrain.as_ref(),
-            overlays: world.overlay_grid.as_ref(),
+            terrain: world.map.resolved_terrain.as_ref(),
+            overlays: world.map.overlay_grid.as_ref(),
             power_states: &world.power_states,
             rules: self.rules,
             fog: self
@@ -296,8 +297,8 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
             &strike.world.interner,
             &strike.world.terrain_objects,
             &strike.world.house_alliances,
-            strike.world.resolved_terrain.as_ref(),
-            strike.world.overlay_grid.as_ref(),
+            strike.world.map.resolved_terrain.as_ref(),
+            strike.world.map.overlay_grid.as_ref(),
             strike.world.session.binary_frame(),
             strike.rules,
             id,
@@ -369,7 +370,7 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
             &self.strike.world.substrate.entities,
             &self.strike.world.substrate.voxel_anims,
             &self.strike.world.terrain_objects,
-            self.strike.world.resolved_terrain.as_ref(),
+            self.strike.world.map.resolved_terrain.as_ref(),
             self.strike.id(),
         )
         .unwrap_or(ProjectileCoord::new(0, 0, 0))
@@ -378,6 +379,7 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     fn target_coords(&mut self) -> ProjectileCoord {
         let world = &*self.strike.world;
         let cells = world
+            .map
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -433,7 +435,7 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
             .map_or(ProjectileCoord::new(0, 0, 0), |entity| {
                 let location = crate::sim::movement::ground_pose::object_location(
                     entity,
-                    world.resolved_terrain.as_ref(),
+                    world.map.resolved_terrain.as_ref(),
                 );
                 ProjectileCoord::new(location.x, location.y, location.z)
             })
@@ -443,7 +445,7 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     /// ask.
     fn is_shrouded(&mut self, client: InternedId, point: ProjectileCoord) -> bool {
         let world = &*self.strike.world;
-        let Some(terrain) = world.resolved_terrain.as_ref() else {
+        let Some(terrain) = world.map.resolved_terrain.as_ref() else {
             return false;
         };
         crate::sim::vision::point_is_shrouded(
@@ -473,7 +475,7 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
         let owner = entity.owner();
         let location = crate::sim::movement::ground_pose::object_location(
             entity,
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
         );
         let radius = strike
             .rules
@@ -497,8 +499,8 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
         }
         let heights = sight_height_grid(
             &world.fog,
-            &world.path_grid,
-            world.resolved_terrain.as_ref(),
+            &world.map.path_grid,
+            world.map.resolved_terrain.as_ref(),
             &config,
         );
         let _ = world.reveal_area(
@@ -557,7 +559,7 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
                 &target,
                 &world.substrate.entities,
                 &world.terrain_objects,
-                world.resolved_terrain.as_ref(),
+                world.map.resolved_terrain.as_ref(),
             )
         }) else {
             return;
@@ -592,8 +594,8 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
             &self.world.interner,
             &self.world.terrain_objects,
             &self.world.house_alliances,
-            self.world.resolved_terrain.as_ref(),
-            self.world.overlay_grid.as_ref(),
+            self.world.map.resolved_terrain.as_ref(),
+            self.world.map.overlay_grid.as_ref(),
             self.world.session.binary_frame(),
             self.rules,
             id,
@@ -627,7 +629,7 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
             &self.world.interner,
             &self.world.terrain_objects,
             &self.world.houses,
-            &self.world.resolved_terrain,
+            &self.world.map.resolved_terrain,
             id,
             target,
             self.rules,

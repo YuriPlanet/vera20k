@@ -93,7 +93,7 @@ fn run_cycle(sim: &mut Simulation, rules: &RuleSet, orca: u64, airfield: u64) ->
                 .entities
                 .get(airfield)
                 .is_some_and(|af| af.seldom.radio_contacts.contains(orca));
-        let height = air_movement::current_fly_height(entity, sim.resolved_terrain.as_ref());
+        let height = air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref());
         seen.entered |= mission(sim, orca) == Some(MissionType::Enter);
         seen.linked |= linked;
         seen.landed_linked |= linked && height == 0;
@@ -210,7 +210,7 @@ fn a_guarding_aircraft_with_a_target_leaves_its_pad_to_attack() {
         );
     }
     let entity = sim.substrate.entities.get(orca).unwrap();
-    assert!(air_movement::current_fly_height(entity, sim.resolved_terrain.as_ref()) > 0);
+    assert!(air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref()) > 0);
 }
 
 /// The other order: the airfield's Guard visit comes first and the
@@ -227,6 +227,7 @@ fn a_guarding_aircraft_with_a_target_leaves_its_pad_to_attack() {
 /// airfield never releases it and it sleeps on its pad, still holding the
 /// Target. Native behavior established by instruction reading of each step.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_airfield_guard_first_puts_a_guarding_aircraft_with_a_target_to_sleep() {
     let rules = RuleSet::from_ini(&IniFile::from_str(RULES)).expect("rules");
     let (mut sim, orca, airfield) = spent_orca(&rules, true);
@@ -251,7 +252,7 @@ fn an_airfield_guard_first_puts_a_guarding_aircraft_with_a_target_to_sleep() {
             "it holds its Target"
         );
         assert_eq!(
-            air_movement::current_fly_height(entity, sim.resolved_terrain.as_ref()),
+            air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref()),
             0
         );
         assert!(
@@ -307,7 +308,7 @@ fn an_airfield_killing_hit_destroys_all_four_docked_aircraft() {
                 .seldom
                 .radio_contacts
                 .contains(id)
-            && air_movement::current_fly_height(e, sim.resolved_terrain.as_ref()) == 0
+            && air_movement::current_fly_height(e, sim.map.resolved_terrain.as_ref()) == 0
             && mission(sim, id) == Some(MissionType::Guard)
             && e.ammo().unwrap().current() == e.ammo().unwrap().max()
             && !air_movement::tests::fly_moving(e)
@@ -630,7 +631,8 @@ fn retail_harriers_strike_return_reload_and_guard_at_their_airfield() {
                     .entities
                     .get(airfield)
                     .is_some_and(|af| af.seldom.radio_contacts.contains(harrier));
-            let height = air_movement::current_fly_height(entity, sim.resolved_terrain.as_ref());
+            let height =
+                air_movement::current_fly_height(entity, sim.map.resolved_terrain.as_ref());
             let seen = &mut seen[n];
             seen.entered |= fired[n] && mission(sim, harrier) == Some(MissionType::Enter);
             seen.linked |= linked;

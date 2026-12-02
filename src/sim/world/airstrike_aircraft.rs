@@ -59,7 +59,7 @@ impl Simulation {
             TargetKind::Entity(target)
         } else {
             let coord =
-                ground_pose::object_get_coords(target_entity, self.resolved_terrain.as_ref());
+                ground_pose::object_get_coords(target_entity, self.map.resolved_terrain.as_ref());
             TargetKind::Cell(
                 crate::util::lepton::lepton_to_cell_packed(coord.x) as u16,
                 crate::util::lepton::lepton_to_cell_packed(coord.y) as u16,
@@ -72,15 +72,16 @@ impl Simulation {
         let Some(seed) = aircraft_edge_cell(
             self.playfield_bounds(),
             &mut self.scenario_rng,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             edge,
         ) else {
             return result;
         };
         for _ in 0..count {
-            let plane = self.with_object_placement_scope(|sim| {
-                sim.construct_object_limbo_at_height(type_id, house_id, 0, 0, 0, 0, rules, effects)
-            });
+            let placement_bracket = self.object_placement_scope.open();
+            let plane = self
+                .construct_object_limbo_at_height(type_id, house_id, 0, 0, 0, 0, rules, effects);
+            self.object_placement_scope.close(placement_bracket);
             let Some(plane) = plane else {
                 break;
             };
@@ -101,10 +102,10 @@ impl Simulation {
                 &self.substrate.raw_cell_occupation,
                 &self.substrate.entities,
                 &self.terrain_objects,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
+                self.map.zone_grid.as_ref(),
+                self.map.path_grid.as_deref(),
+                self.map.resolved_terrain.as_ref(),
+                self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
                 (i32::from(seed.0 as i16), i32::from(seed.1 as i16)),
                 NearbyArgs::plain(
@@ -124,18 +125,18 @@ impl Simulation {
             );
             self.assign_target_represented(plane, Some(target), rules, effects)
                 .expect("constructed aircraft target setter");
-            let placed = self.with_object_placement_scope(|sim| {
-                sim.reveal_constructed_object_at_height(
-                    plane,
-                    cell.0,
-                    cell.1,
-                    0,
-                    0,
-                    PlacementEvidence::MarkSucceeded,
-                    rules,
-                    effects,
-                )
-            });
+            let bracket = self.object_placement_scope.open();
+            let placed = self.reveal_constructed_object_at_height(
+                plane,
+                cell.0,
+                cell.1,
+                0,
+                0,
+                PlacementEvidence::MarkSucceeded,
+                rules,
+                effects,
+            );
+            self.object_placement_scope.close(bracket);
             if placed.is_none() {
                 let _ = self.discard_constructed_limbo(plane, rules, effects);
                 result.count -= 1;
@@ -182,7 +183,7 @@ mod tests {
         let owner = sim.substrate.entities.get(boris).unwrap().owner();
         let at = ground_pose::object_get_coords(
             sim.substrate.entities.get(target).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         );
         let sortie = sim.create_airstrike_aircraft(
             boris,
@@ -258,7 +259,7 @@ mod tests {
         let mut expected = sim.scenario_rng.clone();
         super::super::edge_cell::find_paradrop_edge_cell(
             *sim.playfield_bounds,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             edge,
             &mut expected,
         );

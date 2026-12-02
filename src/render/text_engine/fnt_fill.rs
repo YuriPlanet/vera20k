@@ -325,6 +325,7 @@ mod tests {
     /// shipped languages in scripts it draws (all but Arabic and Thai) is
     /// its own or a fill-in.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_game_fnt_gaps_fill_in_its_style() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

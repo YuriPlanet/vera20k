@@ -62,6 +62,7 @@ fn receive_hit(
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn sourced_fraidycat_damage_precedes_fearless_and_reaches_normal_escape() {
     let Some((mut sim, rules, registry, actor)) = retail_fraidycat_fearless() else {
         return;

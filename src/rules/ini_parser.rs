@@ -934,12 +934,18 @@ impl IniFile {
 
 /// CRCEngine4A1DE0 over the native name bytes, without case folding.
 fn ini_name_crc(name: &str) -> i32 {
-    let bytes = crate::util::native_string::narrow_widened(name);
-    let end = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    crate::assets::mix_hash::crc_engine(&bytes[..end]) as i32
+    // An ASCII name, as every retail key is, narrows to its own bytes.
+    // Readers hash a key per lookup, so only other names build the copy.
+    let narrowed;
+    let bytes = if name.is_ascii() {
+        name.as_bytes()
+    } else {
+        narrowed = crate::util::native_string::narrow_widened(name);
+        narrowed.as_slice()
+    };
+    // The native name ends at its first NUL.
+    let name = std::ffi::CStr::from_bytes_until_nul(bytes).map_or(bytes, std::ffi::CStr::to_bytes);
+    crate::assets::mix_hash::crc_engine(name) as i32
 }
 
 /// One visible line as `LoadFromStraw` (`0x00525A60`) reads it.

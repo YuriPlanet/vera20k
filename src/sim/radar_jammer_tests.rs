@@ -73,7 +73,7 @@ fn ares_jammer_registers_with_enemy_radar_in_range_and_unjams_when_deactivated()
             &mut sim.substrate.entities,
             &sim.interner,
             &sim.house_alliances,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             &mut sim.power_states,
             sim.session.binary_frame(),
             jammer,

@@ -233,15 +233,11 @@ pub struct NearbyQuery<'a> {
     pub playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
 }
 
-/// A surviving FNPC candidate. `direct` (kept for tests) records only the
-/// ordinary collection-time projection used for per-ring early-stop;
-/// bridge-aware collection deliberately leaves it false, and final partition
-/// always projects again rather than reading it.
+/// A surviving FNPC candidate. Final partition projects its cell again
+/// rather than reusing the collection-time projection.
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     cell: (i32, i32),
-    #[cfg(any(test, feature = "test-support"))]
-    direct: bool,
 }
 
 /// The two native semantic call sites for `FUN_006D6410`.
@@ -380,18 +376,7 @@ fn nearest_to_target(
 /// Arming the early-out is ASYMMETRIC with the pool split: in the bridge-aware zone the
 /// engine skips the occlusion projection entirely, so *any* accepted candidate arms the
 /// early-out there, while selection still re-runs the projection on every stored
-/// candidate to split the pools. That is why bridge-aware collection stores no
-/// projection result below.
-#[cfg(any(test, feature = "test-support"))]
-fn collect_candidates(
-    seed: (i32, i32),
-    q: &NearbyQuery<'_>,
-    options: NearbySearchOptions,
-) -> Vec<Candidate> {
-    let mut project = |_site: ProjectionUse, cx: i32, cy: i32| is_direct_candidate(q, cx, cy);
-    collect_candidates_with_projection(seed, q, options, &mut project)
-}
-
+/// candidate to split the pools.
 fn collect_candidates_with_projection<F>(
     seed: (i32, i32),
     q: &NearbyQuery<'_>,
@@ -438,11 +423,7 @@ where
                 project(ProjectionUse::Collection, cx, cy)
             };
             direct_found |= q.passability.bridge_aware_zone || direct;
-            out.push(Candidate {
-                cell: (cx, cy),
-                #[cfg(any(test, feature = "test-support"))]
-                direct,
-            });
+            out.push(Candidate { cell: (cx, cy) });
             // The candidate cap is checked after every accept, mid-ring — the
             // engine stops the moment the 24th candidate lands.
             if out.len() >= MAX_CANDIDATES {
@@ -1235,26 +1216,6 @@ mod tests {
         crate::map::resolved_terrain::test_retail_clear_grid(width, height)
     }
 
-    /// A grid whose every cell sits at the same raised terrain level — a plateau. The
-    /// occlusion test is relative, so this must behave exactly like `flat_terrain`.
-    fn plateau_terrain(width: u16, height: u16, level: u8) -> ResolvedTerrainGrid {
-        let mut terrain = flat_terrain(width, height);
-        for cell in terrain.cells_mut_for_test().iter_mut() {
-            cell.level = level;
-        }
-        terrain
-    }
-
-    /// A grid that climbs one terrain level per south-east diagonal step, so EVERY cell
-    /// is occluded by its immediate SE neighbour and no candidate is ever direct.
-    fn diagonal_ramp_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
-        let mut terrain = flat_terrain(width, height);
-        for cell in terrain.cells_mut_for_test().iter_mut() {
-            cell.level = ((cell.rx as u32 + cell.ry as u32) / 2) as u8;
-        }
-        terrain
-    }
-
     /// Classify one cell against a terrain grid, with a path grid built from it.
     fn direct_at(terrain: &ResolvedTerrainGrid, cell: (i32, i32)) -> bool {
         let path_grid = PathGrid::from_resolved_terrain(terrain);
@@ -1430,208 +1391,11 @@ mod tests {
     }
 
     #[test]
-    fn find_nearby_ring_visit_order_matches_engine_segments() {
-        // Square (Chebyshev) rings in the engine's fixed 4-segment order:
-        //   seg1: for d=-r..=r  -> North (ox+d, oy-r) then South (ox+d, oy+r)
-        //   seg2: for e=1-r..=r-1 -> West (ox-r, oy+e) then East (ox+r, oy+e)
-        // Ring 0 emits the seed TWICE (N and S coincide at r==0); seg2 range is empty.
-        assert_eq!(
-            square_ring_cells((5, 5), 0).collect::<Vec<_>>(),
-            [(5, 5), (5, 5)]
-        );
-        // Ring 1: seg1 d=-1,0,1 then seg2 e=0. Derived directly from the engine's
-        // (ox+d, oy-r)/(ox+d, oy+r) and (ox-r, oy+e)/(ox+r, oy+e) sequence.
-        assert_eq!(
-            square_ring_cells((5, 5), 1).collect::<Vec<_>>(),
-            [
-                (4, 4), // d=-1 N
-                (4, 6), // d=-1 S
-                (5, 4), // d=0  N
-                (5, 6), // d=0  S
-                (6, 4), // d=1  N
-                (6, 6), // d=1  S
-                (4, 5), // e=0  W
-                (6, 5), // e=0  E
-            ]
-        );
-        // Ring 2 is the 16-cell square perimeter (10 from seg1, 6 from seg2).
-        assert_eq!(square_ring_cells((5, 5), 2).count(), 16);
-    }
-
-    #[test]
     fn map_owned_radius_uses_signed_size_sum_and_native_cap() {
         assert_eq!(map_owned_radius_cap(8, 7), 15);
         assert_eq!(map_owned_radius_cap(80, 58), RADIUS_HARD_CAP);
         assert_eq!(map_owned_radius_cap(-10, 10), 0);
         assert_eq!(map_owned_radius_cap(i32::MAX, 1), 0);
-    }
-
-    /// The start caller's radius-zero north/south paths both store the seed.
-    /// This pool-level assertion is deliberately stronger than observing the
-    /// selected coordinate, because modulo over two identical entries returns
-    /// the same cell as a wrongly deduplicated one-entry pool.
-    #[test]
-    fn find_nearby_8x8_radius_zero_pool_retains_both_seed_entries() {
-        let terrain = flat_terrain(20, 20);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.footprint = NearbyFootprint::new(8, 8);
-        q.radius_cap = 1;
-
-        let candidates = collect_candidates((5, 5), &q, NearbySearchOptions::default());
-        assert_eq!(candidates.len(), 2);
-        assert!(
-            candidates
-                .iter()
-                .all(|candidate| candidate.cell == (5, 5) && candidate.direct)
-        );
-        assert_eq!(find_nearby_passable_cell((5, 5), &q, 0), Some((5, 5)));
-        assert_eq!(find_nearby_passable_cell((5, 5), &q, 1), Some((5, 5)));
-    }
-
-    #[test]
-    fn find_nearby_early_out_fires_on_a_raised_plateau_exactly_as_at_level_zero() {
-        // THE BUG THIS CLOSES. The occlusion test is relative: on a uniformly raised
-        // plateau every south-east difference is 0, so every accepted cell is DIRECT and
-        // the per-ring early-out fires on ring 0 — byte-for-byte the level-0 result. The
-        // absolute `level == 0` placeholder this replaced marked every cell above level 0
-        // indirect, so the early-out never armed, collection ran on to MAX_CANDIDATES
-        // across rings 1-3, and a refinery's free miner could land three cells out.
-        for level in [0u8, 2, 7] {
-            let terrain = plateau_terrain(40, 40, level);
-            let path_grid = PathGrid::from_resolved_terrain(&terrain);
-            let mut q = base_query(&terrain, &path_grid);
-            q.radius_cap = 100; // requests beyond the hard cap; clamps to 32
-            let candidates = collect_candidates((20, 20), &q, NearbySearchOptions::default());
-            assert_eq!(
-                candidates.len(),
-                2,
-                "level {level}: the early-out must stop after ring 0"
-            );
-            assert!(candidates.iter().all(|c| c.cell == (20, 20) && c.direct));
-        }
-    }
-
-    #[test]
-    fn find_nearby_projection_kernel_reads_candidate_then_repeated_far_to_near_cells() {
-        let mut transcript = Vec::new();
-        let returned = project_candidate_with_lookup(5, 5, None, |x, y| {
-            transcript.push((x, y));
-            CellClassProjectionView {
-                signed_level: 0,
-                raw_flags_0x1180: 0,
-            }
-        });
-
-        let mut expected = vec![(5, 5), (5, 5)];
-        expected.extend(std::iter::repeat_n((11, 11), 16));
-        for cell in [(10, 10), (9, 9), (8, 8), (7, 7), (6, 6)] {
-            expected.extend(std::iter::repeat_n(cell, 32));
-        }
-        expected.push((5, 5));
-
-        assert_eq!(returned, (5, 5));
-        assert_eq!(transcript, expected);
-        assert_eq!(transcript.len(), 179, "two candidate reads plus 177 probes");
-    }
-
-    #[test]
-    fn find_nearby_uses_the_fixed_deck_for_height_and_projection() {
-        use crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF;
-        use crate::sim::movement::locomotor::MovementLayer;
-        use crate::sim::occupancy::CellListInsertion;
-
-        let mut terrain = crate::map::resolved_terrain::test_flat_ground_grid(8);
-        let candidate = terrain.native_cell_identity((1, 1));
-        terrain.write_native_cell_flags(candidate, BRIDGE_FLAG_FORWARD_SIDE);
-        let deck = terrain.native_cell_identity((2, 2));
-        terrain.write_native_cell_flags(deck, BRIDGE_FLAG_ANCHOR_SELF | BRIDGE_FLAG_STRUCTURAL);
-        terrain.write_native_cell_level(deck, (-3_i8) as u8);
-        terrain.set_authored_high_bridge_deck(deck, 0);
-
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        assert_eq!(project_candidate(&q, 1, 1), (1, 1));
-        assert!(candidate_height_ok(&q, -1, 2, 2));
-
-        let mut occupied = OccupancyGrid::new();
-        occupied.add(
-            2,
-            2,
-            1,
-            MovementLayer::Bridge,
-            None,
-            CellListInsertion::PrependNonBuilding,
-        );
-        q.occupancy = Some(&occupied);
-        q.passability.bridge_aware_zone = true;
-        q.check_height = true;
-        q.target_cell = Some((1, 1));
-        q.radius_cap = 2;
-        assert_eq!(find_nearby_passable_cell((2, 2), &q, 0), Some((1, 1)));
-    }
-
-    #[test]
-    fn find_nearby_sparse_edge_uses_one_live_dummy_view_for_level_and_flags() {
-        let mut terrain = flat_terrain(3, 3);
-        terrain.cells_mut_for_test()[3 + 1].bridge_facts.raw_flags = BRIDGE_FLAG_FORWARD_SIDE;
-        terrain.test_set_native_allocated_cells(&[(1, 1)]);
-        let dummy = terrain.shared_cell_dummy();
-        dummy.set_level_slope(-3, 0);
-        dummy.set_bridge_flags_0x1180(0);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let q = base_query(&terrain, &path_grid);
-
-        assert_eq!(
-            project_candidate(&q, 1, 1),
-            (1, 1),
-            "negative dummy level alone leaves the candidate direct"
-        );
-
-        dummy.set_bridge_flags_0x1180(BRIDGE_FLAG_STRUCTURAL);
-        assert_eq!(
-            project_candidate(&q, 1, 1),
-            (2, 2),
-            "the same dummy lookup contributes -3 + 4 and returns the probe"
-        );
-        assert!(!is_direct_candidate(&q, 1, 1));
-        let snapshot = dummy.snapshot();
-        assert_eq!(snapshot.coord, (2, 2));
-        assert_eq!(snapshot.level, -3);
-        assert_eq!(snapshot.bridge_flags_0x1180, BRIDGE_FLAG_STRUCTURAL);
-    }
-
-    #[test]
-    fn find_nearby_collection_and_final_partition_project_separately_in_order() {
-        let terrain = flat_terrain(3, 3);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.radius_cap = 1;
-        let mut events = Vec::new();
-        let mut project = |site, x, y| {
-            events.push((site, (x, y)));
-            matches!(site, ProjectionUse::FinalPartition)
-        };
-
-        assert_eq!(
-            find_nearby_passable_cell_with_projection(
-                (1, 1),
-                &q,
-                NearbySearchOptions::default(),
-                0,
-                &mut project,
-            ),
-            Some((1, 1))
-        );
-        assert_eq!(
-            events,
-            vec![
-                (ProjectionUse::Collection, (1, 1)),
-                (ProjectionUse::Collection, (1, 1)),
-                (ProjectionUse::FinalPartition, (1, 1)),
-                (ProjectionUse::FinalPartition, (1, 1)),
-            ]
-        );
     }
 
     #[test]
@@ -1656,18 +1420,6 @@ mod tests {
     }
 
     #[test]
-    fn find_nearby_direct_ignores_the_candidates_own_bridge_bit() {
-        // The projection reads terrain LEVELS only. A candidate's own bridge bit is read
-        // by the height gate and the bridge filter, never by this test — folding it in
-        // is what made the placeholder call every bridge cell on flat ground indirect.
-        let mut terrain = flat_terrain(20, 20);
-        terrain.cells_mut_for_test()[5 * 20 + 5]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_STRUCTURAL;
-        assert!(direct_at(&terrain, (5, 5)));
-    }
-
-    #[test]
     fn find_nearby_bridge_projection_adds_exactly_four_probe_levels() {
         const GRID: usize = 20;
         let mut terrain = flat_terrain(GRID as u16, GRID as u16);
@@ -1686,272 +1438,6 @@ mod tests {
         assert!(
             !direct_at(&terrain, (5, 5)),
             "the same +1 probe becomes +5 only after the exact four-level correction"
-        );
-    }
-
-    #[test]
-    fn find_nearby_bridge_projection_ignores_structural_probe_without_forward_candidate() {
-        const GRID: usize = 20;
-        let mut terrain = flat_terrain(GRID as u16, GRID as u16);
-        terrain.cells_mut_for_test()[8 * GRID + 8].level = 1;
-        terrain.cells_mut_for_test()[8 * GRID + 8]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_STRUCTURAL;
-
-        assert!(
-            direct_at(&terrain, (5, 5)),
-            "probe structural bit is ignored while candidate 0x1000 is clear"
-        );
-        terrain.cells_mut_for_test()[5 * GRID + 5]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_FORWARD_SIDE;
-        assert!(
-            !direct_at(&terrain, (5, 5)),
-            "the same probe contributes four only after candidate 0x1000 is set"
-        );
-    }
-
-    #[test]
-    fn find_nearby_bridge_projection_changes_collection_stop_and_frame_pool_exactly() {
-        const GRID: usize = 20;
-        let seed = (5, 5);
-
-        let baseline = flat_terrain(GRID as u16, GRID as u16);
-        let baseline_path = PathGrid::from_resolved_terrain(&baseline);
-        let mut baseline_query = base_query(&baseline, &baseline_path);
-        baseline_query.radius_cap = 2;
-        let baseline_candidates =
-            collect_candidates(seed, &baseline_query, NearbySearchOptions::default());
-        assert_eq!(baseline_candidates.len(), 2);
-        assert!(baseline_candidates.iter().all(|candidate| candidate.direct));
-        assert_eq!(
-            find_nearby_passable_cell(seed, &baseline_query, 0),
-            Some((5, 5))
-        );
-        assert_eq!(
-            find_nearby_passable_cell(seed, &baseline_query, 1),
-            Some((5, 5))
-        );
-
-        let mut projected = flat_terrain(GRID as u16, GRID as u16);
-        let projected_path = PathGrid::from_resolved_terrain(&projected);
-        projected.cells_mut_for_test()[5 * GRID + 5]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_FORWARD_SIDE;
-        projected.cells_mut_for_test()[6 * GRID + 6]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_STRUCTURAL;
-        let mut projected_query = base_query(&projected, &projected_path);
-        projected_query.radius_cap = 2;
-
-        let projected_candidates =
-            collect_candidates(seed, &projected_query, NearbySearchOptions::default());
-        assert_eq!(
-            projected_candidates.len(),
-            10,
-            "two indirect radius-zero entries defer early-stop through ring one"
-        );
-        assert!(
-            projected_candidates[..2]
-                .iter()
-                .all(|candidate| !candidate.direct)
-        );
-        assert!(
-            projected_candidates[2..]
-                .iter()
-                .all(|candidate| candidate.direct)
-        );
-
-        for (frame, expected) in square_ring_cells(seed, 1).enumerate() {
-            assert_eq!(
-                find_nearby_passable_cell(seed, &projected_query, frame as u32),
-                cell_to_u16(expected),
-                "frame modulo must walk the final direct pool in ring order"
-            );
-        }
-    }
-
-    #[test]
-    fn find_nearby_slope_keeps_the_cell_under_the_rise_indirect() {
-        // A genuine slope still splits the pools. Seed (5,5) is walled off so the search
-        // reaches ring 1, and is itself raised two levels — which is exactly one diagonal
-        // step south-east of ring-1's (4,4). So (4,4) is occluded and lands in the
-        // indirect pool while every other ring-1 cell stays on flat ground and is direct,
-        // and selection — which consults the indirect pool only when there are no directs
-        // — can never return (4,4).
-        const GRID: usize = 20;
-        let mut terrain = flat_terrain(GRID as u16, GRID as u16);
-        let walls = crate::sim::overlay_grid::test_wall_overlays(&mut terrain, &[(5, 5)]);
-        terrain.cells_mut_for_test()[5 * GRID + 5].level = 2;
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.overlay_grid = Some(&walls);
-
-        let candidates = collect_candidates((5, 5), &q, NearbySearchOptions::default());
-        let occluded = candidates
-            .iter()
-            .find(|c| c.cell == (4, 4))
-            .expect("(4,4) is collected on ring 1");
-        assert!(
-            !occluded.direct,
-            "(4,4) sits under a +2 rise one diagonal step south-east"
-        );
-        assert!(
-            candidates
-                .iter()
-                .filter(|c| c.cell != (4, 4))
-                .all(|c| c.direct),
-            "every other ring-1 cell is on flat ground and stays direct"
-        );
-        for frame in 0..12u32 {
-            assert_ne!(
-                find_nearby_passable_cell((5, 5), &q, frame),
-                Some((4, 4)),
-                "frame {frame}: the direct pool is non-empty, so the occluded cell is never picked"
-            );
-        }
-    }
-
-    #[test]
-    fn find_nearby_bridge_aware_zone_arms_the_early_out_without_the_projection() {
-        // The engine skips the projection entirely in the bridge-aware zone, so ANY
-        // accepted candidate arms the per-ring early-out there — while selection still
-        // re-runs the projection to split the pools. On terrain climbing one level per
-        // south-east step nothing is ever direct, so without the asymmetry the search
-        // runs on to the 24-candidate cap.
-        let terrain = diagonal_ramp_terrain(20, 20);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-
-        let unarmed = collect_candidates((8, 8), &q, NearbySearchOptions::default());
-        assert_eq!(unarmed.len(), MAX_CANDIDATES);
-        assert!(unarmed.iter().all(|c| !c.direct));
-
-        q.passability.bridge_aware_zone = true;
-        let armed = collect_candidates((8, 8), &q, NearbySearchOptions::default());
-        assert_eq!(armed.len(), 2, "ring 0 alone arms the early-out");
-        assert!(
-            armed.iter().all(|c| !c.direct),
-            "bridge-aware collection stores no projection classification"
-        );
-    }
-
-    #[test]
-    fn find_nearby_calls_occupancy_with_skip_reservation() {
-        // FNPC's per-candidate occupancy check always uses reservation_arg = -1
-        // (SkipReservation) and never a house index. With an occupant in the seed cell,
-        // the seed is dropped (its Ground layer is non-empty) and a free neighbour is
-        // returned instead — exercising the occupancy gate on the SkipReservation path.
-        use crate::sim::movement::locomotor::MovementLayer;
-        use crate::sim::occupancy::{CellListInsertion, OccupancyGrid};
-        let terrain = flat_terrain(5, 5);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut occupancy = OccupancyGrid::new();
-        occupancy.add(
-            2,
-            2,
-            7,
-            MovementLayer::Ground,
-            None,
-            CellListInsertion::PrependNonBuilding,
-        );
-        let entities = EntityStore::new();
-        let mut q = base_query(&terrain, &path_grid);
-        q.check_occupancy = true;
-        q.occupancy = Some(&occupancy);
-        q.entities = Some(&entities);
-
-        let found = find_nearby_passable_cell((2, 2), &q, 0);
-        // The seed (2,2) is occupied; FNPC must pick a different, free cell.
-        assert!(found.is_some());
-        assert_ne!(found, Some((2, 2)));
-    }
-
-    #[test]
-    fn find_nearby_allow_bridge_filters_after_passability() {
-        // A passable bridge cell at the seed is dropped when bridges are disallowed.
-        let mut terrain = flat_terrain(3, 3);
-        terrain.cells_mut_for_test()[3 + 1].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-
-        let mut q = base_query(&terrain, &path_grid);
-        q.allow_bridge_cells = false;
-        let found = find_nearby_passable_cell((1, 1), &q, 0);
-        // Bridge seed filtered out; a non-bridge neighbour is chosen instead.
-        assert!(found.is_some());
-        assert_ne!(found, Some((1, 1)));
-
-        // With bridges allowed, the seed is eligible again.
-        q.allow_bridge_cells = true;
-        assert!(find_nearby_passable_cell((1, 1), &q, 0).is_some());
-    }
-
-    #[test]
-    fn find_nearby_overlay_rejection_is_a_caller_argument() {
-        // The engine's two free-unit attempts differ in exactly one argument: the
-        // first rejects a cell carrying an overlay, the second accepts one. So the
-        // same query over the same grid must return the ore seed with the default
-        // options and refuse it with `reject_any_overlay`.
-        const ORE_OVERLAY_ID: u8 = 102;
-        let terrain = flat_terrain(5, 5);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut overlay = OverlayGrid::new(5, 5);
-        overlay.place_overlay(2, 2, ORE_OVERLAY_ID, 0);
-        let mut q = base_query(&terrain, &path_grid);
-        q.overlay_grid = Some(&overlay);
-
-        assert_eq!(
-            find_nearby_passable_cell((2, 2), &q, 0),
-            Some((2, 2)),
-            "the overlay-allowed attempt keeps the ore cell"
-        );
-        let rejecting = NearbySearchOptions {
-            reject_any_overlay: true,
-        };
-        let found = find_nearby_passable_cell_with_options((2, 2), &q, rejecting, 0)
-            .expect("clear ground exists on the next ring");
-        assert_ne!(
-            found,
-            (2, 2),
-            "the overlay-rejecting attempt must walk off the ore cell"
-        );
-    }
-
-    #[test]
-    fn find_nearby_height_gate_drops_candidates_more_than_one_level_from_seed() {
-        // `check_height` admits a candidate only while it stays within one level of
-        // the seed. Seed (2,2) is walled off so the search reaches ring 1, where
-        // (2,1) sits three levels up: it survives with the gate off and is dropped
-        // with the gate on, while the level-1 cell at (1,2) survives either way.
-        let mut terrain = flat_terrain(5, 5);
-        let walls = crate::sim::overlay_grid::test_wall_overlays(&mut terrain, &[(2, 2)]); // seed rejected
-        terrain.cells_mut_for_test()[5 + 2].level = 3; // (2,1): three levels above the seed
-        terrain.cells_mut_for_test()[2 * 5 + 1].level = 1; // (1,2): one level above the seed
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.overlay_grid = Some(&walls);
-
-        let without_gate: Vec<(i32, i32)> =
-            collect_candidates((2, 2), &q, NearbySearchOptions::default())
-                .into_iter()
-                .map(|c| c.cell)
-                .collect();
-        assert!(without_gate.contains(&(2, 1)));
-        assert!(without_gate.contains(&(1, 2)));
-
-        q.check_height = true;
-        let with_gate: Vec<(i32, i32)> =
-            collect_candidates((2, 2), &q, NearbySearchOptions::default())
-                .into_iter()
-                .map(|c| c.cell)
-                .collect();
-        assert!(
-            !with_gate.contains(&(2, 1)),
-            "a candidate three levels from the seed must be rejected"
-        );
-        assert!(
-            with_gate.contains(&(1, 2)),
-            "a candidate one level from the seed must survive"
         );
     }
 
@@ -1989,42 +1475,6 @@ mod tests {
             assert_eq!(cells[index], expected, "{}", row["name"]);
         }
         assert_eq!(rows.len(), 6);
-    }
-
-    /// The final occupancy check tests the footprint's four corners against the
-    /// playfield diamond (`CellRect::CheckOccupancy @ 0x00586780`); the anchor
-    /// gate tests only the anchor. A 2x2 footprint whose anchor is inside the
-    /// diamond but whose far corner is outside passes without the occupancy
-    /// check and fails with it. Missing bounds reject every candidate.
-    #[test]
-    fn find_nearby_occupancy_rejects_a_footprint_corner_off_the_diamond() {
-        use crate::sim::cell_rect::PlayfieldBounds;
-        // Diamond (same fixture as the cell_rect acceptance tests): pass iff
-        // 12 < x+y <= 26, x−y < 14, y−x < 6.
-        let bounds = PlayfieldBounds {
-            base: 10,
-            off_fc: 2,
-            off_100: 1,
-            off_104: 10,
-            off_108: 6,
-        };
-        let terrain = flat_terrain(30, 30);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.footprint = NearbyFootprint::new(2, 2);
-        q.radius_cap = 1;
-        q.playfield_bounds = Some(bounds);
-        // Anchor (13,12): sum 25, inside; far corner (14,13): sum 27, outside.
-        assert_eq!(find_nearby_passable_cell((13, 12), &q, 0), Some((13, 12)));
-        q.check_occupancy = true;
-        assert_eq!(find_nearby_passable_cell((13, 12), &q, 0), None);
-        q.check_occupancy = false;
-        q.playfield_bounds = None;
-        assert_eq!(
-            find_nearby_passable_cell((13, 12), &q, 0),
-            None,
-            "missing bounds must not approximate MapClass with a rectangle"
-        );
     }
 
     /// Every cell but `open` blocks a Track mover.

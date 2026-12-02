@@ -175,6 +175,8 @@ pub(crate) use foot_coordinate::foot_should_be_on_bridge;
 #[cfg(test)]
 pub(crate) use foot_path::estimate_zone_cost;
 pub(crate) use foot_path::estimate_zone_cost_in_query;
+#[cfg(test)]
+pub(crate) use foot_path::find_path_goal_for_answer;
 pub(crate) use foot_path::foot_allows_outside_playfield;
 pub(crate) use foot_path::foot_is_in_same_zone_as;
 #[cfg(test)]
@@ -187,11 +189,14 @@ pub(crate) use infantry_scatter::infantry_setter_receiver;
 pub(crate) use infantry_scatter::set_infantry_null_destination;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use movement_tick::tick_movement_with_grids;
+pub(crate) use nav_list::area_guard_navigation_head;
+pub(crate) use nav_list::handle_navigation_list;
 pub(crate) use nav_list::queue_navigation_list;
 pub(crate) use scatter::foot_idle_scatter;
 pub(crate) use scatter::receive_damage_scatter;
 pub(crate) use scatter::scatter_cell_objects;
 pub(crate) use scatter::scatter_target_cell_from;
+pub(crate) use track_continuation::begin_track_end_continuation;
 pub(crate) use track_fresh::find_blocking_object;
 pub(crate) use track_fresh::scatter_cell_contacts;
 pub(crate) use track_host::force_track;

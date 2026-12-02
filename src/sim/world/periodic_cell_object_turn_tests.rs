@@ -50,7 +50,7 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &map,
     );
@@ -75,11 +75,11 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
         &sim.fog,
         &mut sim.lifecycle_test_events,
         &mut sim.houses,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
         &mut sim.power_states,
         &sim.trigger_runtime,
         actor,
@@ -98,7 +98,7 @@ fn high_flight_cell_tag_is_queried_before_the_locomotor_crosses_the_threshold() 
     assert!(
         crate::sim::movement::air_movement::is_high_flying(
             sim.substrate.entities.get(actor).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
             Some((&rules, &sim.interner)),
         ),
         "Process crosses208 after the periodic query"

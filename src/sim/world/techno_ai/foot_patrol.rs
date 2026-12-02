@@ -96,7 +96,7 @@ pub(super) fn mission_patrol(
         0 => {
             let point = ground_pose::object_location(
                 sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
             );
             let candidate = scan(
                 sim.playfield_bounds(),
@@ -112,10 +112,10 @@ pub(super) fn mission_patrol(
                 &sim.active_wave_links,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 id,
                 rules,
@@ -127,8 +127,8 @@ pub(super) fn mission_patrol(
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 rules,
                 id,
@@ -148,9 +148,9 @@ pub(super) fn mission_patrol(
                     &sim.active_wave_links,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     id,
                     candidate,
@@ -165,7 +165,7 @@ pub(super) fn mission_patrol(
                     &sim.substrate.voxel_anims,
                     &sim.interner,
                     &sim.terrain_objects,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     id,
                     rules,
                 )
@@ -177,13 +177,13 @@ pub(super) fn mission_patrol(
                     .seldom
                     .patrol_post
                     .cell = Some(post);
-                if cell_bridge(sim.resolved_terrain.as_ref(), post)
+                if cell_bridge(sim.map.resolved_terrain.as_ref(), post)
                     && !should_bridge(
                         &sim.substrate.entities,
                         &sim.substrate.voxel_anims,
                         &sim.interner,
                         &sim.terrain_objects,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         id,
                         rules,
                     )
@@ -196,10 +196,10 @@ pub(super) fn mission_patrol(
                         &sim.substrate.entities,
                         &sim.interner,
                         &sim.terrain_objects,
-                        sim.zone_grid.as_ref(),
-                        sim.path_grid.as_deref(),
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.zone_grid.as_ref(),
+                        sim.map.path_grid.as_deref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         sim.session.binary_frame(),
                         id,
                         post,
@@ -232,7 +232,7 @@ pub(super) fn mission_patrol(
                         .copied()
                         .or(actor.navigation.nav_com())
                         .map(TargetKind::from)
-                        .unwrap_or_else(|| cell_target(sim.resolved_terrain.as_ref(), post));
+                        .unwrap_or_else(|| cell_target(sim.map.resolved_terrain.as_ref(), post));
                     sim.substrate
                         .entities
                         .get_mut(id)
@@ -268,8 +268,8 @@ pub(super) fn mission_patrol(
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 rules,
                 id,
@@ -298,9 +298,9 @@ pub(super) fn mission_patrol(
                     &sim.active_wave_links,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     id,
                     object,
@@ -346,7 +346,11 @@ pub(super) fn mission_patrol(
                 .target()
                 .is_none()
             {
-                let point = post_coords(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id);
+                let point = post_coords(
+                    &sim.substrate.entities,
+                    sim.map.resolved_terrain.as_ref(),
+                    id,
+                );
                 let candidate = scan(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
@@ -361,10 +365,10 @@ pub(super) fn mission_patrol(
                     &sim.active_wave_links,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.path_grid.as_deref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     id,
                     rules,
@@ -376,8 +380,8 @@ pub(super) fn mission_patrol(
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.house_alliances,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     rules,
                     id,
@@ -397,9 +401,9 @@ pub(super) fn mission_patrol(
                         &sim.active_wave_links,
                         &sim.team_script_vm,
                         &sim.houses,
-                        sim.zone_grid.as_ref(),
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.zone_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         &sim.power_states,
                         id,
                         candidate,
@@ -428,7 +432,7 @@ pub(super) fn mission_patrol(
                 &sim.substrate.voxel_anims,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             )
@@ -438,11 +442,15 @@ pub(super) fn mission_patrol(
                 &sim.substrate.voxel_anims,
                 &sim.interner,
                 &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 rules,
             );
-            let terrain = sim.resolved_terrain.as_ref().expect("Patrol return map");
+            let terrain = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .expect("Patrol return map");
             let cells = NativeCellQuery::canonical(terrain);
             let archive_coord = ground_pose::target_get_coords(
                 archive,
@@ -460,13 +468,13 @@ pub(super) fn mission_patrol(
                 &sim.interner,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 ZoneQueryCell::Retained(current),
                 ZoneQueryCell::Retained(post),
                 current_bridge,
-                cell_bridge(sim.resolved_terrain.as_ref(), post),
+                cell_bridge(sim.map.resolved_terrain.as_ref(), post),
                 rules,
             );
             let archive_cost = zone_cost(
@@ -475,19 +483,19 @@ pub(super) fn mission_patrol(
                 &sim.interner,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.resolved_terrain.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 id,
                 ZoneQueryCell::Retained(current),
                 ZoneQueryCell::Retained(archive_cell),
                 current_bridge,
-                cell_bridge(sim.resolved_terrain.as_ref(), archive_cell),
+                cell_bridge(sim.map.resolved_terrain.as_ref(), archive_cell),
                 rules,
             );
             let chosen = if archive_cost <= post_cost {
                 archive
             } else {
-                cell_target(sim.resolved_terrain.as_ref(), post)
+                cell_target(sim.map.resolved_terrain.as_ref(), post)
             };
             let _ = sim.assign_destination_represented(
                 id,
@@ -498,7 +506,11 @@ pub(super) fn mission_patrol(
             return 1;
         }
         2 => {
-            let point = post_coords(&sim.substrate.entities, sim.resolved_terrain.as_ref(), id);
+            let point = post_coords(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                id,
+            );
             let candidate = scan(
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
@@ -513,10 +525,10 @@ pub(super) fn mission_patrol(
                 &sim.active_wave_links,
                 &sim.team_script_vm,
                 &sim.houses,
-                sim.zone_grid.as_ref(),
-                sim.path_grid.as_deref(),
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 id,
                 rules,
@@ -528,8 +540,8 @@ pub(super) fn mission_patrol(
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
                 rules,
                 id,
@@ -549,9 +561,9 @@ pub(super) fn mission_patrol(
                     &sim.active_wave_links,
                     &sim.team_script_vm,
                     &sim.houses,
-                    sim.zone_grid.as_ref(),
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     &sim.power_states,
                     id,
                     candidate,

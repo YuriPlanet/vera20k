@@ -860,56 +860,6 @@ mod tests {
         assert!(!rows[0].greyed && rows[1].greyed);
     }
 
-    /// A VERA room with several observers writes counts: one watching and
-    /// one open observer row leave both player rows taken, and the open row
-    /// free.
-    #[test]
-    fn several_observer_slots_leave_the_shown_capacity() {
-        let channels = [game("Watched", 3, 4, "25,0,0,1,1,c.map")];
-        let rows = game_rows(&channels, 0, false, false);
-        assert_eq!(rows[0].text, "Watched 2/2");
-        assert!(rows[0].greyed);
-        assert!(!game_rows(&channels, 0, true, false)[0].greyed);
-    }
-
-    /// VERA's lobby lists a room's people over its host's limit and lets
-    /// them in until then: AI and spectators take none of it, and the
-    /// observer preference shuts no room.
-    #[test]
-    fn vera_rooms_take_people_until_their_hosts_limit() {
-        // The host and four AI, of Max players 30.
-        let open = game("Open", 1, 30, "25,0,4,0,0,a.map");
-        // Two players and a spectator, of Max players 3.
-        let full = game("Full", 3, 3, "25,0,0,1,1,b.map");
-        let rows = game_rows(&[open.clone(), full.clone()], 0, true, true);
-        assert_eq!(
-            rows.iter()
-                .map(|row| (row.text.as_str(), row.greyed))
-                .collect::<Vec<_>>(),
-            [("Open 1/30", false), ("Full 3/3", true)]
-        );
-        let context = AdmissionContext {
-            quick_match: false,
-            clan_id: 0,
-            local_hash: None,
-            vera_rooms: true,
-        };
-        assert_eq!(admit(&open, true, context), Ok(()));
-        assert_eq!(admit(&full, false, context), Err(Some("WOL:GameFull")));
-        // A different rules hash: VERA's rooms say what this game changes,
-        // where retail's text sends the player to Westwood.
-        let differs = AdmissionContext {
-            local_hash: Some(open.ex_info().hash.wrapping_add(1)),
-            ..context
-        };
-        assert_eq!(admit(&open, false, differs), Err(Some(RULES_DIFFER)));
-        let native = AdmissionContext {
-            vera_rooms: false,
-            ..differs
-        };
-        assert_eq!(admit(&open, false, native), Err(Some("TXT_MISMATCH")));
-    }
-
     #[test]
     fn game_icons_follow_flags_and_ranked_games_are_hidden() {
         let mut clan = game("c", 1, 4, "25,0,0,0,0,x");

@@ -64,7 +64,7 @@ fn bridge_row_terrain() -> crate::map::resolved_terrain::ResolvedTerrainGrid {
 
 fn bridge_scene(firer: &str) -> crate::sim::world::Simulation {
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.resolved_terrain = Some(bridge_row_terrain());
+    *sim.map.resolved_terrain = Some(bridge_row_terrain());
     spawn(
         &mut sim.substrate.entities,
         1,
@@ -125,7 +125,7 @@ fn a_mapless_fire_gate_takes_the_shared_range_answer() {
     }
     // After the spawns: `test_default` interns their names.
     *sim.interner = test_interner();
-    assert!(sim.resolved_terrain.is_none());
+    assert!(sim.map.resolved_terrain.is_none());
     let error = |firer: u64, kind: &str, target: u64| {
         crate::sim::combat::fire_error_world::FireSubject {
             occupancy: &sim.substrate.occupancy,
@@ -137,8 +137,8 @@ fn a_mapless_fire_gate_takes_the_shared_range_answer() {
             alliances: &sim.house_alliances,
             active_wave_links: &sim.active_wave_links,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
             rules: &rules,
             fog: None,
@@ -199,8 +199,8 @@ fn a_tethered_low_balloon_is_illegal_to_fire_at() {
             alliances: &sim.house_alliances,
             active_wave_links: &sim.active_wave_links,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
             rules: &rules,
             fog: None,
@@ -271,8 +271,8 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
             alliances: &sim.house_alliances,
             active_wave_links: &sim.active_wave_links,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
             rules: &rules,
             fog: None,
@@ -339,7 +339,7 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
         .collect();
     let terrain = crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(16, 16, cells);
     let mut sim = crate::sim::world::Simulation::new();
-    *sim.resolved_terrain = Some(terrain);
+    *sim.map.resolved_terrain = Some(terrain);
     spawn(
         &mut sim.substrate.entities,
         1,
@@ -368,8 +368,8 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
             alliances: &sim.house_alliances,
             active_wave_links: &sim.active_wave_links,
             houses: &sim.houses,
-            terrain: sim.resolved_terrain.as_ref(),
-            overlays: sim.overlay_grid.as_ref(),
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
             power_states: &sim.power_states,
             rules: &rules,
             fog: None,

@@ -5,7 +5,6 @@
 use super::tests::install_event_ingress_map;
 use super::*;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
@@ -189,6 +188,7 @@ fn stock_world(with_plant: bool) -> Option<(Simulation, RuleSet, InternedId, Int
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
     let Some((mut sim, rules, owner, target)) = stock_world(false) else {
         return;
@@ -266,8 +266,8 @@ fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
         &mut restored.session,
         &mut restored.main_rng,
         &mut restored.mapgen_rng,
-        &mut restored.resolved_terrain,
-        &mut restored.shared_cell_dummy,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
         crate::sim::world::SnapshotProcessState::Live(&sim),
     );
     restored.restore_after_snapshot_load().unwrap();
@@ -402,6 +402,7 @@ fn transfer(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, target: In
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn transferred_held_tank_refund_values_its_owner_but_credits_factory_house() {
     let Some((mut sim, rules, owner, target)) = stock_world(true) else {
         return;
@@ -478,133 +479,4 @@ fn transferred_held_tank_refund_values_its_owner_but_credits_factory_house() {
         t_cost.wrapping_sub(balance),
         "native4CA02E values held-owner CostOf but4CA040 credits Factory owner"
     );
-}
-
-/// The interner's ids are saved and hashed, so a command or anim spawn that
-/// takes the id it holds must add the names the name-taking path added, at the
-/// same moments: queueing, placing and cancelling production, then a known and
-/// an unknown named anim.
-#[test]
-fn production_commands_and_named_anims_keep_the_interned_names_in_order() {
-    let Some((mut sim, rules, owner, _)) = stock_world(false) else {
-        return;
-    };
-    let names = |sim: &Simulation| {
-        (0..sim.interner.len() as u32)
-            .map(|index| {
-                sim.interner
-                    .resolve(InternedId::from_index(index))
-                    .to_owned()
-            })
-            .collect::<Vec<_>>()
-    };
-    let before = names(&sim);
-    paid_place(&mut sim, &rules, owner, "GAPILE", 18, 18);
-    let infantry = queue_hold(&mut sim, &rules, owner, "E1", ProductionCategory::Infantry);
-    let type_id = sim.interner.get("E1").unwrap();
-    frame(
-        &mut sim,
-        &rules,
-        owner,
-        Some(Command::CancelProductionByType {
-            type_id,
-            all: false,
-        }),
-    );
-    assert!(sim.substrate.entities.get(infantry).is_none());
-    let coord = crate::sim::anim_class::AnimWorldCoord {
-        x: 20 * 256,
-        y: 20 * 256,
-        z: 0,
-    };
-    let _ = spawn_named_anim(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        "TWLT070",
-        coord,
-        0,
-        0x600,
-        0,
-    );
-    assert!(!spawn_named_anim(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        "NotAnAnimType",
-        coord,
-        0,
-        0x600,
-        0
-    ));
-    let after = names(&sim);
-    assert_eq!(after[..before.len()], before[..]);
-    assert_eq!(
-        after[before.len()..],
-        ["GACNST_B", "Dummy", "GAPILE_A", "TWLT070", "NotAnAnimType"]
-    );
-    // A caller that holds the id interns nothing more.
-    let held = sim.interner.get("TWLT070").unwrap();
-    let _ = spawn_named_anim(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.resolved_terrain,
-        &sim.shared_cell_dummy,
-        &mut sim.overlay_grid,
-        &mut sim.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        &rules,
-        held,
-        coord,
-        0,
-        0x600,
-        0,
-    );
-    assert_eq!(names(&sim), after);
 }

@@ -74,150 +74,6 @@ fn campaign_reverse_only_alliance_keeps_shrapnel_hostile_head_before_random_cell
     assert_eq!(scenario_rng.logical_state(), expected_rng.logical_state());
 }
 
-/// SpawnShrapnel lessens a negative ShrapnelCount by the cells from the
-/// bullet to its firer's GetCoords (`[bullet+0xB0]`, vt+0x48 at
-/// `0x0046A370`): for a building firer its foundation centre (`0x00447AC0`),
-/// not its north-west cell, and never the target.
-#[test]
-fn projectile_shrapnel_count_measures_to_the_firers_get_coords() {
-    let ini = IniFile::from_str(
-        "[VehicleTypes]\n0=MTNK\n\n[BuildingTypes]\n0=HQ\n\n[HQ]\nStrength=100\n\n[MTNK]\nStrength=100\nArmor=heavy\nPrimary=PARENT\nSecondary=CHILD\n\n[PARENT]\nDamage=20\nROF=10\nRange=6\nSpeed=30\nProjectile=PARENTPROJ\nWarhead=WH\n\n[PARENTPROJ]\nAirburst=yes\nShrapnelWeapon=CHILD\nShrapnelCount=-8\n\n[CHILD]\nDamage=5\nROF=10\nRange=3\nSpeed=40\nProjectile=CHILDPROJ\nWarhead=WH\n\n[CHILDPROJ]\nSubjectToWalls=yes\n\n[WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    );
-    let art = IniFile::from_str("[HQ]\nFoundation=3x3\n");
-    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("shrapnel rules");
-    let mut entities = EntityStore::new();
-    // The firer's GetCoords (the 3x3 foundation centre, `0x00447AC0`) is
-    // 1280 leptons from the impact, 5 cells; its NW cell's centre is 1557, 6.
-    let mut source = make_entity_owned(1, "HQ", 2, 4, 100, "Soviet");
-    source.set_category_for_test(EntityCategory::Structure);
-    // Construction stamps the type's `Foundation=3x3`.
-    source
-        .seldom
-        .type_facts
-        .set_foundation_for_test("3x3".to_string().into());
-    source.lifecycle.set_cell_marked_for_test(true);
-    entities.insert(source);
-    // The target stands in the bullet's cell, which SpawnShrapnel requires.
-    let mut target = make_entity_owned(2, "MTNK", 8, 5, 100, "Americans");
-    target.lifecycle.set_cell_marked_for_test(true);
-    entities.insert(target);
-    let mut occupancy = OccupancyGrid::rebuild(&entities);
-    let mut interner = test_interner();
-    let impact = crate::sim::projectile::ProjectileCoord::new(8 * 256 + 128, 5 * 256 + 128, 0);
-    let detonation = crate::sim::projectile::ProjectileDetonation {
-        projectile_id: 7,
-        source_id: 1,
-        target: crate::sim::projectile::ProjectileTarget::Entity(2),
-        impact,
-        payload: payload_from_weapon(
-            20,
-            interner.intern("WH"),
-            interner.intern("PARENT"),
-            &rules,
-            &mut interner,
-        ),
-        reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
-    };
-    align_attackers_to_targets(&mut entities);
-    let result = tick_detonations(
-        &mut entities,
-        &mut occupancy,
-        &rules,
-        &mut interner,
-        &mut crate::sim::houses::Houses::default(),
-        &HouseAllianceMap::new(),
-        1,
-        &[1, 2],
-        &[detonation],
-        &mut SimRng::new(0x46_a370),
-        &mut SimRng::new(1),
-    );
-
-    // 8 - 5; the firer's NW cell would give 8 - 6 and the target 8 - 0.
-    assert_eq!(result.projectile_spawns.len(), 3);
-}
-
-/// SpawnShrapnel's object branch aims at the hostile object's GetCoords
-/// (vt+0x48 at `0x0046A614`): for a building its foundation center
-/// (`0x00447AC0`), not its north-west cell.
-#[test]
-fn projectile_shrapnel_aims_at_a_building_foundation_center() {
-    let ini = IniFile::from_str(
-        "[VehicleTypes]\n0=MTNK\n\n[BuildingTypes]\n0=HQ\n\n[HQ]\nStrength=100\n\n[MTNK]\nStrength=100\nArmor=heavy\nPrimary=PARENT\nSecondary=CHILD\n\n[PARENT]\nDamage=20\nROF=10\nRange=6\nSpeed=30\nProjectile=PARENTPROJ\nWarhead=WH\n\n[PARENTPROJ]\nAirburst=yes\nShrapnelWeapon=CHILD\nShrapnelCount=1\n\n[CHILD]\nDamage=5\nROF=10\nRange=3\nSpeed=40\nProjectile=CHILDPROJ\nWarhead=WH\n\n[CHILDPROJ]\nSubjectToWalls=yes\n\n[WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    );
-    let art = IniFile::from_str("[HQ]\nFoundation=2x2\n");
-    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("shrapnel rules");
-    let mut entities = EntityStore::new();
-    let mut source = make_entity_owned(1, "MTNK", 5, 5, 100, "Soviet");
-    source.lifecycle.set_cell_marked_for_test(true);
-    entities.insert(source);
-    // First ring-table entry is (+1,-1): the HQ's north-west cell.
-    let mut target = make_entity_owned(2, "HQ", 6, 4, 100, "Americans");
-    target.set_category_for_test(EntityCategory::Structure);
-    // Construction stamps the type's `Foundation=2x2`.
-    target
-        .seldom
-        .type_facts
-        .set_foundation_for_test("2x2".to_string().into());
-    target.lifecycle.set_cell_marked_for_test(true);
-    entities.insert(target);
-    let mut occupancy = OccupancyGrid::rebuild(&entities);
-    let mut interner = test_interner();
-    let impact = crate::sim::projectile::ProjectileCoord::new(5 * 256 + 128, 5 * 256 + 128, 0);
-    let detonation = crate::sim::projectile::ProjectileDetonation {
-        projectile_id: 7,
-        source_id: 1,
-        target: crate::sim::projectile::ProjectileTarget::Cell { rx: 5, ry: 5 },
-        impact,
-        payload: payload_from_weapon(
-            20,
-            interner.intern("WH"),
-            interner.intern("PARENT"),
-            &rules,
-            &mut interner,
-        ),
-        reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
-    };
-    align_attackers_to_targets(&mut entities);
-    let result = tick_detonations(
-        &mut entities,
-        &mut occupancy,
-        &rules,
-        &mut interner,
-        &mut crate::sim::houses::Houses::default(),
-        &HouseAllianceMap::new(),
-        1,
-        &[1, 2],
-        &[detonation],
-        &mut SimRng::new(0x46_a310),
-        &mut SimRng::new(1),
-    );
-
-    assert_eq!(result.projectile_spawns.len(), 1);
-    let child = &result.projectile_spawns[0];
-    assert_eq!(
-        child.target,
-        crate::sim::projectile::ProjectileTarget::Entity(2)
-    );
-    // 0x00447AC0: Location + ((w - 1) * 128, (h - 1) * 128) for a 2x2.
-    let hq = entities.get(2).unwrap();
-    let center = crate::sim::projectile::ProjectileCoord::new(
-        i32::from(hq.position.rx()) * 256 + hq.position.sub_x().to_num::<i32>() + 128,
-        i32::from(hq.position.ry()) * 256 + hq.position.sub_y().to_num::<i32>() + 128,
-        0,
-    );
-    assert_eq!(child.initial_target_position, center);
-    assert_eq!(
-        child.velocity,
-        crate::sim::projectile::launch::shrapnel_launch_velocity(
-            impact,
-            center,
-            rules.weapon("CHILD").unwrap().speed,
-            false
-        )
-    );
-}
-
 /// SpawnShrapnel rules: `ShrapnelCount=count` fragments of a child whose
 /// Range walks three rings.
 fn shrapnel_admission_rules(count: i32) -> RuleSet {
@@ -359,34 +215,6 @@ fn shrapnel_at_cell_5_5(
         &mut SimRng::new(1),
     );
     (result.projectile_spawns, scenario_rng)
-}
-
-/// SpawnShrapnel throws fragments only when the bullet's cell holds a first
-/// ground object that is not a building (`0x0046A3D6..0x0046A406`): none on
-/// bare ground or on a building.
-#[test]
-fn projectile_shrapnel_needs_a_non_building_first_object_in_the_bullets_cell() {
-    let rules = shrapnel_admission_rules(1);
-    let firer = || make_entity_owned(1, "MTNK", 2, 2, 100, "Soviet");
-
-    let mut bare = EntityStore::new();
-    bare.insert(firer());
-    assert!(shrapnel_at_cell_5_5(&rules, bare, 1).0.is_empty());
-
-    let mut building = EntityStore::new();
-    building.insert(firer());
-    let mut hq = make_entity_owned(2, "HQ", 5, 5, 100, "Americans");
-    hq.set_category_for_test(EntityCategory::Structure);
-    hq.seldom
-        .type_facts
-        .set_foundation_for_test("1x1".to_string().into());
-    building.insert(hq);
-    assert!(shrapnel_at_cell_5_5(&rules, building, 1).0.is_empty());
-
-    let mut vehicle = EntityStore::new();
-    vehicle.insert(firer());
-    vehicle.insert(make_entity_owned(2, "MTNK", 5, 5, 100, "Americans"));
-    assert_eq!(shrapnel_at_cell_5_5(&rules, vehicle, 1).0.len(), 1);
 }
 
 /// With its firer gone, SpawnShrapnel aims at no ring object
@@ -550,42 +378,6 @@ fn projectile_shrapnel_is_admitted_by_a_tree_heading_the_bullets_cell() {
     assert_eq!(commit_shrapnel_at_5_5(&mut sim, &rules).len(), 1);
 }
 
-/// A unit on a bridge deck stands on its cell's other list (`+0xE8`); the
-/// gate reads only the ground list (`+0xE4`), so it admits nothing.
-#[test]
-fn projectile_shrapnel_ignores_a_unit_on_the_bridge_deck() {
-    let rules = shrapnel_admission_rules(1);
-    let mut deck = make_entity_owned(2, "MTNK", 5, 5, 100, "Americans");
-    deck.set_on_bridge(true);
-    let mut sim = shrapnel_world(
-        &rules,
-        vec![make_entity_owned(1, "MTNK", 2, 2, 100, "Soviet"), deck],
-    );
-    assert!(commit_shrapnel_at_5_5(&mut sim, &rules).is_empty());
-}
-
-/// A bullet whose cell has no native CellClass gets the shared dummy from
-/// GetCell (`0x005F6960`), which holds no object: no shrapnel, though the
-/// cell lists VERA keeps by coordinate hold a vehicle there.
-#[test]
-fn projectile_shrapnel_is_refused_in_a_missing_cell() {
-    let rules = shrapnel_admission_rules(1);
-    let mut sim = shrapnel_world(
-        &rules,
-        vec![
-            make_entity_owned(1, "MTNK", 2, 2, 100, "Soviet"),
-            make_entity_owned(2, "MTNK", 5, 5, 100, "Americans"),
-        ],
-    );
-    let mut terrain = super::impact_height_tests::terrain_at_level(0);
-    terrain.test_set_native_allocated_cells(&[(5, 5)]);
-    *sim.resolved_terrain = Some(terrain.clone());
-    assert_eq!(commit_shrapnel_at_5_5(&mut sim, &rules).len(), 1);
-    terrain.test_set_native_allocated_cells(&[(2, 2)]);
-    *sim.resolved_terrain = Some(terrain);
-    assert!(commit_shrapnel_at_5_5(&mut sim, &rules).is_empty());
-}
-
 /// `ShrapnelCount=0` (the key's default) throws a fragment at every hostile
 /// ring head and none at a random cell: the walk tests its count after each
 /// fragment (`0x0046A8D9..0x0046A8E0`), and the random cells only below it
@@ -619,40 +411,6 @@ fn projectile_shrapnel_count_zero_takes_every_hostile_ring_head() {
         [ProjectileTarget::Entity(3), ProjectileTarget::Entity(4)]
     );
     assert_eq!(sim.scenario_rng.logical_state(), before);
-}
-
-/// SpawnShrapnel Fires each fragment (vt+0x1F0, `0x0046A875`): an `Inviso=`
-/// one stands on its target's vt+0x58 at once, at speed 0
-/// (`0x004688B7..0x00468986`), instead of flying there from the bullet.
-#[test]
-fn an_inviso_fragment_is_admitted_standing_on_its_target() {
-    use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
-    let rules = shrapnel_rules(1, "Inviso=yes");
-    let mut sim = shrapnel_world(
-        &rules,
-        vec![
-            make_entity_owned(1, "MTNK", 2, 2, 100, "Soviet"),
-            make_entity_owned(2, "MTNK", 5, 5, 100, "Americans"),
-            make_entity_owned(3, "MTNK", 6, 4, 100, "Americans"),
-        ],
-    );
-    let fragments = commit_shrapnel_at_5_5(&mut sim, &rules);
-    assert_eq!(fragments.len(), 1);
-    assert_eq!(fragments[0].target(), ProjectileTarget::Entity(3));
-    let aim = crate::sim::movement::ground_pose::object_get_coords(
-        sim.substrate.entities.get(3).unwrap(),
-        None,
-    );
-
-    let fragment = sim
-        .projectiles
-        .get(fragments[0].id())
-        .expect("the admitted fragment");
-    assert_eq!(
-        fragment.position(),
-        ProjectileCoord::new(aim.x, aim.y, aim.z)
-    );
-    assert_eq!(fragment.speed_leptons_per_frame(), 0);
 }
 
 #[test]

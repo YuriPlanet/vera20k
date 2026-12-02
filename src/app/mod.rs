@@ -35,7 +35,6 @@ use crate::audio::music::MusicPlayer;
 use crate::audio::sfx::SfxPlayer;
 use crate::map::basic::BasicSection;
 use crate::map::houses::HouseRoster;
-use crate::render::batch::BatchRenderer;
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -64,12 +63,16 @@ mod cooperative_round;
 #[cfg(feature = "debug-tools")]
 pub(crate) mod debug_tools;
 pub(crate) mod diagnostics;
+#[cfg(target_os = "macos")]
+pub(crate) mod quit_guard;
 /// Which screen the game opens on: the Display list's own translation between
 /// VERA's profile value and the window system's monitors.
 pub(crate) mod display_target;
 mod frame;
 pub mod frontend;
 mod game_data_check;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+mod graphics_recovery;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 mod graphics_lost;
 mod handler;
@@ -84,6 +87,8 @@ pub(crate) mod input;
 
 /// Android's hardware pointing-device bridge (the JNI entry point in the
 /// `vera20k-android` cdylib).
+#[cfg(target_os = "android")]
+pub use input::android_back;
 #[cfg(target_os = "android")]
 pub use input::android_mouse;
 #[cfg(target_os = "android")]
@@ -413,6 +418,29 @@ impl App {
     pub fn new_replay(request: crate::app::frontend::launch::ReplayLaunchRequest) -> Self {
         let mut app = Self::default();
         app.replay_request = Some(request);
+        app
+    }
+
+    /// A hidden replay-to-video run still needs the recorded retail folder at
+    /// startup; the hidden session owns the loading, playback and encoder.
+    #[cfg(feature = "video")]
+    pub fn new_replay_video(request: crate::app::frontend::launch::ReplayVideoRequest) -> Self {
+        use crate::app::frontend::launch::ReplayLaunchRequest;
+
+        let mut app = Self::default();
+        app.replay_request = Some(ReplayLaunchRequest {
+            replay: std::sync::Arc::clone(&request.replay),
+            retail_dir: request.retail_dir.clone(),
+            capture_output: None,
+            replay_sha256: request.replay_sha256.clone(),
+            map_beside: request.map_beside.clone(),
+            video: Some(request.clone()),
+        });
+        app.hidden_run = hidden_run::DesktopRun::new(hidden_run::HiddenRun::ReplayVideo(
+            Box::new(crate::app::diagnostics::replay_video::session::ReplayVideoSession::new(
+                request,
+            )),
+        ));
         app
     }
 

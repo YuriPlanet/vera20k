@@ -1,12 +1,16 @@
 # Optional capabilities
 
 The engine ships optional feature flags that no default or release build
-compiles: `phobos` and the diagnostic builds
-(`debug-tools`, `telemetry-dashboard`, `perf`). They are orthogonal and mixable
-(`--features phobos,debug-tools`); an implemented capability must keep working
+compiles: the diagnostic builds
+(`debug-tools`, `telemetry-dashboard`, `perf`) and the replay-to-video tool
+(`video`, [replay-video.md](replay-video.md)). They are orthogonal and mixable
+(`--features debug-tools,perf`); an implemented capability must keep working
 with the others present without assuming they are absent. Ares and NPatch are not among them:
 every build holds both, and a game's data switches each on ([Ares](ares.md),
-[NPatch](npatch.md)); NPatch also carries the NPExt bug-fix chains. A flag that nothing
+[NPatch](npatch.md)); NPatch also carries the NPExt bug-fix chains. Phobos and
+VeraX are not among them either: no build compiles the code still behind
+`cfg(feature = "phobos")` or `cfg(feature = "verax")`, which waits to be ported
+([Phobos](phobos.md), [VeraX](verax.md)). A flag that nothing
 compiles is a break waiting to be found by whoever tries it first — that gap
 is tracked as #2798, and #2789 (`telemetry-dashboard` unbuildable from `main`
 for a day) is what it costs.
@@ -29,9 +33,9 @@ be enabled through a registered client capability or its test dependency.
 
 ```
 python -m tools.capability_tests list                        # the registry
-python -m tools.capability_tests test phobos                 # full suite, phobos on
-python -m tools.capability_tests test phobos -- --test-threads=8
-python -m tools.capability_tests focus phobos                # dedicated modules only
+python -m tools.capability_tests test perf                   # full suite, perf on
+python -m tools.capability_tests test perf -- --test-threads=8
+python -m tools.capability_tests focus perf                  # dedicated modules only
 python -m tools.capability_tests build debug-tools            # compile coverage only
 python -m tools.capability_tests check                       # the CI sequence
 ```

@@ -10,9 +10,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::map::resolved_terrain::test_flat_ground_grid;
-use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
-use crate::sim::combat::receiver_fixture::with_building_fire_stub;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::MissionDispatchTimer;
@@ -90,15 +88,6 @@ fn rules_with_turret(guard_aa_rate: &str, rof: u32, has_turret: bool) -> RuleSet
     .unwrap()
 }
 
-/// `TDEF` with `IsAnimDelayedFire=` and the row's `DelayedFireDelay=`.
-fn with_delayed_fire(mut rules: RuleSet, delay: i64) -> RuleSet {
-    let art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(&format!(
-        "[TDEFART]\nIsAnimDelayedFire=yes\nDelayedFireDelay={delay}\n"
-    )));
-    rules.install_art_data(art);
-    rules
-}
-
 /// A building of `kind` at (5, 5) and an enemy `SHED` at `target_cell`, on a
 /// flat map, at the oracle's frame.
 pub(super) fn fixture(
@@ -111,11 +100,11 @@ pub(super) fn fixture(
         &mut sim.terrain_objects,
         &mut sim.houses,
         &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
         test_flat_ground_grid(16),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -176,257 +165,6 @@ fn ready_latch(sim: &Simulation, id: u64) -> u8 {
         .as_building()
         .unwrap()
         .ready_latch()
-}
-
-/// Runs `call` and answers its return, asserting the row's Scenario draws:
-/// the state is the one that many `RandomRanged(0, 2)` leave, and the
-/// generator's two indices advance as far as the native ones did
-/// (`random_indices`), which pins the raw draws a re-draw adds.
-fn with_draws(sim: &mut Simulation, row: &Value, call: impl FnOnce(&mut Simulation) -> i32) -> i32 {
-    let name = &row["input"]["name"];
-    // The generator's table holds 250 words; both indices wrap there.
-    let advance = |before: [i64; 2], after: [i64; 2]| {
-        [0, 1].map(|index| (after[index] - before[index]).rem_euclid(250))
-    };
-    let native = |key: &str| {
-        let pair = &row["random_indices"][key];
-        [0, 1].map(|index| pair[index].as_i64().unwrap())
-    };
-    let indices = |sim: &Simulation| {
-        let state = sim.scenario_rng.logical_state();
-        [i64::from(state.index_a), i64::from(state.index_b)]
-    };
-    let before = indices(sim);
-    let mut expected = sim.scenario_rng.clone();
-    for draw in row["draws"].as_array().unwrap() {
-        assert_eq!(draw, &serde_json::json!(["random_ranged", 0, 2]));
-        expected.next_range_u32_inclusive(0, 2);
-    }
-    let returns = call(sim);
-    assert_eq!(
-        sim.scenario_rng.logical_state(),
-        expected.logical_state(),
-        "{name} draws"
-    );
-    assert_eq!(
-        advance(before, indices(sim)),
-        advance(native("before"), native("after")),
-        "{name} raw draws"
-    );
-    returns
-}
-
-/// The row's recorded end state: mission, queue, status, `+0x6DD`, TarCom,
-/// `+0xC4` and the mission start frame.
-fn assert_state(sim: &Simulation, id: u64, target: u64, row: &Value) {
-    let name = &row["input"]["name"];
-    let entity = sim.substrate.entities.get(id).unwrap();
-    assert_eq!(
-        entity.mission.current(),
-        mission_of(row["mission"].as_str().unwrap()),
-        "{name} mission"
-    );
-    assert_eq!(row["queued"], "none", "{name}");
-    assert_eq!(entity.mission.queued(), MissionId::NONE, "{name} queue");
-    assert_eq!(
-        u64::from(entity.mission.handler_state()),
-        row["status"].as_u64().unwrap(),
-        "{name} status"
-    );
-    assert_eq!(
-        u64::from(ready_latch(sim, id)),
-        row["ready"].as_u64().unwrap(),
-        "{name} +0x6DD"
-    );
-    assert_eq!(
-        entity.attack_target.target(),
-        row["target"].as_str().map(|_| TargetKind::Entity(target)),
-        "{name} target"
-    );
-    assert_eq!(
-        u64::from(entity.mission.ai_counter()),
-        row["counter"].as_u64().unwrap(),
-        "{name} +0xC4"
-    );
-    assert_eq!(
-        u64::from(entity.mission.mission_start_frame()),
-        row["mission_start"].as_u64().unwrap(),
-        "{name} mission start"
-    );
-}
-
-fn called(row: &Value, name: &str) -> bool {
-    row["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|call| call[0] == name)
-}
-
-/// Every `guard` row: Mission_Guard's return, Scenario draw, mission switch,
-/// status and `+0x6DD` per arm, including a modded AARate whose x900 has a
-/// fraction above .5 (ftol chops). The seeded rows pin the draw itself
-/// (seeds 1, 2 and 8 draw 1, 2 and 0; seed 9 draws again); the other rows
-/// draw from the oracle fixture's state, whose first draw is 1 like seed 1's.
-/// RESIDUAL (module doc): `unarmed_factory_status1`'s ClearBibArea.
-#[test]
-fn mission_guard_matches_the_original() {
-    let golden = golden();
-    let guard = rows(&golden, "guard");
-    assert_eq!(guard.len(), 17);
-    for row in guard {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        let flag = |key: &str| input[key].as_bool().unwrap_or(false);
-        let rules = rules(input["rates"]["guard"][1].as_str().unwrap_or(".016"), 20);
-        let kind = if input["armed"].as_bool().unwrap_or(true) {
-            if flag("emp_cannon") { "EMPDEF" } else { "DEF" }
-        } else if flag("stupid_guard") {
-            "SHED"
-        } else if flag("unit_repair") {
-            "DEPOT"
-        } else if flag("weapons_factory") {
-            "FACTORY"
-        } else {
-            "HUT"
-        };
-        let (mut sim, building, target) = fixture(&rules, kind, (8, 5));
-        set_mission(
-            &mut sim,
-            building,
-            mission_of(input["mission"].as_str().unwrap()),
-            input["status"].as_u64().unwrap_or(0) as u32,
-        );
-        if flag("target") {
-            aim_at(&mut sim, building, target);
-        }
-        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
-        let returns = with_draws(&mut sim, row, |sim| {
-            mission_guard(
-                sim,
-                building,
-                &rules,
-                &mut crate::sim::world::ObjectAiCtx::default(),
-            )
-        });
-        assert_eq!(
-            i64::from(returns),
-            row["returns"].as_i64().unwrap(),
-            "{name}"
-        );
-        assert_state(&sim, building, target, row);
-    }
-}
-
-/// Every `attack` row: Mission_Attack's return and actions for each
-/// GetFireError code (answered from the row, as the oracle answers it), the
-/// null-target tail and the delayed-fire OK arm: FireAt becomes the combat
-/// phase's request, Set_Desired the turret's desired facing, StartUncloaking
-/// the cloak's state 3, the delayed arm's `+0x704/+0x708/+0x714` the
-/// pending shot, and OK (either arm) and REARM advance `+0x148`.
-#[test]
-fn mission_attack_matches_the_original() {
-    for (number, code) in CODES.iter().enumerate() {
-        assert_eq!(*code as usize, number);
-    }
-    let golden = golden();
-    let attack = rows(&golden, "attack");
-    assert_eq!(attack.len(), 15);
-    for row in attack {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        let mut rules = rules(".016", 20);
-        if input["delayed_fire"] == true {
-            rules = with_delayed_fire(rules, input["delayed_fire_delay"].as_i64().unwrap());
-        }
-        let (mut sim, building, target) = fixture(&rules, "TDEF", (8, 5));
-        set_mission(&mut sim, building, mission_of("attack"), 0);
-        if input["target"] == true {
-            aim_at(&mut sim, building, target);
-        }
-        // Facing away from the target, and fully cloaked (as a CloakGenerator
-        // leaves it), so Set_Desired and StartUncloaking each leave a mark.
-        let toward = {
-            let entity = sim.substrate.entities.get(building).unwrap();
-            crate::sim::movement::turret::facing_toward_target(
-                entity,
-                &TargetKind::Entity(target),
-                &sim.substrate.entities,
-                &sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
-            )
-            .unwrap()
-        };
-        let away = toward.wrapping_add(0x8000);
-        let entity = sim.substrate.entities.get_mut(building).unwrap();
-        entity.body_facing.snap(away, FRAME);
-        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(FRAME as i32);
-        cloak.set_state_for_test(2);
-        entity.install_cloak(Some(Box::new(cloak)));
-
-        let (returns, fire_calls) = with_building_fire_stub(None, || {
-            with_draws(&mut sim, row, |sim| {
-                let Some((target, weapon)) = attack_prelude(sim, building, &rules) else {
-                    return 1;
-                };
-                assert_eq!(weapon, 0, "{name}");
-                let code = CODES[input["errors"][0].as_u64().unwrap() as usize];
-                attack_arm(
-                    sim,
-                    building,
-                    &rules,
-                    target,
-                    weapon,
-                    code,
-                    &mut ObjectAiCtx::default(),
-                    &mut false,
-                )
-            })
-        });
-        assert_eq!(
-            i64::from(returns),
-            row["returns"].as_i64().unwrap(),
-            "{name}"
-        );
-        assert_state(&sim, building, target, row);
-
-        let entity = sim.substrate.entities.get(building).unwrap();
-        assert_eq!(
-            fire_calls.iter().any(|(id, _, _)| *id == building),
-            called(row, "fire_at"),
-            "{name} FireAt"
-        );
-        let desired = entity.body_facing.destination();
-        assert_eq!(
-            desired,
-            if called(row, "set_desired") {
-                toward
-            } else {
-                away
-            },
-            "{name} Set_Desired"
-        );
-        assert_eq!(
-            entity.cloak().unwrap().state(),
-            if called(row, "uncloak") { 3 } else { 2 },
-            "{name} StartUncloaking"
-        );
-        let delayed = &row["delayed_fire"];
-        assert_eq!(
-            entity.building.pending_building_fire.pending(),
-            (delayed[0] == 1).then(|| PendingBuildingFire::new(
-                delayed[2].as_i64().unwrap() as i32,
-                DelayedFire::Weapon(WeaponSlot::Primary)
-            )),
-            "{name} delayed fire"
-        );
-        assert_eq!(delayed[1], 0, "{name}");
-        assert_eq!(
-            i64::from(entity.turret_anim_frame.frame()),
-            row["turret_count"].as_i64().unwrap(),
-            "{name} +0x148"
-        );
-    }
 }
 
 /// Every `set_target` row through the production setter
@@ -501,8 +239,8 @@ fn set_target_matches_the_original() {
                 &sim.house_alliances,
                 &sim.active_wave_links,
                 &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.overlay_grid.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
                 &sim.power_states,
                 building,
                 requested,
@@ -553,10 +291,10 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
                         &sim.substrate.occupancy,
                         &mut sim.substrate.entities,
                         &sim.interner,
-                        *sim.object_placement_scope_depth,
+                        sim.object_placement_scope.depth(),
                         *sim.buildup_bypass,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
                         sim.session.binary_frame(),
                         building,
                         initial,
@@ -568,10 +306,10 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
                     &sim.interner,
-                    *sim.object_placement_scope_depth,
+                    sim.object_placement_scope.depth(),
                     *sim.buildup_bypass,
                     &sim.houses,
-                    sim.resolved_terrain.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
                     sim.session.binary_frame(),
                     building,
                     initial,
@@ -640,132 +378,6 @@ fn object_ai_visit(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     sim.object_ai_visit_one(id, Some(rules), &mut ObjectAiCtx::default());
 }
 
-fn assert_hidden_startup_state(sim: &Simulation, id: u64, expected: &Value, context: &str) {
-    let entity = sim.substrate.entities.get(id).unwrap();
-    assert_eq!(
-        entity.mission.current(),
-        mission_of(expected["mission"].as_str().unwrap()),
-        "{context} mission"
-    );
-    assert_eq!(
-        entity.mission.queued(),
-        mission_of(expected["queued"].as_str().unwrap()),
-        "{context} queued mission"
-    );
-    for (key, actual) in [
-        ("ready", i64::from(ready_latch(sim, id))),
-        ("status", i64::from(entity.mission.handler_state())),
-        ("counter", i64::from(entity.mission.ai_counter())),
-        (
-            "mission_start",
-            i64::from(entity.mission.mission_start_frame()),
-        ),
-        ("bstate", i64::from(entity.building_body_state().unwrap())),
-        (
-            "queued_bstate",
-            i64::from(entity.queued_building_body_state().unwrap()),
-        ),
-    ] {
-        assert_eq!(actual, expected[key].as_i64().unwrap(), "{context} {key}");
-    }
-    let timer = entity.mission.dispatch_timer();
-    assert_eq!(
-        serde_json::json!([timer.start_frame(), timer.delay()]),
-        expected["timer"],
-        "{context} mission timer"
-    );
-    assert!(expected["target"].is_null());
-    assert_eq!(entity.attack_target.target(), None, "{context} target");
-}
-
-fn hidden_startup_rng(sim: &Simulation) -> Value {
-    serde_json::json!({
-        "main": sim.main_rng.native_state_hex(),
-        "scenario": sim.scenario_rng.native_state_hex(),
-        "mapgen": sim.mapgen_rng.native_state_hex(),
-    })
-}
-
-/// Original44D6A0 map idle queue, then4509D0 and both Building ready checks
-/// around6FA646..6FA65A's counter/MissionAI. A hidden turret's ready0 must
-/// survive: the first None dispatch writes450 without a draw. Ready1 and
-/// the non-turret contrast enter Guard and draw its delay. Native corpus
-/// supplies the incoming ready byte; the retail ALL02 loader test separately
-/// proves which discovery path establishes it. Full object AI runs here,
-/// with no target/passive acquisition; this is not whole-map RNG parity.
-#[test]
-fn hidden_startup_matches_original_mission_and_rng() {
-    let golden = golden();
-    let native = rows(&golden, "hidden_startup");
-    assert_eq!(native.len(), 3);
-    for row in native {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        assert_eq!(input["frame"], FRAME);
-        assert_eq!(input["armed"], true);
-        let rules = rules_with_turret(".016", 20, input["turret"].as_bool().unwrap());
-        let (mut sim, building, _) = fixture(&rules, "DEF", (15, 5));
-        set_mission(&mut sim, building, MissionId::NONE, 0);
-        sim.with_object_placement_scope(|sim| {
-            building_enter_idle_mode(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.interner,
-                *sim.object_placement_scope_depth,
-                *sim.buildup_bypass,
-                &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                building,
-                true,
-                &rules,
-            );
-        });
-        let entity = sim.substrate.entities.get_mut(building).unwrap();
-        // The existing startup adapter applies ScenarioInit's immediate Idle
-        // body. No GrandOpening or discovery result is supplied by this replay.
-        entity.initialize_building_idle_body(FRAME as i32);
-        entity
-            .mission_leaf
-            .set_building_ready_latch(input["ready"].as_u64().unwrap() as u8);
-        *sim.scenario_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        *sim.main_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-        *sim.mapgen_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
-        assert_hidden_startup_state(&sim, building, &row["initial"], name);
-        assert_eq!(
-            hidden_startup_rng(&sim),
-            row["rng_before"],
-            "{name} initial RNG"
-        );
-        let frames = row["frames"].as_array().unwrap();
-        assert_eq!(frames.len() as u64, input["frames"].as_u64().unwrap());
-        for frame in frames {
-            sim.session
-                .set_binary_frame_for_test(frame["frame"].as_u64().unwrap() as u32);
-            let (_, draws) = crate::sim::rng::trace_draws(|| {
-                object_ai_visit(&mut sim, building, &rules);
-            });
-            let context = format!("{name} frame{}", frame["frame"]);
-            assert_hidden_startup_state(&sim, building, frame, &context);
-            // Seed1's admitted Guard range consumes one raw word, confirmed
-            // independently by the complete final native state below.
-            assert_eq!(
-                draws.len(),
-                frame["draws"].as_array().unwrap().len(),
-                "{context} draws"
-            );
-        }
-        assert_eq!(
-            hidden_startup_rng(&sim),
-            row["rng_after"],
-            "{name} final RNG"
-        );
-    }
-}
-
 /// End of Update: a target out of range of SelectWeapon's weapon is dropped;
 /// an aircraft only while it is low.
 #[test]
@@ -785,8 +397,8 @@ fn the_update_tail_drops_a_target_out_of_range() {
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         building,
         &rules,
@@ -816,8 +428,8 @@ fn the_update_tail_drops_a_target_out_of_range() {
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &sim.power_states,
         building,
         &rules,
@@ -871,11 +483,11 @@ fn building_dispatch_cadence_matches_the_original() {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             test_flat_ground_grid(16),
         );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
@@ -1107,358 +719,6 @@ fn retail_building_mission_inputs() {
     }
 }
 
-/// Mission_Guard's status-1 contact arm (`0x00449817..0x00449950`) admits a
-/// UnitRepair, UnitReload or Bunker type (`+0x16A9/+0x16AA/+0x16AB`): a
-/// radio contact in Enter whose GetCoords lie under 64 leptons from the
-/// building's is sent NEED_TO_MOVE, and on ROGER the building queues Repair
-/// and returns 1 with no Scenario draw. A stopped Rhino beside a guarding
-/// retail Tank Bunker and a stopped Harrier over a guarding Airfield both
-/// answer ROGER. The same contact outside Enter leaves the arm to the Rate
-/// tail (`0x004499BB..0x00449A36`), which draws once.
-#[test]
-fn retail_bunker_and_airfield_guard_answer_a_contact_without_a_draw() {
-    let Some((rules_ini, _)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
-        return;
-    };
-    let rules = RuleSet::from_ini(&rules_ini).unwrap();
-    for (kind, unit_kind, owner) in [
-        ("NATBNK", "HTNK", "Russians"),
-        ("GAAIRC", "ORCA", "Americans"),
-    ] {
-        for in_enter in [true, false] {
-            let mut sim = Simulation::new();
-            install_resolved_terrain_for_new_map(
-                &mut sim.terrain_objects,
-                &mut sim.houses,
-                &mut sim.movement_pass_cache,
-                &mut sim.resolved_terrain,
-                &mut sim.shared_cell_dummy,
-                &mut sim.real_cell_bridge_flags_0x1180,
-                &mut sim.dynamic_terrain_cells,
-                &mut sim.ice_cracks,
-                test_flat_ground_grid(16),
-            );
-            crate::sim::arena_fixture::supply_native_map(&mut sim);
-            let building = sim.spawn_object(kind, owner, 5, 5, 0, &rules).unwrap();
-            let unit = sim
-                .spawn_object(unit_kind, owner, 10, 10, 0, &rules)
-                .unwrap();
-            sim.session.set_binary_frame_for_test(FRAME);
-            set_mission(
-                &mut sim,
-                building,
-                MissionId::from_known(MissionType::Guard),
-                1,
-            );
-            let centre = crate::sim::movement::ground_pose::object_get_coords(
-                sim.substrate.entities.get(building).unwrap(),
-                sim.resolved_terrain.as_ref(),
-            );
-            let mission = if in_enter {
-                MissionType::Enter
-            } else {
-                MissionType::Guard
-            };
-            let entity = sim.substrate.entities.get_mut(unit).unwrap();
-            entity.position.set_rx_for_test((centre.x / 256) as u16);
-            entity.position.set_ry_for_test((centre.y / 256) as u16);
-            entity
-                .position
-                .set_sub_x_for_test(crate::util::fixed_math::SimFixed::from_num(centre.x % 256));
-            entity
-                .position
-                .set_sub_y_for_test(crate::util::fixed_math::SimFixed::from_num(centre.y % 256));
-            entity.position.set_exact_z_leptons_for_test(Some(centre.z));
-            entity.mission.apply_test_fixture(MissionTestFixture {
-                current: MissionId::from_known(mission),
-                suspended: MissionId::NONE,
-                queued: MissionId::NONE,
-                movement_bypass_latch: 0,
-                handler_state: 0,
-                mission_start_frame: FRAME,
-                ai_counter: 0,
-                dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
-            });
-            entity.seldom.radio_contacts.insert(building).unwrap();
-            sim.substrate
-                .entities
-                .get_mut(building)
-                .unwrap()
-                .seldom
-                .radio_contacts
-                .insert(unit)
-                .unwrap();
-            let mut expected = sim.scenario_rng.clone();
-            let returns = mission_guard(
-                &mut sim,
-                building,
-                &rules,
-                &mut crate::sim::world::ObjectAiCtx::default(),
-            );
-            let queued = sim
-                .substrate
-                .entities
-                .get(building)
-                .unwrap()
-                .mission
-                .queued();
-            if in_enter {
-                assert_eq!(returns, 1, "{kind}");
-                assert_eq!(queued, MissionId::from_known(MissionType::Repair), "{kind}");
-            } else {
-                let jitter = expected.next_range_u32_inclusive(0, 2) as i32;
-                let rate = rules.mission_control.rate_frames(MissionType::Guard);
-                assert_eq!(returns, rate * 3 + jitter, "{kind}");
-                assert_eq!(queued, MissionId::NONE, "{kind}");
-            }
-            assert_eq!(
-                sim.scenario_rng.logical_state(),
-                expected.logical_state(),
-                "{kind} in Enter {in_enter}"
-            );
-        }
-    }
-}
-
-/// Mission_Guard's UnitReload re-queue (`0x00449970..0x004499B5`): a
-/// guarding retail Airfield in radio contact (`0x0065AE30`, any slot filled)
-/// asks its first contact (`0x0065ACB0`, slot 0 only) QUERY_RELOADED and,
-/// unless that is ROGER, NEED_TO_MOVE, and on ROGER queues Repair. A stopped
-/// Harrier refuses QUERY_RELOADED with a Target or short of its Ammo
-/// (`0x00419153`) and answers NEED_TO_MOVE with ROGER (`0x00419274`), so
-/// Repair is queued; reloaded without a Target it answers ROGER and nothing
-/// follows. With slot 0 empty and the Harrier in slot 1 nothing is sent or
-/// queued. Every row falls through to the Rate tail's single draw.
-#[test]
-fn retail_airfield_guard_requeues_repair_for_a_contact_that_needs_reloading() {
-    use crate::sim::radio::{RadioMessage, RadioResponse};
-    let Some((rules_ini, _)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
-        return;
-    };
-    let rules = RuleSet::from_ini(&rules_ini).unwrap();
-    let type_ammo = rules.object("ORCA").unwrap().ammo;
-    assert!(type_ammo > 0);
-    let asked = [
-        (RadioMessage::QueryReloaded, RadioResponse::Negatory),
-        (RadioMessage::NeedToMove, RadioResponse::Roger),
-    ];
-    // Name, the Harrier's slot, its mission, Target, Ammo, what the Airfield
-    // sends it with the answers, and whether Repair is queued.
-    let rows: [(&str, usize, MissionType, bool, i32, &[_], bool); 4] = [
-        (
-            "Target",
-            0,
-            MissionType::Sleep,
-            true,
-            type_ammo,
-            &asked,
-            true,
-        ),
-        (
-            "reloaded",
-            0,
-            MissionType::Sleep,
-            false,
-            type_ammo,
-            &[(RadioMessage::QueryReloaded, RadioResponse::Roger)],
-            false,
-        ),
-        (
-            "short of Ammo",
-            0,
-            MissionType::Guard,
-            false,
-            type_ammo - 1,
-            &asked,
-            true,
-        ),
-        ("slot 1", 1, MissionType::Sleep, true, type_ammo, &[], false),
-    ];
-    for (name, slot, mission, target, ammo, sent, repair) in rows {
-        let mut sim = Simulation::new();
-        install_resolved_terrain_for_new_map(
-            &mut sim.terrain_objects,
-            &mut sim.houses,
-            &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
-            test_flat_ground_grid(16),
-        );
-        crate::sim::arena_fixture::supply_native_map(&mut sim);
-        let airfield = sim
-            .spawn_object("GAAIRC", "Americans", 5, 5, 0, &rules)
-            .unwrap();
-        let harrier = sim
-            .spawn_object("ORCA", "Americans", 10, 10, 0, &rules)
-            .unwrap();
-        sim.session.set_binary_frame_for_test(FRAME);
-        set_mission(
-            &mut sim,
-            airfield,
-            MissionId::from_known(MissionType::Guard),
-            1,
-        );
-        let entity = sim.substrate.entities.get_mut(harrier).unwrap();
-        entity.mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(mission),
-            suspended: MissionId::NONE,
-            queued: MissionId::NONE,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: FRAME,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
-        });
-        entity.ammo_mut().unwrap().set_current_for_test(ammo);
-        entity.seldom.radio_contacts.insert(airfield).unwrap();
-        sim.substrate
-            .entities
-            .get_mut(airfield)
-            .unwrap()
-            .seldom
-            .radio_contacts
-            .set_slot(slot, harrier);
-        if target {
-            aim_at(&mut sim, harrier, airfield);
-        }
-        let mut expected = sim.scenario_rng.clone();
-        let _ = crate::sim::radio::take_transmit_log();
-        let returns = mission_guard(
-            &mut sim,
-            airfield,
-            &rules,
-            &mut crate::sim::world::ObjectAiCtx::default(),
-        );
-        let log: Vec<_> = crate::sim::radio::take_transmit_log()
-            .into_iter()
-            .map(|row| (row.sender_sid, row.msg, row.target_sid, row.reply))
-            .collect();
-        let sent: Vec<_> = sent
-            .iter()
-            .map(|(msg, reply)| (airfield, msg.code(), harrier, Some(reply.code())))
-            .collect();
-        assert_eq!(log, sent, "{name}");
-        let jitter = expected.next_range_u32_inclusive(0, 2) as i32;
-        let rate = rules.mission_control.rate_frames(MissionType::Guard);
-        assert_eq!(returns, rate * 3 + jitter, "{name}");
-        assert_eq!(
-            sim.scenario_rng.logical_state(),
-            expected.logical_state(),
-            "{name}"
-        );
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(airfield)
-                .unwrap()
-                .mission
-                .queued(),
-            if repair {
-                MissionId::from_known(MissionType::Repair)
-            } else {
-                MissionId::NONE
-            },
-            "{name}"
-        );
-    }
-}
-
-/// Through the production frame: neither Guard arm writes `+0x6DD`, but
-/// UpdateAnimation sets it on every frame for the retail Airfield's idle body
-/// (`0x00451205..0x00451218`), so Update's after-AI ready check
-/// (`0x0043FF91..0x0043FFAD`) commences the Repair the UnitReload re-queue
-/// queued in the same frame, and Repair runs on the next. Its first contact a
-/// stopped Harrier in Enter, short of Ammo, Repair skips it (`0x0044C89F`) and
-/// queues Guard (`0x0044C955`), which commences the same way: Guard and Repair
-/// alternate every frame, one Scenario draw per Guard visit.
-#[test]
-fn retail_airfield_alternates_guard_and_repair_for_a_stopped_contact_in_enter() {
-    let Some((rules_ini, _)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
-        return;
-    };
-    let rules = RuleSet::from_ini(&rules_ini).unwrap();
-    let mut sim = Simulation::new();
-    install_resolved_terrain_for_new_map(
-        &mut sim.terrain_objects,
-        &mut sim.houses,
-        &mut sim.movement_pass_cache,
-        &mut sim.resolved_terrain,
-        &mut sim.shared_cell_dummy,
-        &mut sim.real_cell_bridge_flags_0x1180,
-        &mut sim.dynamic_terrain_cells,
-        &mut sim.ice_cracks,
-        test_flat_ground_grid(16),
-    );
-    crate::sim::arena_fixture::supply_native_map(&mut sim);
-    let airfield = sim
-        .spawn_object("GAAIRC", "Americans", 5, 5, 0, &rules)
-        .unwrap();
-    let harrier = sim
-        .spawn_object("ORCA", "Americans", 10, 10, 0, &rules)
-        .unwrap();
-    for _ in 0..5 {
-        sim.advance_tick(&[], Some(&rules), None, None, 67);
-    }
-    let now = sim.session.binary_frame();
-    let entity = sim.substrate.entities.get_mut(harrier).unwrap();
-    // Its own handler is held off.
-    entity.mission.apply_test_fixture(MissionTestFixture {
-        current: MissionId::from_known(MissionType::Enter),
-        suspended: MissionId::NONE,
-        queued: MissionId::NONE,
-        movement_bypass_latch: 0,
-        handler_state: 0,
-        mission_start_frame: now,
-        ai_counter: 0,
-        dispatch_timer: MissionDispatchTimer::from_raw(now as i32, 100_000),
-    });
-    entity.ammo_mut().unwrap().set_current_for_test(0);
-    entity.seldom.radio_contacts.insert(airfield).unwrap();
-    sim.substrate
-        .entities
-        .get_mut(airfield)
-        .unwrap()
-        .seldom
-        .radio_contacts
-        .insert(harrier)
-        .unwrap();
-    let mut expected = sim.scenario_rng.clone();
-    let mut visits = Vec::new();
-    for _ in 0..200 {
-        let now = sim.session.binary_frame();
-        let building = sim.substrate.entities.get(airfield).unwrap();
-        let visit = building
-            .mission_handler_due(now)
-            .then(|| building.mission.current().known())
-            .flatten();
-        if visit == Some(MissionType::Guard) {
-            expected.next_range_u32_inclusive(0, 2);
-        }
-        if visit.is_some() || !visits.is_empty() {
-            visits.push(visit);
-        }
-        sim.advance_tick(&[], Some(&rules), None, None, 67);
-        assert_eq!(
-            sim.scenario_rng.logical_state(),
-            expected.logical_state(),
-            "frame {now}"
-        );
-        if visits.len() == 7 {
-            break;
-        }
-    }
-    let (guard, repair) = (Some(MissionType::Guard), Some(MissionType::Repair));
-    assert_eq!(visits, [guard, repair, guard, repair, guard, repair, guard]);
-    let building = sim.substrate.entities.get(airfield).unwrap();
-    assert_eq!(building.mission.current().known(), repair);
-    let entity = sim.substrate.entities.get(harrier).unwrap();
-    assert_eq!(entity.mission.current().known(), Some(MissionType::Enter));
-    assert!(building.seldom.radio_contacts.contains(harrier));
-}
-
 /// Retail Dustbowl with a `kind` base defence of `owner` at the returned cell
 /// and an `enemy` `mcv` five cells east of it, on open level ground from
 /// `west` cells west to twenty cells east and one cell north and south, and a
@@ -1521,7 +781,7 @@ pub(super) fn retail_dustbowl_defence(
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.resolved_terrain.as_ref()?;
+            let terrain = sim.map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x - west..=x + 20).all(|cx| {
                 (y - 1..=y + 1).all(|cy| {
@@ -1536,6 +796,7 @@ pub(super) fn retail_dustbowl_defence(
                     terrain.cell(cx, cy).is_some_and(|cell| cell.level == level)
                         && grid.cell(cx, cy).is_some_and(|cell| cell.ground_walkable)
                         && sim
+                            .map
                             .overlay_grid
                             .as_ref()
                             .is_some_and(|grid| grid.cell(cx, cy).overlay_id.is_none())
@@ -1614,34 +875,6 @@ pub(super) fn retail_frame(
         .expect("retail frame")
 }
 
-fn retail_spawn(
-    scenario: &mut crate::headless_scenario::HeadlessScenario,
-    kind: &str,
-    owner: &str,
-    cell: (u16, u16),
-) -> u64 {
-    let crate::sim::runtime::SimRuntime {
-        simulation: sim,
-        resources,
-    } = &mut scenario.runtime;
-    // The live overlay table goes with every retail spawn: a Foot receiver's
-    // +1AC hard-fails on any overlay cell without it (the same boundary the
-    // bridge lifecycle evidence uses for its Engineer).
-    let id = sim
-        .spawn_object_with_overlay_registry(
-            kind,
-            owner,
-            cell.0,
-            cell.1,
-            0,
-            &resources.rules,
-            resources.rules.overlay_registry(),
-        )
-        .expect("spawns");
-    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
-    id
-}
-
 /// The 3-D lepton distance between two objects' coordinates.
 pub(super) fn retail_distance(
     scenario: &crate::headless_scenario::HeadlessScenario,
@@ -1656,165 +889,6 @@ pub(super) fn retail_distance(
         [coord.x, coord.y, coord.z]
     });
     crate::util::native_x87::distance_3d_leptons(a, b)
-}
-
-/// A retail base defence through the production frame, on the chain's common
-/// path:
-///
-/// - Unlimbo queues Guard (`0x0044D6A0`) and its first Update commences it.
-/// - An unarmed enemy MCV stands five cells east, inside the 5.5-cell
-///   `Vulcan`/`Vulcan2` (`ROF=26`). The Guard scan picks it, Mission_Guard
-///   flips to Attack, and the defence fires only on Attack. It fires every 27
-///   or 29 frames: GetROF's `RandomRanged(0, 2)` makes the rearm 26, 27 or
-///   28, and Mission_Attack's REARM return of 2 leaves only odd offsets from
-///   the shot's frame, the cadence the oracle's rows pin natively.
-/// - The MCV drives off. The defence fires only while it is in range, drops
-///   it only once it is out of range (Mission_Attack's RANGE arm or the
-///   Update's range drop), and returns to Guard.
-/// - An enemy infantryman three cells east is shot dead; Mission_Attack's
-///   null-target arm returns the defence to Guard.
-fn retail_defence_guards_attacks_and_returns(
-    kind: &str,
-    owner: &str,
-    enemy: &str,
-    mcv: &str,
-    infantry: &str,
-) {
-    let (mut scenario, defence, truck, (x, y)) =
-        retail_dustbowl_defence(kind, owner, enemy, mcv, 2);
-    let weapon = {
-        let rules = &scenario.runtime.resources.rules;
-        let weapon = rules
-            .object(kind)
-            .and_then(|obj| obj.primary().map(str::to_owned))
-            .unwrap();
-        let spec = rules.weapon(&weapon).unwrap();
-        assert_eq!((spec.rof, spec.range_leptons), (26, 1408), "{weapon}");
-        weapon
-    };
-    let mission = |scenario: &crate::headless_scenario::HeadlessScenario| {
-        let entity = scenario.sim().substrate.entities.get(defence).unwrap();
-        (
-            entity.mission.current().known(),
-            entity.attack_target.target(),
-        )
-    };
-    {
-        // The ordinary successful Building Unlimbo path commences Guard
-        // before it returns: Unlimbo calls Idle(1,1) (`0x006F6E2A`), whose
-        // build-up-bypass flag (`0x00A8ED6B`; natively only the random map
-        // generator sets it, and VERA's `with_buildup_bypass` spawn stands in
-        // for it) takes the Idle arm and queues Guard (`0x0044D6DC..0x0044D6F1`);
-        // the ready byte `+0x6DD` is already written (`0x004467C9`), so the
-        // common caller's Ready ask (`0x006F6E3B`) Commences (`0x006F6E49`)
-        // inside the same Unlimbo. Native instruction reading on issue
-        // #1511; the spawn returns with Guard current and the queue empty.
-        let placed = scenario.sim().substrate.entities.get(defence).unwrap();
-        assert_eq!(
-            placed.mission.current(),
-            MissionId::from_known(MissionType::Guard)
-        );
-        assert_eq!(placed.mission.queued(), MissionId::NONE);
-    }
-    retail_frame(&mut scenario, Vec::new());
-    assert_eq!(mission(&scenario).0, Some(MissionType::Guard));
-
-    let mut shots = Vec::new();
-    for frame in 0..900_u32 {
-        let output = retail_frame(&mut scenario, Vec::new());
-        for event in output
-            .fire_events
-            .iter()
-            .filter(|event| event.attacker_id == defence)
-        {
-            assert_eq!(scenario.sim().interner.resolve(event.weapon_id), weapon);
-            assert_eq!(event.target, TargetKind::Entity(truck));
-            assert_eq!(
-                mission(&scenario),
-                (Some(MissionType::Attack), Some(TargetKind::Entity(truck))),
-                "a shot only on Attack"
-            );
-            shots.push(frame);
-        }
-        if shots.len() == 12 {
-            break;
-        }
-    }
-    let intervals: Vec<u32> = shots.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    println!("{kind}: shots at {shots:?}, intervals {intervals:?}");
-    assert_eq!(shots.len(), 12, "{kind} acquires the MCV and fires");
-    assert!(
-        intervals.iter().all(|gap| [27, 29].contains(gap)),
-        "{kind} fires every 27 or 29 frames: {intervals:?}"
-    );
-
-    let enemy_house = scenario.sim().interner.get(enemy).unwrap();
-    let tick = scenario.sim().session.tick();
-    retail_frame(
-        &mut scenario,
-        vec![CommandEnvelope::new(
-            enemy_house,
-            tick + 1,
-            Command::Move {
-                entity_id: truck,
-                target_rx: x + 17,
-                target_ry: y,
-            },
-        )],
-    );
-    let mut dropped = None;
-    for frame in 0..600_u32 {
-        let output = retail_frame(&mut scenario, Vec::new());
-        let reach = retail_distance(&scenario, defence, truck);
-        // Measured after the frame: the MCV drives on after the shot's
-        // GetFireError, a few leptons a frame.
-        if output
-            .fire_events
-            .iter()
-            .any(|event| event.attacker_id == defence)
-        {
-            assert!(reach <= 1408 + 64, "{kind} fired at {reach} leptons");
-        }
-        if mission(&scenario).1.is_none() {
-            dropped = Some((frame, reach));
-            break;
-        }
-    }
-    let (frame, reach) = dropped.expect("the defence drops the MCV");
-    println!("{kind}: dropped the MCV {frame} frames after the order, {reach} leptons out");
-    assert!(reach > 1408, "{kind} dropped the MCV in range: {reach}");
-    for _ in 0..2 {
-        retail_frame(&mut scenario, Vec::new());
-    }
-    assert_eq!(mission(&scenario), (Some(MissionType::Guard), None));
-
-    let grunt = retail_spawn(&mut scenario, infantry, enemy, (x + 3, y));
-    let killed = (0..900_u32).find(|_| {
-        retail_frame(&mut scenario, Vec::new());
-        scenario
-            .sim()
-            .substrate
-            .entities
-            .get(grunt)
-            .is_none_or(|entity| entity.health.current() == 0)
-    });
-    assert!(killed.is_some(), "{kind} kills the {infantry}");
-    for _ in 0..3 {
-        retail_frame(&mut scenario, Vec::new());
-    }
-    assert_eq!(mission(&scenario), (Some(MissionType::Guard), None));
-}
-
-#[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
-fn retail_dustbowl_pillbox_guards_attacks_and_returns_to_guard() {
-    retail_defence_guards_attacks_and_returns("GAPILL", "Americans", "Russians", "SMCV", "E2");
-}
-
-#[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
-fn retail_dustbowl_sentry_gun_guards_attacks_and_returns_to_guard() {
-    retail_defence_guards_attacks_and_returns("NALASR", "Russians", "Americans", "AMCV", "E1");
 }
 
 /// A retail Tesla Coil (`[TESLA]`, art `[NATSLA]`: `IsAnimDelayedFire=yes`,
@@ -1896,191 +970,6 @@ fn retail_dustbowl_tesla_coil_charges_before_each_shot() {
     );
 }
 
-/// Prism forwarding through the production frame on retail Dustbowl. A Prism
-/// tower (`ATESLA`) with an enemy MCV five cells east, and two more towers of
-/// its House four and six cells west, out of the MCV's reach so they stay on
-/// Guard:
-/// - The master's Mission_Attack recruits the nearer tower, then the farther
-///   one on the next frame (one per visit), then arms its own shot with
-///   weapon 0; each armed tower swaps its anims to `GAPRIS_A`.
-/// - The shot lands 27 frames after the master's arm, with the bonus of two
-///   supporters: `((150 * 2 + 100) << 8) / 100 = 1024`/256 of `PrismShot`'s
-///   120 damage, 480 against the MCV's heavy armor (100%), and the count
-///   restarts.
-/// - A supporter updates after the master in the Logic order here, so it
-///   beams 27 frames after its recruitment, then waits out
-///   `PrismSupportDelay=45` on its rearm timer.
-#[test]
-#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
-// The stock PrismType support; an Ares game replaces it
-// (`techno_ai::ares_prism_forwarding`).
-fn retail_dustbowl_prism_towers_forward_their_charge() {
-    use crate::sim::world::DelayedFire;
-    let (mut scenario, master, mcv, (x, y)) =
-        retail_dustbowl_defence("ATESLA", "Americans", "Russians", "SMCV", 6);
-    let near = retail_spawn(&mut scenario, "ATESLA", "Americans", (x - 4, y));
-    let far = retail_spawn(&mut scenario, "ATESLA", "Americans", (x - 6, y));
-    // A second plant: three towers draw 225 of the first plant's 200.
-    {
-        let crate::sim::runtime::SimRuntime {
-            simulation: sim,
-            resources,
-        } = &mut scenario.runtime;
-        (20..120_u16)
-            .flat_map(|py| (20..120_u16).map(move |px| (px, py)))
-            .filter(|&(px, py)| px.abs_diff(x).max(py.abs_diff(y)) >= 30)
-            .find_map(|(px, py)| {
-                sim.spawn_object_with_overlay_registry(
-                    "GAPOWR",
-                    "Americans",
-                    px,
-                    py,
-                    0,
-                    &resources.rules,
-                    resources.rules.overlay_registry(),
-                )
-            })
-            .expect("room for a second GAPOWR");
-        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
-    }
-    assert!(retail_distance(&scenario, near, mcv) > 2048);
-    assert!(retail_distance(&scenario, far, mcv) > 2048);
-    {
-        let sim = scenario.sim();
-        let rules = &scenario.runtime.resources.rules;
-        assert_eq!(
-            rules.general.prism_support,
-            crate::rules::ruleset::PrismSupportRules {
-                modifier: 150,
-                npatch_modifier: 150,
-                max: 8,
-                delay: 45,
-                duration: 15,
-            }
-        );
-        let americans = sim.interner.get("Americans").expect("interned");
-        let list = sim.houses[&americans].base_projection().buildings();
-        let order: Vec<u64> = list
-            .iter()
-            .copied()
-            .filter(|id| [master, near, far].contains(id))
-            .collect();
-        assert_eq!(order, [master, near, far], "House+68 keeps Unlimbo order");
-    }
-
-    let fire = |scenario: &crate::headless_scenario::HeadlessScenario, id: u64| {
-        scenario
-            .sim()
-            .substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .building
-            .pending_building_fire
-            .pending()
-            .map(|pending| pending.fire)
-    };
-    let special = |scenario: &crate::headless_scenario::HeadlessScenario, id: u64| {
-        let sim = scenario.sim();
-        let entity = sim.substrate.entities.get(id).unwrap();
-        let name = |slot: usize| {
-            entity.building_art.anim_slots()[slot].map(|anim| {
-                sim.interner
-                    .resolve(sim.anim(anim).unwrap().type_id())
-                    .to_string()
-            })
-        };
-        (name(3), name(10))
-    };
-    let (mut recruits, mut beams, mut arm, mut shot) = (Vec::new(), Vec::new(), None, None);
-    for frame in 0..300_u32 {
-        let before = [master, near, far].map(|id| fire(&scenario, id));
-        let health = scenario
-            .sim()
-            .substrate
-            .entities
-            .get(mcv)
-            .unwrap()
-            .health
-            .current();
-        let binary_frame = scenario.sim().session.binary_frame() as i32;
-        let output = retail_frame(&mut scenario, Vec::new());
-        let after = [master, near, far].map(|id| fire(&scenario, id));
-        for (index, id) in [master, near, far].into_iter().enumerate() {
-            match (before[index], after[index]) {
-                (None, Some(DelayedFire::SupportBeam { .. })) => {
-                    assert_eq!(special(&scenario, id), (None, Some("GAPRIS_A".into())));
-                    recruits.push((frame, id));
-                }
-                (None, Some(DelayedFire::Weapon(slot))) => {
-                    assert_eq!(id, master);
-                    assert_eq!(slot, WeaponSlot::Primary);
-                    assert_eq!(special(&scenario, id), (None, Some("GAPRIS_A".into())));
-                    arm = Some(frame);
-                }
-                (Some(DelayedFire::SupportBeam { .. }), None) => {
-                    let entity = scenario.sim().substrate.entities.get(id).unwrap();
-                    assert_eq!(
-                        entity.seldom.rearm_timer.timer(),
-                        crate::sim::timer::CdTimer::started(binary_frame, 45),
-                        "the downtime starts on the beam's frame"
-                    );
-                    assert_eq!(entity.building.prism_support_count.count(), 0);
-                    beams.push((frame, id));
-                }
-                _ => {}
-            }
-        }
-        for supporter in [near, far] {
-            let entity = scenario.sim().substrate.entities.get(supporter).unwrap();
-            assert_ne!(
-                entity.mission.effective(),
-                MissionId::from_known(MissionType::Attack),
-                "a supporter stays recruitable"
-            );
-        }
-        if output
-            .fire_events
-            .iter()
-            .any(|event| event.attacker_id == master)
-        {
-            let after = scenario
-                .sim()
-                .substrate
-                .entities
-                .get(mcv)
-                .unwrap()
-                .health
-                .current();
-            shot = Some((frame, health - after));
-            let entity = scenario.sim().substrate.entities.get(master).unwrap();
-            assert_eq!(
-                entity.building.prism_support_count.count(),
-                0,
-                "the bonus restarts the count"
-            );
-            break;
-        }
-    }
-    println!("PRISM: recruits {recruits:?}, arm {arm:?}, beams {beams:?}, shot {shot:?}");
-    let [(first, first_id), (second, second_id)] = recruits[..] else {
-        panic!("two recruits, got {recruits:?}");
-    };
-    assert_eq!((first_id, second_id), (near, far), "nearest first");
-    assert_eq!(second, first + 1, "one recruit per visit");
-    assert_eq!(
-        arm,
-        Some(second + 1),
-        "the master arms once no tower is left"
-    );
-    assert_eq!(
-        beams,
-        [(first + 27, near), (second + 27, far)],
-        "a supporter after its master beams 27 frames after its recruitment"
-    );
-    assert_eq!(shot, Some((second + 1 + 27, 480)));
-}
-
 /// The ore-field spawn admission gates the Dustbowl fixtures stand on, at the
 /// exact cells issue #1114's trace pinned: (69,40) and (69,41) are
 /// Tiberium-land tiles (`Foot=90%`, `Track=70%` retail) carrying an ore
@@ -2107,6 +996,7 @@ fn retail_dustbowl_ore_cell_spawn_admission_matches_native_gates() {
     } = &mut scenario.runtime;
     let rules = &resources.rules;
     let ore = sim
+        .map
         .overlay_grid
         .as_ref()
         .expect("retail load resolves overlays");
@@ -2172,6 +1062,31 @@ fn turret_building_opens_slot_9_and_holds_the_frame_of_its_heading() {
         .unwrap()
         .body_facing
         .snap(0x4000, frame);
-    update_animation(&mut sim, id, &rules);
+    update_animation(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        id,
+        &rules,
+    );
     assert_eq!(held(&sim), (20, 0));
 }

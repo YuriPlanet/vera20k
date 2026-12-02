@@ -3254,22 +3254,31 @@ fn a_player_silent_for_ten_minutes_departs_through_the_stream() {
     );
 }
 
-/// The silent sources in the STATUS answering `player`'s ordering probe.
-pub(super) fn told_silent(
+/// The STATUS answering `player`'s ordering probe.
+pub(super) fn probe_status(
     server: &mut RelayServer,
     player: &mut ClientSession,
     now_ms: u64,
-) -> u32 {
+) -> OrderStatus {
     let mut bytes = Vec::new();
     let probe = raw_uplink(crate::link::FLAG_PROBE, 1, &[]);
     player.encode(CONTROL, &probe, &mut bytes).unwrap();
     events(server, player, &bytes, now_ms)
         .into_iter()
         .find_map(|event| match event {
-            OrderEvent::Status(status) => Some(status.silent_sources),
+            OrderEvent::Status(status) => Some(status),
             _ => None,
         })
         .expect("a STATUS")
+}
+
+/// The silent sources in the STATUS answering `player`'s ordering probe.
+pub(super) fn told_silent(
+    server: &mut RelayServer,
+    player: &mut ClientSession,
+    now_ms: u64,
+) -> u32 {
+    probe_status(server, player, now_ms).silent_sources
 }
 
 #[test]
@@ -3290,6 +3299,47 @@ fn a_player_silent_for_ten_seconds_is_named_to_the_others_until_heard_again() {
     // Any packet ends it: here the silent player's own probe.
     assert_eq!(told_silent(&mut server, &mut second, silent_at + 1), 0);
     assert_eq!(told_silent(&mut server, &mut first, silent_at + 2), 0);
+}
+
+/// VERA: a player whose game lags for `BEHIND_NOTICE_MS` and then reports
+/// it runs fewer frames than are sealed is named to every player, itself
+/// too, and named silent only while silent, until it has kept up for
+/// `BEHIND_CLEAR_MS`: neither a gap in its reports nor a report right after
+/// one ends it.
+#[test]
+fn a_player_lagging_ten_seconds_and_still_behind_is_named_until_it_keeps_up() {
+    use OrderPace::*;
+    let key = SecretKey::new([73; 32]);
+    let (mut server, mut first, mut second) = paced_room(&key);
+    let named = |server: &mut RelayServer, player: &mut ClientSession, at| {
+        let status = probe_status(server, player, at);
+        (status.silent_sources, status.behind_sources)
+    };
+    for at in (1000..=9000).step_by(1000) {
+        tick_report(&mut server, &mut second, CatchingUp, 35, Some(5_000), at);
+    }
+    // Behind 9 seconds into the lag, then catching up 10 seconds in.
+    tick_report(&mut server, &mut second, Behind, 20, Some(40_000), 10_000);
+    assert_eq!(named(&mut server, &mut first, 10_000), (0, 0));
+    tick_report(
+        &mut server,
+        &mut second,
+        CatchingUp,
+        35,
+        Some(5_000),
+        11_000,
+    );
+    assert_eq!(named(&mut server, &mut first, 11_000), (0, 0));
+    tick_report(&mut server, &mut second, Behind, 20, Some(40_000), 12_000);
+    assert_eq!(named(&mut server, &mut first, 12_000), (0, 0b10));
+    assert_eq!(named(&mut server, &mut second, 12_000), (0, 0b10));
+    assert_eq!(named(&mut server, &mut first, 22_000), (0b10, 0));
+    for at in (23_000..=27_000).step_by(1000) {
+        tick_report(&mut server, &mut second, KeepingUp, 30, Some(5_000), at);
+        assert_eq!(named(&mut server, &mut first, at), (0, 0b10));
+    }
+    tick_report(&mut server, &mut second, KeepingUp, 30, Some(5_000), 28_000);
+    assert_eq!(named(&mut server, &mut first, 28_000), (0, 0));
 }
 
 #[test]

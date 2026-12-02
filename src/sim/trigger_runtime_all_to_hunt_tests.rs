@@ -6,6 +6,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::team_script_vm::create_team;
+use crate::sim::team_script_vm::team_add_member;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{combat::Health, game_entity::GameEntity, house_state::HouseState};
@@ -227,11 +228,13 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all_to_hunt_retail_all06_elapsed_enable_chain_releases_existing_gattling_team() {
     all06_elapsed_enable_chain(true);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn all_to_hunt_retail_all06_scan_miss_marches_toward_the_player_base() {
     all06_elapsed_enable_chain(false);
 }
@@ -367,7 +370,7 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
     install_authored_cell_trigger_tags(
         &sim.session,
         &mut sim.scenario_rng,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         &mut sim.trigger_runtime,
         &cropped,
     );
@@ -407,7 +410,7 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
         &mut sim.scenario_rng,
         &mut sim.team_script_vm,
         &sim.houses,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
         typ,
         Some(owner),
@@ -420,7 +423,31 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
             let id = sim
                 .spawn_object("YTNK", "YuriCountry", x, y, 0, &rules)
                 .unwrap();
-            assert!(sim.team_add_member(team, id, false, &rules, &mut FrameEffects::default()));
+            assert!(team_add_member(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.ares_firestorm,
+                &mut sim.trigger_runtime,
+                team,
+                id,
+                false,
+                &rules
+            ));
             id
         })
         .collect();

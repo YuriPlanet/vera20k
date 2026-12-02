@@ -459,31 +459,6 @@ pub(crate) const HIGH_BRIDGE_HIERARCHY_DIRECTIONS: [i8; 16] =
 // Evidence: PHASE3_TUBE_HIERARCHY_20260910.md and spatial_oracle/tube_hierarchy.
 
 #[cfg(any(test, feature = "test-support"))]
-pub(super) fn register_high_bridge_hierarchy_edges(
-    edge_buckets: &mut HierarchyEdgeBuckets,
-    zone_ids: &[ZoneId],
-    terrain: &ResolvedTerrainGrid,
-    bridge_records: &[BridgeEndpointRecord],
-    width: u16,
-    height: u16,
-    source_size: Option<(i32, i32)>,
-) {
-    // Full581F90 uses forward order; local584550's reverse gated loop lives
-    // at its caller and reaches the same per-record helper below.
-    for record in bridge_records.iter().filter(|record| record.active) {
-        register_bridge_hierarchy_edges_for_record(
-            edge_buckets,
-            zone_ids,
-            terrain,
-            record,
-            width,
-            height,
-            source_size,
-        );
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
 pub(super) fn register_bridge_hierarchy_edges_for_record(
     edge_buckets: &mut HierarchyEdgeBuckets,
     zone_ids: &[ZoneId],

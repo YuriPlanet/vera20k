@@ -75,7 +75,7 @@ fn base_sim_sized(ore_id: u8, size: u16, cells: &[(u16, u16)]) -> Simulation {
     for &(rx, ry) in cells {
         overlays.place_overlay(rx, ry, ore_id, 5);
     }
-    *sim.overlay_grid = Some(overlays);
+    *sim.map.overlay_grid = Some(overlays);
     sim.install_resolved_terrain_for_new_map(flat_terrain(size, size));
     sim
 }
@@ -146,8 +146,8 @@ fn seed_serialized_queue_state(
 ) {
     sim.ore_growth_state
         .reset_native_tiberium_classes(rules.tiberium_types.len(), 7);
-    let overlay = sim.overlay_grid.as_ref().expect("fixture overlay grid");
-    let resolved = sim.resolved_terrain.as_ref();
+    let overlay = sim.map.overlay_grid.as_ref().expect("fixture overlay grid");
+    let resolved = sim.map.resolved_terrain.as_ref();
     let mut throwaway_rng = SimRng::new(13);
     assert!(
         sim.ore_growth_state
@@ -200,7 +200,7 @@ fn seed_serialized_queue_state(
 }
 
 fn restore_before_map_authority(sim: &Simulation) -> Simulation {
-    let resolved = (*sim.resolved_terrain)
+    let resolved = (*sim.map.resolved_terrain)
         .clone()
         .expect("fixture resolved terrain cache");
     let bytes = GameSnapshot::save(sim, 0, 0, "gsi_17_04", 0);
@@ -324,14 +324,14 @@ fn gsi_17_04_postload_rebuild_walks_the_serialized_native_rect() {
     let mut sim = base_sim_sized(ore_id, 12, &[(5, 5), (7, 7)]);
     sim.install_playfield_from_map_header(&map_header(8, 8));
     {
-        let overlay = sim.overlay_grid.as_ref().expect("fixture overlay grid");
+        let overlay = sim.map.overlay_grid.as_ref().expect("fixture overlay grid");
         let fresh = sim
             .ore_growth_state
             .rebuild_native_tiberium_queues_from_overlays(
                 overlay,
                 &registry,
                 &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
+                sim.map.resolved_terrain.as_ref(),
                 &BTreeSet::new(),
                 true,
                 true,
@@ -375,8 +375,8 @@ fn postload_overlay_sweep_reads_no_cell_through_the_dummy() {
     let sim = base_sim_sized(ore_id, 12, &[(0, 5)]);
     let mut restored = restore_before_map_authority(&sim);
     effective_shared_cell_dummy(
-        restored.resolved_terrain.as_ref(),
-        &restored.shared_cell_dummy,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
     )
     .stamp_coord(7, 9);
     restored
@@ -384,8 +384,8 @@ fn postload_overlay_sweep_reads_no_cell_through_the_dummy() {
         .expect("all map-authority rebuild dependencies");
     assert_eq!(
         effective_shared_cell_dummy(
-            restored.resolved_terrain.as_ref(),
-            &restored.shared_cell_dummy
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy
         )
         .snapshot()
         .coord,
@@ -437,8 +437,8 @@ fn oq_38_fresh_load_queue_init_counts_plain_terrain_objects_as_first_object() {
         &mut sim.ore_growth_config,
         &mut sim.ore_growth_state,
         &sim.session,
-        sim.resolved_terrain.as_ref(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
         &BasicSection::default(),
         &rules,
         &registry,
@@ -497,15 +497,15 @@ fn gsi_17_04_missing_dependency_rejects_postload_queue_admission() {
     sim.ore_growth_state
         .reset_native_tiberium_classes(rules.tiberium_types.len(), 7);
 
-    let overlays = sim.overlay_grid.take();
+    let overlays = sim.map.overlay_grid.take();
     assert!(matches!(
         sim.restore_map_authority_after_snapshot_load(&rules, &registry, None),
         Err(SnapshotRestoreError::MissingMapAuthorityComponent {
             component: "OverlayGrid",
         })
     ));
-    *sim.overlay_grid = overlays;
-    *sim.resolved_terrain = None;
+    *sim.map.overlay_grid = overlays;
+    *sim.map.resolved_terrain = None;
     assert!(matches!(
         sim.restore_map_authority_after_snapshot_load(&rules, &registry, None),
         Err(SnapshotRestoreError::MissingMapAuthorityComponent {

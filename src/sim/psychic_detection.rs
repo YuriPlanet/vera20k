@@ -33,7 +33,7 @@ impl Simulation {
         psychic_detection_sites(
             &self.substrate.entities,
             &self.interner,
-            self.resolved_terrain.as_ref(),
+            self.map.resolved_terrain.as_ref(),
             &self.power_states,
             self.session.binary_frame(),
             viewer,

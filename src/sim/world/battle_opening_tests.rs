@@ -152,7 +152,7 @@ fn gi_event09_queues_unload_and_reaches_the_existing_infantry_handler() {
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
         &mut sim.waves,
-        sim.smudge_grid.as_ref(),
+        sim.map.smudge_grid.as_ref(),
         id
     ));
     sim.advance_tick(&[], Some(&rules), None, None, 66);

@@ -191,7 +191,8 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
             )
         })
         .collect();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&allocated);

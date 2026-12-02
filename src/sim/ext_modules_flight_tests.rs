@@ -122,6 +122,7 @@ fn requests(scene: &HeadlessScenario) -> i32 {
 /// An empty plan: the GI keeps shooting (it is asked again and again) and
 /// the target is never hit. The first link saw the native entry.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn an_empty_fire_plan_launches_nothing() {
     use crate::sim::command::{Command, CommandEnvelope};
     let Some((mut scene, attacker, target)) = super::tests::gi_duel() else {
@@ -183,6 +184,7 @@ fn an_empty_fire_plan_launches_nothing() {
 /// enters the logic list behind the walk (as a second native bullet would)
 /// and lands within the next frames; a native shot lands once.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_doubled_native_entry_hits_twice() {
     let Some((mut plain, attacker, target)) = super::tests::gi_duel() else {
         return;
@@ -240,8 +242,8 @@ fn chem_missile(scene: &mut HeadlessScenario) -> Option<(u64, u32)> {
         &runtime.simulation.terrain_objects,
         &runtime.simulation.session,
         &mut runtime.simulation.native_unique_ids,
-        runtime.simulation.resolved_terrain.as_ref(),
-        &runtime.simulation.shared_cell_dummy,
+        runtime.simulation.map.resolved_terrain.as_ref(),
+        &runtime.simulation.map.shared_cell_dummy,
         &runtime.resources.rules,
         waypoint
     ));
@@ -268,6 +270,7 @@ fn chem_type(scene: &HeadlessScenario) -> Option<u32> {
 /// `ProjectileFrame`: the step's velocity replaces the guided flight and
 /// its module data stays with the bullet.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_projectile_frame_step_moves_the_bullet_and_keeps_its_data() {
     let Some(mut scene) = super::tests::scenario() else {
         return;
@@ -302,6 +305,7 @@ fn a_projectile_frame_step_moves_the_bullet_and_keeps_its_data() {
 /// `Launch`: a one-point `Waypoints` path at 128 leptons a frame steers the
 /// bullet east and up, and its end is an impact.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_launch_path_steers_the_bullet_to_its_end() {
     let Some(mut scene) = super::tests::scenario() else {
         return;

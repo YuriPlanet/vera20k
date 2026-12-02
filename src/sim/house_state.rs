@@ -1621,11 +1621,11 @@ impl HouseState {
         if definition.team_delay_percent == NEUTRAL_WEIGHT_PERCENT {
             return;
         }
-        // Only the difficulty row is scaled; `175 * HouseIndex` stays as the
-        // per-house phase offset, or every house would restart on one frame.
+        // Only the difficulty row is scaled; the house's team phase stays as
+        // the per-house offset, or every house would restart on one frame.
         let delay = self.difficulty_value(&general.team_delays);
         let delay = scale_team_delay(delay, definition.team_delay_percent)
-            .wrapping_add(array_index.wrapping_mul(175));
+            .wrapping_add(Self::team_phase(general, array_index));
         self.team_creation.restart(frame, delay);
     }
 
@@ -2683,7 +2683,8 @@ impl HouseState {
     /// biases by their HouseType scalar. Both delays copy the row. The native
     /// PC53/chop operation order is retained by the shared arithmetic owner;
     /// tools/spatial_oracle/house_difficulty executes these original stores.
-    /// TeamTimer restarts at frame for TeamDelays[d]+175*HouseIndex, wrapping.
+    /// TeamTimer restarts at frame for TeamDelays[d] plus the house's
+    /// [`Self::team_phase`], wrapping (`0x004F7102..0x004F712D`).
     pub(crate) fn set_difficulty(
         &mut self,
         difficulty: HouseDifficulty,
@@ -2721,8 +2722,23 @@ impl HouseState {
         };
         let team_delay = self
             .difficulty_value(&general.team_delays)
-            .wrapping_add(array_index.wrapping_mul(175));
+            .wrapping_add(Self::team_phase(general, array_index));
         self.team_creation.restart(frame, team_delay);
+    }
+
+    /// `HouseClass::SetDifficulty`'s phase on the first team check: one
+    /// 175-frame slot per house index (`0x004F7102..0x004F711B`), so a retail
+    /// eight-seat game's computers do not all restart on one frame. VERA
+    /// `[General] AIMassTeamPhase=` wraps it over those same eight slots
+    /// (`HouseIndex % 8`): a 120-slot map would otherwise make house 119 wait
+    /// 175 * 119 frames (~23 minutes at 15 frames/second) for its first team.
+    fn team_phase(general: &crate::rules::ruleset::GeneralRules, array_index: i32) -> i32 {
+        let seat = if general.ai_mass_team_phase {
+            array_index.rem_euclid(8)
+        } else {
+            array_index
+        };
+        seat.wrapping_mul(175)
     }
 
     /// The house's ROF multiplier (`HouseClass+0x1A8`).
@@ -3775,6 +3791,40 @@ mod difficulty_tests {
             rof_for(campaign_policy.with_uses_country_difficulty_biases(true)),
             skirmish_rof
         );
+    }
+
+    /// VERA `[General] AIMassTeamPhase=` reuses the eight retail seat phases:
+    /// house 8 waits as long as house 0 instead of eight 175-frame slots more.
+    /// The default keeps the original's per-house stagger, so the
+    /// `house_difficulty` oracle above stays exactly as it is.
+    #[test]
+    fn ai_mass_team_phase_wraps_the_team_timer() {
+        use crate::rules::ruleset::{CountryDifficultyBiases, GeneralRules};
+        use crate::sim::scenario_session::ScenarioGameMode;
+
+        let mut house = HouseState::new(Default::default(), 0, None, false, 0, 10);
+        let country = CountryDifficultyBiases::default();
+        let policy = ScenarioGameMode::Skirmish.stock_rule_policy(None);
+        let mut delay = |general: &GeneralRules, index: i32| {
+            house.set_difficulty(HouseDifficulty::Normal, general, country, policy, index, 0);
+            house.team_creation().timer().duration()
+        };
+        let stock = GeneralRules::default();
+        let mut wrapped = GeneralRules::default();
+        wrapped.ai_mass_team_phase = true;
+        let base = delay(&stock, 0);
+        assert_eq!(delay(&stock, 1) - base, 175);
+        assert_eq!(delay(&stock, 7) - base, 1225);
+        assert_eq!(delay(&stock, 8) - base, 1400);
+        assert_eq!(delay(&wrapped, 0) - base, 0);
+        assert_eq!(delay(&wrapped, 7) - base, 1225);
+        for index in [8, 40, 80, 119] {
+            assert_eq!(
+                delay(&wrapped, index) - base,
+                (index % 8) * 175,
+                "house {index} reuses its retail seat phase"
+            );
+        }
     }
 
     #[test]

@@ -78,7 +78,7 @@ impl Scene {
     fn new(rules: &RuleSet, row: &Value) -> Self {
         let input = &row["input"];
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 31);
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         let mut actors = Vec::new();
         for (kind, owner, at) in [
             ("DISK", "Americans", input["source"].clone()),
@@ -171,7 +171,7 @@ impl Scene {
             &self.sim.substrate.voxel_anims,
             &mut self.sim.substrate.pending_delete,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             &mut self.sim.disk_lasers,
             id,
             source,
@@ -649,11 +649,11 @@ fn disk_snapshot_resumes_active_and_duplicate_pending_shots() {
             &mut resumed.session,
             &mut resumed.main_rng,
             &mut resumed.mapgen_rng,
-            &mut resumed.resolved_terrain,
-            &mut resumed.shared_cell_dummy,
+            &mut resumed.map.resolved_terrain,
+            &mut resumed.map.shared_cell_dummy,
             super::SnapshotProcessState::Live(&scene.sim),
         );
-        *resumed.resolved_terrain = (*scene.sim.resolved_terrain).clone();
+        *resumed.map.resolved_terrain = (*scene.sim.map.resolved_terrain).clone();
         resumed.restore_after_snapshot_load().unwrap();
         resolve_type_handles(&mut resumed.interner, &mut resumed.rule_handles, rules);
         resumed
@@ -738,7 +738,7 @@ fn retail_disk_attack_delivers_without_ordinary_bullet_fire() {
     };
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let source = sim
         .spawn_object_with_map_overlays("DISK", "Americans", 10, 10, 64, &rules)
         .expect("stock DISK enters through the ordinary constructor");
@@ -800,6 +800,7 @@ fn retail_disk_attack_delivers_without_ordinary_bullet_fire() {
 /// `[AudioVisual] DiskLaserAnimEnabled=yes` also plays DiskWH's damage
 /// animation (90 damage selects XGRYMED1).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn ares_disk_hit_flashes_and_plays_the_enabled_damage_anim() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     for enabled in [false, true] {
@@ -818,7 +819,7 @@ fn ares_disk_hit_flashes_and_plays_the_enabled_damage_anim() {
         // The anim's SHP binding comes from the asset loader in the game.
         rules.bind_anim_frame_count_for_test("XGRYMED1", 10);
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         let source = sim
             .spawn_object_with_map_overlays("DISK", "Americans", 10, 10, 64, &rules)
             .unwrap();

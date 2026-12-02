@@ -26,11 +26,11 @@ impl Scene {
             .unwrap();
         // This fixture starts after naval placement, on the same production
         // geometry used by the real FireAt and Bullet AI owners below.
-        let terrain = world.resolved_terrain.take();
+        let terrain = world.map.resolved_terrain.take();
         let target = world
             .spawn_object(kind, "Russians", 16, 16, 0, &rules)
             .unwrap();
-        *world.resolved_terrain = terrain;
+        *world.map.resolved_terrain = terrain;
         world
             .assign_target_represented(
                 source,
@@ -50,7 +50,7 @@ impl Scene {
     fn centre(&self) -> ProjectileCoord {
         let point = crate::sim::movement::ground_pose::object_get_coords(
             self.world.substrate.entities.get(self.target).unwrap(),
-            self.world.resolved_terrain.as_ref(),
+            self.world.map.resolved_terrain.as_ref(),
         );
         ProjectileCoord::new(point.x, point.y, point.z)
     }

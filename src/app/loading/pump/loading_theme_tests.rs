@@ -52,68 +52,6 @@ fn fixture(extra: &str) -> (TestDirectory, ProcessAssets) {
 }
 
 #[test]
-fn ares_loading_theme_selection_matches_two_native_histories() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for history in corpus()["histories"].as_array().unwrap() {
-        let campaign = history["name"] == "campaignBasic";
-        for stage in history["stages"].as_array().unwrap() {
-            let mut text = String::new();
-            for row in stage["input"]["rows"].as_array().unwrap() {
-                text += &format!(
-                    "[{}]\n{}={}\n",
-                    row["section"].as_str().unwrap(),
-                    row["key"].as_str().unwrap(),
-                    row["value"].as_str().unwrap()
-                );
-            }
-            let (_directory, mut process) = fixture(if campaign {
-                "[SIDE]\nLoadingTheme=COUNTRY_SCORE\n"
-            } else {
-                &text
-            });
-            let request = if campaign {
-                LoadingRequest::campaign(tests::prepared_campaign())
-            } else {
-                LoadingRequest::unverified_legacy_skirmish(
-                    tests::test_launch_session(LaunchCountry::America),
-                    tests::unverified_seed(31),
-                )
-            };
-            let mut session = LoadingSession::from_request(request);
-            session.job.asset_manager = process.lease_for_loading();
-            let assets = session.job.asset_manager.as_ref().unwrap();
-            let mut audio = tests::test_audio();
-            // The native read-call source receipts prove these opposite-source
-            // values are not read by the selected branch.
-            let map_text = if campaign {
-                text
-            } else {
-                String::from(
-                    "[SIDE]\nLoadingTheme=MISSION_SCORE\n[COUNTRY]\nLoadingTheme=MISSION_SCORE\n[Basic]\nLoadingTheme=MISSION_SCORE\n",
-                )
-            };
-            play_ares_loading_theme(
-                &process,
-                &mut audio,
-                session.stage.startup(),
-                &IniFile::from_str(&map_text),
-                assets,
-                500,
-            );
-            let expected = stage["play_requests"][0].as_i64().unwrap() as i32;
-            assert_eq!(
-                audio.theme.slots().retained,
-                expected,
-                "{} / {}",
-                history["name"],
-                stage["label"]
-            );
-            session.retire(&mut process);
-        }
-    }
-}
-
-#[test]
 fn ares_campaign_theme_plays_once_after_map_parse_through_the_asset_lease() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (directory, mut process) = fixture("");

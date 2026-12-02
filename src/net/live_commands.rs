@@ -22,9 +22,9 @@ mod sequenced;
 mod startup;
 mod timing;
 pub use sequenced::{
-    CommandDeliveryTrace, DeliveryCounters, MatchConnectionChange, MatchPauseChange,
-    MatchSpeedChange, MatchSpeedStatus, MultiplayerPauseStatus, NarrativeHold, SequencedError,
-    SequencedTiming,
+    CommandDeliveryTrace, DeliveryCounters, MatchConnectionChange, MatchLagChange,
+    MatchPauseChange, MatchSpeedChange, MatchSpeedStatus, MultiplayerPauseStatus, NarrativeHold,
+    SequencedError, SequencedTiming,
 };
 pub use startup::{StartupAgreement, StartupError};
 /// The share of each second the relay lets a player's simulation take,
@@ -360,6 +360,22 @@ impl LiveCommandSession {
             .map_or_else(Vec::new, |session| session.take_connection_changes());
         let peers = self.exchange.peers();
         changes.retain(|change| peers.iter().any(|peer| peer.house_id() == change.house));
+        changes
+    }
+
+    /// VERA: players the relay started or stopped naming as unable to keep
+    /// up since the last call, this game's own among them. Another player
+    /// whose connection this game already removed is left out, as from
+    /// [`Self::take_connection_changes`].
+    pub fn take_lag_changes(&mut self) -> Vec<MatchLagChange> {
+        let mut changes = self
+            .sequenced
+            .as_mut()
+            .map_or_else(Vec::new, |session| session.take_lag_changes());
+        let peers = self.exchange.peers();
+        changes.retain(|change| {
+            change.own || peers.iter().any(|peer| peer.house_id() == change.house)
+        });
         changes
     }
 

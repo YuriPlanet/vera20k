@@ -309,6 +309,7 @@ impl App {
             subtitles,
             return_to,
             activity,
+            state.persistence.options_profile.movie_subtitle_outline,
         );
         state.frontend.fullscreen_movie = Some(movie);
         if running_scenario {

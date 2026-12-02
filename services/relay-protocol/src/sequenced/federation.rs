@@ -74,6 +74,11 @@ pub(super) const FORWARD_CHECKSUMS: usize = 64;
 const SILENCE_KIND: u8 = 4;
 const SILENCE_FORWARD_MS: u64 = 500;
 const SILENCE_ENTRY: usize = 5;
+// VERA: with each silence report, every relay tells every other which of its
+// active players it names as unable to keep up (README "Behind"): LE sources
+// u32. A relay that never sends this kind, an older one, leaves its players'
+// lag untold.
+const BEHIND_KIND: u8 = 5;
 const FRAME_HEADER: usize = 86;
 const ENTRY_HEADER: usize = 15;
 // A seal sends at once; this only paces startup, acks and clock samples.
@@ -211,6 +216,8 @@ pub(super) struct LinkView {
     pub checksums: Vec<(u8, u32, u32)>,
     // When this relay last heard its players, encoded.
     pub silence: Vec<u8>,
+    // Its players named as unable to keep up, sent with `silence`.
+    pub behind: u32,
 }
 
 struct Link {
@@ -230,6 +237,8 @@ struct Link {
     lost: bool,
     // It reports when it last heard its players.
     reports_silence: bool,
+    // Its players it last named as unable to keep up.
+    behind: u32,
     sealed: u32,
     ready: u32,
     agreement: [u8; 32],
@@ -329,6 +338,7 @@ impl Federation {
                 flights: VecDeque::new(),
                 lost: false,
                 reports_silence: false,
+                behind: 0,
                 sealed: 0,
                 ready: 0,
                 agreement: [0; 32],
@@ -388,6 +398,12 @@ impl Federation {
             .iter()
             .filter(|link| link.reports_silence)
             .fold(0, |mask, link| mask | link.sources)
+    }
+
+    /// VERA: the other relays' players they last named as unable to keep up
+    /// (README "Behind").
+    pub(super) fn reported_behind(&self) -> u32 {
+        self.links.iter().fold(0, |mask, link| mask | link.behind)
     }
 
     /// The first roster relay starts the match and decides its rate.
@@ -803,10 +819,16 @@ impl Federation {
             let mut payload = vec![(view.silence.len() / SILENCE_ENTRY) as u8];
             payload.extend_from_slice(&view.silence);
             for position in 0..self.links.len() {
-                if !self.links[position].lost
-                    && let Ok(datagram) = self.packet(position, SILENCE_KIND, &payload)
-                {
-                    output.push(datagram);
+                if self.links[position].lost {
+                    continue;
+                }
+                for (kind, payload) in [
+                    (SILENCE_KIND, &payload[..]),
+                    (BEHIND_KIND, &view.behind.to_le_bytes()[..]),
+                ] {
+                    if let Ok(datagram) = self.packet(position, kind, payload) {
+                        output.push(datagram);
+                    }
                 }
             }
             self.silence_sent_ms = Some(now_ms);
@@ -844,6 +866,18 @@ impl Federation {
             source.heard_ms = source.heard_ms.max(heard);
         }
         link.reports_silence = true;
+        Ok(())
+    }
+
+    /// Another relay's players it names as unable to keep up, of those it
+    /// homes.
+    fn receive_behind(&mut self, position: usize, payload: &[u8]) -> Result<(), RelayError> {
+        let link = &mut self.links[position];
+        let behind = read_u32(payload, 0)?;
+        if payload.len() != std::mem::size_of::<u32>() || behind & !link.sources != 0 {
+            return Err(RelayError::Malformed);
+        }
+        link.behind = behind;
         Ok(())
     }
 
@@ -1165,6 +1199,10 @@ impl RelayServer {
                 }
                 Ok(Vec::new())
             }
+            BEHIND_KIND => {
+                federation.receive_behind(position, payload)?;
+                Ok(Vec::new())
+            }
             _ => Err(RelayError::Malformed),
         }
     }
@@ -1201,6 +1239,7 @@ impl RelayServer {
                     } else {
                         Vec::new()
                     },
+                    behind: ordering.local_behind(),
                 },
                 None => LinkView {
                     adjudicated_flags: 0,
@@ -1212,6 +1251,7 @@ impl RelayServer {
                     paces: Vec::new(),
                     checksums: Vec::new(),
                     silence: Vec::new(),
+                    behind: 0,
                 },
             };
             let datagrams = federation.frames(&view, now_ms);
@@ -1234,8 +1274,8 @@ impl RelayServer {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{
-        TestDirectory, certificate, client, connect, endpoint, events, pull, renew, told_silent,
-        unix,
+        TestDirectory, certificate, client, connect, endpoint, events, probe_status, pull, renew,
+        told_silent, unix,
     };
     use super::*;
 
@@ -1515,11 +1555,17 @@ mod tests {
                 .unwrap();
         }
 
-        fn pace(&mut self, relay: usize, pace: OrderPace, frames_per_second: u16) {
+        fn pace(
+            &mut self,
+            relay: usize,
+            pace: OrderPace,
+            frames_per_second: u16,
+            tick_micros: Option<u32>,
+        ) {
             let clock = self.clock(relay);
             let mut bytes = Vec::new();
             let client = &mut self.clients[relay];
-            client.queue_ordering_pace(pace, frames_per_second, None);
+            client.queue_ordering_pace(pace, frames_per_second, tick_micros);
             client.test_uplink(None, clock, &mut bytes).unwrap();
             self.relays[relay]
                 .process_at(endpoint(&self.clients[relay]), &bytes, unix(clock), clock)
@@ -1609,8 +1655,8 @@ mod tests {
         while game.ordering(0).sealed < 10 || game.ordering(1).sealed < 10 {
             game.step();
         }
-        game.pace(0, KeepingUp, 45);
-        game.pace(1, Behind, 40);
+        game.pace(0, KeepingUp, 45, None);
+        game.pace(1, Behind, 40, None);
         for _ in 0..1500 {
             game.step();
             // Both relays seal whole turns from the same anchor.
@@ -1821,6 +1867,39 @@ mod tests {
             game.step();
         }
         assert_eq!(told(&mut game, 0), 0);
+    }
+
+    /// VERA: a relay names another relay's player who cannot keep up once
+    /// that relay reports it, as the player's own relay does at once.
+    #[test]
+    fn a_relay_names_another_relays_player_behind_once_that_relay_reports_it() {
+        use OrderPace::*;
+        let behind = |game: &mut Match, relay: usize| {
+            let clock = game.clock(relay);
+            probe_status(&mut game.relays[relay], &mut game.clients[relay], clock).behind_sources
+        };
+        let mut game = Match::new(false);
+        game.play();
+        for _ in 0..=BEHIND_NOTICE_MS / 1000 {
+            game.pace(1, CatchingUp, 50, Some(5_000));
+            game.now += 999;
+            game.step();
+        }
+        game.pace(1, Behind, 40, Some(40_000));
+        assert_eq!([behind(&mut game, 0), behind(&mut game, 1)], [0, 0b10]);
+        for _ in 0..SILENCE_FORWARD_MS + LINK_MS {
+            game.step();
+        }
+        assert_eq!(behind(&mut game, 0), 0b10);
+        for _ in 0..=BEHIND_CLEAR_MS / 1000 {
+            game.pace(1, KeepingUp, 45, Some(5_000));
+            game.now += 999;
+            game.step();
+        }
+        for _ in 0..SILENCE_FORWARD_MS + LINK_MS {
+            game.step();
+        }
+        assert_eq!([behind(&mut game, 0), behind(&mut game, 1)], [0, 0]);
     }
 
     #[test]

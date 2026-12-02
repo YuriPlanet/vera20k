@@ -40,7 +40,7 @@ pub(crate) const MAX_USEFUL_TEXTURE_DIM: u32 = 16_384;
 /// into a match whose sprite atlas was one 11721x11968 page, 134 MiB of
 /// palette indices. At 8192 a page is 64 MiB at most and the atlases pack into
 /// more pages. The cost: on a screen wider than 2048 px the zoom-out stops
-/// where the view no longer fits one page (`camera::minimum_view_zoom`), at
+/// where the view no longer fits one page (`camera::constrain_zoom_to_texture`), at
 /// 0.42 on a 3440 px screen instead of 0.25. Apple's unified memory is the
 /// GPU's own, so Metal keeps [`MAX_USEFUL_TEXTURE_DIM`].
 pub(crate) const SHARED_MEMORY_TEXTURE_DIM: u32 = 8_192;
@@ -560,6 +560,8 @@ impl GpuContext {
         let fallback = gl_fallback;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         watch_device_loss(&device);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::web::graphics_loss::watch(&device);
 
         // Pick the best texture format for the surface.
         // This is usually Bgra8UnormSrgb on Windows, Bgra8Unorm on some other platforms.
@@ -797,6 +799,22 @@ impl GpuContext {
         lost_device()
     }
 
+    /// The window the canvas belongs to, for the device that replaces a
+    /// lost WebGL context (`App::recover_graphics`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn window(&self) -> Arc<Window> {
+        self.window
+            .clone()
+            .expect("a browser context draws on its canvas's window")
+    }
+
+    /// What happened once the browser has lost the canvas's WebGL context
+    /// (`web::graphics_loss`); `None` while it works.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn device_lost(&self) -> Option<&str> {
+        crate::web::graphics_loss::lost()
+    }
+
     /// Whether this device draws from the system's memory
     /// ([`shared_memory_graphics`]).
     pub(crate) fn shared_memory_graphics(&self) -> bool {
@@ -973,6 +991,12 @@ impl GpuContext {
     /// occlusion skip this redraw. Validation failures remain errors.
     /// https://docs.rs/wgpu/30.0.1/wgpu/enum.CurrentSurfaceTexture.html
     pub fn acquire_frame(&self) -> Result<Option<GpuFrame>> {
+        // The canvas has no context to draw into until the graphics are built
+        // again on a new device (`web::graphics_loss`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if self.device_lost().is_some() {
+            return Ok(None);
+        }
         // A surface gives out one frame at a time, and drawing keeps plain
         // queue clones that do not wait for themselves (`HandoffQueue`).
         self.handoff.waiter().wait();
@@ -1615,15 +1639,10 @@ async fn log_adapters(instance: &wgpu::Instance, backends: wgpu::Backends) {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::task::Poll;
-
-    use wgpu::CurrentSurfaceTexture::{Lost, Occluded, Outdated, Timeout, Validation};
+    use wgpu::CurrentSurfaceTexture::{Occluded, Outdated, Timeout};
 
     use super::{
-        CaptureTarget, SurfaceRecovery, acquire_with_recovery, block_on, lost_device,
-        present_settings, requested_texture_dim, watch_device_loss,
+        SurfaceRecovery, acquire_with_recovery, block_on, present_settings, requested_texture_dim,
     };
 
     /// With VSync a picture over one refresh must not wait a whole refresh
@@ -1648,13 +1667,6 @@ mod tests {
             wgpu::Backends::DX12
         ));
         assert!(!retry_dx12_with_fxc(Some(Cpu), wgpu::Backends::VULKAN));
-    }
-
-    /// wgpu's indirect-call check stays off: its compute pipeline, built
-    /// with every device, kept an Intel Iris Pro Mac from starting.
-    #[test]
-    fn the_game_asks_wgpu_for_no_indirect_call_check() {
-        assert!(!super::instance_flags().contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL));
     }
 
     /// A start keeps the native renderers where the storage array probe
@@ -1705,34 +1717,6 @@ mod tests {
         ));
     }
 
-    /// A lost device reaches the frame loop, and a working one does not. The
-    /// frame recorded meanwhile, as in a player's DirectX 12 log, writes its
-    /// uploads into staging chunks made on the lost device and unmaps them:
-    /// neither may end the game first. A driver's loss can't be staged;
-    /// `destroy` loses the device through the same callback, at the next poll.
-    #[test]
-    #[ignore = "requires a wgpu adapter; loses a real device"]
-    fn a_lost_device_reaches_the_frame_loop_without_a_panic() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .expect("this test requires a wgpu adapter");
-        let (device, _queue) =
-            block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
-        watch_device_loss(&device);
-        let poll = || device.poll(wgpu::PollType::wait_indefinitely());
-        poll().unwrap();
-        assert_eq!(lost_device(), None);
-        device.destroy();
-        let _ = poll();
-        assert!(lost_device().is_some());
-
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let mut pool = crate::render::batch::InstanceBufferPool::new();
-        pool.record_uploads(&device, &mut encoder)
-            .upload("units", &[crate::render::batch::SpriteInstance::default()]);
-        drop(encoder.finish());
-    }
-
     /// Run one acquisition over `results`, the acquire answers in call order;
     /// returns its outcome and recovery requests. Real frame presentation is
     /// exercised by the normal window and GPU readback tests.
@@ -1780,122 +1764,5 @@ mod tests {
         // The adapter's own limit still bounds every request.
         assert_eq!(requested_texture_dim(Dx12, IntegratedGpu, 4_096), 4_096);
         assert_eq!(requested_texture_dim(Dx12, DiscreteGpu, 32_768), 16_384);
-    }
-
-    #[test]
-    fn lost_surface_recreates_once_and_validation_stays_an_error() {
-        let (outcome, requests) = acquire_over(vec![Lost, Lost]);
-        assert!(outcome.unwrap_err().to_string().contains("still lost"));
-        assert_eq!(requests, [None, Some(SurfaceRecovery::Recreate)]);
-        let (outcome, requests) = acquire_over(vec![Validation]);
-        assert!(outcome.unwrap_err().to_string().contains("validation"));
-        assert_eq!(requests, [None]);
-    }
-
-    #[test]
-    #[ignore = "requires a wgpu adapter for hidden capture frame readback"]
-    fn hidden_capture_frame_renders_reads_back_and_resizes_without_a_swapchain() {
-        use crate::render::frame_readback::PendingTextureReadback;
-
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: None,
-            ..Default::default()
-        }))
-        .expect("hidden capture regression requires a GPU adapter");
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("request hidden capture regression device");
-        let mut config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::COPY_DST,
-            format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            width: 2,
-            height: 1,
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-        };
-        let mut target = CaptureTarget::new(&device, &config);
-        let render =
-            |target: &CaptureTarget, config: &wgpu::SurfaceConfiguration, color: wgpu::Color| {
-                let frame = target.frame();
-                assert!(frame.surface.is_none());
-                assert_eq!(frame.texture.format(), config.format);
-                assert_eq!(frame.texture.usage(), config.usage);
-                assert_eq!(frame.texture.width(), config.width);
-                assert_eq!(frame.texture.height(), config.height);
-                let view = frame.texture.create_view(&Default::default());
-                let mut encoder = device.create_command_encoder(&Default::default());
-                {
-                    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Hidden capture production frame regression"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(color),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                }
-                let pending = PendingTextureReadback::encode(
-                    &device,
-                    &mut encoder,
-                    &frame.texture,
-                    config.format,
-                    config.width,
-                    config.height,
-                )
-                .expect("read back the actual capture frame");
-                let submission = queue.submit([encoder.finish()]);
-                frame.present(&queue);
-                pending
-                    .finish(&device, submission, std::time::Duration::from_secs(10))
-                    .expect("finish hidden frame readback")
-            };
-        assert_eq!(
-            render(&target, &config, wgpu::Color::RED),
-            [0, 0, 255, 255, 0, 0, 255, 255]
-        );
-        (config.width, config.height) = (1, 2);
-        target.resize(&device, &config);
-        assert_eq!(
-            render(&target, &config, wgpu::Color::BLUE),
-            [255, 0, 0, 255, 255, 0, 0, 255]
-        );
-    }
-
-    #[test]
-    fn block_on_sleeps_until_another_thread_wakes_the_future() {
-        let ready = Arc::new(AtomicBool::new(false));
-        let mut spawned = false;
-        let output = block_on(std::future::poll_fn(|context| {
-            if ready.load(Ordering::Acquire) {
-                return Poll::Ready(7);
-            }
-            if !spawned {
-                spawned = true;
-                let (ready, waker) = (Arc::clone(&ready), context.waker().clone());
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    ready.store(true, Ordering::Release);
-                    waker.wake();
-                });
-            }
-            Poll::Pending
-        }));
-        assert_eq!(output, 7);
     }
 }

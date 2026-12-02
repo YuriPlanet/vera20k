@@ -72,6 +72,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::team_script_vm::team_has_entered_map;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
@@ -395,13 +396,13 @@ fn enter_idle_mode_with(
     let landed = entity_display_layer(
         &sim.substrate.entities,
         &sim.interner,
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         id,
         rules,
     ) == Some(DisplayLayer::GROUND)
         || crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ) <= landing
         || object.missile_spawn;
     let facts = IdleFacts {
@@ -532,8 +533,19 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn leave_team(&mut self) {
+        leave_team(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.call_follow_ups,
+            &self.sim.session,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            self.id,
+            false,
+        );
         self.sim
-            .leave_team(self.id, false, self.rules, &mut self.frame_effects);
+            .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
 
     fn target(&mut self) -> bool {
@@ -551,7 +563,7 @@ impl IdleHost for WorldIdle<'_> {
     fn in_air(&mut self) -> bool {
         crate::sim::movement::air_movement::is_high_flying(
             self.entity(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
     }
@@ -578,8 +590,8 @@ impl IdleHost for WorldIdle<'_> {
             &self.sim.house_alliances,
             &mut self.sim.lifecycle_test_events,
             &self.sim.houses,
-            self.sim.zone_grid.as_ref(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             &self.sim.ares_tunnels,
             self.id,
             self.rules,
@@ -594,7 +606,7 @@ impl IdleHost for WorldIdle<'_> {
             &self.sim.houses,
             &self.sim.ares_tunnels,
             &self.sim.terrain_objects,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             self.sim.session.binary_frame(),
             &mut self.sim.lifecycle_test_events,
             self.id,
@@ -619,10 +631,10 @@ impl IdleHost for WorldIdle<'_> {
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.houses,
-            self.sim.zone_grid.as_ref(),
-            self.sim.path_grid.as_deref(),
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.path_grid.as_deref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
             self.sim.session.binary_frame(),
             self.id,
             self.rules,
@@ -653,7 +665,7 @@ impl IdleHost for WorldIdle<'_> {
             &self.sim.substrate.entities,
             &self.sim.interner,
             &self.sim.houses,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
             self.sim.session.binary_frame(),
             self.id,
             self.rules,

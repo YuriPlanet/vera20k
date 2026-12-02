@@ -86,7 +86,7 @@ fn walk_attack_scene() -> (Simulation, RuleSet, u64, u64) {
 }
 
 fn walk_frame(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = path_grid_snapshot(&sim.path_grid);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 67);
 }
 
@@ -131,7 +131,7 @@ fn wait_for_walk_head(
 #[test]
 fn walk_destination_search_observes_route_opened_before_process() {
     let (mut sim, rules, actor, _) = walk_attack_scene();
-    let open_grid = path_grid_snapshot(&sim.path_grid).unwrap();
+    let open_grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     // Controlled navigation input: no route crosses this full-height barrier
     // when the order is accepted. The canonical map used by the subsequent
     // object turn is open. This distinguishes deferred search from storing an
@@ -143,7 +143,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
     }
     // The order reads the canonical grid, so publish the closed one for the
     // command and restore the open one for the object turn.
-    *sim.path_grid = Some(std::sync::Arc::new(closed_grid));
+    *sim.map.path_grid = Some(std::sync::Arc::new(closed_grid));
     assert!(
         (sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),
@@ -159,7 +159,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
         ))
         .is_ok()
     );
-    *sim.path_grid = Some(open_grid.clone());
+    *sim.map.path_grid = Some(open_grid.clone());
     let e = sim.substrate.entities.get(actor).unwrap();
     assert!(e.navigation.path_replay().remaining_directions().is_empty());
     assert_eq!(
@@ -184,7 +184,8 @@ fn walk_destination_search_observes_route_opened_before_process() {
     let destination_coord = crate::sim::movement::target_cell_coord(
         14,
         10,
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
@@ -196,7 +197,7 @@ fn walk_destination_search_observes_route_opened_before_process() {
             crate::sim::components::NavTargetRef::cell(14, 10),
             destination_coord
         ),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
         crate::sim::movement::DestinationTiming::new(0, 60),
     ));
     let e = sim.substrate.entities.get(actor).unwrap();
@@ -385,8 +386,8 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
         &sim.substrate.entities,
         &sim.interner,
         &sim.terrain_objects,
-        sim.zone_grid.as_ref(),
-        &sim.resolved_terrain,
+        sim.map.zone_grid.as_ref(),
+        &sim.map.resolved_terrain,
         actor,
         &rules
     ));

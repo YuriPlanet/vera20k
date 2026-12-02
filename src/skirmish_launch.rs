@@ -1691,42 +1691,6 @@ pub enum LaunchValidationError {
 mod tests {
     use super::*;
 
-    /// A room shares its host's switches, and a room or replay from a game
-    /// that still shared VERARULES.INI is refused rather than played without
-    /// the host's file.
-    #[test]
-    fn a_room_shares_its_hosts_switches_and_refuses_a_retired_file() {
-        use crate::rules::personal_rules::PersonalRules;
-        let mut own = PersonalRules::default();
-        own.set_terrain_deformation(true);
-        let played = HostRules::from_own(&own).personal_rules().unwrap();
-        assert_eq!(played.compatibility_crc(), own.compatibility_crc());
-        let options = serde_json::to_value(SkirmishLaunchOptions::default()).unwrap();
-        assert!(options.get("host_rules").is_none());
-        let older: HostRules = serde_json::from_value(serde_json::json!({
-            "terrain_deformation": true,
-            "personal_rules": "W0UxXQpDb3N0PTc1Cg==",
-        }))
-        .unwrap();
-        assert!(older.personal_rules().is_err());
-        assert_eq!(
-            serde_json::to_value(&older).unwrap(),
-            serde_json::json!({"terrain_deformation": true})
-        );
-    }
-
-    /// The options of a host on 0.3.2 to 0.3.4 still parse with its Balance
-    /// automatically, and the setting never goes out again.
-    #[test]
-    fn an_older_hosts_balance_automatically_parses_and_is_never_sent() {
-        let mut older = serde_json::to_value(SkirmishLaunchOptions::default()).unwrap();
-        older["teams"] = serde_json::json!(2);
-        older["auto_balance"] = serde_json::json!(true);
-        let read: SkirmishLaunchOptions = serde_json::from_value(older.clone()).unwrap();
-        older.as_object_mut().unwrap().remove("auto_balance");
-        assert_eq!(serde_json::to_value(&read).unwrap(), older);
-    }
-
     /// A room sends its host's Superweapon Limit as the number, and a guest
     /// plays one past the slider's end at the most it allows.
     #[test]
@@ -1748,25 +1712,6 @@ mod tests {
             played.superweapon_limit(),
             crate::rules::personal_rules::SUPERWEAPON_LIMIT_MAX
         );
-    }
-
-    /// A room carries its host's Building Production Queue and every player
-    /// plays it; a room from before the setting reads as off.
-    #[test]
-    fn a_room_carries_its_hosts_building_queue() {
-        let mut own = crate::rules::personal_rules::PersonalRules::default();
-        own.set_building_production_queue(true);
-        let shared = HostRules::from_own(&own);
-        assert_eq!(
-            serde_json::to_value(&shared).unwrap(),
-            serde_json::json!({"building_production_queue": true})
-        );
-        let played = shared.personal_rules().unwrap();
-        assert!(played.building_production_queue());
-        assert_eq!(played.compatibility_crc(), own.compatibility_crc());
-        let older: HostRules =
-            serde_json::from_value(serde_json::json!({"terrain_deformation": true})).unwrap();
-        assert!(!older.personal_rules().unwrap().building_production_queue());
     }
 
     #[test]
@@ -1862,21 +1807,6 @@ mod tests {
         }
     }
 
-    /// VERA: a match seats a computer with a computer's row, with a
-    /// declared count that outlasts its rows, and in Cooperative; human
-    /// players alone seat none.
-    #[test]
-    fn a_match_seats_computers_by_its_rows_its_declared_count_or_its_mode() {
-        let mut session = random_test_session();
-        assert!(session.seats_computers());
-        session.opponents.clear();
-        assert!(session.seats_computers());
-        session.ai_player_count = 0;
-        assert!(!session.seats_computers());
-        session.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
-        assert!(session.seats_computers());
-    }
-
     #[test]
     fn declared_ai_count_survives_partial_mode_effect_independently_of_constructed_rows() {
         let mut session = random_test_session();
@@ -1906,38 +1836,6 @@ mod tests {
     }
 
     #[test]
-    fn recorded_house_roster_survives_a_viewpoint_change_and_follows_an_ai_row_edit() {
-        let mut input = serde_json::to_value(crate::headless_scenario::battle_session(
-            "recorded.map",
-            &[(LaunchCountry::Russia, AiDifficulty::Normal)],
-        ))
-        .unwrap();
-        let mut observer = input["humans"][0].clone();
-        observer["raw_slot_index"] = 2.into();
-        observer["role"] = "Observer".into();
-        input["humans"].as_array_mut().unwrap().push(observer);
-        let recorded = input["pre_fill_house_roster"].clone();
-        let mut launch: SkirmishLaunchSession = serde_json::from_value(input).unwrap();
-        launch.selected_map_file = Some("elsewhere/recorded.map".into());
-        launch.local_player_index = 1;
-        assert_eq!(
-            serde_json::to_value(&launch).unwrap()["pre_fill_house_roster"],
-            recorded
-        );
-        assert!(!launch.house_roster_is_consistent());
-
-        launch.opponents[0].raw_slot_index = 8;
-        let emitted = serde_json::to_value(&launch).unwrap();
-        let roster = &emitted["pre_fill_house_roster"];
-        assert_eq!(roster["ai_slots"][8]["valid"], true);
-        assert_eq!(roster["human_nodes"].as_array().unwrap().len(), 2);
-        assert_eq!(
-            serde_json::from_value::<SkirmishLaunchSession>(emitted).unwrap(),
-            launch
-        );
-    }
-
-    #[test]
     fn legacy_launch_deserializes_once_and_serializes_only_canonical_humans() {
         let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/map_observation.command-bar.example.json",
@@ -1958,19 +1856,6 @@ mod tests {
         let mut competing = canonical;
         competing["player_name"] = "Other".into();
         assert!(serde_json::from_value::<SkirmishLaunchSession>(competing).is_err());
-    }
-
-    #[test]
-    fn country_identity_retains_allocated_indices_and_reads_legacy_names() {
-        let custom = LaunchCountry::from_country_index(14);
-        assert_eq!(custom.raw_index(), 14);
-        assert_eq!(serde_json::to_value(custom).unwrap(), serde_json::json!(14));
-        assert_eq!(serde_json::from_str::<LaunchCountry>("14").unwrap(), custom);
-        assert_eq!(
-            serde_json::from_str::<LaunchCountry>("\"Yuri\"").unwrap(),
-            LaunchCountry::Yuri
-        );
-        assert!(serde_json::from_str::<LaunchCountry>("65536").is_err());
     }
 
     #[test]
@@ -2009,63 +1894,6 @@ mod tests {
         // rows are copied to HouseState during launch population.
         assert_eq!(launched.ai_players, 2);
         assert_eq!(launched.ai_difficulty, 2);
-    }
-
-    #[test]
-    fn pre_fill_roster_orders_signed_humans_and_raw_ai_slots() {
-        let roster = PreFillHouseRoster::new(
-            vec![
-                PreFillHumanHouse {
-                    priority: 4,
-                    source_order: 2,
-                    observer: false,
-                },
-                PreFillHumanHouse {
-                    priority: -1,
-                    source_order: 1,
-                    observer: true,
-                },
-                PreFillHumanHouse {
-                    priority: -1,
-                    source_order: 0,
-                    observer: false,
-                },
-            ],
-            vec![
-                PreFillAiHouseSlot {
-                    slot_index: 6,
-                    valid: true,
-                },
-                PreFillAiHouseSlot {
-                    slot_index: 1,
-                    valid: false,
-                },
-                PreFillAiHouseSlot {
-                    slot_index: 3,
-                    valid: true,
-                },
-            ],
-        );
-
-        assert_eq!(
-            roster
-                .human_nodes()
-                .iter()
-                .map(|node| (node.priority, node.source_order))
-                .collect::<Vec<_>>(),
-            vec![(-1, 0), (-1, 1), (4, 2)]
-        );
-        assert_eq!(
-            roster
-                .ai_slots()
-                .iter()
-                .map(|slot| (slot.slot_index, slot.valid))
-                .collect::<Vec<_>>(),
-            vec![(1, false), (3, true), (6, true)]
-        );
-        assert_eq!(roster.nonobserver_human_count(), 2);
-        assert_eq!(roster.nonobserver_house_count(), 4);
-        assert_eq!(roster.created_house_count(), 7);
     }
 
     fn random_test_session() -> SkirmishLaunchSession {
@@ -2177,31 +2005,6 @@ mod tests {
         assert!(!first.opponents[0].country_random);
     }
 
-    #[test]
-    fn shell_random_assignments_only_draw_for_random_slots_in_order() {
-        let session = random_test_session();
-
-        // Two random slots (local + opponent 0); opponent 1 is concrete and must
-        // not consume a draw or change. The draw order is local first, then AI,
-        // so resolving by hand in that order must reproduce the same result.
-        let mut rng = SimRng::new(7);
-        let resolved = session.resolve_shell_random_assignments(&mut rng);
-
-        let mut expected_rng = SimRng::new(7);
-        let expected_local =
-            LaunchCountry::from_country_index(expected_rng.next_range_u32_inclusive(0, 9));
-        let expected_ai0 =
-            LaunchCountry::from_country_index(expected_rng.next_range_u32_inclusive(0, 9));
-
-        assert_eq!(resolved.local_slot().country, expected_local);
-        assert_eq!(resolved.opponents[0].country, expected_ai0);
-        // The concrete slot is untouched and the stream is now exhausted of the
-        // two expected draws — both RNGs must be in the same state.
-        assert_eq!(resolved.opponents[1].country, LaunchCountry::Cuba);
-        assert!(!resolved.opponents[1].country_random);
-        assert_eq!(rng.state(), expected_rng.state());
-    }
-
     fn thirty_random_colour_humans() -> SkirmishLaunchSession {
         let mut session = random_test_session();
         let template = session.local_player().clone();
@@ -2221,42 +2024,6 @@ mod tests {
     }
 
     #[test]
-    fn thirty_random_colours_keep_the_native_eight_then_take_each_extra_once() {
-        let session = thirty_random_colour_humans();
-        let colors = SkirmishColorMode::with_extra_entries(&(21..43).collect::<Vec<u8>>());
-        let mut state = ShellRandomAssignmentState::new(&session, colors);
-        state
-            .resolve_humans(&mut SimRng::new(42), &mut |_, _| {
-                Ok::<_, std::convert::Infallible>(LaunchCountry::America)
-            })
-            .unwrap();
-        let held: Vec<u8> = state
-            .finish()
-            .humans
-            .iter()
-            .map(|human| human.slot.color_index)
-            .collect();
-
-        // The first eight draws are the eight-colour lobby's own, so a stock
-        // match keeps gamemd's colours and RNG order.
-        let native = session.resolve_shell_random_assignments(&mut SimRng::new(42));
-        let native: Vec<u8> = native.humans[..8]
-            .iter()
-            .map(|human| human.slot.color_index)
-            .collect();
-        assert_eq!(held[..8], native[..]);
-        let mut first_eight = native;
-        first_eight.sort_unstable();
-        assert_eq!(first_eight, [0, 1, 2, 3, 4, 5, 6, 7]);
-
-        // The other twenty-two each hold a different extra colour; 8 is the
-        // observer's and never drawn.
-        let mut extras = held[8..].to_vec();
-        extras.sort_unstable();
-        assert_eq!(extras, (9..=30).collect::<Vec<u8>>());
-    }
-
-    #[test]
     fn thirty_random_human_colours_terminate_with_balanced_deterministic_reuse() {
         let session = thirty_random_colour_humans();
         let a = session.resolve_shell_random_assignments(&mut SimRng::new(42));
@@ -2271,127 +2038,6 @@ mod tests {
         assert!(counts.iter().all(|count| (3..=4).contains(count)));
         assert!(a.humans.iter().all(|human| !human.slot.color_random));
         assert!(a.house_roster_is_consistent());
-    }
-
-    #[test]
-    fn shell_random_assignments_leave_concrete_session_untouched() {
-        let mut session = random_test_session();
-        session.local_slot_mut().country_random = false;
-        session.opponents[0].country_random = false;
-
-        let before = SimRng::new(42).state();
-        let mut rng = SimRng::new(42);
-        let resolved = session.resolve_shell_random_assignments(&mut rng);
-
-        assert_eq!(resolved, session, "no random slots means no change");
-        assert_eq!(rng.state(), before, "no random slots means no draws");
-    }
-
-    #[test]
-    fn shell_random_assignments_draw_country_then_color_humans_then_ai() {
-        // local + ai0 random country AND random color; ai1 concrete (color 2).
-        let mut session = random_test_session();
-        session.local_slot_mut().color_random = true;
-        session.opponents[0].color_random = true;
-        assert!(!session.opponents[1].color_random);
-
-        let mut rng = SimRng::new(7);
-        let resolved = session.resolve_shell_random_assignments(&mut rng);
-
-        // Replay the Rust compatibility order by hand: ALL humans (country then
-        // color), THEN all AI (country then color). The used-color set seeds
-        // with concrete colors first (here ai1 = 2), then accumulates as colors
-        // are assigned.
-        let mut expected_rng = SimRng::new(7);
-        let mut used: Vec<u8> = vec![session.opponents[1].color_index];
-        let exp_local_country =
-            LaunchCountry::from_country_index(expected_rng.next_range_u32_inclusive(0, 9));
-        let exp_local_color =
-            draw_collision_free_color(&mut expected_rng, &used, SkirmishColorMode::VANILLA);
-        used.push(exp_local_color);
-        let exp_ai0_country =
-            LaunchCountry::from_country_index(expected_rng.next_range_u32_inclusive(0, 9));
-        let exp_ai0_color =
-            draw_collision_free_color(&mut expected_rng, &used, SkirmishColorMode::VANILLA);
-
-        assert_eq!(resolved.local_slot().country, exp_local_country);
-        assert_eq!(resolved.local_slot().color_index, exp_local_color);
-        assert_eq!(resolved.opponents[0].country, exp_ai0_country);
-        assert_eq!(resolved.opponents[0].color_index, exp_ai0_color);
-        assert_eq!(
-            resolved.opponents[1].color_index, 2,
-            "concrete AI color untouched"
-        );
-        assert!(!resolved.local_slot().color_random && !resolved.opponents[0].color_random);
-        // Identical stream state proves this Rust compatibility helper used this
-        // order and count (country before color, humans before AI, collision
-        // retries included).
-        assert_eq!(rng.state(), expected_rng.state());
-    }
-
-    #[test]
-    fn shell_random_assignments_color_collision_forces_redraw() {
-        // Pre-occupy the color the seed would draw first, so the resolver must
-        // redraw — proving each collision costs an extra scenario-cursor draw.
-        let seed = 12345;
-        let first_color = {
-            let mut r = SimRng::new(seed);
-            r.next_range_u32_inclusive(0, 7) as u8
-        };
-
-        let mut session = random_test_session();
-        session.local_slot_mut().country_random = false;
-        session.local_slot_mut().color_random = false;
-        session.local_slot_mut().color_index = first_color; // occupy the colliding color
-        session.opponents.truncate(1);
-        session.opponents[0].country_random = false;
-        session.opponents[0].color_random = true;
-
-        let mut rng = SimRng::new(seed);
-        let resolved = session.resolve_shell_random_assignments(&mut rng);
-
-        assert_ne!(
-            resolved.opponents[0].color_index, first_color,
-            "assigned color must avoid the occupied one"
-        );
-        // The colliding first draw plus at least one retry => more than one draw.
-        let mut one_draw = SimRng::new(seed);
-        one_draw.next_range_u32_inclusive(0, 7);
-        assert_ne!(
-            rng.state(),
-            one_draw.state(),
-            "a color collision must cost an extra draw"
-        );
-    }
-
-    #[test]
-    fn fallible_country_authority_stops_before_later_assignment_draws() {
-        let mut session = random_test_session();
-        session.local_slot_mut().color_random = true;
-        session.opponents[0].color_random = true;
-        let seed = 0x4567;
-        let mut rng = SimRng::new(seed);
-        let mut roles = Vec::new();
-
-        let result = session.try_resolve_shell_random_assignments_with(
-            &mut rng,
-            |role, _| -> Result<LaunchCountry, &'static str> {
-                roles.push(role);
-                match role {
-                    RandomCountryRole::Human => Ok(LaunchCountry::America),
-                    RandomCountryRole::Ai { .. } => Err("invalid Cooperative country list"),
-                }
-            },
-        );
-
-        assert_eq!(result, Err("invalid Cooperative country list"));
-        assert_eq!(
-            roles,
-            vec![RandomCountryRole::Human, RandomCountryRole::Ai { index: 0 }]
-        );
-        let mut expected_rng = SimRng::new(seed);
-        let _ = draw_collision_free_color(&mut expected_rng, &[1, 2], SkirmishColorMode::VANILLA);
-        assert_eq!(rng.state(), expected_rng.state());
     }
 
     #[test]

@@ -10,6 +10,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::campaign_carry_over::CampaignCarryOver;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::team_script_vm::membership::destroy_team;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::intern_rule_type_ids;
@@ -153,7 +154,17 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
             Some(team_id)
         );
     }
-    sim.destroy_team(team_id, &rules, &mut FrameEffects::default());
+    destroy_team(
+        &mut sim.substrate,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &mut sim.trigger_runtime,
+        team_id,
+        &rules,
+    );
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert!(sim.team_script_vm.team(team_id).is_none());
     for member in members {
         assert_eq!(sim.team_script_vm.team_for_member(member), None);

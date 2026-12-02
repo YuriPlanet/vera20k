@@ -494,6 +494,7 @@ mod tests {
     /// loaded the same and their starts agree. The terrain files a match read
     /// are named too.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn a_start_names_what_only_the_loaded_match_says() {
         use crate::rules::ini_parser::IniFile;
         use crate::rules::process_owner::NativeScenarioRulesPrefix;

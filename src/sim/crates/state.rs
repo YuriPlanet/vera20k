@@ -355,7 +355,7 @@ mod tests {
                 &baseline.projectiles,
                 &baseline.waves,
                 &baseline.houses,
-                baseline.smudge_grid.as_ref(),
+                baseline.map.smudge_grid.as_ref(),
                 baseline.session.binary_frame()
             )
             .expect("baseline checksum"),
@@ -372,7 +372,7 @@ mod tests {
                 &changed.projectiles,
                 &changed.waves,
                 &changed.houses,
-                changed.smudge_grid.as_ref(),
+                changed.map.smudge_grid.as_ref(),
                 changed.session.binary_frame()
             )
             .expect("changed checksum")

@@ -830,7 +830,7 @@ impl crate::sim::world::Simulation {
 }
 
 /// Event 85 from E0: the source slot holds `destroyer->Owner`, read now.
-/// The raise is left for the caller to make right after this returns.
+/// The raise is left for the caller to make when its call returns.
 fn raise_ares_destroyed_by_house(
     entities: &crate::sim::entity_store::EntityStore,
     call_follow_ups: &mut CallFollowUps,

@@ -43,7 +43,7 @@ impl Simulation {
             &self.interner,
             &mut self.scenario_rng,
             &self.substrate,
-            &self.resolved_terrain,
+            &self.map.resolved_terrain,
             rules,
             point,
         );
@@ -78,7 +78,7 @@ impl Simulation {
         selected: bool,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return false;
         };
         let packed = ((point.x / 256) as i16, (point.y / 256) as i16);
@@ -173,7 +173,7 @@ impl Simulation {
                 MovementLayer::Ground
             };
             let key = crate::sim::occupancy::RawCellKey::from_native(
-                self.resolved_terrain.as_ref().unwrap(),
+                self.map.resolved_terrain.as_ref().unwrap(),
                 cell,
             );
             if self.substrate.raw_cell_occupation.bits_at(key, layer) & 0x1c == 0x1c {
@@ -339,10 +339,12 @@ impl Simulation {
                                 .get(unit_id)
                                 .and_then(|unit| unit.seldom.mind_control.controller())
                             {
-                                self.with_object_placement_scope(|sim| {
-                                    sim.free_unit(controller, unit_id, rules, registry, effects);
-                                    sim.capture_unit(controller, id, rules, registry, effects);
-                                });
+                                let bracket = self.object_placement_scope.open();
+                                {
+                                    self.free_unit(controller, unit_id, rules, registry, effects);
+                                    self.capture_unit(controller, id, rules, registry, effects);
+                                }
+                                self.object_placement_scope.close(bracket);
                                 self.substrate
                                     .queue_crew_mission(id, super::MissionType::Guard);
                             }
@@ -448,10 +450,10 @@ impl Simulation {
         };
         let chance = crew_rules.passenger_chances()[rank_index(unit.veterancy.raw())];
         let unit_fallback = unit.category() == EntityCategory::Unit;
-        let cell = self
-            .resolved_terrain
-            .as_ref()
-            .map(|terrain| NativeCellQuery::canonical(terrain).lookup_world(origin.x, origin.y));
+        let cell =
+            self.map.resolved_terrain.as_ref().map(|terrain| {
+                NativeCellQuery::canonical(terrain).lookup_world(origin.x, origin.y)
+            });
         while self
             .substrate
             .entities
@@ -469,7 +471,7 @@ impl Simulation {
                             sim.scenario_rng.next_range_u32_inclusive(1, 100) as i32 <= chance
                         } else if chance < 0 && unit_fallback {
                             cell.is_some_and(|cell| {
-                                matches!(foot_can_enter(sim.playfield_bounds(), sim.object_placement_scope_depth(), &sim.substrate.occupancy, &sim.substrate.raw_cell_occupation, &sim.substrate.entities, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools, &sim.fog, &sim.house_alliances, &sim.team_script_vm, &sim.houses, sim.resolved_terrain.as_ref(), sim.overlay_grid.as_ref(), &sim.ares_firestorm,
+                                matches!(foot_can_enter(sim.playfield_bounds(), sim.object_placement_scope_depth(), &sim.substrate.occupancy, &sim.substrate.raw_cell_occupation, &sim.substrate.entities, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools, &sim.fog, &sim.house_alliances, &sim.team_script_vm, &sim.houses, sim.map.resolved_terrain.as_ref(), sim.map.overlay_grid.as_ref(), &sim.ares_firestorm,
                             id,
                             cell,
                             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,

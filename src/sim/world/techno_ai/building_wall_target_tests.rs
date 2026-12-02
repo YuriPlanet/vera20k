@@ -9,6 +9,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
 use crate::sim::house_state::HouseState;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
@@ -41,15 +42,15 @@ impl WallScene {
             &mut sim.terrain_objects,
             &mut sim.houses,
             &mut sim.movement_pass_cache,
-            &mut sim.resolved_terrain,
-            &mut sim.shared_cell_dummy,
-            &mut sim.real_cell_bridge_flags_0x1180,
-            &mut sim.dynamic_terrain_cells,
-            &mut sim.ice_cracks,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
             terrain,
         );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
-        *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         for (name, side) in [("Americans", 0), ("Russians", 1)] {
             let owner = sim.intern(name);
             sim.houses
@@ -96,6 +97,7 @@ impl WallScene {
             .expect("stock wall placement");
         assert_eq!(
             self.sim
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -127,6 +129,7 @@ impl WallScene {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_pillbox_target_assignment_observes_wall_geometry() {
     for (wall_owner, endpoint) in [
         (None, false),
@@ -262,6 +265,7 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
     for blocked in [false, true] {
         let Some(mut scene) = WallScene::new(false) else {
@@ -273,12 +277,21 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
         }
         // Observe the generic wrapper directly: the later Building damage
         // response must not be allowed to mask an earlier incorrect assignment.
-        assert!(scene.sim.override_mission_on_damage_response(
+        assert!(override_mission_on_damage_response(
+            &mut scene.sim.substrate.entities,
+            &mut scene.sim.substrate.call_follow_ups,
+            &scene.sim.substrate.voxel_anims,
+            &scene.sim.interner,
+            &scene.sim.terrain_objects,
+            &scene.sim.session,
+            &scene.sim.house_alliances,
+            &scene.sim.houses,
+            &scene.sim.map,
             scene.building,
             scene.target,
             &scene.rules,
-            &mut crate::sim::world::FrameEffects::default(),
         ));
+        scene.sim.apply_call_follow_ups_for_test(&scene.rules);
         let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
         assert_eq!(
             entity.mission.current(),
@@ -309,12 +322,21 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
         return;
     };
     scene.old_target();
-    assert!(scene.sim.override_mission_on_damage_response(
+    assert!(override_mission_on_damage_response(
+        &mut scene.sim.substrate.entities,
+        &mut scene.sim.substrate.call_follow_ups,
+        &scene.sim.substrate.voxel_anims,
+        &scene.sim.interner,
+        &scene.sim.terrain_objects,
+        &scene.sim.session,
+        &scene.sim.house_alliances,
+        &scene.sim.houses,
+        &scene.sim.map,
         scene.building,
         scene.target,
         &scene.rules,
-        &mut crate::sim::world::FrameEffects::default(),
     ));
+    scene.sim.apply_call_follow_ups_for_test(&scene.rules);
     scene.wall("Russians", (12, 20));
     assert!(
         scene

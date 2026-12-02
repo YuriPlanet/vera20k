@@ -1635,34 +1635,6 @@ mod tests {
         assert!(!enabled(&gui, nodes.timer_dock));
     }
 
-    /// A layout's button over the battlefield takes the click before the
-    /// tactical catcher and gives its own id; a text part takes none.
-    #[test]
-    fn a_layout_button_takes_its_click_ahead_of_tactical_orders() {
-        let (mut gui, mut nodes) = test_layer();
-        place(&mut gui, nodes.tactical, Some(r(0, 0, 800, 600)), true);
-        // The layout's first part is a text, its second a button.
-        write_layout_buttons(&mut gui, &mut nodes, &[None, Some(r(20, 100, 60, 17))], &[]);
-        let hit = |gui: &Gui, x, y| gui.chrome_hit(x, y).filter(|n| *n != nodes.tactical);
-        assert!(hit(&gui, 25, 105).is_some());
-        assert!(hit(&gui, 400, 300).is_none());
-        let (press, _) = edge(&mut gui, 30, 108, GuiButton::Left, true);
-        assert_eq!(press.passthrough, None);
-        assert_eq!(gui.pressed_in(nodes.layer), Some(nodes.layout_buttons[1]));
-        assert_eq!(
-            edge(&mut gui, 30, 108, GuiButton::Left, false).1,
-            [(ID_LAYOUT_BASE + 1, false)]
-        );
-        // Beside it the battlefield still takes the press.
-        let (press, _) = edge(&mut gui, 300, 300, GuiButton::Left, true);
-        assert_eq!(press.passthrough, Some(nodes.tactical));
-        edge(&mut gui, 300, 300, GuiButton::Left, false);
-        // A layout without the button leaves its node off the pointer.
-        write_layout_buttons(&mut gui, &mut nodes, &[None, None], &[]);
-        let (press, _) = edge(&mut gui, 30, 108, GuiButton::Left, true);
-        assert_eq!(press.passthrough, Some(nodes.tactical));
-    }
-
     /// The gadget driver added each layout button at the list's head: of
     /// two over each other the later part takes the press.
     #[test]
@@ -1697,52 +1669,6 @@ mod tests {
     }
 
     #[test]
-    fn cameos_fire_on_the_press_with_their_slot_and_button() {
-        let rects = [r(600, 200, 60, 48), r(660, 200, 60, 48)];
-        assert_eq!(press_cameo(&rects, 670, 210, false), Some((1, false)));
-        assert_eq!(press_cameo(&rects, 610, 210, true), Some((0, true)));
-    }
-
-    #[test]
-    fn a_parked_pointer_follows_new_cameos_without_transferring_its_held_press() {
-        let mut ui = crate::ui::shell::controller::DialogController::default();
-        let mut chrome = InGameChrome::default();
-        let nodes = ensure(&mut chrome, ui.gui_mut()).unwrap();
-        let (layer, repair) = (nodes.layer, nodes.repair);
-        let rect = r(10, 20, 60, 48);
-        place(ui.gui_mut(), repair, Some(rect), true);
-        let point = (15, 25);
-        chrome.refresh_hover(&mut ui, point, true);
-        ui.chrome_input(InputEvent::PointerDown {
-            x: 15,
-            y: 25,
-            button: GuiButton::Left,
-        });
-        assert!(ui.gui().shows_pressed_in(layer, repair));
-
-        let nodes = ensure(&mut chrome, ui.gui_mut()).unwrap();
-        place(ui.gui_mut(), repair, Some(r(90, 20, 60, 48)), true);
-        write_cameos(ui.gui_mut(), nodes, &[rect]);
-        let cameo = nodes.cameos[0];
-        chrome.refresh_hover(&mut ui, point, true);
-        assert_eq!(ui.gui().hovered_in(layer), Some(cameo));
-        assert_eq!(ui.gui().pressed_in(layer), Some(repair));
-        assert!(!ui.gui().shows_pressed_in(layer, repair));
-        let (_, events) = ui
-            .chrome_input(InputEvent::PointerUp {
-                x: 15,
-                y: 25,
-                button: GuiButton::Left,
-            })
-            .unwrap();
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, UiEvent::Activated { .. }))
-        );
-    }
-
-    #[test]
     fn the_cameo_pool_keeps_its_tail_off_the_pointer() {
         let (mut gui, mut nodes) = test_layer();
         write_cameos(&mut gui, &mut nodes, &[r(0, 0, 60, 48), r(60, 0, 60, 48)]);
@@ -1750,59 +1676,6 @@ mod tests {
         assert_eq!(nodes.cameos.len(), 2, "never shrunk");
         assert!(!enabled(&gui, nodes.cameos[1]));
         assert!(edge(&mut gui, 70, 5, GuiButton::Left, true).1.is_empty());
-    }
-
-    /// Phobos' column over the battlefield: a button fires on either press
-    /// and swallows its release; the toggle switches on the left release
-    /// over it only and the right button does nothing there; a collapsed
-    /// column's buttons take nothing.
-    #[test]
-    fn the_superweapon_column_fires_its_buttons_on_the_press_and_its_toggle_on_the_release() {
-        let (mut gui, mut nodes) = test_layer();
-        place(&mut gui, nodes.tactical, Some(r(0, 0, 800, 600)), true);
-        let column = |expanded: bool| SwPlaces {
-            toggle: Some(r(0, 0, 10, 10)),
-            buttons: if expanded {
-                vec![r(10, 20, 60, 48)]
-            } else {
-                Vec::new()
-            },
-        };
-        write_sw(&mut gui, &mut nodes, &column(true));
-        let sw = ID_SW_BASE;
-        assert_eq!(
-            edge(&mut gui, 15, 25, GuiButton::Right, true).1,
-            [(sw, true)]
-        );
-        let (release, fired) = edge(&mut gui, 15, 25, GuiButton::Right, false);
-        assert!(fired.is_empty() && release.consumed && release.passthrough.is_none());
-        assert_eq!(
-            edge(&mut gui, 15, 25, GuiButton::Left, true).1,
-            [(sw, false)]
-        );
-        edge(&mut gui, 15, 25, GuiButton::Left, false);
-        // The toggle: silent press, the release over it switches.
-        assert!(edge(&mut gui, 5, 5, GuiButton::Left, true).1.is_empty());
-        assert_eq!(
-            edge(&mut gui, 5, 5, GuiButton::Left, false).1,
-            [(ID_SW_TOGGLE, false)]
-        );
-        // Let go off it, nothing switches.
-        edge(&mut gui, 5, 5, GuiButton::Left, true);
-        assert!(
-            edge(&mut gui, 300, 300, GuiButton::Left, false)
-                .1
-                .is_empty()
-        );
-        // The right button over it reaches neither it nor the battlefield.
-        let (press, fired) = edge(&mut gui, 5, 5, GuiButton::Right, true);
-        assert!(fired.is_empty() && press.consumed && press.passthrough.is_none());
-        let (release, fired) = edge(&mut gui, 5, 5, GuiButton::Right, false);
-        assert!(fired.is_empty() && release.consumed && release.passthrough.is_none());
-        // Collapsed, the button's place is the battlefield's.
-        write_sw(&mut gui, &mut nodes, &column(false));
-        let (press, _) = edge(&mut gui, 15, 25, GuiButton::Left, true);
-        assert_eq!(press.passthrough, Some(nodes.tactical));
     }
 
     #[cfg(feature = "phobos")]

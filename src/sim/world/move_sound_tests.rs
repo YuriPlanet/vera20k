@@ -408,8 +408,8 @@ fn native_foot_load_reset_runs_through_snapshot_restore_then_the_next_visit() {
             &mut loaded.session,
             &mut loaded.main_rng,
             &mut loaded.mapgen_rng,
-            &mut loaded.resolved_terrain,
-            &mut loaded.shared_cell_dummy,
+            &mut loaded.map.resolved_terrain,
+            &mut loaded.map.shared_cell_dummy,
             crate::sim::world::SnapshotProcessState::Live(&sim),
         );
         loaded.restore_after_snapshot_load().unwrap();
@@ -477,6 +477,7 @@ fn ordinary_uninit_then_physical_destruction_detaches_without_a_foot_hard_stop()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_idle_squid_production_frames_match_native_counter_and_sound_cadence() {
     let Some((retail_dir, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -547,7 +548,8 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
         .unwrap();
     // Supplied authored cliff, as in the original joined Foot/Scatter/Walk
     // comparison; movement, NavCom, head and sound state are not supplied.
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .cell_mut_for_test(11, 11)
@@ -635,6 +637,7 @@ fn assert_retail_idle_timeline(retail_dir: &std::path::Path, row: &Value) {
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let water: Vec<_> = runtime
         .simulation
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()

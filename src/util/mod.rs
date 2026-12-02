@@ -32,6 +32,7 @@ pub mod fixed_math;
 pub mod flh_transform;
 pub mod fnv;
 pub mod folder_picker;
+pub mod gzip;
 pub mod forked;
 pub mod import_status;
 pub mod ini_roots;

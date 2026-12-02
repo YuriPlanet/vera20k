@@ -356,12 +356,17 @@ pub fn server_datagram(bytes: &[u8]) -> Result<Datagram, String> {
                     };
                     let feedback = feedback(&mut reader)?;
                     // A player's silent sources, absent while the relay
-                    // heard every player lately (relay README "Silence").
-                    let silent_sources = if reader.at == reader.bytes.len() {
-                        0
-                    } else {
-                        reader.u32("silent_sources")?
+                    // heard every player lately (relay README "Silence"),
+                    // then those behind, absent while all keep up ("Behind").
+                    let mut optional = |field: &str| {
+                        if reader.at == reader.bytes.len() {
+                            Ok(0)
+                        } else {
+                            reader.u32(field)
+                        }
                     };
+                    let silent_sources = optional("silent_sources")?;
+                    let behind_sources = optional("behind_sources")?;
                     reader.end("STATUS v3")?;
                     detail = Detail::Status {
                         head_frame,
@@ -373,6 +378,7 @@ pub fn server_datagram(bytes: &[u8]) -> Result<Datagram, String> {
                         started,
                         feedback,
                         silent_sources,
+                        behind_sources,
                     };
                     "STATUS"
                 }

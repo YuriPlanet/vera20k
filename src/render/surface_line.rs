@@ -392,15 +392,6 @@ impl SurfaceStroke {
         self.word as u16
     }
 
-    /// The same stroke storing `word`.
-    #[cfg(test)]
-    pub(crate) fn with_word(self, word: u16) -> Self {
-        Self {
-            word: u32::from(word),
-            ..self
-        }
-    }
-
     pub(crate) fn gate(&self) -> StoreGate {
         match (self.style >> STROKE_GATE_SHIFT) & 3 {
             1 => StoreGate::ANonzero,

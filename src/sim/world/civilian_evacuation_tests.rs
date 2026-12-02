@@ -42,20 +42,20 @@ fn reload(sim: &Simulation, rules: &RuleSet, overlays: &OverlayTypeRegistry) -> 
         &mut loaded.session,
         &mut loaded.main_rng,
         &mut loaded.mapgen_rng,
-        &mut loaded.resolved_terrain,
-        &mut loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &mut loaded.map.shared_cell_dummy,
         SnapshotProcessState::Live(sim),
     );
     loaded.restore_after_snapshot_load().unwrap();
     rebuild_caches_after_load(
         &mut loaded.interner,
         &loaded.terrain_objects,
-        &mut loaded.resolved_terrain,
-        &loaded.shared_cell_dummy,
+        &mut loaded.map.resolved_terrain,
+        &loaded.map.shared_cell_dummy,
         &mut loaded.bridge_explosions,
         &mut loaded.metallic_debris,
         &mut loaded.terrain_speed_config,
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         sim.terrain_speed_config().clone(),
         rules,
     );
@@ -109,7 +109,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
             )),
         );
         set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(32));
-        *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         let carrier_owner = sim.interner.get("Americans").unwrap();
         let passenger_owner = sim.interner.get("Russians").unwrap();
         for house in sim.houses.values_mut() {

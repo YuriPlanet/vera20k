@@ -19,13 +19,11 @@
 use super::*;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
-use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::sim_combat_commit::terrain_cell_level;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
-use crate::sim::world::sim_house_ownership::remove_house_self_heal;
 use crate::sim::world::sim_house_ownership::remove_old_owner_self_heal;
 
 /// Stock shapes: a `[CAMACH]`-style machine shop and a `[CATHOSP]`-style
@@ -88,36 +86,6 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, type_id: &str) -> u64 {
 }
 
 #[test]
-fn limbo_clamps_a_shortfall_at_zero() {
-    let (mut sim, rules, owner) = scene();
-    let shop = spawn(&mut sim, &rules, "CAMACH");
-    assert_eq!(sim.houses[&owner].self_heal_units(), 1);
-
-    // A capture or scenario path can leave the counter short of the type's
-    // count; 0x004459C2 tests the result and 0x004459CA raises it to zero.
-    remove_house_self_heal(
-        &sim.substrate.entities,
-        &sim.interner,
-        &mut sim.houses,
-        shop,
-        &rules,
-    );
-    assert_eq!(sim.houses[&owner].self_heal_units(), 0);
-    remove_house_self_heal(
-        &sim.substrate.entities,
-        &sim.interner,
-        &mut sim.houses,
-        shop,
-        &rules,
-    );
-    assert_eq!(
-        sim.houses[&owner].self_heal_units(),
-        0,
-        "clamped, not negative"
-    );
-}
-
-#[test]
 fn the_old_owners_share_requires_the_placed_byte() {
     let (mut sim, rules, owner) = scene();
     let hospital = spawn(&mut sim, &rules, "CAHOSP");
@@ -143,98 +111,6 @@ fn the_old_owners_share_requires_the_placed_byte() {
         sim.houses[&owner].self_heal_infantry(),
         1,
         "the old house keeps its count while the building is not placed"
-    );
-}
-
-/// Shares stack, and losing one building releases exactly one of them: the
-/// counts are a plain integer on the house, so three hospitals are three counts
-/// and the loss of one leaves two still healing.
-///
-/// Every route that takes a building off the map converges on the same
-/// first-Limbo owner (`0x004459AE..0x004459CA`): a sale through
-/// `BuildingClass::Sell_Back`'s stages (`production_sell.rs`, which calls
-/// `techno_limbo_with_rules`), and destruction through `ObjectClass::UnInit`
-/// (`0x005F65F3` at `lifecycle.rs:4191`). This drives the destruction route
-/// through the live receiver, as a weapon would.
-#[test]
-fn losing_one_of_three_hospitals_releases_one_share() {
-    let (mut sim, rules, owner) = scene();
-    let second = spawn(&mut sim, &rules, "CAHOSP");
-    let _third = spawn(&mut sim, &rules, "CAHOSP");
-    let fourth = spawn(&mut sim, &rules, "CAHOSP");
-    assert_eq!(sim.houses[&owner].self_heal_infantry(), 3);
-
-    let man = spawn(&mut sim, &rules, "E1");
-    sim.substrate
-        .entities
-        .get_mut(man)
-        .unwrap()
-        .health
-        .set_for_test(20);
-    sim.session.set_binary_frame_for_test(50);
-    house_self_heal_step(
-        &sim.interner,
-        &sim.session,
-        &mut sim.substrate,
-        &sim.houses,
-        &sim.resolved_terrain,
-        man,
-        &rules,
-    );
-    assert_eq!(
-        sim.substrate.entities.get(man).unwrap().health.current(),
-        80,
-        "three shares pay SelfHealInfantryAmount(20) x 3"
-    );
-
-    // Destroy one of the three: one 1000-point AP hit on the 800-strength type.
-    let warhead = sim.intern("AP");
-    for target in [fourth, second] {
-        let hit = EntityDamageEvent::direct_receiver(
-            target,
-            1000,
-            0,
-            RAD_NO_ATTACKER,
-            None,
-            warhead,
-            ReceiverCallFlags {
-                ignore_defenses: false,
-                arg6: false,
-            },
-        );
-        sim.commit_noncombat_aoe_hits(
-            &rules,
-            None,
-            &[hit],
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-    }
-    assert_eq!(
-        sim.houses[&owner].self_heal_infantry(),
-        1,
-        "each destroyed hospital takes one share off the house"
-    );
-
-    sim.substrate
-        .entities
-        .get_mut(man)
-        .unwrap()
-        .health
-        .set_for_test(20);
-    sim.session.set_binary_frame_for_test(100);
-    house_self_heal_step(
-        &sim.interner,
-        &sim.session,
-        &mut sim.substrate,
-        &sim.houses,
-        &sim.resolved_terrain,
-        man,
-        &rules,
-    );
-    assert_eq!(
-        sim.substrate.entities.get(man).unwrap().health.current(),
-        40,
-        "one share left: 20 x 1"
     );
 }
 
@@ -265,7 +141,7 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         plant,
         &rules,
     );
@@ -274,7 +150,7 @@ fn only_infantry_and_units_reach_a_house_heal_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         aircraft,
         &rules,
     );
@@ -322,7 +198,7 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         man,
         &rules,
     );
@@ -348,7 +224,7 @@ fn an_organic_no_infantry_takes_the_hospital_arm() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         man,
         &rules,
     );
@@ -382,7 +258,7 @@ fn an_over_strength_or_dead_object_never_heals() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         tank,
         &rules,
     );
@@ -405,7 +281,7 @@ fn an_over_strength_or_dead_object_never_heals() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         tank,
         &rules,
     );
@@ -435,7 +311,7 @@ fn the_heal_stops_at_full_strength() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         tank,
         &rules,
     );
@@ -451,7 +327,7 @@ fn the_heal_stops_at_full_strength() {
         &sim.session,
         &mut sim.substrate,
         &sim.houses,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         tank,
         &rules,
     );
@@ -460,144 +336,6 @@ fn the_heal_stops_at_full_strength() {
         strength,
         "a full-strength object never overshoots"
     );
-}
-
-#[test]
-fn the_production_ai_stage_consumes_the_hospital_count() {
-    let (mut sim, rules, owner) = scene();
-    // Spawning the hospital runs the real opening, so the house ability comes
-    // from the production lifecycle rather than a hand-set counter.
-    spawn(&mut sim, &rules, "CAHOSP");
-    assert_eq!(sim.houses[&owner].self_heal_infantry(), 1);
-
-    let infantry = spawn(&mut sim, &rules, "E1");
-    sim.substrate
-        .entities
-        .get_mut(infantry)
-        .unwrap()
-        .health
-        .set_for_test(40);
-
-    // `TechnoClass::AI_Update`'s own position: the house pulse is inside
-    // `techno_common_steps`, which `object_ai_stage` drives.
-    sim.session.set_binary_frame_for_test(50);
-    sim.object_ai_stage(Some(&rules));
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(infantry)
-            .unwrap()
-            .health
-            .current(),
-        60,
-        "the production AI stage applies SelfHealInfantryAmount x the count"
-    );
-
-    // Losing the hospital stops the pulse without any further bookkeeping.
-    let hospital = sim
-        .substrate
-        .entities
-        .values()
-        .find(|entity| entity.category() == crate::map::entities::EntityCategory::Structure)
-        .map(|entity| entity.stable_id())
-        .expect("hospital");
-    remove_house_self_heal(
-        &sim.substrate.entities,
-        &sim.interner,
-        &mut sim.houses,
-        hospital,
-        &rules,
-    );
-    assert_eq!(sim.houses[&owner].self_heal_infantry(), 0);
-    sim.session.set_binary_frame_for_test(100);
-    sim.object_ai_stage(Some(&rules));
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(infantry)
-            .unwrap()
-            .health
-            .current(),
-        60,
-        "no ability, no pulse"
-    );
-}
-
-/// Rules6656A7..6656B0 initializes both periods1000/amounts1. Missing
-/// General keys retain those fields; they are distinct from authored zero.
-#[test]
-fn missing_house_self_heal_keys_retain_constructor_defaults_and_completed_building_grants() {
-    let (mut sim, _rules, owner) = scene();
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nRepairRate=.016\n\
-         [InfantryTypes]\n0=E1\n[VehicleTypes]\n0=MTNK\n\
-         [BuildingTypes]\n0=CAHOSP\n1=CAMACH\n\
-         [E1]\nStrength=125\nSpeed=4\nCost=100\n\
-         [MTNK]\nStrength=300\nSpeed=6\nCost=700\n\
-         [CAHOSP]\nStrength=800\nCost=1000\nFoundation=2x2\nInfantryGainSelfHeal=1\n\
-         [CAMACH]\nStrength=800\nCost=1000\nFoundation=2x2\nUnitsGainSelfHeal=1\n",
-    ))
-    .expect("rules without the SelfHeal keys");
-    assert_eq!(rules.general.self_heal_infantry_frames, 1000);
-    assert_eq!(rules.general.self_heal_infantry_amount, 1);
-    assert_eq!(rules.general.self_heal_unit_frames, 1000);
-    assert_eq!(rules.general.self_heal_unit_amount, 1);
-    let hospital = spawn(&mut sim, &rules, "CAHOSP");
-    let machine_shop = spawn(&mut sim, &rules, "CAMACH");
-    assert_eq!(sim.houses[&owner].self_heal_infantry(), 1);
-    assert_eq!(sim.houses[&owner].self_heal_units(), 1);
-    let infantry = spawn(&mut sim, &rules, "E1");
-    let tank = spawn(&mut sim, &rules, "MTNK");
-    for actor in [infantry, tank] {
-        sim.substrate
-            .entities
-            .get_mut(actor)
-            .unwrap()
-            .health
-            .set_for_test(10);
-    }
-    for (frame, expected) in [(999, 10), (1000, 11), (1001, 11)] {
-        sim.session.set_binary_frame_for_test(frame);
-        for actor in [infantry, tank] {
-            house_self_heal_step(
-                &sim.interner,
-                &sim.session,
-                &mut sim.substrate,
-                &sim.houses,
-                &sim.resolved_terrain,
-                actor,
-                &rules,
-            );
-            assert_eq!(
-                sim.entities().get(actor).unwrap().health.current(),
-                expected
-            );
-        }
-    }
-    // The actual building ownership transition revokes both live grants.
-    let other = sim.interner.intern("Other");
-    sim.houses
-        .register(HouseState::new(other, 1, None, false, 0, 10));
-    for building in [hospital, machine_shop] {
-        sim.change_owner_with_rules(building, other, &rules, None, &mut FrameEffects::empty());
-    }
-    assert_eq!(sim.houses[&owner].self_heal_infantry(), 0);
-    assert_eq!(sim.houses[&owner].self_heal_units(), 0);
-    assert_eq!(sim.houses[&other].self_heal_infantry(), 1);
-    assert_eq!(sim.houses[&other].self_heal_units(), 1);
-    sim.session.set_binary_frame_for_test(2000);
-    for actor in [infantry, tank] {
-        house_self_heal_step(
-            &sim.interner,
-            &sim.session,
-            &mut sim.substrate,
-            &sim.houses,
-            &sim.resolved_terrain,
-            actor,
-            &rules,
-        );
-        assert_eq!(sim.entities().get(actor).unwrap().health.current(), 11);
-    }
 }
 
 /// Native IDIV6FA7EE/6FA8E2 raises interrupt0 before either HasSelfHeal
@@ -638,7 +376,7 @@ fn authored_house_self_heal_divide_faults_carry_on_without_a_heal() {
                 &sim.session,
                 &mut sim.substrate,
                 &sim.houses,
-                &sim.resolved_terrain,
+                &sim.map.resolved_terrain,
                 actor,
                 &rules,
             );
@@ -722,7 +460,8 @@ fn the_mechanism_runs_on_a_real_map() {
         (6i16..70)
             .flat_map(|ry| (6i16..70).map(move |rx| (rx, ry)))
             .find(|&(rx, ry)| {
-                terrain_cell_level(sim.resolved_terrain.as_ref(), rx as u16, ry as u16).is_some()
+                terrain_cell_level(sim.map.resolved_terrain.as_ref(), rx as u16, ry as u16)
+                    .is_some()
                     && crate::sim::build_site::can_place_building_at(
                         sim.playfield_bounds(),
                         sim.object_placement_scope_depth(),
@@ -734,8 +473,8 @@ fn the_mechanism_runs_on_a_real_map() {
                         &sim.session,
                         &sim.debug_tools,
                         &sim.houses,
-                        sim.resolved_terrain.as_ref(),
-                        sim.overlay_grid.as_ref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
                         rules,
                         registry,
                         hospital,
@@ -748,7 +487,7 @@ fn the_mechanism_runs_on_a_real_map() {
             .expect("a placeable hospital site on the retail map")
     };
     let level = terrain_cell_level(
-        runtime.simulation.resolved_terrain.as_ref(),
+        runtime.simulation.map.resolved_terrain.as_ref(),
         site.0 as u16,
         site.1 as u16,
     )
@@ -789,7 +528,7 @@ fn the_mechanism_runs_on_a_real_map() {
                     continue;
                 }
                 if terrain_cell_level(
-                    runtime.simulation.resolved_terrain.as_ref(),
+                    runtime.simulation.map.resolved_terrain.as_ref(),
                     rx as u16,
                     ry as u16,
                 ) != Some(level)

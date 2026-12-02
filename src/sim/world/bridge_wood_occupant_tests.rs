@@ -238,11 +238,11 @@ fn snapshot(
         let member = sim.substrate.entities.get(id).unwrap();
         json!({"health":member.health.current(),"alive":u8::from(member.lifecycle.object_alive()),
             "limbo":u8::from(member.lifecycle.in_limbo()),"marked":u8::from(member.lifecycle.cell_marked()),
-            "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.substrate.occupancy, &sim.substrate.entities, &sim.terrain_objects, sim.resolved_terrain.as_ref(), CellObjectMember::Entity(id)),actors),
+            "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.substrate.occupancy, &sim.substrate.entities, &sim.terrain_objects, sim.map.resolved_terrain.as_ref(), CellObjectMember::Entity(id)),actors),
             "target":target_name(member.attack_target.target().as_ref())})
     });
     let current = (actor.position.rx(), actor.position.ry());
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let xyz = position_world_coord(&actor.position);
     let head = actor
         .locomotor
@@ -257,7 +257,7 @@ fn snapshot(
         "marked":u8::from(actor.lifecycle.cell_marked()),"limbo":u8::from(actor.lifecycle.in_limbo()),
         "on_bridge":u8::from(actor.on_bridge()),"sink":u8::from(actor.sinking.is_active()),
         "ground_head":object_name(cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, current,MovementLayer::Ground).next(),actors),
-        "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.substrate.occupancy, &sim.substrate.entities, &sim.terrain_objects, sim.resolved_terrain.as_ref(), CellObjectMember::Entity(actors[0])),actors),
+        "object_next":object_name(next_cell_object(sim.playfield_bounds(), sim.playfield_size_height(), &sim.substrate.occupancy, &sim.substrate.entities, &sim.terrain_objects, sim.map.resolved_terrain.as_ref(), CellObjectMember::Entity(actors[0])),actors),
         "deferred_count":actors.iter().filter(|id| sim.substrate.pending_delete.contains_object(id)).count(),
         "owner_losses":sim.houses[&owner].stats().units_lost()-initial_losses,
         // Native House+5574 counts on-map units. EntityStore's type index
@@ -456,12 +456,19 @@ fn assert_span(sim: &Simulation, native: &Value, context: &str) {
     for row in native.as_array().unwrap() {
         let x = row[0].as_u64().unwrap() as u16;
         let y = row[1].as_u64().unwrap() as u16;
-        let cell = sim.resolved_terrain.as_ref().unwrap().cell(x, y).unwrap();
+        let cell = sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .cell(x, y)
+            .unwrap();
         assert_eq!(
             json!([
                 x,
                 y,
-                sim.overlay_grid
+                sim.map
+                    .overlay_grid
                     .as_ref()
                     .unwrap()
                     .cell(x, y)
