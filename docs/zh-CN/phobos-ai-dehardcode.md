@@ -1,37 +1,35 @@
 ---
 layout: default
-title: "可选的Phobos小规模冲突 AI 解硬编码"
+title: "可选的 Phobos 遭遇战 AI 去硬编码"
 lang: zh-CN
 ---
 
-# 可选的Phobos小规模冲突 AI 解硬编码
+# 可选的 Phobos 遭遇战 AI 去硬编码
 
-*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
-这些键可调整遭遇战电脑阵营的硬编码最后阶段行为及其在 MCV 部署后的重组。它们在每个构建中都起作用：规则、模式或地图中的任何一个都会在游戏中打开Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，如果阵营里没有Phobos，就会像原版一样出售、狩猎和重组。
+这些键调整遭遇战电脑阵营硬编码的“最后阶段”行为，以及它在 MCV 部署后的重新集结。它们在每个构建里都生效：规则、模式或地图中出现其中任一个，就会为这局打开 Phobos（[Phobos 开关](phobos.md#the-phobos-switch)）；没有打开 Phobos 时，阵营按原版方式清仓、搜猎与集结。
 
 ```ini
 [General]
-AIFireSale=true           ; boolean
-AIFireSaleDelay=0         ; integer, frames
-AIAllToHunt=true          ; boolean
-GatherWhenMCVDeploy=true  ; boolean
+AIFireSale=true           ; 布尔值
+AIFireSaleDelay=0         ; 整数，帧
+AIAllToHunt=true          ; 布尔值
+GatherWhenMCVDeploy=true  ; 布尔值
 ```
 
-没有活动建筑且类型为 `Factory=` 的电脑阵营会出售所有建筑并发送所有技术进行狩猎。 `AIFireSale` 和`AIAllToHunt` 独立地对这两个调用进行门控。如果 `AIFireSaleDelay` 为正值，第一个触发器会启动每个阵营的计时器，并等待销售完成； `All_To_Hunt` 仍然会在每个tick线发生。状态四的紧急封锁和`Manage_Build_Queue`自己的寻线呼叫没有被门控。
+没有存活建筑（其类型带 `Factory=`）的电脑阵营会卖掉所有建筑，并派出所有科技对象去搜猎。`AIFireSale` 与 `AIAllToHunt` 分别独立控制这两次调用。`AIFireSaleDelay` 为正时，第一次触发会为各阵营启动一个计时器，出售要等它走完；`All_To_Hunt` 仍然每 tick 发生。紧急状态的第四态与 `Manage_Build_Queue` 自己的搜猎调用不受这两个键控制。
 
-当电脑玩家的 MCV 部署到其建造场时，`GatherWhenMCVDeploy=no` 会跳过 `HouseClass::MoveGroundForcesToBase`，将首发力量留在其现有命令上。仅在小规模冲突电脑阵营中输入本地块：`0x50B730` 会在人类或玩家控制的阵营中跳过它。
+电脑阵营的 MCV 部署成建造场时，`GatherWhenMCVDeploy=no` 会跳过 `HouseClass::MoveGroundForcesToBase`，让起始部队保持原命令。原生代码块只对遭遇战电脑阵营进入：`0x50B730` 对人类或玩家控制的阵营会跳过它。
 
-来源： `0x4FD8F7` 处的 `src/Ext/House/Hooks.cpp` 钩子（`sell all and all in` 块）、`src/Ext/House/Body.h` 中的 `AIFireSaleDelayTimer` 以及 `0x739920` 处的 `src/Ext/Techno/Hooks.Misc.cpp` 钩子（`UnitClass::TryToDeploy`，跳过 `0x50C920` 调用）。延迟计时器使用与 YRpp 的 `TimerStruct<FrameTimer>` 相同的当前帧锚点和 `start + delay` 到期时间；它的`-1` 起始哨兵是VERA 的`None`。
+来源：`src/Ext/House/Hooks.cpp` 在 `0x4FD8F7` 的钩子（`sell all and all in` 块），`src/Ext/House/Body.h` 中的 `AIFireSaleDelayTimer`，以及 `src/Ext/Techno/Hooks.Misc.cpp` 在 `0x739920` 的钩子（`UnitClass::TryToDeploy`，跳过 `0x50C920` 调用）。延迟计时器与 YRpp 的 `TimerStruct<FrameTimer>` 使用相同的当前帧锚点和 `start + delay` 到期方式；它的 `-1` 起始哨兵对应 VERA 的 `None`。
 
 ## VERA20K 的归属
 
-- `rules/ruleset.rs` — 四个 `[General]` 读取及其配置哈希。
-- `rules/phobos_switch.rs` — Phobos 是否播放 (`RuleSet::phobos`)，下面的每个消费者都会首先检查。
-- `sim/house_strategy.rs` — 控制无工厂块的 Fire_Sale 和 All_To_Hunt 调用；计时器与策略状态一起存在。
-- `sim/house_state.rs` — 每个阵营的持续销售延迟计时器。
-- `sim/world/world_spawn.rs` — 跳过部署的地面部队重组呼叫。
+- `rules/ruleset.rs` — 四处 `[General]` 读取及其配置哈希。
+- `rules/phobos_switch.rs` — Phobos 是否生效（`RuleSet::phobos`），下面每个消费者都先检查它。
+- `sim/house_strategy.rs` — 为无工厂块的 `Fire_Sale` 与 `All_To_Hunt` 调用加上门控；计时器与策略状态放在一起。
+- `sim/house_state.rs` — 逐阵营持久化的出售延迟计时器。
+- `sim/world/world_spawn.rs` — 跳过部署时的地面部队集结调用。
 
 ## 残留
 
-- Ares/Phobos 键仅适用于无工厂区块；紧急四级出售和 `Manage_Build_Queue` 的狩猎仍然是无条件的，就像在Phobos上一样。
+- Ares/Phobos 的键只作用于无工厂块；紧急第四态的出售与 `Manage_Build_Queue` 的搜猎仍无条件执行，与 Phobos 一致。
