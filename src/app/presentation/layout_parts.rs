@@ -526,6 +526,7 @@ pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
             &mut state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
             id,
             right,
         ),

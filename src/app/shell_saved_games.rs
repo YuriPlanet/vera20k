@@ -57,6 +57,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
         mode: SavedSeedMode,
     ) {
         let Some(layout) =
@@ -85,6 +86,7 @@ impl App {
             strings,
             audio,
             persistence,
+            startup,
             InGameMenuState::SavedGame(mode),
         );
     }
@@ -186,6 +188,7 @@ impl App {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 InGameMenuState::Menu,
             );
         }
@@ -460,6 +463,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &mut PersistenceState,
+        startup: &crate::app::startup::Startup,
         path: &std::path::Path,
         result: Result<(), crate::app::persistence::PreparedLoadError>,
     ) {
@@ -475,6 +479,7 @@ impl App {
                     strings,
                     audio,
                     persistence,
+                    startup,
                     InGameMenuState::Closed,
                 );
             }

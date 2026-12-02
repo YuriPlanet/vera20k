@@ -259,7 +259,9 @@ fn notice_active(frontend: &FrontendState) -> bool {
 }
 
 pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
-    if !event.state.is_pressed() || shell_transition::blocks_shell_input(&state.frontend) {
+    if !event.state.is_pressed()
+        || shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+    {
         return;
     }
     let code = if let PhysicalKey::Code(code) = event.physical_key {
@@ -327,11 +329,12 @@ pub(crate) fn ime_chat_rect(
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     strings: &Strings,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     let routed = frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
         && frontend.shell_route == crate::app::shell_route::ShellRoute::NetworkSetup
         && frontend.skirmish_shell_state.choose_map_modal.is_none()
-        && !shell_transition::blocks_shell_input(frontend)
+        && !shell_transition::blocks_shell_input(frontend, exit)
         && room_takes_keys(renderer, frontend, match_state, process_assets, strings);
     frontend
         .multiplayer_setup
@@ -720,7 +723,9 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
 }
 
 pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
-    if button != MouseButton::Left || shell_transition::blocks_shell_input(&state.frontend) {
+    if button != MouseButton::Left
+        || shell_transition::blocks_shell_input(&state.frontend, &state.exit)
+    {
         return;
     }
     if crate::app::shell_network_setup::verify(state.frontend.network_setup_protocol.as_ref())

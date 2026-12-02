@@ -1220,6 +1220,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         &mut state.strings,
         &mut state.audio,
         &mut state.persistence,
+        &state.startup,
         id,
         right,
     ) {
@@ -1271,6 +1272,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 SidebarAction::SelectTab(tab),
             );
             // [AudioVisual] GUITabSound, on every consumed tab click, the
@@ -1294,6 +1296,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 SidebarAction::OpenDiplomacy,
             );
         }
@@ -1308,6 +1311,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 SidebarAction::OpenPauseMenu,
             );
         }
@@ -1322,6 +1326,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 SidebarAction::ToggleRepairMode,
             );
             // [AudioVisual] GUIMainButtonSound: the Repair/Sell toggle clicks
@@ -1345,6 +1350,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 SidebarAction::ToggleSellMode,
             );
             play_ui_sounds(
@@ -1402,6 +1408,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                     &state.strings,
                     &mut state.audio,
                     &mut state.persistence,
+                    &state.startup,
                     action,
                 );
             }

@@ -65,10 +65,11 @@ pub(crate) fn ime_gui(state: &AppState) -> Option<&vera20k_gui::Gui> {
 #[cfg(not(target_os = "android"))]
 pub(crate) fn ime_edit_rect(
     frontend: &FrontendState,
+    exit: &crate::app::process_exit::ProcessExit,
     gpu: &GpuContext,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     lobby(frontend.wol.as_ref())
-        .filter(|_| takes_input(frontend))
+        .filter(|_| takes_input(frontend, exit))
         .map(|lobby| {
             let edit = if lobby.ui.shows_chat() { CHAT } else { SEARCH };
             layout(frontend.wol.as_ref(), gpu)
@@ -81,10 +82,13 @@ pub(crate) fn ime_edit_rect(
 /// `0x130`, page dialog, popup, player card, box or wait is over it. VERA's
 /// join of a room the player waits for ([`super::join_next_room`]) runs only
 /// then, as Join would.
-pub(super) fn takes_input(frontend: &FrontendState) -> bool {
+pub(super) fn takes_input(
+    frontend: &FrontendState,
+    exit: &crate::app::process_exit::ProcessExit,
+) -> bool {
     crate::app::input::precedence::route_page(frontend)
         == crate::app::input::precedence::ScreenPage::Wol
-        && !shell_transition::blocks_shell_input(frontend)
+        && !shell_transition::blocks_shell_input(frontend, exit)
         && !App::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
         && !super::page::open(frontend.wol.as_ref())
         && App::wol_page_is_lobby(frontend.wol.as_ref())
@@ -139,7 +143,7 @@ fn apply(state: &mut AppState, effects: Vec<WolLobbyEffect>) {
 
 pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
     use vera20k_gui::{InputEvent, Key};
-    if shell_transition::blocks_shell_input(&state.frontend)
+    if shell_transition::blocks_shell_input(&state.frontend, &state.exit)
         || !lobby(state.frontend.wol.as_ref()).is_some_and(WolLobby::interactive)
         || super::player_card::key_press(state.frontend.wol.as_ref(), code)
     {
@@ -219,7 +223,7 @@ pub(in crate::app::shell_wol) fn cursor_moved(state: &mut AppState) {
 }
 
 pub(in crate::app::shell_wol) fn mouse(state: &mut AppState, pressed: bool) {
-    if shell_transition::blocks_shell_input(&state.frontend)
+    if shell_transition::blocks_shell_input(&state.frontend, &state.exit)
         || !lobby(state.frontend.wol.as_ref()).is_some_and(WolLobby::interactive)
     {
         return;

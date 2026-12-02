@@ -229,6 +229,7 @@ fn handle_hotkey_pressed_inner(
             &mut state.strings,
             &mut state.audio,
             &mut state.persistence,
+            &state.startup,
             command,
         ),
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
@@ -241,6 +242,7 @@ fn handle_hotkey_pressed_inner(
                 &state.strings,
                 &mut state.audio,
                 &mut state.persistence,
+                &state.startup,
                 crate::app::input::diplomacy::DiplomacyRequest::Hotkey,
             );
         }
@@ -462,6 +464,7 @@ fn dispatch_retail_hotkey(
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     command: HotkeyCommand,
 ) {
     let mut sounds = UiSounds::default();
@@ -607,6 +610,7 @@ fn dispatch_retail_hotkey(
             strings,
             audio,
             persistence,
+            startup,
             SidebarAction::ToggleRepairMode,
         ),
         HotkeyCommand::ToggleSell => apply_sidebar_action(
@@ -619,6 +623,7 @@ fn dispatch_retail_hotkey(
             strings,
             audio,
             persistence,
+            startup,
             SidebarAction::ToggleSellMode,
         ),
         HotkeyCommand::CenterBase => {
@@ -767,6 +772,7 @@ fn dispatch_retail_hotkey(
             strings,
             audio,
             persistence,
+            startup,
         ),
         HotkeyCommand::CenterView => crate::app::input::camera::center_view_on_selection(
             platform,
@@ -1351,6 +1357,7 @@ pub(crate) fn dispatch_command_bar(
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
     command: usize,
     right: bool,
 ) {
@@ -1463,6 +1470,7 @@ pub(crate) fn dispatch_command_bar(
         strings,
         audio,
         persistence,
+        startup,
         action,
     );
 }
@@ -1529,6 +1537,7 @@ pub(super) fn open_pause_menu(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
 ) {
     // Two states have no tick left to consume the event below: a network
     // match that is waiting for the relay to resume, and a result that is
@@ -1551,6 +1560,7 @@ pub(super) fn open_pause_menu(
             strings,
             audio,
             persistence,
+            startup,
             crate::ui::pause_menu::InGameMenuState::Menu,
         );
         return;
@@ -1571,6 +1581,7 @@ fn handle_options_hotkey(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
 ) {
     // Only Escape reaches a hotkey while paused, and the in-game menu takes
     // Escape whenever it is open, so the only pause seen here is the debug one.
@@ -1593,6 +1604,7 @@ fn handle_options_hotkey(
             strings,
             audio,
             persistence,
+            startup,
         );
     }
 }

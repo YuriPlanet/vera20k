@@ -10,6 +10,7 @@ use crate::app::persistence::PersistenceState;
 use crate::app::persistence::SaveRepository;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
+use crate::app::process_exit::ProcessExit;
 use crate::app::renderer_state::RendererState;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::app::shell_main_menu::ClientStep;
@@ -131,6 +132,7 @@ impl App {
         frontend: &FrontendState,
         match_state: &MatchState,
         persistence: &PersistenceState,
+        exit: &ProcessExit,
     ) -> Option<crate::ui::shell::geom::RectPx> {
         use crate::app::input::precedence::{InputLayer, ScreenPage};
         if !matches!(
@@ -139,7 +141,8 @@ impl App {
                 renderer,
                 frontend,
                 match_state,
-                persistence
+                persistence,
+                exit,
             ),
             InputLayer::Screen(ScreenPage::NetworkSetup | ScreenPage::Skirmish)
         ) {
@@ -168,6 +171,7 @@ impl App {
             &mut state.frontend,
             &state.match_state,
             &state.persistence,
+            &state.exit,
             vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace),
         )
     }
@@ -180,6 +184,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         persistence: &PersistenceState,
+        exit: &ProcessExit,
         text: &str,
     ) -> bool {
         let text = text.chars().filter(|ch| !ch.is_control()).collect();
@@ -189,6 +194,7 @@ impl App {
             frontend,
             match_state,
             persistence,
+            exit,
             vera20k_gui::InputEvent::Text(text),
         )
     }
@@ -202,10 +208,18 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         persistence: &PersistenceState,
+        exit: &ProcessExit,
         event: vera20k_gui::InputEvent,
     ) -> bool {
-        if Self::choose_map_search_ime_rect(platform, renderer, frontend, match_state, persistence)
-            .is_none()
+        if Self::choose_map_search_ime_rect(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            persistence,
+            exit,
+        )
+        .is_none()
         {
             return false;
         }
@@ -335,9 +349,7 @@ impl App {
             crate::app::match_bootstrap::StartupSessionClassification::AcceptedExplicitFixedBattle(
                 accepted,
             ) => {
-                let correlation = crate::app::match_bootstrap::allocate_match_correlation(
-                    &mut state.frontend.next_match_correlation,
-                )?;
+                let correlation = state.match_state.session.next_match_correlation()?;
                 let startup = crate::app::match_bootstrap::prepare_match_startup(
                     correlation,
                     *accepted,
@@ -1119,9 +1131,10 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         persistence: &PersistenceState,
+        exit: &ProcessExit,
     ) -> Option<Instant> {
         use crate::app::input::precedence::{InputLayer, ScreenPage, input_layer};
-        if input_layer(platform, renderer, frontend, match_state, persistence)
+        if input_layer(platform, renderer, frontend, match_state, persistence, exit)
             != InputLayer::Screen(ScreenPage::Skirmish)
         {
             return None;
@@ -1190,6 +1203,7 @@ impl App {
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,
+                        &state.random,
                         &file,
                         true,
                     );
@@ -1471,6 +1485,7 @@ impl App {
         frontend: &mut FrontendState,
         match_state: &MatchState,
         persistence: &PersistenceState,
+        exit: &ProcessExit,
         event: &winit::event::KeyEvent,
     ) -> bool {
         if !event.state.is_pressed() {
@@ -1484,6 +1499,7 @@ impl App {
                 frontend,
                 match_state,
                 persistence,
+                exit,
                 backspace,
             );
         }
@@ -1495,6 +1511,7 @@ impl App {
                 frontend,
                 match_state,
                 persistence,
+                exit,
                 typed,
             )
     }
@@ -1964,6 +1981,7 @@ impl App {
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,
+                        &mut state.random,
                         &mut sounds,
                         Some(down),
                     );
@@ -1984,6 +2002,7 @@ impl App {
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,
+                        &mut state.random,
                         &mut sounds,
                         true,
                     );
@@ -2082,6 +2101,7 @@ impl App {
                         &mut state.match_state,
                         &mut state.process_assets,
                         &state.strings,
+                        &state.random,
                         &mut sounds,
                     );
                     play_ui_sounds(

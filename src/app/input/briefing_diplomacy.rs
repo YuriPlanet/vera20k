@@ -93,6 +93,7 @@ pub(crate) fn open(
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &mut PersistenceState,
+    startup: &crate::app::startup::Startup,
 ) -> bool {
     let Some(start) = match_state.session.network_authored_start() else {
         return false;
@@ -153,6 +154,7 @@ pub(crate) fn open(
         strings,
         audio,
         persistence,
+        startup,
         InGameMenuState::MissionBriefing,
     );
     true

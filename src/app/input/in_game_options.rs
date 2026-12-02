@@ -3,7 +3,6 @@
 //! BBB's settings: which way the Game Speed slider runs, whether its row
 //! shows and the speed it stands at.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
 use crate::net::live_commands::MatchSpeedStatus;
@@ -12,7 +11,7 @@ use crate::ui::shell::game_speed::{MAX_POSITION, SpeedContext};
 use crate::ui::shell::in_game_options_state::InGameOptionsState;
 
 /// Every opening of the menu's page runs BBB's init ([`init`]).
-pub(crate) fn on_open(frontend: &FrontendState, match_state: &mut MatchState) {
+pub(crate) fn on_open(startup: &crate::app::startup::Startup, match_state: &mut MatchState) {
     let relay_speed = match_state
         .live_network
         .as_ref()
@@ -27,7 +26,7 @@ pub(crate) fn on_open(frontend: &FrontendState, match_state: &mut MatchState) {
         world,
         mode,
         relay_speed,
-        frontend.campaign_speed_control,
+        startup.campaign_speed_control(),
     );
 }
 

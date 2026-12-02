@@ -129,7 +129,8 @@ impl Layers {
         let frontend = frontend;
         Self {
             house_outcome_wait: App::house_outcome_wait_pending(&match_state.sim_runtime),
-            shell_transition: crate::app::frontend::shell_transition::blocks_shell_input(frontend),
+            // Only input reads it: `input_layer` decides it.
+            shell_transition: false,
             shell_error: frontend.screen == GameScreen::MainMenu
                 && frontend.main_menu_shell_error.is_some(),
             network_failure: crate::app::match_runtime::network_failure::pending(
@@ -299,8 +300,15 @@ pub(crate) fn input_layer(
     frontend: &FrontendState,
     match_state: &MatchState,
     persistence: &PersistenceState,
+    exit: &crate::app::process_exit::ProcessExit,
 ) -> InputLayer {
-    Layers::of(platform, renderer, frontend, match_state, persistence).input()
+    Layers {
+        shell_transition: crate::app::frontend::shell_transition::blocks_shell_input(
+            frontend, exit,
+        ),
+        ..Layers::of(platform, renderer, frontend, match_state, persistence)
+    }
+    .input()
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

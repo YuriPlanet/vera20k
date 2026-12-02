@@ -4305,6 +4305,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut state.match_state,
             &mut state.process_assets,
             &state.strings,
+            &state.random,
             &mut sounds,
         );
         play_ui_sounds(
