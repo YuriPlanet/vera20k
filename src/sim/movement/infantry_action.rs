@@ -40,6 +40,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::deploy::infantry_deploy_completion;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -1201,7 +1202,8 @@ impl Simulation {
                     );
                     // Wasm module `Deployed` (1 deployed, 0 undeployed).
                     if let Ok(deployed) = completion {
-                        self.raise_module_deployed(rules, effects, id, None, deployed);
+                        let event = ModuleEvent::deployed(id, None, deployed);
+                        self.raise_module_event(rules, effects, event);
                     }
                     self.apply_call_follow_ups(rules, effects);
                     if let Err(cause) = completion {

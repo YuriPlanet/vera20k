@@ -348,6 +348,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::house_by_country_index;
 pub(crate) use actions::talk_bubble_set_object_and_frame;
+pub(crate) use ares::KillDriverPasses;
 pub(crate) use ares::raise_ares_super_event;
 #[cfg(test)]
 use definitions::event_classification;

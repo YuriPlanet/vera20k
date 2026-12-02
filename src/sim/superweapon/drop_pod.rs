@@ -3,7 +3,8 @@
 //!
 //! - SW_DropPod::Activate (`0x10070E40`, [`launch`]) draws how many units to
 //!   drop and, per try, which type, and lands each through
-//!   TechnoExt::CreateWithDroppod (`0x10044030`, [`create_with_drop_pod`]).
+//!   TechnoExt::CreateWithDroppod (`0x10044030`): [`create_with_drop_pod`],
+//!   the pod's two Move_To calls, then [`finish_create_with_drop_pod`].
 //! - gamemd's DropPodLocomotionClass has no stock installer (its CLSID's one
 //!   installer `0x004DB8A0` has no references), so only this launch reaches
 //!   it. Its Move_To (`0x004B6040`, [`Simulation::drop_pod_move_to`]) puts the
@@ -72,16 +73,21 @@ use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_grid;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::mover_can_enter;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
@@ -117,10 +123,12 @@ impl DropPodFlight {
 /// veterancy to the value when lower, takes the nearby Wheel cell of the
 /// current cell (`MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` with
 /// Normal, 1x1, no zone, gate or target) and lands it there
-/// ([`create_with_drop_pod`]). Unless that finished the drop, a draw picks
-/// the first of the eight neighbours of that cell, walked from it, the
-/// object may enter (`IsCellOccupied`, vt+0x1AC, `(-1, -1, NULL, 1)`), which
-/// becomes the current cell; an object still in limbo is deleted.
+/// (CreateWithDroppod: [`create_with_drop_pod`], the pod's two Move_To calls
+/// ([`Simulation::drop_pod_move_to`]) and [`finish_create_with_drop_pod`]).
+/// Unless that finished the drop, a draw picks the first of the eight
+/// neighbours of that cell, walked from it, the object may enter
+/// (`IsCellOccupied`, vt+0x1AC, `(-1, -1, NULL, 1)`), which becomes the
+/// current cell; an object still in limbo is deleted.
 pub(super) fn launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -234,7 +242,46 @@ pub(super) fn launch(
             y: i32::from(found.1) * 256 + 128,
             z: 0,
         };
-        if create_with_drop_pod(sim, rules, id, landing, registry, effects) {
+        let landed = if create_with_drop_pod(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.object_placement_scope,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.team_script_vm,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.power_states,
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            rules,
+            id,
+            landing,
+            registry,
+        ) {
+            // SetDestination's Foot tail (`0x004D94B0`) reaches the pod's
+            // Move_To.
+            sim.drop_pod_move_to(id, landing, rules, registry, effects);
+            // Locomotor->Move_To(XYZ) (`0x100440C9`).
+            sim.drop_pod_move_to(id, landing, rules, registry, effects);
+            finish_create_with_drop_pod(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                &sim.map,
+                sim.session.binary_frame(),
+                rules,
+                id,
+            )
+        } else {
+            false
+        };
+        if landed {
             count -= 1;
             if count == 0 {
                 return true;
@@ -336,41 +383,60 @@ fn can_enter(
     .is_ok_and(|code| code == 0)
 }
 
-/// TechnoExt::CreateWithDroppod (`0x10044030`): the Foot lands at `coord`
-/// from a drop pod. Its cell must be open to it (IsCellOccupied with
-/// `(-1, -1, NULL, 0)`). Then the pod piggybacks its locomotor, the Foot
-/// moves to the coordinate at Z 0, takes the cell as its destination (the
-/// Foot tail publishes NavCom and calls the pod's Move_To, which puts the
-/// Foot in the air), the pod is sent there again (ignored once it has a
-/// destination) and the Foot faces north. Out of limbo it queues Guard and
-/// commences it, and the landing counts.
+/// TechnoExt::CreateWithDroppod (`0x10044030`) up to its Move_To calls, for
+/// the Foot to land at `coord` from a drop pod. Its cell must be open to it
+/// (IsCellOccupied with `(-1, -1, NULL, 0)`): false, and the landing does
+/// not count, when it is not. Then the pod piggybacks its locomotor, the
+/// Foot moves to the coordinate at Z 0 and takes the cell as its
+/// destination, whose Foot tail publishes NavCom.
+///
+/// True owes the pod's Move_To to `coord` twice
+/// ([`Simulation::drop_pod_move_to`]), which [`launch`] makes: the Foot
+/// tail's, which puts the Foot in the air, then CreateWithDroppod's own
+/// (`0x100440C9`), ignored once the pod has a destination. Then
+/// [`finish_create_with_drop_pod`] answers whether the landing counts.
+#[must_use = "true owes drop_pod_move_to twice, then finish_create_with_drop_pod"]
 pub(crate) fn create_with_drop_pod(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    map: &mut WorldMap,
+    power_states: &mut PowerStates,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
     rules: &RuleSet,
     id: u64,
     coord: DriveCoord,
     registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
 ) -> bool {
     // GetCellAt(CoordStruct), toward zero.
     let cell = ((coord.x / 256) as i16, (coord.y / 256) as i16);
     if !can_enter(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.team_script_vm,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
+        playfield_bounds,
+        object_placement_scope.depth(),
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
         rules,
         id,
         cell,
@@ -378,26 +444,26 @@ pub(crate) fn create_with_drop_pod(
     ) {
         return false;
     }
-    let Some(entity) = sim.substrate.entities.get_mut(id) else {
+    let Some(entity) = substrate.entities.get_mut(id) else {
         return false;
     };
     entity.begin_ares_drop_pod();
     foot_set_location_marked(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.houses,
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        &sim.map.structure_navigation_cells,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.overlay_grid,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+        playfield_bounds,
+        object_placement_scope.depth(),
+        substrate,
+        interner,
+        session,
+        fog,
+        lifecycle_test_events,
+        houses,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        &mut map.overlay_grid,
+        power_states,
+        triggers,
         id,
         DriveCoord {
             x: coord.x,
@@ -408,31 +474,43 @@ pub(crate) fn create_with_drop_pod(
         registry,
     );
     // SetDestination(cell, true) (vt+0x480), through the Foot tail
-    // (`0x004D94B0`) to the active locomotor's Move_To: the pod's.
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+    // (`0x004D94B0`) to the active locomotor's Move_To: the pod's, which the
+    // caller makes.
+    if let Some(entity) = substrate.entities.get_mut(id) {
         crate::sim::movement::navcom::publish_nav_com(
             entity,
             NavTargetRef::cell(cell.0 as u16, cell.1 as u16),
         );
     }
-    sim.drop_pod_move_to(id, coord, rules, registry, effects);
-    // Locomotor->Move_To(XYZ) (`0x100440C9`).
-    sim.drop_pod_move_to(id, coord, rules, registry, effects);
+    true
+}
+
+/// The rest of CreateWithDroppod (`0x10044030`) after its two Move_To calls:
+/// the Foot faces north and, out of limbo, queues Guard and commences it.
+/// Answers whether the landing counts.
+fn finish_create_with_drop_pod(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    map: &WorldMap,
+    binary_frame: u32,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
     // Facing.set(DirStruct()) (`0x100440D9..0x100440F3`).
-    let frame = sim.session.binary_frame();
-    let Some(entity) = sim.substrate.entities.get_mut(id) else {
+    let Some(entity) = substrate.entities.get_mut(id) else {
         return false;
     };
-    entity.body_facing.snap(0, frame);
+    entity.body_facing.snap(0, binary_frame);
     if entity.lifecycle.in_limbo() {
         return false;
     }
     crate::sim::world::queue_and_commence(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        substrate,
+        interner,
+        houses,
+        map.resolved_terrain.as_ref(),
+        binary_frame,
         id,
         MissionType::Guard,
         rules,

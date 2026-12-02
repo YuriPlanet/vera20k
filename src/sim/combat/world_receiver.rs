@@ -8,6 +8,7 @@ use super::world_fire::{object_get_coords, retaliation_reaches};
 use super::*;
 use crate::rules::ruleset::SoundName;
 use crate::sim::credit_income;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::modifiers::Immunity::Radiation;
 use crate::sim::movement::{DamageRetaliation, ScatterFlags};
 use crate::sim::world::cell_grid;
@@ -3619,7 +3620,9 @@ fn ares_damage_occupants(
             .map_or(0, |building| {
                 building.passenger_role().occupants().ids().len() as i32
             });
-        world.raise_module_garrison_left(rules, context.effects(), building_id, victim, inside);
+        for event in ModuleEvent::garrison_left(building_id, victim, inside) {
+            world.raise_module_event(rules, context.effects(), event);
+        }
         crate::sim::passenger::garrison_eject::uninit_garrison_passenger_without_exit(
             &mut world.substrate.entities,
             &mut world.substrate.call_follow_ups,
@@ -4780,8 +4783,11 @@ pub(crate) fn commit_projectile_detonations_inline(
         }
         // Wasm module `Detonated` (RFC 0001 appendix 4.3) once the whole
         // detonation is done, only for a projectile that was fired.
-        if represented_bullet {
-            world.raise_module_detonated(rules, run.effects(), detonation);
+        if represented_bullet
+            && let Some(event) =
+                ModuleEvent::detonated(&world.trigger_runtime, &world.interner, rules, detonation)
+        {
+            world.raise_module_event(rules, run.effects(), event);
         }
     }
 }

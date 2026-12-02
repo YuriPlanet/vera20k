@@ -463,8 +463,7 @@ pub(super) fn ares_execute_action(
 /// Foot qualified, which this answers at once: the first pass finds the
 /// first eligible Foot before any replacement. The passes are the
 /// action's last act, left for Execute's caller
-/// ([`crate::sim::world::CallFollowUp::KillDrivers`],
-/// [`Simulation::ares_kill_tagged_drivers`]).
+/// ([`crate::sim::world::CallFollowUp::KillDrivers`], [`KillDriverPasses`]).
 fn ares_leave_kill_drivers(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entities: &EntityStore,
@@ -528,51 +527,82 @@ fn ares_leave_kill_drivers(
     any
 }
 
-impl Simulation {
-    /// Action 147's FootClass passes for the live trigger `live`
-    /// (`100396C0`): each eligible Foot ([`kill_driver_eligible`]) loses its
-    /// driver to `owner` ([`Self::ares_replace_driver`]). A Foot whose owner
-    /// changed is visited again (the native index steps back), and the pass
-    /// repeats until no owner changes.
-    pub(crate) fn ares_kill_tagged_drivers(
+/// Action 147's FootClass passes for the live trigger `live` (`100396C0`),
+/// one Foot at a time: each eligible Foot ([`kill_driver_eligible`]) loses
+/// its driver to the action's House. The world caller of the follow-up
+/// ([`crate::sim::world::CallFollowUp::KillDrivers`]) makes that call,
+/// `TechnoExt::KillDriver 100456D0` ([`Simulation::ares_replace_driver`]),
+/// for each Foot [`Self::next`] answers and tells [`Self::replaced`] its
+/// answer. A Foot whose owner changed is visited again (the native index
+/// steps back), and the pass repeats until no owner changes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KillDriverPasses {
+    live: usize,
+    /// The Foot registry index the pass reads next.
+    ordinal: usize,
+    /// Whether an owner changed in this pass.
+    changed: bool,
+}
+
+impl KillDriverPasses {
+    /// The first pass, from the first Foot in the registry.
+    pub(crate) fn new(live: usize) -> Self {
+        Self {
+            live,
+            ordinal: 0,
+            changed: false,
+        }
+    }
+
+    /// The next eligible Foot, read from the registry and the world as the
+    /// last replacement left them. After the last Foot, a pass that changed
+    /// an owner starts another from the first; `None` once a pass changed
+    /// none.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use = "the Foot owes ares_replace_driver, then replaced(..) with its answer"]
+    pub(crate) fn next(
         &mut self,
-        live: usize,
-        owner: InternedId,
+        occupancy: &crate::sim::occupancy::OccupancyGrid,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        trigger_runtime: &super::TriggerRuntime,
+        binary_frame: u32,
         rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    ) -> Option<u64> {
         loop {
-            let mut changed = false;
-            let mut ordinal = 0;
-            while let Some(id) = self.substrate.entities.foot_registry_at(ordinal) {
-                if kill_driver_eligible(
-                    &self.substrate.occupancy,
-                    &self.substrate.entities,
-                    &self.interner,
-                    self.map.resolved_terrain.as_ref(),
-                    &self.trigger_runtime,
-                    self.session.binary_frame(),
-                    live,
-                    id,
-                    rules,
-                ) && self.ares_replace_driver(
-                    id,
-                    None,
-                    owner,
-                    false,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                ) {
-                    changed = true;
-                    continue;
+            let Some(id) = entities.foot_registry_at(self.ordinal) else {
+                if !self.changed {
+                    return None;
                 }
-                ordinal += 1;
+                *self = Self::new(self.live);
+                continue;
+            };
+            if kill_driver_eligible(
+                occupancy,
+                entities,
+                interner,
+                resolved_terrain,
+                trigger_runtime,
+                binary_frame,
+                self.live,
+                id,
+                rules,
+            ) {
+                return Some(id);
             }
-            if !changed {
-                return;
-            }
+            self.ordinal += 1;
+        }
+    }
+
+    /// [`Simulation::ares_replace_driver`]'s answer for the Foot
+    /// [`Self::next`] answered: a changed owner visits the same index again
+    /// and asks for another pass; otherwise the pass moves on.
+    pub(crate) fn replaced(&mut self, owner_changed: bool) {
+        if owner_changed {
+            self.changed = true;
+        } else {
+            self.ordinal += 1;
         }
     }
 }

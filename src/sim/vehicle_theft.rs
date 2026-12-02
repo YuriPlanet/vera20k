@@ -6,6 +6,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::{ares_driver::OperatorRequirement, ruleset::RuleSet};
 use crate::sim::capture_manager::clear_permanent_control_and_ring;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -562,8 +563,9 @@ impl Simulation {
             .entities
             .get(target_id)
             .is_some_and(|target| target.lifecycle.object_alive())
+            && let Some(event) = ModuleEvent::infiltration(3, target_id, actor_id)
         {
-            self.raise_module_infiltration_event(rules, context.effects(), 3, target_id, actor_id);
+            self.raise_module_event(rules, context.effects(), event);
         }
         Ok(VehicleCaptureOutcome {
             consumed: !board_driver,

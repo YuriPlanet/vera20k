@@ -24,6 +24,7 @@ use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::game_entity::ares_surface_conversion;
 use crate::sim::game_entity::update_ares_attach_effects;
@@ -861,7 +862,7 @@ pub(super) fn techno_common_steps(
             crate::sim::combat::veterancy::Promotion::Veteran => 1,
             crate::sim::combat::veterancy::Promotion::Elite => 2,
         };
-        sim.raise_module_promoted(rules, effects, id, rank);
+        sim.raise_module_event(rules, effects, ModuleEvent::promoted(id, rank));
     }
     if !quiet {
         crate::sim::credit_income::drain_common_step(

@@ -1541,8 +1541,25 @@ impl SimHost for Host<'_, '_> {
             self.rules,
             &replaced,
         );
-        sim.raise_modifiers_expired(self.rules, self.frame_effects, &replaced);
-        sim.raise_modifier_started(self.rules, self.frame_effects, handle, before);
+        for event in ModuleEvent::modifiers_expired(&replaced) {
+            sim.raise_module_event(self.rules, self.frame_effects, event);
+        }
+        // `ModifierStart`, then `ModifierStacks` from the group as the
+        // start's triggers left it.
+        if let Some((modifier, start)) =
+            ModuleEvent::modifier_started(&sim.ext_modules.modifiers, handle)
+        {
+            sim.raise_module_event(self.rules, self.frame_effects, start);
+            if let Some(stacks) = ModuleEvent::modifier_stacks(
+                &sim.trigger_runtime,
+                &sim.ext_modules.modifiers,
+                &modifier,
+                handle,
+                before,
+            ) {
+                sim.raise_module_event(self.rules, self.frame_effects, stacks);
+            }
+        }
         Ok((handle as i64, Status::Ok))
     }
 
@@ -1570,7 +1587,9 @@ impl SimHost for Host<'_, '_> {
             self.rules,
             &removed,
         );
-        sim.raise_modifiers_expired(self.rules, self.frame_effects, &removed);
+        for event in ModuleEvent::modifiers_expired(&removed) {
+            sim.raise_module_event(self.rules, self.frame_effects, event);
+        }
         Ok(Status::Ok)
     }
 
@@ -2819,7 +2838,9 @@ impl Simulation {
                 rules,
                 &expired,
             );
-            self.raise_modifiers_expired(rules, frame_effects, &expired);
+            for event in ModuleEvent::modifiers_expired(&expired) {
+                self.raise_module_event(rules, frame_effects, event);
+            }
         }
         // The `ProductionAllowed` step: once per frame, before any module
         // runs (`decide`).

@@ -1555,38 +1555,47 @@ impl Simulation {
         } else {
             0
         };
-        let scanned = match self.answer_batched_path_searches(
-            rules,
-            (objects, |world: &Simulation, index: usize| {
-                scans.as_ref()?.answer(
-                    world.playfield_bounds(),
-                    world.playfield_size_height(),
-                    &world.substrate.logic,
-                    &world.substrate.display,
-                    &world.substrate.occupancy,
-                    &world.substrate.raw_cell_occupation,
-                    &world.substrate.entities,
-                    &world.substrate.voxel_anims,
-                    &world.interner,
-                    &world.type_tech_levels,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.scenario_rng,
-                    &world.fog,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &world.team_script_vm,
-                    &world.houses,
-                    world.map.zone_grid.as_ref(),
-                    world.map.path_grid.as_deref(),
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
-                    &world.power_states,
-                    &world.planning,
-                    index,
-                )
-            }),
-        ) {
+        // The searches with the scans beside them count toward PATHFINDING;
+        // the area ends before scans answered by themselves count toward
+        // TARGETING.
+        let searched = {
+            let _area =
+                crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
+            self.answer_path_searches_within(
+                rules,
+                crate::sim::movement::path_batch::RepathBounds::PASS,
+                (objects, |world: &Simulation, index: usize| {
+                    scans.as_ref()?.answer(
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        &world.substrate.logic,
+                        &world.substrate.display,
+                        &world.substrate.occupancy,
+                        &world.substrate.raw_cell_occupation,
+                        &world.substrate.entities,
+                        &world.substrate.voxel_anims,
+                        &world.interner,
+                        &world.type_tech_levels,
+                        &world.terrain_objects,
+                        &world.session,
+                        &world.scenario_rng,
+                        &world.fog,
+                        &world.house_alliances,
+                        &world.active_wave_links,
+                        &world.team_script_vm,
+                        &world.houses,
+                        world.map.zone_grid.as_ref(),
+                        world.map.path_grid.as_deref(),
+                        world.map.resolved_terrain.as_ref(),
+                        world.map.overlay_grid.as_ref(),
+                        &world.power_states,
+                        &world.planning,
+                        index,
+                    )
+                }),
+            )
+        };
+        let scanned = match searched {
             Some(scanned) => scanned,
             // A pass with no search to run answers its scans by themselves.
             None => {

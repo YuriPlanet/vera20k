@@ -37,6 +37,7 @@ use crate::sim::combat::veterancy::{has_weapon_ability, rank_from_u16};
 use crate::sim::deploy::can_deploy_slash_unload;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::factory_owners::transfer_factory_country;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
@@ -3047,7 +3048,31 @@ impl Simulation {
         // its Spawn/Slave manager children. Load/NoInit bypasses this owner.
         initialize_planning_token(&mut self.planning, parent_id);
         crate::sim::spawn_manager::commit_spawn_manager_pool(self, parent_id, rules, frame_effects);
-        self.create_slave_manager(parent_id, rules, frame_effects);
+        // 0x006F4020..0x006F4077: an `Enslaves=` type's manager, whose
+        // constructor (0x006AF1A0) constructs each slave in limbo, in order,
+        // before it holds them.
+        if let Some(mut plan) = crate::sim::slave_manager::slave_manager_plan(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            parent_id,
+            rules,
+        ) {
+            for _ in 0..plan.count {
+                let slave = self.construct_resolved_object_limbo_at_height(
+                    plan.slave_type,
+                    plan.owner,
+                    plan.cell.0,
+                    plan.cell.1,
+                    plan.facing,
+                    plan.z,
+                    rules,
+                    frame_effects,
+                );
+                plan.add_slave(&mut self.substrate.entities, slave);
+            }
+            plan.install(&mut self.substrate, &mut self.interner, &self.session);
+        }
         Self::initialize_airstrike(&self.interner, &mut self.substrate, parent_id, rules);
     }
 
@@ -4020,8 +4045,10 @@ impl Simulation {
         // Wasm module `Deployed` on the unit and `Birth` for the deployed
         // building, the unit as `other`, while the unit is still there to
         // read.
-        self.raise_module_deployed(rules, frame_effects, stable_id, Some(new_sid), true);
-        self.raise_module_birth(rules, frame_effects, new_sid, Some(stable_id));
+        let deployed = ModuleEvent::deployed(stable_id, Some(new_sid), true);
+        self.raise_module_event(rules, frame_effects, deployed);
+        let birth = ModuleEvent::birth(new_sid, Some(stable_id));
+        self.raise_module_event(rules, frame_effects, birth);
         self.uninit_with_context(
             stable_id,
             super::UninitContext::new(rules).with_effects(frame_effects),
@@ -4362,8 +4389,10 @@ impl Simulation {
         // Wasm module `Deployed` (value 0) on the building and `Birth` for
         // the undeployed unit, the building as `other`, while the building
         // is still there to read.
-        self.raise_module_deployed(rules, frame_effects, sid, Some(new_sid), false);
-        self.raise_module_birth(rules, frame_effects, new_sid, Some(sid));
+        let deployed = ModuleEvent::deployed(sid, Some(new_sid), false);
+        self.raise_module_event(rules, frame_effects, deployed);
+        let birth = ModuleEvent::birth(new_sid, Some(sid));
+        self.raise_module_event(rules, frame_effects, birth);
         self.uninit_with_context(
             sid,
             super::UninitContext::new(rules).with_effects(frame_effects),

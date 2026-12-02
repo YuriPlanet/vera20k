@@ -16,6 +16,7 @@ use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -425,10 +426,9 @@ fn tick_building_cloak(
         return;
     };
     // Wasm module `Cloaked` / `Decloaked` at the fade's edges.
-    match edge {
-        Some(BuildingFadeEdge::Cloaked) => sim.raise_module_cloak_edge(rules, effects, id, true),
-        Some(BuildingFadeEdge::Uncloaked) => sim.raise_module_cloak_edge(rules, effects, id, false),
-        None => {}
+    if let Some(edge) = edge {
+        let event = ModuleEvent::cloak_edge(id, edge == BuildingFadeEdge::Cloaked);
+        sim.raise_module_event(rules, effects, event);
     }
     match edge {
         // 0x00454E7F..0x00454E9E: the system goes through its vt+0x20 with 1.
@@ -1222,7 +1222,7 @@ pub(super) fn tick_stock_cloak_producer(
     // Wasm module `Decloaked` once wholly visible again (`Cloaked` follows
     // the cloak completion's own work below).
     if result.is_some_and(|result| result.completed_uncloak) {
-        sim.raise_module_cloak_edge(rules, effects, id, false);
+        sim.raise_module_event(rules, effects, ModuleEvent::cloak_edge(id, false));
     }
     if result.is_some_and(|result| result.completed_cloak) {
         // The 1 → 2 completion at `0x006FBA98` snapshots the still-admitted
@@ -1273,7 +1273,7 @@ pub(super) fn tick_stock_cloak_producer(
         }
     }
     if result.is_some_and(|result| result.completed_cloak) {
-        sim.raise_module_cloak_edge(rules, effects, id, true);
+        sim.raise_module_event(rules, effects, ModuleEvent::cloak_edge(id, true));
     }
     if let Some(result) = result.filter(|result| result.play_cloak_sound) {
         // CloakingTick's only sounding transitions are StartCloaking(0) from

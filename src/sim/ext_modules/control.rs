@@ -2,7 +2,10 @@
 //! 4.5): cheap decision points and delivered events on a unit's targeting,
 //! firing, retaliation, movement, crushing, harvesting, deployment,
 //! veterancy and cloak. Each entry checks `module_decides` or
-//! `module_listens` first and builds nothing without a listener (RFC 15.1).
+//! `module_listens` before it reads any state, and an event built from its
+//! arguments alone goes nowhere without a listener
+//! (`Simulation::raise_module_event` checks), so nothing is read without
+//! one (RFC 15.1).
 //! None keeps state across frames: every decision completes at its commit
 //! point and every delivered event is raised there.
 //!
@@ -97,7 +100,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::map_cell_in_bounds;
-use crate::sim::world::{FrameEffects, Simulation};
 
 /// A reference to `target`'s object or cell, for `other` and `cell`.
 pub(super) fn target_fields(
@@ -330,39 +332,6 @@ pub(crate) fn deploy_allowed_ask(
     Some(DecideAsk::new(event, 1, allow))
 }
 
-impl Simulation {
-    /// `TargetChanged` on `subject` when its TarCom no longer holds `before`
-    /// (module docs).
-    pub(crate) fn raise_module_target_changed(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-        subject: u64,
-        before: Option<TargetKind>,
-    ) {
-        if !self.trigger_runtime.module_listens(EVENT_TARGET_CHANGED) {
-            return;
-        }
-        let Some(now) = self
-            .entities()
-            .get(subject)
-            .map(|entity| entity.attack_target.target())
-        else {
-            return;
-        };
-        if now == before {
-            return;
-        }
-        let (other, cell) = target_fields(&self.substrate.entities, now);
-        let event = ModuleEvent {
-            other,
-            cell,
-            ..ModuleEvent::new(EVENT_TARGET_CHANGED, subject)
-        };
-        self.raise_module_event(rules, frame_effects, event);
-    }
-}
-
 /// Whether a module trigger decides `DeployAllowed`: without one
 /// [`deploy_allowed_ask`] asks nothing and every deploy is allowed.
 #[inline]
@@ -370,8 +339,8 @@ pub(crate) fn module_decides_deploy(trigger_runtime: &TriggerRuntime) -> bool {
     trigger_runtime.module_decides(EVENT_DEPLOY_ALLOWED)
 }
 
-/// The TarCom of `subject` now, for [`Self::raise_module_target_changed`]
-/// after a write; `None` both without the object and without a target.
+/// The TarCom of `subject` now, for [`ModuleEvent::target_changed`] after a
+/// write; `None` both without the object and without a target.
 pub(crate) fn module_target_before(
     entities: &EntityStore,
     triggers: &TriggerRuntime,
@@ -385,62 +354,70 @@ pub(crate) fn module_target_before(
         .and_then(|entity| entity.attack_target.target())
 }
 
-impl Simulation {
-    /// `Deployed` on `subject` (module docs): `deployed` false for an
-    /// undeploy; `became` the object it turned into.
-    pub(crate) fn raise_module_deployed(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
+impl ModuleEvent {
+    /// `TargetChanged` on `subject` when its TarCom no longer holds `before`
+    /// (module docs); `None` without a listener, without the object or
+    /// without a change. Each TarCom writer with the world at hand raises it
+    /// (`Simulation::raise_module_event`) right after its write.
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(crate) fn target_changed(
+        trigger_runtime: &TriggerRuntime,
+        entities: &EntityStore,
         subject: u64,
-        became: Option<u64>,
-        deployed: bool,
-    ) {
-        if !self.trigger_runtime.module_listens(EVENT_DEPLOYED) {
-            return;
+        before: Option<TargetKind>,
+    ) -> Option<Self> {
+        if !trigger_runtime.module_listens(EVENT_TARGET_CHANGED) {
+            return None;
         }
-        let event = ModuleEvent {
+        let now = entities.get(subject)?.attack_target.target();
+        if now == before {
+            return None;
+        }
+        let (other, cell) = target_fields(entities, now);
+        Some(Self {
+            other,
+            cell,
+            ..Self::new(EVENT_TARGET_CHANGED, subject)
+        })
+    }
+
+    /// `Deployed` on `subject` (module docs): `deployed` false for an
+    /// undeploy; `became` the object it turned into. The deploy and undeploy
+    /// sites raise it (`Simulation::raise_module_event`): a DeploysInto
+    /// unit's deploy and a building's undeploy (`world_spawn`), an
+    /// infantryman's (`infantry_action`) and a simple deployer's
+    /// (`unit_simple_deploy`).
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(crate) fn deployed(subject: u64, became: Option<u64>, deployed: bool) -> Self {
+        Self {
             other: became.unwrap_or(0),
             value: i64::from(deployed),
-            ..ModuleEvent::new(EVENT_DEPLOYED, subject)
-        };
-        self.raise_module_event(rules, frame_effects, event);
-    }
-
-    /// `Promoted` on `subject`, `rank` 1 veteran or 2 elite.
-    pub(crate) fn raise_module_promoted(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-        subject: u64,
-        rank: i64,
-    ) {
-        if !self.trigger_runtime.module_listens(EVENT_PROMOTED) {
-            return;
+            ..Self::new(EVENT_DEPLOYED, subject)
         }
-        let event = ModuleEvent {
-            value: rank,
-            ..ModuleEvent::new(EVENT_PROMOTED, subject)
-        };
-        self.raise_module_event(rules, frame_effects, event);
     }
 
-    /// `Cloaked` (`cloaked`) or `Decloaked` on `subject`.
-    pub(crate) fn raise_module_cloak_edge(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-        subject: u64,
-        cloaked: bool,
-    ) {
+    /// `Promoted` on `subject`, `rank` 1 veteran or 2 elite. The rank sample
+    /// (`0x006FA054`, Ares `1004F2E0`) raises it
+    /// (`Simulation::raise_module_event`).
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(crate) fn promoted(subject: u64, rank: i64) -> Self {
+        Self {
+            value: rank,
+            ..Self::new(EVENT_PROMOTED, subject)
+        }
+    }
+
+    /// `Cloaked` (`cloaked`) or `Decloaked` on `subject`. The cloak tick
+    /// raises it (`Simulation::raise_module_event`) when a cloak completes
+    /// (`0x006FBA98`; a building's fade stage 15, `0x00454E7F`) or an
+    /// uncloak does.
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(crate) fn cloak_edge(subject: u64, cloaked: bool) -> Self {
         let kind = if cloaked {
             EVENT_CLOAKED
         } else {
             EVENT_DECLOAKED
         };
-        if !self.trigger_runtime.module_listens(kind) {
-            return;
-        }
-        self.raise_module_event(rules, frame_effects, ModuleEvent::new(kind, subject));
+        Self::new(kind, subject)
     }
 }

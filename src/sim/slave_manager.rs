@@ -80,6 +80,7 @@ use std::collections::BTreeMap;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -505,69 +506,109 @@ fn cell_distance(dx: i16, dy: i16) -> i32 {
     i32::from(length as i16)
 }
 
+/// The manager `TechnoClass::Init_Managers @ 0x006F4020..0x006F4077` gives
+/// an `Enslaves=` master, as [`slave_manager_plan`] answers it. Its
+/// constructor (`0x006AF1A0`) constructs `count` slaves of `slave_type` for
+/// the master's house at the master's cell, body facing and height (each
+/// the TechnoClass constructor's Scenario draw), left in limbo with the
+/// master as their SlaveOwner. The caller
+/// (`Simulation::commit_constructor_owned_techno_children`) makes each
+/// construction in order (`construct_resolved_object_limbo_at_height`) and
+/// hands its answer to [`Self::add_slave`], then installs the manager
+/// ([`Self::install`]).
+pub(crate) struct SlaveManagerPlan<'r> {
+    master: u64,
+    /// The `Enslaves=` type.
+    pub(crate) slave_type: &'r ObjectType,
+    /// `SlavesNumber`, at least 0.
+    pub(crate) count: i32,
+    /// The master's house.
+    pub(crate) owner: InternedId,
+    /// The master's cell.
+    pub(crate) cell: (u16, u16),
+    /// The master's body facing.
+    pub(crate) facing: u8,
+    /// The master's height.
+    pub(crate) z: u8,
+    regen_rate: i32,
+    reload_rate: i32,
+    /// Each construction's answer, in order.
+    slaves: Vec<Option<u64>>,
+}
+
+/// `TechnoClass::Init_Managers @ 0x006F4020..0x006F4077` for `master`: the
+/// manager its `Enslaves=` type gets ([`SlaveManagerPlan`]), or `None`, and
+/// no manager, without the master, its `Enslaves=` key or that InfantryType.
+/// Runs after the master's own constructor, in the constructor-owned
+/// children order.
+#[must_use = "construct each slave (construct_resolved_object_limbo_at_height), add_slave, install"]
+pub(crate) fn slave_manager_plan<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    master: u64,
+    rules: &'r RuleSet,
+) -> Option<SlaveManagerPlan<'r>> {
+    let parent = entities.get(master)?;
+    let object = entity_object_type(interner, parent, rules)?;
+    let slave_type = object.enslaves.as_deref()?;
+    // Enslaves714DD7 uses InfantryType reader67BAC0.
+    let slave_type = rules.object_in_category(
+        crate::rules::object_type::ObjectCategory::Infantry,
+        slave_type,
+    )?;
+    let count = object.slaves_number.max(0);
+    Some(SlaveManagerPlan {
+        master,
+        slave_type,
+        count,
+        owner: parent.owner(),
+        cell: (parent.position.rx(), parent.position.ry()),
+        facing: parent.body_facing_byte(session.binary_frame()),
+        z: parent.position.z(),
+        regen_rate: object.slave_regen_rate,
+        reload_rate: object.slave_reload_rate,
+        slaves: Vec::with_capacity(count as usize),
+    })
+}
+
+impl SlaveManagerPlan<'_> {
+    /// One construction's answer, in order: its node, and a constructed
+    /// slave takes the master as its SlaveOwner. A refused construction
+    /// keeps its node ([`SlaveManager::new`]).
+    pub(crate) fn add_slave(&mut self, entities: &mut EntityStore, slave: Option<u64>) {
+        if let Some(entity) = slave.and_then(|slave| entities.get_mut(slave)) {
+            entity.seldom.slave.owner = Some(self.master);
+        }
+        self.slaves.push(slave);
+    }
+
+    /// The constructor's (`0x006AF1A0`) manager over the answers
+    /// [`Self::add_slave`] took, installed on the master.
+    pub(crate) fn install(
+        self,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut StringInterner,
+        session: &ScenarioSession,
+    ) {
+        let slave_type = interner.intern(&self.slave_type.id);
+        let now = Simulation::now_frame(session);
+        substrate.install_slave_manager_record(
+            self.master,
+            SlaveManager::new(
+                slave_type,
+                self.slaves,
+                self.regen_rate,
+                self.reload_rate,
+                now,
+            ),
+        );
+    }
+}
+
 impl Simulation {
     fn now_frame(session: &ScenarioSession) -> i32 {
         session.binary_frame() as i32
-    }
-
-    /// `TechnoClass::Init_Managers @ 0x006F4020..0x006F4077`: an `Enslaves=`
-    /// type gets its manager (`0x006AF1A0`): `SlavesNumber` slaves of the
-    /// `Enslaves=` type for the master's house, each constructed (the
-    /// TechnoClass constructor's Scenario draw) and left in limbo with the
-    /// master as its SlaveOwner. Runs after the master's own constructor, in
-    /// the constructor-owned children order.
-    pub(crate) fn create_slave_manager(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some((slave_type, count, regen, reload, owner, cell, facing, z)) =
-            self.substrate.entities.get(master).and_then(|parent| {
-                let object = entity_object_type(&self.interner, parent, rules)?;
-                let slave_type = object.enslaves.as_deref()?;
-                // Enslaves714DD7 uses InfantryType reader67BAC0.
-                let slave_object = rules.object_in_category(
-                    crate::rules::object_type::ObjectCategory::Infantry,
-                    slave_type,
-                )?;
-                Some((
-                    slave_object,
-                    object.slaves_number.max(0),
-                    object.slave_regen_rate,
-                    object.slave_reload_rate,
-                    parent.owner(),
-                    (parent.position.rx(), parent.position.ry()),
-                    parent.body_facing_byte(self.session.binary_frame()),
-                    parent.position.z(),
-                ))
-            })
-        else {
-            return;
-        };
-        let mut slaves = Vec::with_capacity(count as usize);
-        for _ in 0..count {
-            let slave = self.construct_resolved_object_limbo_at_height(
-                slave_type,
-                owner,
-                cell.0,
-                cell.1,
-                facing,
-                z,
-                rules,
-                frame_effects,
-            );
-            if let Some(entity) = slave.and_then(|slave| self.substrate.entities.get_mut(slave)) {
-                entity.seldom.slave.owner = Some(master);
-            }
-            slaves.push(slave);
-        }
-        let slave_type = self.interner.intern(&slave_type.id);
-        let now = Self::now_frame(&self.session);
-        self.substrate.install_slave_manager_record(
-            master,
-            SlaveManager::new(slave_type, slaves, regen, reload, now),
-        );
     }
 
     /// `SlaveManagerClass::AI @ 0x006AF5F0`, from the master's TechnoClass::AI
@@ -590,49 +631,28 @@ impl Simulation {
         }
         self.substrate
             .update_slave_manager(master, |manager| manager.ai_timer.start(now, 10));
-        self.slave_ai_update(master, rules, registry, frame_effects)?;
-        self.slave_manager_step(master, rules, registry, frame_effects)?;
-        Ok(())
-    }
-
-    /// `SlaveManagerClass::AI_Update @ 0x006AF6C0`: each node in order.
-    pub(crate) fn slave_ai_update(
-        &mut self,
-        master: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), TiberiumImageError> {
+        // `SlaveManagerClass::AI_Update @ 0x006AF6C0`: each node in order.
         let count = self
             .substrate
             .slave_manager(master)
             .map_or(0, |m| m.nodes.len());
         for index in 0..count {
-            let Some(manager) = self.substrate.slave_manager(master) else {
-                return Ok(());
+            let Some(mut node) = slave_ai_node(&self.substrate, master, index, now) else {
+                break;
             };
-            let Some(mut node) = manager.nodes.get(index).copied() else {
-                return Ok(());
-            };
-            let regen_rate = manager.regen_rate;
-            // 0x006AF6EB..0x006AF724: a node whose slave is gone is lost.
-            if node.slave.is_none() && node.state != SlaveState::Dead {
-                node.state = SlaveState::Dead;
-                node.timer.start(Self::now_frame(&self.session), regen_rate);
-            }
             let result = self.slave_node_step(master, &mut node, rules, registry, frame_effects);
-            self.substrate.update_slave_manager(master, |manager| {
-                if let Some(slot) = manager.nodes.get_mut(index) {
-                    *slot = node;
-                }
-            });
+            store_slave_node(&mut self.substrate, master, index, node);
             // Preserve this node's writes preceding a failed native image
             // read, but stop before the next node or the manager's own AI.
             result?;
         }
+        self.slave_manager_step(master, rules, registry, frame_effects)?;
         Ok(())
     }
 
+    /// One node's step in AI_Update (`0x006AF6C0`), on the copy
+    /// [`slave_ai_node`] answers; [`Self::slave_manager_ai`] stores it back
+    /// ([`store_slave_node`]) afterwards, after an error too.
     fn slave_node_step(
         &mut self,
         master: u64,
@@ -860,6 +880,38 @@ impl Simulation {
         }
         Ok(())
     }
+}
+
+/// AI_Update's (`0x006AF6C0`) copy of node `index` of `master`'s manager at
+/// `now`, which [`Simulation::slave_manager_ai`] steps
+/// ([`Simulation::slave_node_step`]) and then stores back
+/// ([`store_slave_node`]); `None`, which ends the walk, once the manager or
+/// the node is gone.
+#[must_use = "the node owes slave_node_step, then store_slave_node"]
+fn slave_ai_node(
+    substrate: &ObjectSubstrate,
+    master: u64,
+    index: usize,
+    now: i32,
+) -> Option<SlaveNode> {
+    let manager = substrate.slave_manager(master)?;
+    let mut node = manager.nodes.get(index).copied()?;
+    // 0x006AF6EB..0x006AF724: a node whose slave is gone is lost.
+    if node.slave.is_none() && node.state != SlaveState::Dead {
+        node.state = SlaveState::Dead;
+        node.timer.start(now, manager.regen_rate);
+    }
+    Some(node)
+}
+
+/// AI_Update's write of node `index` back to `master`'s manager after its
+/// step ([`slave_ai_node`]).
+fn store_slave_node(substrate: &mut ObjectSubstrate, master: u64, index: usize, node: SlaveNode) {
+    substrate.update_slave_manager(master, |manager| {
+        if let Some(slot) = manager.nodes.get_mut(index) {
+            *slot = node;
+        }
+    });
 }
 
 /// AI_Update state 4 (`0x006AF9FE..0x006AFCD4`).

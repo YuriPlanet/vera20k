@@ -1001,7 +1001,9 @@ impl Run<'_, '_, '_, '_> {
             self.ctx.rules,
             &removed,
         );
-        sim.raise_modifiers_expired(self.ctx.rules, self.ctx.frame_effects, &removed);
+        for event in super::ModuleEvent::modifiers_expired(&removed) {
+            sim.raise_module_event(self.ctx.rules, self.ctx.frame_effects, event);
+        }
         Ok(0)
     }
 
@@ -1719,8 +1721,9 @@ impl Run<'_, '_, '_, '_> {
             );
         }
         // Wasm module `Birth` (appendix 4.3) for the object it made.
+        let birth = super::ModuleEvent::birth(placed, None);
         self.sim
-            .raise_module_birth(rules, self.ctx.frame_effects, placed, None);
+            .raise_module_event(rules, self.ctx.frame_effects, birth);
         Ok(placed as i64)
     }
 

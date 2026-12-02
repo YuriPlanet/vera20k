@@ -133,6 +133,7 @@ use crate::sim::combat::gattling::gattling_update;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -420,7 +421,14 @@ impl Simulation {
                             assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
                         }
                         // Wasm module `TargetChanged` (`ext_modules::control`).
-                        self.raise_module_target_changed(rules, effects, firer, before);
+                        if let Some(event) = ModuleEvent::target_changed(
+                            &self.trigger_runtime,
+                            &self.substrate.entities,
+                            firer,
+                            before,
+                        ) {
+                            self.raise_module_event(rules, effects, event);
+                        }
                         Some(bunker)
                     }
                     _ => Some(id),

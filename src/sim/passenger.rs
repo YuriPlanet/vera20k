@@ -91,6 +91,7 @@ use crate::sim::ares_garrison::ares_occupier_entered;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::refresh_garrison_anims;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::refresh_spatial_threat;
@@ -600,7 +601,9 @@ impl Simulation {
         if self.trigger_runtime.module_listens(EVENT_TRANSPORT_ENTERED)
             || self.trigger_runtime.module_listens(EVENT_PASSENGER_ADDED)
         {
-            self.raise_module_passengers_added(rules, context.effects(), carrier, head_first);
+            for event in ModuleEvent::passengers_added(carrier, head_first) {
+                self.raise_module_event(rules, context.effects(), event);
+            }
         }
         true
     }
@@ -1760,7 +1763,9 @@ pub fn add_garrison_occupant(
     );
     // Wasm module `TransportEntered` and `PassengerAdded` in their garrison
     // form (RFC 0001 appendix 4.3, `value2` 1).
-    sim.raise_module_garrison_entered(rules, effects, building_id, pax_id, count);
+    for event in ModuleEvent::garrison_entered(building_id, pax_id, count) {
+        sim.raise_module_event(rules, effects, event);
+    }
     if count == 1 {
         let type_id = sim
             .substrate

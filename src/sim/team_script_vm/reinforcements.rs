@@ -17,6 +17,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::houses::Houses;
@@ -406,7 +407,8 @@ impl Simulation {
                     );
                     // Wasm module `Birth` (RFC 0001 appendix 4.3), the
                     // building it left as producer.
-                    self.raise_module_birth(rules, effects, member, Some(receiver));
+                    let birth = ModuleEvent::birth(member, Some(receiver));
+                    self.raise_module_event(rules, effects, birth);
                     placed_any = true;
                 } else {
                     //65DB07 invokes the scalar destructor, not UnInit or
@@ -767,7 +769,7 @@ impl Simulation {
             let _ = self.substrate.mission_commence_exact(member, frame);
             // Wasm module `Birth` (RFC 0001 appendix 4.3), once the member
             // has commenced its warp in.
-            self.raise_module_birth(rules, effects, member, None);
+            self.raise_module_event(rules, effects, ModuleEvent::birth(member, None));
         }
         let review = team_type_house(
             &self.interner,
@@ -1486,7 +1488,7 @@ impl Simulation {
                 if placed {
                     // Wasm module `Birth` (RFC 0001 appendix 4.3), after
                     // 65E010 placed the member (outside the A8E7AC scope).
-                    self.raise_module_birth(rules, effects, member, None);
+                    self.raise_module_event(rules, effects, ModuleEvent::birth(member, None));
                     placed_any = true;
                     break;
                 }

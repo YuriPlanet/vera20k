@@ -34,6 +34,7 @@ use crate::sim::cell_neighbors::foot_neighbors_after_owner_change;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_after_owner_change;
 use crate::sim::house_threat::spatial_threat_before_owner_change;
@@ -1653,7 +1654,15 @@ impl Simulation {
         }
         // Wasm module `HouseTransferred` (RFC 0001 appendix 4.3), after the
         // transfer completed.
-        self.raise_module_house_transferred(rules, effects, stable_id, old_owner, mind_control);
+        if let Some(event) = ModuleEvent::house_transferred(
+            &self.trigger_runtime,
+            &self.houses,
+            stable_id,
+            old_owner,
+            mind_control,
+        ) {
+            self.raise_module_event(rules, effects, event);
+        }
     }
 
     /// `BuildingClass::ChangeOwner @ 0x00448260`'s docked objects
