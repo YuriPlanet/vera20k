@@ -64,10 +64,10 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `43CA80` | BuildingClass_ReceivedRadioCommand_DockUnloadCell | `10014540` | 早已移植 |
 | `43FD2C` | BuildingClass_Update_ProduceCash | `100146E0` | ported: `credit_income::produce_cash_step` |
 | `44019D` | BuildingClass_Update_Battery | `10014690` | 早已移植 |
-| `4409F4` | BuildingClass_Put_ProduceCash | `10014490` | ported: the upgrade's cash timer starts at Put for its `ProduceCashDelay` (`credit_income::ares_produce_cash_on_put`), then the factory plans of the upgrade being put, by its own type and Country, not the host's (`try_install_building_upgrade`) |
+| `4409F4` | BuildingClass_Put_ProduceCash | `10014490` | 移植：升级的现金计时器在 Put 时按其 `ProduceCashDelay` 启动（`credit_income::ares_produce_cash_on_put`），随后处理正在放置的升级的工厂计划，按其自身类型和 Country，而不是宿主的（`try_install_building_upgrade`） |
 | `440C08` | BuildingClass_Put_AIBaseNormal | `10014460` | 早已移植 |
 | `44266B` | BuildingClass_ReceiveDamage_Destroyed | `10014520` | 移植：受损建筑在 DestructionEffects ([ares-warhead-residuals.md](ares-warhead-residuals.md)) 之后运行 `building_death_announcement` |
-| `444D26` | BuildingClass_KickOutUnit_ArmoryExitBug | `10014100` | ported: an Armory's exit takes the Hospital post (`production_queue::ExitProducer`) |
+| `444D26` | BuildingClass_KickOutUnit_ArmoryExitBug | `10014100` | 移植：军械库的出口走 Hospital 岗位（`production_queue::ExitProducer`） |
 | `445A72` | BuildingClass_Remove_AIBaseNormal | `10014580` | 早已移植 |
 | `4467D6` | BuildingClass_Place_NeedsEngineer | `100143C0` | 移植：未设计的 NeedsEngineer 在开头算作 Powered (`anim_power_policy`) |
 | `446E9F` | BuildingClass_Place_FreeUnit_Mission | `10014390` | 移植：Area_Guard 上诞生了一个非收割机 FreeUnit (`production_refinery`) |
@@ -75,15 +75,15 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `4482BD` | BuildingClass_ChangeOwnership_ProduceCash | `10013D40` | ported: `credit_income::produce_cash_on_owner_change` |
 | `44840B` | BuildingClass_ChangeOwnership_Tech | `10013E40` | 早已移植 |
 | `44BB1B` | BuildingClass_Mi_Repair_Promote | `10014170` | 不适用：军械库晋升部门的空实习警卫，VERA 不移植 |
-| `44C844` | BuildingClass_MissionRepair_Reload | `10014190` | ported: per-docker reload timers (BuildingExt DockReloadTimers) and TechnoType `ReloadRate` (`sim::docking::airfield_reload`); a slot Ares never wrote reads 0 |
+| `44C844` | BuildingClass_MissionRepair_Reload | `10014190` | 移植：每个泊位的重装计时器（BuildingExt DockReloadTimers）与 TechnoType 的 `ReloadRate`（`sim::docking::airfield_reload`）；Ares 从未写入的槽位读作 0 |
 | `44D4CA` | BuildingClass_Mi_Missile_NoReport | `10014130` | 早已移植 |
 | `44D755` | BuildingClass_GetPipFillLevel_Tiberium | `10013FD0` | 剩余：存储点数 (ares-tiberium.md) |
 | `44D760` | BuildingClass_Destroyed_UnitLost | `10013F10` | ported: building `EVA.Lost` (`combat::ares_building_lost_event`) |
-| `44D8A1` | BuildingClass_UnloadPassengers_Unload | `100145B0` | ported: Hospital/Armory Mission_Unload kicks out the first passenger (`building_missions::mission_unload`) |
+| `44D8A1` | BuildingClass_UnloadPassengers_Unload | `100145B0` | 移植：医院/军械库的 Mission_Unload 会踢出第一名乘客（`building_missions::mission_unload`） |
 | `44E855` | BuildingClass_PowerProduced_EMP | `10014440` | 移植：EMP 工厂不输出电力 (`power_system`) |
 | `4509B4` | BuildingClass_UpdateRepair_Funds | `10014630` | 早已移植 |
 | `451A54` | BuildingClass_PlayAnim_NeedsEngineer | `10014400` | 移植：新插槽动画相同 (`building_art`) |
-| `4521C8` | BuildingClass_Disable_Temporal_Factories | `10013FA0` | ported: `ObjectSubstrate::set_building_online_for_temporal` queues the refresh, run before the factory sweep (`Simulation::ares_refresh_temporal_factories`) |
+| `4521C8` | BuildingClass_Disable_Temporal_Factories | `10013FA0` | 移植：`ObjectSubstrate::set_building_online_for_temporal` 排队刷新，在工厂清扫之前运行（`Simulation::ares_refresh_temporal_factories`） |
 | `452210` | BuildingClass_Enable_TogglePower | `10013FB0` | 移植：临时释放会恢复它，而不是强制锁定 |
 | `452218` | BuildingClass_Enable_Temporal_Factories | `10013FA0` | 移植：与`4521C8`。 LetGo (0x71ABC0) 从大约 15 个无规则调用站点运行，因此刷新等待扫描；之间的队列顺序读取旧的保留 |
 | `452287` | BuildingClass_GoOnline_TogglePower | `10014090` | 移植：GoOnline 记录 TogglePower_HasPower (`building_power`) |
@@ -143,7 +143,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `4F7870` | HouseClass_CanBuild | `10024090` | 早已移植 |
 | `4F8440` | HouseClass_Update_TogglePower | `10024B40` | 早已移植 |
 | `4F8B08` | HouseClass_Update_DamageDelay | `100247A0` | 早已移植 |
-| `4F8C23` | HouseClass_Update_SilosNeededEVA | `10024AE0` | ported: the EVA line (`sim::house_eva`); residual: the `Message.SilosNeeded` text (presentation) |
+| `4F8C23` | HouseClass_Update_SilosNeededEVA | `10024AE0` | 移植：EVA 行（`sim::house_eva`）；残留：`Message.SilosNeeded` 文本（表现层） |
 | `4F8EBD` | HouseClass_Update_HasBeenDefeated | `10024990` | 早已移植 |
 | `4F9610` | HouseClass_GiveTiberium_Storage | `10024290` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `4FC731` | HouseClass_DestroyAll_ReturnStructures | `10024150` | 早已移植 |
@@ -179,13 +179,13 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `444131` | BuildingClass_KickOutUnit_InfantryType | `10024DA0` | 移植：释放步兵槽位（相同） |
 | `44531F` | BuildingClass_KickOutUnit_BuildingType | `10024D80` | 不适用：无法访问，退出将 0x44531B 比较读取设置为 -1（位于 0x444F3F） |
 | `4502F4` | BuildingClass_Update_Factory | `10024E00` | ported: serial AI queues under `AllowParallelAIQueues=no` (`factory_ai::parallel_start_allowed`, `RuleSet::serial_ai_queues_act`) |
-| `4CA07A` | FactoryClass_AbandonProduction | `10024EE0` | ported: any factory's abandoned product frees its slot (`factory_lifecycle::settle_abandoned`) |
+| `4CA07A` | FactoryClass_AbandonProduction | `10024EE0` | 移植：任何工厂被放弃的产品都会释放其槽位（`factory_lifecycle::settle_abandoned`） |
 | `509140` | HouseClass_Update_Factories_Queues | `10025100` | 移植：建筑类型更新还刷新了战斗（防御）队列（`update_factory_queue`）；侧边栏重绘标志是演示 |
 | `50B370` | HouseClass_ShouldDisableCameo | `10024F80` | 移植：替换每个调用者的 CheckBuildLimit（BuildLimitRemaining 减去队列，持有的对象计数一次，AirportBound 限制继续到 BuildLimit，一个可用的工厂） |
-| `535DB6` | SetStructureTabCommandClass_Execute_Power | `10025150` | ported: the structure-tab hotkey asks a powered factory (`dispatch::ready_tab_factory`) |
-| `535E76` | SetDefenseTabCommandClass_Execute_Power | `10025130` | ported: the defense-tab hotkey asks a powered factory (`dispatch::ready_tab_factory`) |
-| `6A9822` | StripClass_Draw_Power | `100251D0` | ported: a finished building shows Ready only while `FindFactory(1, 1)` finds a powered factory (`SidebarProjectionState::factory_statuses`) |
-| `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` | ported: the cameo click asks `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` and ends silently with only unpowered factories (`dispatch::ready_cameo_factory`, `production::ares_object_factory`) |
+| `535DB6` | SetStructureTabCommandClass_Execute_Power | `10025150` | 移植：建筑标签页热键会询问已通电的工厂（`dispatch::ready_tab_factory`） |
+| `535E76` | SetDefenseTabCommandClass_Execute_Power | `10025130` | 移植：防御标签页热键会询问已通电的工厂（`dispatch::ready_tab_factory`） |
+| `6A9822` | StripClass_Draw_Power | `100251D0` | 移植：完成的建筑只有在 `FindFactory(1, 1)` 找到已通电工厂时才显示 Ready（`SidebarProjectionState::factory_statuses`） |
+| `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` | 移植：点击图标会询问 `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)`，只有未通电工厂时静默结束（`dispatch::ready_cameo_factory`、`production::ares_object_factory`） |
 
 ### House/Hooks.Academy.cpp
 
@@ -214,7 +214,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 |---|---|---|---|
 | `4F6532` | HouseClass_CTOR | `100230E0` | 不适用：HouseExt 分配；Ares之家状态住在`HouseState` |
 | `4F7371` | HouseClass_DTOR | `10023100` | 不适用：HouseExt 版本 |
-| `50114D` | HouseClass_InitFromINI | `10023140` | ported: a map house section's `Degrades=` (`HouseState::read_ares_degrades`), overriding the country's in the degrade update |
+| `50114D` | HouseClass_InitFromINI | `10023140` | 移植：地图阵营段的 `Degrades=`（`HouseState::read_ares_degrades`），在降级更新中覆盖国家的设置 |
 | `503040` | HouseClass_SaveLoad_Prefix | `10023230` | 不适用：ExtMap流前缀； VERA 序列化`HouseState` |
 | `504069` | HouseClass_Load_Suffix | `10023160` | 不适用：ExtMap加载后缀 |
 | `504080` | HouseClass_SaveLoad_Prefix | `10023230` | 不适用：ExtMap 流前缀 |
@@ -280,7 +280,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `51E5BB` | InfantryClass_GetActionOnObject_MultiEngineerA | `10025540` | 早已移植 |
 | `51E5E1` | InfantryClass_GetActionOnObject_MultiEngineerB | `10025550` | 早已移植 |
 | `51E635` | InfantryClass_GetActionOnObject_EngineerOverFriendlyBuilding | `10025420` | 早已移植 |
-| `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` | ported: a Crazy Ivan over an allied Grinder answers Grind (mission Eaten) unless the force-fire key is down (`context_order::ares_ivan_grinds`) |
+| `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` | 移植：疯子伊万位于盟友研磨机上方时，除非按下强制开火键，否则回答 Grind（任务 Eaten）（`context_order::ares_ivan_grinds`） |
 | `5201CC` | InfantryClass_UpdatePanic_ProneWater | `100256F0` | 移植：在海滩/水上不会出现恐慌 (`infantry_fear_turn`) |
 
 ### Infantry/Hooks.Doggie.cpp
@@ -305,7 +305,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 
 | 钩子 | 名称 | Ares.dll |状态 |
 |---|---|---|---|
-| `43BE50` | BuildingClass_DTOR_HasAnySW | `10034980` | equivalent: the destructor's Update_Owned_Supers already uses `provided_supers` (`world::lifecycle`) |
+| `43BE50` | BuildingClass_DTOR_HasAnySW | `10034980` | 等效：析构函数的 Update_Owned_Supers 已经使用 `provided_supers`（`world::lifecycle`） |
 | `4463F0` | BuildingClass_Place_SuperWeaponAnimsA | `10034A60` | 早已移植 |
 | `44656D` | BuildingClass_Place_SuperWeaponAnimsB | `10034AE0` | 等效：跳过原版第二个循环 (`open_super_weapon_anims`) |
 | `4468F4` | BuildingClass_Place_AnnounceSW | `100349D0` | 早已移植 |
@@ -314,11 +314,11 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `451132` | BuildingClass_ProcessAnims_SuperWeaponsB | `10034B60` | 等效：跳过原版第二遍 |
 | `457630` | BuildingClass_SWAvailable | `10034BB0` | 早已移植 |
 | `457690` | BuildingClass_SW2Available | `10034B70` | 早已移植 |
-| `4AC20C` | DisplayClass_LeftMouseButtonUp | `10034BF0` | ported: with the Ares superweapons on, an Ares action names the armed type, a stock action names it only when it is the armed type's `Action=`, and anything else names none (`commands::special_place_type`) |
+| `4AC20C` | DisplayClass_LeftMouseButtonUp | `10034BF0` | 移植：开启 Ares 超级武器时，Ares 动作会指出已武装的类型，原版动作仅当它是已武装类型的 `Action=` 时才指出，其他情况不指出（`commands::special_place_type`） |
 | `4F9004` | HouseClass_Update_TrySWFire | `10034CD0` | 早已移植 |
 | `4FAE72` | HouseClass_SWFire_PreDependent | `10034C90` | 早已移植 |
-| `4FAF2A` | HouseClass_SWDefendAgainst_Aborted | `10034C70` | ported: a still-charged Super alerts no house (`superweapon::fire`) |
-| `50CFAA` | HouseClass_PickOffensiveSWTarget | `10034C50` | ported: a cloaked rally target is skipped without its draw (`ai_fire::pick_best_rally_target`) |
+| `4FAF2A` | HouseClass_SWDefendAgainst_Aborted | `10034C70` | 移植：仍在充能的超级武器不会警告任何阵营（`superweapon::fire`） |
+| `50CFAA` | HouseClass_PickOffensiveSWTarget | `10034C50` | 移植：被隐形的集结目标会在不绘制的情况下跳过（`ai_fire::pick_best_rally_target`） |
 | `653B3A` | RadarClass_GetMouseAction_CustomSWAction | `10034D00` | 早已移植 |
 | `6A932B` | StripClass_GetTip_MoneySW | `10034F80` | 剩余：Money SW 工具提示文本（演示文稿） |
 | `6A99B7` | StripClass_Draw_SuperDarken | `10034EF0` | 早已移植 |
@@ -340,4 +340,4 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告电�
 | `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | 等效：自定义 SW `Type=` 名称在 SuperWeaponType 读取器中解析 |
 | `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | 剩余：ICBM 木箱还带有Ares核型 SW（休眠：原版 NukeSpecial 具有 Action=Nuke） |
 | `6CEF84` | SuperWeaponTypeClass_GetAction | `10035A40` | 早已移植 |
-| `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | ported: `SW.TimerVisibility` (`AresSuperWeaponPresentation`) through IsTimerVisible `10032E80` (`sim::superweapon::ares_timer_visible`), asked before the timer lines (`app/presentation/super_timers.rs`) |
+| `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | 移植：通过 IsTimerVisible `10032E80` 提供的 `SW.TimerVisibility`（`AresSuperWeaponPresentation`）（`sim::superweapon::ares_timer_visible`），在计时器线之前询问（`app/presentation/super_timers.rs`） |
