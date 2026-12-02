@@ -3,7 +3,6 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::update_ares_attach_effects;
-use crate::sim::powered_unit::techno_reactivate;
 use crate::sim::world::building_spotlight;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::take_looks;
@@ -499,32 +498,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         )
         .is_none()
     );
-    techno_reactivate(
-        restored.playfield_bounds(),
-        restored.playfield_size_height(),
-        &mut restored.substrate,
-        &mut restored.interner,
-        &mut restored.terrain_objects,
-        &restored.session,
-        &restored.debug_tools,
-        &restored.object_placement_scope,
-        &mut restored.scenario_rng,
-        &mut restored.native_unique_ids,
-        &restored.fog,
-        &restored.house_alliances,
-        &mut restored.lifecycle_test_events,
-        &mut restored.sound_events,
-        &mut restored.projectiles,
-        &mut restored.waves,
-        &restored.team_script_vm,
-        &restored.houses,
-        &restored.map,
-        &restored.ares_firestorm,
-        &restored.ares_tunnels,
-        &restored.trigger_runtime,
-        foot_id,
-        &rules,
-    );
+    restored.techno_reactivate(foot_id, &rules);
     restored.apply_call_follow_ups(&rules, &mut FrameEffects::empty());
     let recreated = restored
         .entities()

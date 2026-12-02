@@ -377,6 +377,17 @@ pub(crate) enum CallFollowUp {
     /// callee made on `id` as its last act, or before the tech recheck it
     /// then requests ([`CallFollowUp::TechRecheck`]).
     Reactivate { id: u64 },
+    /// The rest of `TechnoClass::Reactivate` after ResetOrdersToGuard
+    /// ([`crate::sim::powered_unit::techno_reactivate_tail`]): Power_On, the
+    /// sound and the latch (`0x0070FC00..0x0070FC7A`), and Ares's light and
+    /// factory queues when it was offline, behind ResetOrdersToGuard's notes,
+    /// which gamemd makes before Power_On. `placement_depth` is the
+    /// IKnowWhatImDoing mutex when Reactivate began.
+    ReactivateTail {
+        id: u64,
+        was_offline: bool,
+        placement_depth: u32,
+    },
     /// The tech-tree recheck (House `+0x1FC`,
     /// [`HouseState::request_tech_recheck`](crate::sim::house_state::HouseState::request_tech_recheck))
     /// Ares's EMP recovery (`1004B528..575`) requests from `house` after
@@ -758,6 +769,7 @@ impl CallFollowUp {
             | Self::ResetSlaves { master: id }
             | Self::Deactivate { id }
             | Self::Reactivate { id }
+            | Self::ReactivateTail { id, .. }
             | Self::HospitalExit { building: id, .. }
             | Self::AssignMission { id, .. }
             | Self::MissionTimer { id, .. }
@@ -1196,6 +1208,11 @@ impl Simulation {
                 }
                 CallFollowUp::Deactivate { id } => self.techno_deactivate(id, rules, frame_effects),
                 CallFollowUp::Reactivate { id } => self.techno_reactivate(id, rules),
+                CallFollowUp::ReactivateTail {
+                    id,
+                    was_offline,
+                    placement_depth,
+                } => self.techno_reactivate_tail(id, was_offline, placement_depth, rules),
                 CallFollowUp::TechRecheck { house } => {
                     if let Some(house) = self.houses.get_mut(&house) {
                         house.request_tech_recheck();

@@ -429,7 +429,7 @@ pub(super) fn dispatch(
     }
     let delay = match current {
         Some(MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard) => {
-            let delay = mission_guard(
+            let visit = mission_guard(
                 &mut sim.substrate,
                 &sim.interner,
                 &sim.terrain_objects,
@@ -449,7 +449,27 @@ pub(super) fn dispatch(
                 ctx,
             );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            delay
+            match visit {
+                GuardVisit::Done(delay) => delay,
+                GuardVisit::RateTail => {
+                    let delay = mission_guard_rate_tail(
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &sim.house_alliances,
+                        &mut sim.lifecycle_test_events,
+                        &sim.houses,
+                        &sim.map,
+                        &sim.ares_tunnels,
+                        id,
+                        rules,
+                    );
+                    sim.apply_call_follow_ups(rules, &mut ctx.effects);
+                    delay
+                }
+            }
         }
         Some(MissionType::Attack) => mission_attack(sim, id, rules, ctx, bridge_state_changed),
         Some(MissionType::Construction) => mission_construction(sim, id, rules, ctx),
@@ -1101,7 +1121,18 @@ fn rate_delay(scenario_rng: &mut SimRng, frames: i32, multiplier: i32) -> i32 {
     base.wrapping_mul(multiplier).wrapping_add(jitter)
 }
 
-/// `BuildingClass::Mission_Guard` (`0x004496B0`).
+/// Where [`mission_guard`] left `BuildingClass::Mission_Guard`.
+enum GuardVisit {
+    /// It returned this delay.
+    Done(i32),
+    /// It goes on to the reload query and the Rate tail
+    /// ([`mission_guard_rate_tail`]) once the notes its bib clear left have
+    /// applied, as gamemd Scatters before them.
+    RateTail,
+}
+
+/// `BuildingClass::Mission_Guard` (`0x004496B0`) up to the reload query
+/// (`0x00449970`).
 fn mission_guard(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -1120,7 +1151,7 @@ fn mission_guard(
     id: u64,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
-) -> i32 {
+) -> GuardVisit {
     // The head (`0x004496C1..0x004496DF`), armed or not, before anything else
     // the handler reads or draws.
     gattling_step(
@@ -1140,10 +1171,10 @@ fn mission_guard(
         &mut ctx.effects,
     );
     let Some(entity) = substrate.entities.get(id) else {
-        return 0;
+        return GuardVisit::Done(0);
     };
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
-        return 0;
+        return GuardVisit::Done(0);
     };
     let current = entity
         .mission
@@ -1169,14 +1200,14 @@ fn mission_guard(
                 MissionType::Attack,
                 rules,
             );
-            return 1;
+            return GuardVisit::Done(1);
         }
         // `0x004497AF..0x004497DA`: the AARate delay.
         let frames = rules.mission_control.aa_rate_frames(current);
-        return rate_delay(&mut *rng, frames, 1);
+        return GuardVisit::Done(rate_delay(&mut *rng, frames, 1));
     }
     if obj.has_stupid_guard_mode {
-        return STUPID_GUARD_DELAY;
+        return GuardVisit::Done(STUPID_GUARD_DELAY);
     }
     let status = entity.mission.handler_state();
     if status == 0
@@ -1256,13 +1287,15 @@ fn mission_guard(
                     session.binary_frame(),
                     &LiveReadyInputProvider { rules },
                 );
-                return 1;
+                return GuardVisit::Done(1);
             }
         }
     }
     //449929..449940: after status1's contact scan, re-read the factory type
     //and clear its bib through the same449540 owner as Unload. Ignore its
     //answer: Guard remains in status1 even when the head is already clear.
+    //The bib's Scatters and its neighbours' pass are notes the dispatch
+    //applies before the tail.
     if status == 1
         && let Some(entity) = substrate.entities.get(id)
         && let Some(object) = interner.object_type(entity.type_ref(), rules)
@@ -1270,12 +1303,6 @@ fn mission_guard(
     {
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let track = crate::sim::movement::factory_exit_track_coordinate(location, object);
-        // Sim-scale deviation (notes wait for the world caller): the bib's
-        // Scatters, and its neighbours' pass, apply when the dispatch's call
-        // returns, after the reload query and the Rate draw
-        // (`0x00449970..0x00449A36`); a weapons factory is no UnitReload
-        // depot in retail rules, and the Scatters' Scenario draws follow the
-        // Rate's.
         clear_factory_exit_bib(
             &substrate.occupancy,
             &substrate.entities,
@@ -1287,6 +1314,36 @@ fn mission_guard(
             rules,
         );
     }
+    GuardVisit::RateTail
+}
+
+/// `BuildingClass::Mission_Guard`'s tail (`0x00449970..0x00449A36`): the
+/// reload query, then the Rate draw.
+fn mission_guard_rate_tail(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_tunnels: &AresTunnels,
+    id: u64,
+    rules: &RuleSet,
+) -> i32 {
+    let Some(entity) = substrate.entities.get(id) else {
+        return 0;
+    };
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
+        return 0;
+    };
+    let current = entity
+        .mission
+        .current()
+        .known()
+        .unwrap_or(MissionType::Guard);
     // `0x00449970..0x004499B5`, reached from every status: a UnitReload
     // type in radio contact (`0x0065AE30`, any slot filled) asks its first
     // contact QUERY_RELOADED 0x1D (vt+0x274, `0x0065ACB0`: slot 0 only, 0

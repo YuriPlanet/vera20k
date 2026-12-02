@@ -1230,6 +1230,80 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
     }
 }
 
+/// Mission_Guard (`0x004496B0`) clears a weapons factory's busy bib
+/// (`0x00449929..0x00449940`) before its Rate tail draws on the Scenario
+/// stream (`0x004499BB..0x00449A36`), so the bib's Scatters draw first.
+/// Every retail war factory keeps HasStupidGuardMode's default, yes, and
+/// returns before the bib (`0x004497F4`); a mod's may not.
+#[test]
+fn a_guarding_war_factory_draws_its_rate_after_clearing_its_bib() {
+    use crate::sim::mission::MissionType;
+    let Some((mut ini, art)) = retail_rules_and_art() else {
+        return;
+    };
+    ini.merge(&IniFile::from_str("[GAWEAP]\nHasStupidGuardMode=no\n"));
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0);
+    let factory = sim
+        .spawn_object("GAWEAP", "Russians", 12, 12, 0, &rules)
+        .unwrap();
+    let now = sim.session.binary_frame();
+    let entity = sim.substrate.entities.get_mut(factory).unwrap();
+    entity.mission.apply_test_fixture(MissionTestFixture {
+        current: MissionId::from_known(MissionType::Guard),
+        suspended: MissionId::NONE,
+        queued: MissionId::NONE,
+        movement_bypass_latch: 0,
+        handler_state: 1,
+        mission_start_frame: now,
+        ai_counter: 0,
+        dispatch_timer: MissionDispatchTimer::at_frame(now),
+    });
+    let track = factory_exit_track_coordinate(
+        ground_pose::position_world_coord(&entity.position),
+        rules.object("GAWEAP").unwrap(),
+    );
+    let head = ((track.x / 256) as u16, (track.y / 256) as u16);
+    for (x, y) in [head, (head.0 + 1, head.1)] {
+        let tank = sim
+            .spawn_object("MTNK", "Russians", x, y, 0, &rules)
+            .unwrap();
+        sim.substrate
+            .entities
+            .get_mut(tank)
+            .unwrap()
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    }
+    let (_, draws) = crate::sim::rng::trace_draws(|| {
+        super::dispatch(
+            &mut sim,
+            factory,
+            &rules,
+            &mut ObjectAiCtx::default(),
+            &mut false,
+        )
+    });
+    let from = |draw: &Value, caller: &str| draw["callers"].as_str().unwrap().contains(caller);
+    let rate = draws
+        .iter()
+        .position(|draw| from(draw, "rate_delay"))
+        .expect("the Rate tail draws");
+    assert!(
+        draws
+            .iter()
+            .any(|draw| from(draw, "apply_left_call_follow_ups")),
+        "the busy exit's Scatters draw"
+    );
+    assert!(
+        draws[rate..]
+            .iter()
+            .all(|draw| !from(draw, "apply_left_call_follow_ups")),
+        "the Scatters draw before the Rate"
+    );
+}
+
 /// Mission_Unload state 2 for a Teleport product (`0x0044DFAD..0x0044E163`):
 /// the retail Chrono Miner takes a Drive piggyback over its Teleport and
 /// leaves the bay on track 0x42, as a Drive product does

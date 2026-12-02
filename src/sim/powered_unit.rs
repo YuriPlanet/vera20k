@@ -196,23 +196,20 @@ impl Simulation {
             .building_powered_center
             .counted = operational;
         if operational {
-            house_gained_powered_center(
+            let reactivated = house_gained_powered_center(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
                 &mut self.substrate,
                 &mut self.interner,
-                &mut self.terrain_objects,
+                &self.terrain_objects,
                 &self.session,
                 &self.debug_tools,
                 &self.object_placement_scope,
                 &mut self.scenario_rng,
-                &mut self.native_unique_ids,
                 &self.fog,
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
                 &self.team_script_vm,
                 &mut self.houses,
                 &self.map,
@@ -224,6 +221,13 @@ impl Simulation {
                 rules,
             );
             self.apply_call_follow_ups(rules, effects);
+            // RobotTanksBackOnline's line, after the last Reactivate.
+            if reactivated {
+                self.sound_events.emit(SimSoundEvent::HouseEva {
+                    owner,
+                    event: EVA_ROBOT_TANKS_BACK_ONLINE,
+                });
+            }
         } else {
             self.house_lost_powered_center(owner, Some(powers_unit), rules, effects);
         }
@@ -262,29 +266,29 @@ impl Simulation {
 }
 
 /// `HouseClass::RobotTanksBackOnline @ 0x0050E010`: the first powered
-/// center Reactivates the house's `unit_type` objects.
+/// center Reactivates the house's `unit_type` objects. Whether one matched,
+/// for its caller to play the EVA line once their notes have applied.
 ///
-/// Sim-scale deviation (notes wait for the world caller): every object
-/// Reactivates, and the EVA line is queued, before the first object's
-/// notes apply; each object's notes act on that object, and the next
-/// Reactivate reads only its own.
+/// Sim-scale deviation (notes wait for the world caller): every object's
+/// vetoes and ResetOrdersToGuard run before the first object's notes and
+/// its [`CallFollowUp::ReactivateTail`] apply; the vetoes read the
+/// object, its passengers, its PoweredBy scan and the house's centers, and
+/// each object's notes act on that object, so the next Reactivate reads
+/// only its own. The EVA line still follows them all.
 fn house_gained_powered_center(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
+    terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     object_placement_scope: &ObjectPlacementScope,
     rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     teams: &TeamScriptVm,
     houses: &mut Houses,
     map: &WorldMap,
@@ -294,12 +298,12 @@ fn house_gained_powered_center(
     owner: InternedId,
     unit_type: &str,
     rules: &RuleSet,
-) {
+) -> bool {
     let Some(house) = houses.get_mut(&owner) else {
-        return;
+        return false;
     };
     if house.gain_powered_center() != 1 {
-        return;
+        return false;
     }
     let mut units = PoweredUnits::new(owner, unit_type);
     let mut matched = false;
@@ -314,13 +318,10 @@ fn house_gained_powered_center(
             debug_tools,
             object_placement_scope,
             rng,
-            native_unique_ids_slot,
             fog,
             alliances,
             lifecycle_test_events,
             sounds,
-            projectiles,
-            waves,
             teams,
             &*houses,
             map,
@@ -332,12 +333,7 @@ fn house_gained_powered_center(
         );
         matched = true;
     }
-    if matched {
-        sounds.emit(SimSoundEvent::HouseEva {
-            owner,
-            event: EVA_ROBOT_TANKS_BACK_ONLINE,
-        });
-    }
+    matched
 }
 
 impl Simulation {
@@ -724,29 +720,26 @@ pub(crate) fn stop_ares_deactivated_unit_driving(
 /// under the IKnowWhatImDoing mutex, and on the transition the light
 /// and a Building's factory queue refresh (`10013250`).
 ///
-/// Sim-scale deviation (notes wait for the world caller): the notes
-/// ResetOrdersToGuard leaves (the null destination setter's, then the
-/// Target clear) and the factory queue refresh's apply when the world
-/// caller's call returns, after Power_On, the ActivateSound and the latch
-/// clear (`0x0070FC00..0x0070FC7A`) and Ares's light; none of them reads
-/// the latch or the locomotor's power.
+/// This runs the vetoes and ResetOrdersToGuard, and leaves the rest
+/// (`0x0070FC00..0x0070FC7A`, Ares's light and queues) as a
+/// [`CallFollowUp::ReactivateTail`] behind the notes ResetOrdersToGuard
+/// leaves (the null destination setter's, then the Target clear), so they
+/// apply first, as gamemd makes them before Power_On: Fly's Move_To
+/// refuses the re-target while its owner is unpowered (`0x004CCD35`).
 pub(crate) fn techno_reactivate(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
-    terrain_objects: &mut TerrainObjectStore,
+    terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     object_placement_scope: &ObjectPlacementScope,
     rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     teams: &TeamScriptVm,
     houses: &Houses,
     map: &WorldMap,
@@ -756,19 +749,13 @@ pub(crate) fn techno_reactivate(
     id: u64,
     rules: &RuleSet,
 ) {
-    let ares = rules.ares_form();
-    let Some(foot) = substrate
-        .entities
-        .get(id)
-        .map(|entity| entity.category().is_foot())
-    else {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
     // Installed Ares Activate1004CCB0 replaces70FBE0 and vetoes before
     // ResetOrders/Power_On/sound. Keep this admission in the shared owner:
     // House50E010's power-center recovery also calls this function.
-    if ares {
-        let entity = substrate.entities.get(id).expect("same receiver");
+    if rules.ares_form() {
         // vt+0x37C: Techno70EFD0 tests signed +504 > 0, Unit746C90 also
         // a running DeathFrames= counter.
         if entity.is_under_emp() {
@@ -783,16 +770,13 @@ pub(crate) fn techno_reactivate(
             return;
         }
     }
-    let was_offline = substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| entity.deactivated.is_offline());
+    let was_offline = entity.deactivated.is_offline();
     reset_orders_to_guard(
         playfield_bounds,
         playfield_size_height,
         &mut *substrate,
         &mut *interner,
-        &*terrain_objects,
+        terrain_objects,
         session,
         debug_tools,
         object_placement_scope,
@@ -810,17 +794,48 @@ pub(crate) fn techno_reactivate(
         id,
         rules,
     );
-    if foot
-        && let Some(locomotor) = substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
+    // The mutex as it stands for this call, which the tail reads.
+    substrate
+        .call_follow_ups
+        .push(CallFollowUp::ReactivateTail {
+            id,
+            was_offline,
+            placement_depth: object_placement_scope.depth(),
+        });
+}
+
+/// The rest of [`techno_reactivate`] after ResetOrdersToGuard
+/// ([`CallFollowUp::ReactivateTail`]): a Foot's Power_On, the
+/// `ActivateSound=` and the latch (`0x0070FC00..0x0070FC7A`), then, with
+/// Ares on the transition, the light and the factory queues. The
+/// IKnowWhatImDoing mutex is `placement_depth`, read when Reactivate began.
+pub(crate) fn techno_reactivate_tail(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &WorldMap,
+    id: u64,
+    was_offline: bool,
+    placement_depth: u32,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return;
+    };
+    if entity.category().is_foot()
+        && let Some(locomotor) = entity.locomotor.as_mut()
     {
         locomotor.power_on();
     }
-    let quiet = ares_activation_sound_mutex(object_placement_scope.depth(), rules);
+    let quiet = ares_activation_sound_mutex(placement_depth, rules);
     Simulation::latch_deactivated(
-        &*interner,
+        interner,
         &mut *substrate,
         &mut *sounds,
         id,
@@ -828,18 +843,18 @@ pub(crate) fn techno_reactivate(
         quiet,
         rules,
     );
-    if ares && was_offline {
+    if rules.ares_form() && was_offline {
         // Ares Activate1004CD1E..1004CD85 recreates the light after
         // clearing Deactivated, through the same construction owner.
         construct_spotlight(
             &mut *substrate,
-            &*interner,
-            &mut *terrain_objects,
-            object_placement_scope.depth(),
-            &mut *native_unique_ids_slot,
-            &mut *lifecycle_test_events,
-            &mut *projectiles,
-            &mut *waves,
+            interner,
+            terrain_objects,
+            placement_depth,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            waves,
             map.resolved_terrain.as_ref(),
             &map.shared_cell_dummy,
             map.smudge_grid.as_ref(),
@@ -852,7 +867,7 @@ pub(crate) fn techno_reactivate(
         ares_update_factory_queues(
             &substrate.entities,
             &mut substrate.call_follow_ups,
-            &*interner,
+            interner,
             id,
             rules,
         );
@@ -1024,18 +1039,15 @@ impl Simulation {
             self.playfield_size_height(),
             &mut self.substrate,
             &mut self.interner,
-            &mut self.terrain_objects,
+            &self.terrain_objects,
             &self.session,
             &self.debug_tools,
             &self.object_placement_scope,
             &mut self.scenario_rng,
-            &mut self.native_unique_ids,
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
             &self.team_script_vm,
             &self.houses,
             &self.map,
@@ -1043,6 +1055,34 @@ impl Simulation {
             &self.ares_tunnels,
             &self.trigger_runtime,
             id,
+            rules,
+        );
+    }
+
+    /// The applier's call of [`techno_reactivate_tail`]
+    /// ([`CallFollowUp::ReactivateTail`]), out of line for the same frame.
+    #[inline(never)]
+    pub(crate) fn techno_reactivate_tail(
+        &mut self,
+        id: u64,
+        was_offline: bool,
+        placement_depth: u32,
+        rules: &RuleSet,
+    ) {
+        techno_reactivate_tail(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &self.session,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.map,
+            id,
+            was_offline,
+            placement_depth,
             rules,
         );
     }

@@ -341,7 +341,9 @@ fn ares_emit(
             );
             // Sim-scale deviation (notes wait for the world caller): the
             // child's Fire applies when `emit`'s call returns, after every
-            // child's target draws, not before the next child's (1001A090).
+            // child's target and velocity draws, not before the next
+            // child's (1001A090); an Inviso child's Fire makes its two
+            // `FlakScatter=` Scenario draws there (`0x00468734..0x004688A5`).
             // A pick reads only the target list, built before the loop, and
             // its Scenario draws.
         }
