@@ -384,3 +384,89 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
     assert_eq!(error(1, "SQUID"), FireError::Illegal, "NavalTargeting=6");
     assert_ne!(error(2, "TANK"), FireError::Illegal, "NavalTargeting=0");
 }
+
+/// NPATCH #2963: a crash-latched aircraft is no firer and no target. Native
+/// T19 tests only `+0x8D` (falling), and the native target gates test
+/// `in_limbo`, not the crash latch the wreck keeps until impact.
+#[test]
+fn npatch_a_crashing_firer_or_target_is_illegal() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n\
+         [InfantryTypes]\n[BuildingTypes]\n[AircraftTypes]\n\
+         [TANK]\nStrength=300\nArmor=heavy\nPrimary=Gun\n\
+         [Gun]\nDamage=50\nROF=30\nRange=6\nWarhead=AP\nOmniFire=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("crash fixture rules");
+    let mut sim = crate::sim::world::Simulation::new();
+    spawn(
+        &mut sim.substrate.entities,
+        1,
+        "TANK",
+        EntityCategory::Unit,
+        "Soviet",
+        (5, 5),
+    );
+    spawn(
+        &mut sim.substrate.entities,
+        2,
+        "TANK",
+        EntityCategory::Unit,
+        "Americans",
+        (6, 5),
+    );
+    *sim.interner = test_interner();
+    let error = |rules: &RuleSet, sim: &crate::sim::world::Simulation| {
+        crate::sim::combat::fire_error_world::FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules,
+            fog: None,
+            firer: sim.substrate.entities.get(1).unwrap(),
+            obj: rules.object("TANK").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(2)),
+            weapon_index: 0,
+        }
+        .fire_error(true)
+    };
+    use crate::sim::combat::fire_error::FireError;
+    assert_ne!(
+        error(&rules, &sim),
+        FireError::Illegal,
+        "stock: both fly normally"
+    );
+    rules.set_npatch_fixes_for_test(true);
+    sim.substrate
+        .entities
+        .get_mut_for_test(1)
+        .unwrap()
+        .crash
+        .set_crashing_for_test(true);
+    assert_eq!(error(&rules, &sim), FireError::Illegal, "a crashing firer");
+    sim.substrate
+        .entities
+        .get_mut_for_test(1)
+        .unwrap()
+        .crash
+        .set_crashing_for_test(false);
+    sim.substrate
+        .entities
+        .get_mut_for_test(2)
+        .unwrap()
+        .crash
+        .set_crashing_for_test(true);
+    assert_eq!(error(&rules, &sim), FireError::Illegal, "a crashing target");
+    // Stock ignores the crash latch on both sides.
+    rules.set_npatch_fixes_for_test(false);
+    assert_ne!(error(&rules, &sim), FireError::Illegal, "stock target gate");
+}

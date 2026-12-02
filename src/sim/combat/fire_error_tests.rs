@@ -227,6 +227,7 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
             sinking: flag(&f["sinking"]),
             berserk: flag(&f["berserk"]),
             falling: flag(&f["falling"]),
+            crashing: flag(&f["crashing"]),
             in_open_transport: flag(&f["in_open_transport"]),
             transporter: match f["transporter"].as_str() {
                 None => Transporter::None,
@@ -344,6 +345,7 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
             chrono_warp_latch: flag(&t["chrono_warp_latch"]),
             bunkered: flag(&t["bunkered"]),
             sinking: flag(&t["sinking"]),
+            crashing: flag(&t["crashing"]),
             tethered: flag(&t["docked"]),
             health: crate::sim::combat::Health::new(int(&t["health"])),
             parasite_lock_until: int(&t["parasite_lock_until"]),

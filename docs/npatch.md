@@ -200,6 +200,14 @@ The sections follow the behavior chains of #3024.
   Damaged and the `BuildingClass::ReceiveDamage @ 0x00442230` result table
   (`0x00442476`) never reached the global `BuildingDamageSound` request
   (`0x00442706`).
+- #2963 (NPExt changelog item 4): a crash-latched aircraft (`Crashable` latch
+  still held before impact) neither fires nor takes a new shot. Native T19
+  (`0x006FC2D2`) tests only the falling byte `+0x8D`, and the Techno target
+  gates T12..T18 (`0x006FC1B6`) have no crash arm, so a Rocketeer could fire
+  while going down and be aimed at until impact. The passive acquisition scan
+  already refuses `Health == 0` wrecks; this covers explicit and forced
+  attack. `GameEntity::is_ai_alive` keeps its crash arm, so a Crashable wreck
+  still updates until it lands.
 - #2981 (NPExt changelog item 55): a kill's veterancy award divides by the
   recipient's OWN house cost factors. Native `Record_The_Kill`
   (`0x00702ED1..0x00702FD4`) prices every recipient arm through the victim's
