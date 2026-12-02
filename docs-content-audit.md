@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第二十一轮：德文技术时间帧 `Rahmen`→`Frame` 26 处（`ares-firestorm`、WASM RFC、`sim-thread`），含 `Rahmenbudget`→`Frame-Budget`、`Rahmennummer`→`Frame-Nummer`；UI 边框与 `im Rahmen` 习语保留。
 - 第二十轮：中文 13 处 `cloak` 误译 `斗篷`→`隐身`（7 篇）；德文 10 处 `baseline` 的 `Grundlinie`/`Kistengrundlinie` 统一为 `Basislinie`/`Kistenbasislinie`。
 - 第十九轮：中文 54 处 `Foot` 类/对象误译 `脚`→`Foot`（23 篇）；`脚斗篷`→`Foot 隐身生成器`、`脚挑`→`Foot 抽取`、`脚类_毁坏`→`FootClass_Destroyed`，并补齐中拉丁边界空格。
 - 第十八轮：中文 22 处 `cell` 误译 `牢房`→`格子`；7 处 `foot` 误译 `英尺`→`Foot`（`sim-thread` 内连带 `脚部/每脚` 等）。
@@ -2574,7 +2575,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
@@ -2590,7 +2591,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2610,7 +2611,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2636,7 +2637,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2653,7 +2654,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2670,7 +2671,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -2686,7 +2687,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/campaign-manifest-keys.md`
 - 需复核：
   - 结构差异 · 行内代码 · L1
-  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`MaxPlayers=2`
+  - 译文缺少行内代码：`Support.Russians=UnitsOnly`、`Title=Breakthrough`、`Title.zh-CN=断线`、`Title.zh-CN=突破`、`SpecialFlags`
 - 说明：
   - 标题与源文相同（可能是术语/专名）：`[campaign]`、`[stage <id>]`、`[roles <id>]`、`[grants <id>]`
 - 人工阅读发现：
@@ -3920,7 +3921,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：

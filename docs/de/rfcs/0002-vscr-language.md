@@ -18,7 +18,7 @@ VSCR ist für Mods gedacht, die „einige Regeln ändern und auf Ereignisse reag
 
 **Nicht tun** (in Version 1 ausdrücklich ausgeschlossen): Dynamische Speicherzuweisung, Arrays und Listen, Schließungen, Rekursion, Gleitkomma, Datei-/Netzwerk-/Uhrzugriff, Regeltabellen-Hot-Rewriting, vollständige Objektdurchquerung pro Frame, Abfragen, die Listen zurückgeben.
 
-Grund: Diese unterbrechen entweder den Determinismus/die Archivierung oder verschlingen das Rahmenbudget bei 20.000 Einheiten (siehe §13 vs. RFC 0001 für Budgetmessungen). Mods, die einen neuen Algorithmus benötigen, verwenden das WASM-Modul.
+Grund: Diese unterbrechen entweder den Determinismus/die Archivierung oder verschlingen das Frame-Budget bei 20.000 Einheiten (siehe §13 vs. RFC 0001 für Budgetmessungen). Mods, die einen neuen Algorithmus benötigen, verwenden das WASM-Modul.
 
 ## 2. Datei und Laden
 

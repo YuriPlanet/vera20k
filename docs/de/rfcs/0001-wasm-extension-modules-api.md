@@ -95,7 +95,7 @@ enum Status {
 }
 ```
 
-- Host-Importe geben höchstens einen Wert zurück, da stabiles Rust und AssemblyScript keine Funktionen mit mehreren Ergebnissen importieren können (Rust setzt ein zurückgegebenes Paar auf einen versteckten Ergebniszeiger herab). Ein Import, der einen Wert liest oder ein Handle erstellt, gibt `status: i32` zurück und schreibt den Wert über einen nachgestellten Zeiger in den Modulspeicher, in Little Endian: ein `i32` oder `i64` wie in der Signatur angegeben, oder ein `FindResult` für ausgelagerte Aufrufe. Pure schreibt den Rückgabestatus. `frame` und `client_frame` können nicht fehlschlagen und geben die Rahmennummer direkt zurück. Erfolg ist `Ok`. Jede Schnittstelle definiert ihren leeren Wert bei einem Fehler, und der Host schreibt diesen leeren Wert über den Out-Zeiger bei jedem Nicht-`Ok`-Status. Ein Out-Zeiger, dessen Ziel außerhalb des Modulspeichers liegt, ist ein ungültiges Argument. In diesem Anhang benennt `(value, Status)` den über den Out-Zeiger geschriebenen Wert und den zurückgegebenen Status.
+- Host-Importe geben höchstens einen Wert zurück, da stabiles Rust und AssemblyScript keine Funktionen mit mehreren Ergebnissen importieren können (Rust setzt ein zurückgegebenes Paar auf einen versteckten Ergebniszeiger herab). Ein Import, der einen Wert liest oder ein Handle erstellt, gibt `status: i32` zurück und schreibt den Wert über einen nachgestellten Zeiger in den Modulspeicher, in Little Endian: ein `i32` oder `i64` wie in der Signatur angegeben, oder ein `FindResult` für ausgelagerte Aufrufe. Pure schreibt den Rückgabestatus. `frame` und `client_frame` können nicht fehlschlagen und geben die Frame-Nummer direkt zurück. Erfolg ist `Ok`. Jede Schnittstelle definiert ihren leeren Wert bei einem Fehler, und der Host schreibt diesen leeren Wert über den Out-Zeiger bei jedem Nicht-`Ok`-Status. Ein Out-Zeiger, dessen Ziel außerhalb des Modulspeichers liegt, ist ein ungültiges Argument. In diesem Anhang benennt `(value, Status)` den über den Out-Zeiger geschriebenen Wert und den zurückgegebenen Status.
 - Innerhalb von Modulen ([RFC 3](0001-wasm-extension-modules.md#3-loading-and-validation)) bleiben mehrere Rückgabewerte zulässig. Nur Host-Importe vermeiden sie.
 - Das SDK kann den Wert allein oder sowohl Wert als auch Status zurückgeben. Aktionen ohne Handle geben den Status direkt zurück. Hot Paths verwenden Skalare oder vom Aufrufer bereitgestellte Puffer.
 - Außerhalb des Bereichs liegende IDs oder Indizes, negative Zählungen oder Kapazitäten, ungültige Enumerationen (Probes geben 0 für unbekannte Einträge zurück), falscher Variablenbereich, ungültige Aktionsparameter oder Filterklauseln und Schreibvorgänge während `on_decide` deaktivieren das Modul.
@@ -666,7 +666,7 @@ Erfordern einen Trigger mit einem Entscheidungshandler. Diese Ereignisse haben k
 
 | # | Ereignis | Felder | Entscheidungspunkt | Bindung | Ergebnisslot | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100031 | `ProductionAllowed` | `house`, `id` Typ | Einmal pro Rahmen für jedes Haus und jeden gebundenen Typ in einem festen Schritt. Seitenleiste und KI lesen das zwischengespeicherte Ergebnis. | Geben Sie | ein 1 erlauben, 0 nicht zulassen | Vorschau |
+| 100031 | `ProductionAllowed` | `house`, `id` Typ | Einmal pro Frame für jedes Haus und jeden gebundenen Typ in einem festen Schritt. Seitenleiste und KI lesen das zwischengespeicherte Ergebnis. | Geben Sie | ein 1 erlauben, 0 nicht zulassen | Vorschau |
 | 100032 | `ProductionQueued` | `house`, `id` Typ, `subject` 0 | Wenn der Spieler oder die KI den Typ zur Produktionswarteschlange hinzufügt, ausgenommen fortgesetzte oder erzwungene erneute Warteschlangen. Bei der Ablehnung eines Computerhauses lässt die Engine es erneut wählen | Geben Sie | ein 1 erlauben, 0 ablehnen. Bei einer Ablehnung bleibt der Gegenstand aus der Warteschlange und es werden keine Credits ausgegeben. | v1 |
 | 100033 | `Defeat` | `house` | Wenn der Defeat-Check des Motors dabei ist, dieses Haus zu besiegen. `EndFor` und Originalgewinn-/-verlustaktionen umgehen die Prüfung. | Global | 1 Niederlage, 0 Veto gegen diese Prüfung und erneute Frage bei der nächsten Prüfung | v1 |
 | 100034 | `CommandAllowed` | `subject`, `value` Befehl (`Command`), `other` Zielobjekt, `cell` Zielzelle | Bei der Simulation führt jeder Spieler- oder KI-Befehl einen gebundenen Gegenstand aus. Cursorvorschauen erhöhen es nicht. | Objekt | 1 erlauben, 0 ablehnen | Vorschau |
@@ -928,7 +928,7 @@ Mit `client_action(kind, target, params, len)` ausführen. Betrifft nur den loka
 | `JumpCamera` | Zelle | — | `Camera.jumpTo(cell)` springt zur lokalen Kamera. Die Kartenaktion 112 behält ihren ursprünglichen Lieferumfang |
 | `HomeCamera` | — | — | Identisch mit Aktion 145 |
 | `Select` | — | `extra` Array von Objekthandles, `value` 1 zum Anhängen | Wählt lokal aus und akzeptiert nur Objekte, die dieser Spieler auswählen kann |
-| `FlashObject` | Objekt | `value` Rahmen | Flasht das Objekt lokal |
+| `FlashObject` | Objekt | `value` Frame | Flasht das Objekt lokal |
 | `ShowMessage` | — | `text` Name oder Literal des CSF-Eintrags, `value` Farbe | an |
 | `RegisterHotkey` | — | `text` hotkey name, `extra` default key chord as text, e.g. `Ctrl+Alt+K`, with modifiers and key name separated by `+` | Registriert den Hotkey. Holen Sie sich seine ID mit `client_lookup(Hotkey, name)`. Wenn ein Spiel-Hotkey bereits den Standardakkord verwendet, ist die Registrierung ohne Bindung des Akkords erfolgreich und gibt `Refused` zurück. Spiel-Hotkeys haben Priorität |
 
@@ -963,7 +963,7 @@ Aktionsnummern für Zeilen in `[ScriptTypes]`. Alle sind `v1` als Daten. Die ent
 | 2 | `GoBerserk` (konventioneller Name) | Kein Vorgang, wird nie abgeschlossen | — |
 | 3 | `MoveToWaypoint` | Wegpunkt | `SetMission` (`Move`, Zelle) |
 | 4 | `MoveToCell` | Gepackte Zelle (x = arg%128, y = arg/128) | `SetMission` (`Move`, Zelle) |
-| 5 | `Guard` | `arg*15` Rahmen | `SetMission` (`Guard`) |
+| 5 | `Guard` | `arg*15` Frame | `SetMission` (`Guard`) |
 | 6 | `JumpToLine` | Eins-basierte Zeilennummer | Eigentum des Teams `Cursor` |
 | 7 | `PlayerWins` | — | `EndFor` |
 | 8 | `Unload` | 1, 2, 3 | `RemovePassenger` |
@@ -1008,9 +1008,9 @@ Aktionsnummern für Zeilen in `[ScriptTypes]`. Alle sind `v1` als Daten. Die ent
 | 47 | `MoveToEnemyBuilding` | Wie oben | — |
 | 48 | `ScoutHouses` | — | — |
 | 49 | `RegisterSuccess` | Fördert und kennzeichnet das Team als erfolgreich | Team-Eigenschaft `Succeeded` (schreibgeschützt) |
-| 50 | `Flash` | Rahmen | Originalaktion 104 |
+| 50 | `Flash` | Frame | Originalaktion 104 |
 | 51 | `PlayAnimation` | Niedrige 16 Bits sind die Animation, hohe 16 Bits die Schleifenanzahl | `SpawnAnim` |
-| 52 | `TalkBubble` | Rahmen | Originalaktion 105 |
+| 52 | `TalkBubble` | Frame | Originalaktion 105 |
 | 53 | `GatherAtEnemyBase` | Ares: + `AISafeDistance` | — |
 | 54 | `RegroupAtBase` | Ares: + `AIFriendlyDistance` | — |
 | 55 | `IronCurtain` | Ares: `SW.Group` | `LaunchSuperWeapon` |
@@ -1145,7 +1145,7 @@ Das von `modify` zurückgegebene Handle läuft bei Entfernung oder Ablauf ab. Al
 | `Property` | int | Eigenschafts-ID |
 | `Op` | enum `ModifierOp` |  |
 | `Value` | int | Wert wie angegeben |
-| `Remaining` | Rahmen | Verbleibende Frames, −1 für unbegrenzt |
+| `Remaining` | Frame | Verbleibende Frames, −1 für unbegrenzt |
 | `Source` | ref | Quellobjekt, möglicherweise 0 |
 | `Group` | int | 0 bedeutet nicht gruppiert |
 | `Origin` | Aufzählung `Source` | Sein Ursprung: Mod-, Map- oder INI-Verhalten. Phobos-Effekte sind keine Modifikatoren. |
@@ -1271,7 +1271,7 @@ Globale Regelreferenz (Art 4) für Szenario und globalen Status.
 | `Difficulty` | Aufzählung `Difficulty` | R | alle | v1 |
 | `GameMode` | Zeichenfolge | R | alle | später |
 | `PlayerCount` | int | R | alle | v1 |
-| `MissionTimer` | Rahmen | R | alle | v1 (Änderung mit Standardaktionen 23 bis 27) |
+| `MissionTimer` | Frame | R | alle | v1 (Änderung mit Standardaktionen 23 bis 27) |
 | `MissionTimerRunning` | bool | R | alle | v1 |
 | `AmbientLight` | int | R | alle | v1 |
 | `IonStormActive` | bool | R | alle | v1 |
@@ -1302,7 +1302,7 @@ Der Clientzugriff ist `sim` für Trigger, Tags und Teams und `own` für Superwaf
 | Superweapon | `Owner` | ref | R | later |  |
 | Superweapon | `Ready` | bool | R | later |  |
 | Superwaffe | `ChargePercent` | int | W | später | Identisch mit Originalaktion 129 |
-| Superwaffe | `RechargeTime` | Rahmen | W | später | Identisch mit Originalaktion 132 |
+| Superwaffe | `RechargeTime` | Frame | W | später | Identisch mit Originalaktion 132 |
 
 <a id="710-client-nodes"></a>
 ### 7.10 Client-Knoten
