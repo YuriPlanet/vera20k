@@ -12,6 +12,7 @@ use crate::app::input::abort::DIALOG;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::ui::shell::abort::{AbortButton, QUESTION, QUESTION_LABEL};
@@ -23,6 +24,7 @@ pub(crate) fn render_abort_shell(
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -80,6 +82,7 @@ pub(crate) fn render_abort_shell(
         frontend,
         match_state,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,

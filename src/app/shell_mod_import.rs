@@ -34,6 +34,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
@@ -1043,6 +1044,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         exit: &mut crate::app::process_exit::ProcessExit,
     ) -> Option<Instant> {
         #[cfg(target_os = "android")]
@@ -1082,7 +1084,7 @@ impl App {
             Prepared::Append { folder, files } => Ok((folder, Some(files.publish()?))),
         }) {
             Ok((folder, Some(count))) => {
-                Self::select_installed_mod(platform.game_config(), frontend, &folder);
+                Self::select_installed_mod(platform.game_config(), saved_games, frontend, &folder);
                 Self::mod_import_notice(
                     &platform.window,
                     renderer,
@@ -1106,6 +1108,7 @@ impl App {
                 strings,
                 audio,
                 settings,
+                saved_games,
                 exit,
                 folder,
                 play,
@@ -1133,6 +1136,7 @@ impl App {
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         exit: &mut crate::app::process_exit::ProcessExit,
         folder: String,
         play: bool,
@@ -1142,7 +1146,7 @@ impl App {
         if let Some(config) = platform.game_config() {
             let _ = crate::app::mods::ensure_mod_id(&config.paths.mods_dir().join(&folder));
         }
-        Self::select_installed_mod(platform.game_config(), frontend, &folder);
+        Self::select_installed_mod(platform.game_config(), saved_games, frontend, &folder);
         let selected = Self::mods_selected(&frontend.shell_controller);
         if play && frontend.mods.switch_to(selected).is_some() {
             Self::answer_mod_restart(

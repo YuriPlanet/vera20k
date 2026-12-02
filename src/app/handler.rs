@@ -17,6 +17,7 @@ use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
 use super::process_assets::ProcessAssets;
 use super::renderer_state::RendererState;
+use super::saved_games_page::SavedGamesPage;
 use super::strings::Strings;
 use super::{
     ActiveEventLoop, App, AppState, ApplicationHandler, ControlFlow, GameScreen, GpuContext,
@@ -481,10 +482,24 @@ impl App {
                 ),
                 Some(false) => Self::handle_campaign_mouse_up(state),
             },
-            ScreenPage::LoadSavedGame if left => match down {
-                None => Self::handle_load_saved_game_mouse_move(state),
-                Some(pressed) => Self::handle_load_saved_game_mouse(state, pressed),
-            },
+            ScreenPage::LoadSavedGame if left => {
+                let results = match down {
+                    None => Self::handle_load_saved_game_mouse_move(
+                        &state.renderer.gpu,
+                        &mut state.frontend,
+                        &state.match_state.input,
+                        &mut state.saved_games,
+                    ),
+                    Some(pressed) => Self::handle_load_saved_game_mouse(
+                        &state.renderer.gpu,
+                        &state.frontend,
+                        &state.match_state.input,
+                        &mut state.saved_games,
+                        pressed,
+                    ),
+                };
+                Self::apply_saved_game_input(state, results);
+            }
             ScreenPage::Wol if left => match down {
                 None => Self::handle_wol_mouse_move(state),
                 Some(true) => Self::handle_wol_mouse_down(state),
@@ -574,6 +589,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
             &state.exit,
         );
         // The blocking layers take every input first.
@@ -1083,6 +1099,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
             &state.exit,
         );
         let crate::app::input::precedence::InputLayer::Screen(page) = layer else {
@@ -1147,6 +1164,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
             &state.exit,
         );
         let screen = match layer {
@@ -1221,15 +1239,11 @@ impl App {
             ScreenPage::LoadSavedGame => {
                 // A name prompt takes BACK as its Escape; otherwise the page
                 // leaves as its Back button does (result 2, state 1).
-                let prompt_open = state
-                    .frontend
-                    .load_saved_game
-                    .as_ref()
-                    .is_some_and(|browser| {
-                        browser.prompt.is_some() || browser.is_naming_conversion()
-                    });
+                let prompt_open = state.saved_games.browser().is_some_and(|browser| {
+                    browser.prompt.is_some() || browser.is_naming_conversion()
+                });
                 if prompt_open {
-                    Self::handle_load_saved_game_key(state, Some(KeyCode::Escape), None);
+                    Self::saved_game_key(state, Some(KeyCode::Escape), None);
                 } else {
                     Self::close_saved_game_browser(state);
                 }
@@ -1392,6 +1406,7 @@ impl App {
                 &state.strings,
                 state.audio.launcher_audio_available(),
                 &state.settings,
+                &state.saved_games,
                 event,
                 screen,
             )
@@ -1426,6 +1441,7 @@ impl App {
                     &state.maps,
                     &state.match_state,
                     &state.settings,
+                    &state.saved_games,
                     &state.exit,
                     event,
                 ) =>
@@ -1660,13 +1676,9 @@ impl App {
             ScreenPage::Wol => {
                 return Self::handle_wol_key(state, Some(code), pressed, event.text.as_deref());
             }
-            ScreenPage::LoadSavedGame => {
-                if pressed {
-                    Self::handle_load_saved_game_key(state, Some(code), event.text.as_deref());
-                }
-                return;
-            }
-            ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
+            // The saved-game loop takes the key on the menu's page and in
+            // the in-game dialog alike.
+            ScreenPage::LoadSavedGame | ScreenPage::InGameShell(InGameMenuState::SavedGame(_)) => {
                 if pressed {
                     Self::saved_game_key(state, Some(code), event.text.as_deref());
                 }
@@ -1872,9 +1884,10 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
+        saved_games: &mut SavedGamesPage,
         sfx_player: &mut Option<SfxPlayer>,
     ) -> Option<Instant> {
-        match crate::app::input::precedence::route_page(frontend) {
+        match crate::app::input::precedence::route_page(frontend, saved_games) {
             ScreenPage::MovieList | ScreenPage::Mods => {
                 Self::poll_family_list(window, &mut frontend.shell_controller)
             }
@@ -1887,7 +1900,7 @@ impl App {
             }
             ScreenPage::Campaign => Self::poll_campaign(frontend, process_assets, sfx_player),
             ScreenPage::LoadSavedGame => {
-                Self::update_load_saved_game_scroll(renderer, frontend);
+                Self::update_load_saved_game_scroll(renderer, frontend, saved_games);
                 None
             }
             _ => None,
@@ -2916,6 +2929,7 @@ impl ApplicationHandler for App {
             &mut state.match_state,
             &state.process_assets,
             &state.settings,
+            &state.saved_games,
             &mut state.startup,
             &state.exit,
             &event,
@@ -2992,7 +3006,11 @@ impl ApplicationHandler for App {
                     state.platform.refresh_pointer_in_client();
                     state.platform.apply_cursor_confinement();
                     // Back from the folder, perhaps with a new mod in it.
-                    Self::refresh_mods_page(state.platform.game_config(), &mut state.frontend);
+                    Self::refresh_mods_page(
+                        state.platform.game_config(),
+                        &state.saved_games,
+                        &mut state.frontend,
+                    );
                 }
                 if !active {
                     // Give the arrow back at once: a backgrounded window may
@@ -3425,6 +3443,7 @@ impl ApplicationHandler for App {
                         &state.renderer,
                         &mut state.frontend,
                         &state.process_assets,
+                        &mut state.saved_games,
                         &mut state.audio.sfx_player,
                     )
                 },
@@ -3455,6 +3474,7 @@ impl ApplicationHandler for App {
                         &state.strings,
                         &mut state.audio,
                         &state.settings,
+                        &state.saved_games,
                         &mut state.exit,
                     )
                 },
@@ -3472,6 +3492,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &state.match_state,
                         &state.settings,
+                        &state.saved_games,
                         &state.exit,
                     )
                 },
@@ -3517,6 +3538,7 @@ impl ApplicationHandler for App {
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         &state.startup,
                         &state.exit,
                     )

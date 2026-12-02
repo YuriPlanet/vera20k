@@ -1098,6 +1098,7 @@ fn render_skirmish_shell_with_atlas(
         &state.frontend,
         &mut state.match_state,
         &state.settings,
+        &state.saved_games,
         SHELL_CURSOR_DEPTH,
     )
     .map(|(_, instance)| instance)

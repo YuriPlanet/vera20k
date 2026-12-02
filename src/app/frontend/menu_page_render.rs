@@ -30,6 +30,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
@@ -461,6 +462,7 @@ pub(crate) fn paint_shell_status_line(
 /// Heading text of the menu page a first-paint slide belongs to.
 pub(crate) fn active_page_title_text(
     frontend: &FrontendState,
+    saved_games: &SavedGamesPage,
     strings: &Strings,
     kind: crate::app::frontend::shell_transition::ShellSlideKind,
 ) -> String {
@@ -475,7 +477,7 @@ pub(crate) fn active_page_title_text(
         ShellSlideKind::MovieList => crate::ui::movies_credits_shell::MOVIE_LIST_PAGE.title_key,
         ShellSlideKind::Mods => crate::ui::mods_shell::PAGE.title_key,
         ShellSlideKind::Campaign => crate::ui::campaign_shell::CAMPAIGN_PAGE.title_key,
-        ShellSlideKind::LoadSavedGame => frontend.load_saved_game.as_ref().map_or(
+        ShellSlideKind::LoadSavedGame => saved_games.browser().map_or(
             crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE.title_key,
             |browser| browser.game_title_label().0,
         ),
@@ -537,6 +539,7 @@ pub(crate) fn render_active_menu_page(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<MenuPageRenderResult> {
@@ -549,6 +552,7 @@ pub(crate) fn render_active_menu_page(
             process_assets,
             strings,
             settings,
+            saved_games,
             encoder,
             destination,
             page,
@@ -567,6 +571,7 @@ pub(crate) fn render_menu_page(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     page: FamilyPage,
@@ -628,6 +633,7 @@ pub(crate) fn render_menu_page(
         match_state,
         strings,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -744,6 +750,7 @@ pub(crate) fn encode_family_page(
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     frame: FamilyFrame<'_>,
@@ -892,6 +899,7 @@ pub(crate) fn encode_family_page(
                     frontend,
                     match_state,
                     settings,
+                    saved_games,
                     CURSOR_DEPTH,
                 )
             } else {

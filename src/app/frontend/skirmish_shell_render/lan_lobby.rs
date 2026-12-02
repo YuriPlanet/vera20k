@@ -12,6 +12,7 @@ use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_lan::LanShellRuntime;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
@@ -101,6 +102,7 @@ pub(crate) fn render_lan_lobby(
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
@@ -364,6 +366,7 @@ pub(crate) fn render_lan_lobby(
         frontend,
         match_state,
         settings,
+        saved_games,
         encoder,
         destination,
         InGameShellFrame {

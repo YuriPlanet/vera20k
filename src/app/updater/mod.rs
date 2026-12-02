@@ -314,6 +314,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                 &state.frontend,
                 &state.match_state,
                 &state.settings,
+                &state.saved_games,
                 &state.startup,
                 &state.exit,
             ) || crate::app::state::main_menu_not_shown(&state.frontend)

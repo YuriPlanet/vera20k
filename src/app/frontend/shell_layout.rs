@@ -11,6 +11,7 @@ use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
 use crate::app::shell_wol::WolPage;
 use crate::app::state::PlatformState;
@@ -54,6 +55,7 @@ pub(crate) fn menu_cursor_scale(
     frontend: &FrontendState,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
 ) -> f32 {
     if frontend.screen == crate::ui::game_screen::GameScreen::InGame {
         return 1.0;
@@ -65,6 +67,7 @@ pub(crate) fn menu_cursor_scale(
         frontend,
         match_state,
         settings,
+        saved_games,
     )
     .is_some()
     {
@@ -394,10 +397,10 @@ fn pick_wide<L: ScaledRects>(
 pub(crate) fn load_saved_game_layout(
     gpu: &GpuContext,
     frontend: &FrontendState,
+    saved_games: &SavedGamesPage,
 ) -> saved_games::MainMenuSavedGameLayout {
-    let mode = frontend
-        .load_saved_game
-        .as_ref()
+    let mode = saved_games
+        .browser()
         .map_or(SavedSeedMode::Load, |browser| browser.mode);
     load_saved_game_layout_for_mode(gpu, frontend, mode)
 }

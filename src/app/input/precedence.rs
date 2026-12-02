@@ -22,6 +22,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
 use crate::app::{App, GameScreen};
 use crate::ui::pause_menu::InGameMenuState;
@@ -125,6 +126,7 @@ impl Layers {
         frontend: &FrontendState,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
     ) -> Self {
         let frontend = frontend;
         Self {
@@ -148,7 +150,7 @@ impl Layers {
                 GameScreen::InGame => Screen::InGame,
                 GameScreen::MissionResult { .. } => Screen::MissionResult,
             },
-            route_page: route_page(frontend),
+            route_page: route_page(frontend, saved_games),
             fullscreen_movie: frontend.fullscreen_movie.is_some(),
             credits_roll: frontend.credits_roll.is_some(),
             launcher_options: App::native_launcher_options_active(frontend),
@@ -248,7 +250,7 @@ impl Layers {
 /// The page the shell route shows on the main-menu screen once its model is
 /// built, else the main menu, which also stands in for a page not built.
 /// Overlays (a movie, the credits, Options) are left to [`Layers`].
-pub(crate) fn route_page(frontend: &FrontendState) -> ScreenPage {
+pub(crate) fn route_page(frontend: &FrontendState, saved_games: &SavedGamesPage) -> ScreenPage {
     if frontend.screen != GameScreen::MainMenu {
         return ScreenPage::MainMenu;
     }
@@ -260,9 +262,7 @@ pub(crate) fn route_page(frontend: &FrontendState) -> ScreenPage {
         ShellRoute::NetworkSetup => ScreenPage::NetworkSetup,
         // One WOL visit owns both routes.
         ShellRoute::Wol | ShellRoute::WolLobby if frontend.wol.is_some() => ScreenPage::Wol,
-        ShellRoute::LoadSavedGame if frontend.load_saved_game.is_some() => {
-            ScreenPage::LoadSavedGame
-        }
+        ShellRoute::LoadSavedGame if saved_games.browser().is_some() => ScreenPage::LoadSavedGame,
         ShellRoute::Skirmish => ScreenPage::Skirmish,
         ShellRoute::SinglePlayer => ScreenPage::SinglePlayer,
         ShellRoute::MoviesAndCredits => ScreenPage::MoviesAndCredits,
@@ -277,8 +277,16 @@ pub(crate) fn presented(
     frontend: &FrontendState,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
 ) -> (Option<ModalPage>, ScreenPage) {
-    let layers = Layers::of(platform, renderer, frontend, match_state, settings);
+    let layers = Layers::of(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        settings,
+        saved_games,
+    );
     (layers.page(), layers.screen_page())
 }
 
@@ -289,8 +297,17 @@ pub(crate) fn modal_page(
     frontend: &FrontendState,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
 ) -> Option<ModalPage> {
-    Layers::of(platform, renderer, frontend, match_state, settings).page()
+    Layers::of(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        settings,
+        saved_games,
+    )
+    .page()
 }
 
 /// The layer that takes a window input event now.
@@ -300,13 +317,21 @@ pub(crate) fn input_layer(
     frontend: &FrontendState,
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> InputLayer {
     Layers {
         shell_transition: crate::app::frontend::shell_transition::blocks_shell_input(
             frontend, exit,
         ),
-        ..Layers::of(platform, renderer, frontend, match_state, settings)
+        ..Layers::of(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            settings,
+            saved_games,
+        )
     }
     .input()
 }

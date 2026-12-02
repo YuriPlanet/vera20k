@@ -18,6 +18,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
@@ -34,26 +35,30 @@ pub(crate) fn render_load_saved_game_page(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if frontend.load_saved_game.is_none()
+    if saved_games.browser().is_none()
         || !family_art_ready(renderer, frontend, process_assets, settings)
     {
         return Ok(false);
     }
-    let layout =
-        crate::app::frontend::shell_layout::load_saved_game_layout(&renderer.gpu, frontend);
+    let layout = crate::app::frontend::shell_layout::load_saved_game_layout(
+        &renderer.gpu,
+        frontend,
+        saved_games,
+    );
     let panel = page_panel_state(
         frontend,
         strings,
         ShellSlideKind::LoadSavedGame,
         false,
-        |frontend| crate::app::App::load_saved_game_status_key(frontend.load_saved_game.as_ref()),
+        |_| crate::app::App::load_saved_game_status_key(saved_games.browser()),
         layout.page.status_help,
     );
     let leaving = panel.leaving;
-    let Some(browser) = frontend.load_saved_game.as_ref() else {
+    let Some(browser) = saved_games.browser() else {
         return Ok(false);
     };
     // The browser's own Load and Back are the column's buttons; a message
@@ -116,6 +121,7 @@ pub(crate) fn render_load_saved_game_page(
         match_state,
         strings,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,

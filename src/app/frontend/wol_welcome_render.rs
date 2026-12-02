@@ -31,6 +31,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::WolVisit;
 use crate::app::state::PlatformState;
@@ -354,6 +355,7 @@ pub(crate) fn render_wol_page(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     audio: &AppAudioRuntime,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -1047,6 +1049,7 @@ pub(crate) fn render_wol_page(
                 frontend,
                 match_state,
                 settings,
+                saved_games,
                 CURSOR_DEPTH,
             ),
             effects: None,

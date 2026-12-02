@@ -18,6 +18,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -289,6 +290,7 @@ pub(crate) fn render_campaign_page(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
@@ -303,6 +305,7 @@ pub(crate) fn render_campaign_page(
             match_state,
             strings,
             settings,
+            saved_games,
             encoder,
             destination,
             rows,
@@ -440,6 +443,7 @@ pub(crate) fn render_campaign_page(
         match_state,
         strings,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -456,6 +460,7 @@ fn render_catalog(
     match_state: &mut MatchState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     rows: &[crate::assets::client_install::ClientCampaign],
@@ -599,6 +604,7 @@ fn render_catalog(
         match_state,
         strings,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,

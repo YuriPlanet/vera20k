@@ -29,6 +29,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -80,6 +81,7 @@ pub(crate) fn render_score_page(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
@@ -300,6 +302,7 @@ pub(crate) fn render_score_page(
         match_state,
         strings,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,

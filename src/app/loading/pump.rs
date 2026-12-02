@@ -3642,6 +3642,7 @@ pub(crate) fn present_saved_game_loading(
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &mut crate::app::saved_games_page::SavedGamesPage,
 ) -> anyhow::Result<bool> {
     if !crate::app::App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings)
     {
@@ -3669,6 +3670,7 @@ pub(crate) fn present_saved_game_loading(
         match_state,
         strings,
         settings,
+        saved_games,
         &mut encoder,
         &output.texture,
     )?;

@@ -19,6 +19,7 @@ use crate::app::mods::Listed;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
@@ -129,6 +130,7 @@ pub(crate) fn render_mods_page(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
@@ -295,6 +297,7 @@ pub(crate) fn render_mods_page(
         match_state,
         strings,
         settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -308,6 +311,7 @@ pub(crate) fn render_mods_page(
         frontend,
         match_state,
         settings,
+        saved_games,
         encoder,
         destination,
     );

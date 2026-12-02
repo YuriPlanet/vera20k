@@ -1848,6 +1848,7 @@ impl App {
                 &state.process_assets,
                 &state.strings,
                 &state.settings,
+                &state.saved_games,
                 &folder,
                 yes,
             ),
@@ -1978,7 +1979,7 @@ impl App {
             &mut state.settings,
             &state.startup,
         );
-        if crate::app::input::precedence::route_page(&state.frontend)
+        if crate::app::input::precedence::route_page(&state.frontend, &state.saved_games)
             == crate::app::input::precedence::ScreenPage::Skirmish
         {
             // A terminal exit has no Start/Back transaction, so pack the
@@ -2256,7 +2257,17 @@ impl App {
                     .single_player_shell_state
                     .load_saved_game_enabled =>
             {
-                Self::open_load_saved_game_page(state)
+                let results = Self::open_load_saved_game_page(
+                    &state.renderer,
+                    &mut state.frontend,
+                    &state.match_state,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    &state.persistence.repository,
+                    &mut state.saved_games,
+                );
+                Self::apply_saved_game_input(state, results);
             }
             Action::LoadSavedGame => {}
             Action::NewCampaign => Self::open_campaign_page(

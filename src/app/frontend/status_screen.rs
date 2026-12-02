@@ -25,6 +25,7 @@ use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use crate::app::input::state::MatchInputState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::startup::Startup;
 use crate::app::strings::Strings;
 use crate::app::{App, AppState, BUILD_STAMP};
@@ -185,6 +186,7 @@ impl Buttons {
         match_state: &crate::app::match_runtime::state::MatchState,
         process_assets: &ProcessAssets,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         startup: &Startup,
         exit: &crate::app::process_exit::ProcessExit,
     ) -> Option<Self> {
@@ -194,6 +196,7 @@ impl Buttons {
             frontend,
             match_state,
             settings,
+            saved_games,
             exit,
         ) {
             InputLayer::Page(ModalPage::ShellError) => Some(Self::for_shell_error(
@@ -505,6 +508,7 @@ pub(crate) fn handle_event(
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &ProcessAssets,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     startup: &mut Startup,
     exit: &crate::app::process_exit::ProcessExit,
     event: &WindowEvent,
@@ -516,6 +520,7 @@ pub(crate) fn handle_event(
         match_state,
         process_assets,
         settings,
+        saved_games,
         startup,
         exit,
     ) else {

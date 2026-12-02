@@ -47,6 +47,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::InGameMenuState;
@@ -136,6 +137,7 @@ pub(crate) fn still_frame(
     match_state: &MatchState,
     persistence: &PersistenceState,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     capture: bool,
     shake_px: Option<[i32; 2]>,
     clock: PictureClock,
@@ -146,6 +148,7 @@ pub(crate) fn still_frame(
         frontend,
         match_state,
         settings,
+        saved_games,
     );
     let presentation = &match_state.match_presentation;
     let input = &match_state.input;
@@ -260,6 +263,7 @@ pub(crate) fn draw_limits(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     status_step: bool,
 ) -> DrawLimits {
     let (_, page) = crate::app::input::precedence::presented(
@@ -268,6 +272,7 @@ pub(crate) fn draw_limits(
         frontend,
         match_state,
         settings,
+        saved_games,
     );
     let picture_interval = if page == ScreenPage::Battlefield && !platform.capture.running() {
         screen_picture_interval(

@@ -19,6 +19,7 @@ use super::{
     frontend::startup_splash, render, sim_tick,
 };
 use crate::app::maps::Maps;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
 fn match_screen_runs_while_hidden(
@@ -1021,6 +1022,7 @@ impl App {
         match_state: &mut MatchState,
         strings: &Strings,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
         page: ScreenPage,
@@ -1037,6 +1039,7 @@ impl App {
                     match_state,
                     strings,
                     settings,
+                    saved_games,
                     encoder,
                     destination,
                     buttons,
@@ -1049,6 +1052,7 @@ impl App {
                 match_state,
                 strings,
                 settings,
+                saved_games,
                 encoder,
                 destination,
             ),
@@ -1059,6 +1063,7 @@ impl App {
                 match_state,
                 strings,
                 settings,
+                saved_games,
                 encoder,
                 destination,
             ),
@@ -1070,6 +1075,7 @@ impl App {
                 match_state,
                 strings,
                 settings,
+                saved_games,
                 encoder,
                 destination,
             ),
@@ -1081,6 +1087,7 @@ impl App {
                     match_state,
                     strings,
                     settings,
+                    saved_games,
                     encoder,
                     destination,
                 )
@@ -1093,6 +1100,7 @@ impl App {
                     match_state,
                     strings,
                     settings,
+                    saved_games,
                     encoder,
                     destination,
                 )
@@ -1121,6 +1129,7 @@ impl App {
         frontend: &FrontendState,
         match_state: &MatchState,
         settings: &RetailOptionsProfile,
+        saved_games: &SavedGamesPage,
         startup: &mut crate::app::startup::Startup,
         run: &dyn crate::app::RunHost,
         battlefield_drawn: bool,
@@ -1166,6 +1175,7 @@ impl App {
             frontend,
             match_state,
             settings,
+            saved_games,
             run,
             arrow,
         );
@@ -1442,6 +1452,7 @@ impl App {
                     &state.match_state,
                     &state.persistence,
                     &state.settings,
+                    &state.saved_games,
                     false,
                     runtime_pass.screen_shake_offset,
                     picture_clock,
@@ -1518,6 +1529,7 @@ impl App {
             &mut state.frontend,
             &state.maps,
             &state.match_state,
+            &state.saved_games,
             &state.process_assets,
             &state.strings,
             &mut state.audio.sfx_player,
@@ -1595,6 +1607,7 @@ impl App {
                 &state.strings,
                 &state.persistence,
                 &state.settings,
+                &state.saved_games,
             )?,
             None => false,
         };
@@ -1635,6 +1648,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
         );
         // VERA's enlarged map preview shows only over the pages that open it.
         if page.is_some() || !matches!(screen_page, ScreenPage::Skirmish | ScreenPage::NetworkSetup)
@@ -1664,6 +1678,7 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1685,6 +1700,7 @@ impl App {
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1697,6 +1713,7 @@ impl App {
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -1772,6 +1789,7 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     )?
@@ -1784,6 +1802,7 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     )?
@@ -1796,6 +1815,7 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     )?
@@ -1808,6 +1828,7 @@ impl App {
                             &mut state.match_state,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             encoder,
                             texture,
                         )?;
@@ -1831,6 +1852,7 @@ impl App {
                                 &state.process_assets,
                                 &state.strings,
                                 &state.settings,
+                                &state.saved_games,
                                 encoder,
                                 texture,
                             )?;
@@ -1846,6 +1868,7 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         &state.audio,
                         encoder,
                         texture,
@@ -1860,6 +1883,7 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             encoder,
                             texture,
                         )?
@@ -1873,6 +1897,7 @@ impl App {
                             &mut state.match_state,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             encoder,
                             texture,
                         )?;
@@ -1895,6 +1920,7 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             encoder,
                             &output.texture,
                         )? {
@@ -1916,6 +1942,7 @@ impl App {
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     )? {
@@ -1949,6 +1976,7 @@ impl App {
                         &mut state.match_state,
                         &state.strings,
                         &state.settings,
+                        &state.saved_games,
                         encoder,
                         texture,
                     );
@@ -2007,6 +2035,7 @@ impl App {
                     &mut state.match_state,
                     &state.strings,
                     &state.settings,
+                    &state.saved_games,
                     &mut encoder,
                     &output.texture,
                     screen_page,
@@ -2178,6 +2207,7 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2191,6 +2221,7 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2204,6 +2235,7 @@ impl App {
                             &state.process_assets,
                             &state.strings,
                             &state.settings,
+                            &state.saved_games,
                             &mut encoder,
                             &output.texture,
                         )?
@@ -2266,6 +2298,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
             &mut state.startup,
             run,
             game_render_output.is_some(),
@@ -2585,6 +2618,7 @@ impl App {
             &state.match_state,
             &state.persistence,
             &state.settings,
+            &state.saved_games,
             shell_capture.is_some() || hidden_run.is_some(),
             runtime_pass.screen_shake_offset,
             picture_clock,
@@ -2595,6 +2629,7 @@ impl App {
             &state.frontend,
             &state.match_state,
             &state.settings,
+            &state.saved_games,
             status_step,
         );
         state
@@ -2663,6 +2698,7 @@ impl App {
                     &state.audio.sfx_player,
                     &state.persistence,
                     &state.settings,
+                    &state.saved_games,
                     surface_format,
                     &pixels,
                 )?;

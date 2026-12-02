@@ -37,6 +37,7 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::strings::Strings;
 use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::ares_launch::AresSetting;
@@ -837,6 +838,7 @@ pub(crate) fn poll(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     startup: &crate::app::startup::Startup,
     exit: &crate::app::process_exit::ProcessExit,
 ) -> Option<Instant> {
@@ -850,6 +852,7 @@ pub(crate) fn poll(
         frontend,
         match_state,
         settings,
+        saved_games,
         startup,
         exit,
     ) {
