@@ -610,7 +610,7 @@ pub(crate) fn blocks_shell_input(
     }
     frontend.quit_cascade.is_some()
         || shell_slide_running(frontend)
-        || external_menu_wait(frontend).is_some()
+        || external_waits_at_main_menu(frontend)
         || update_check_holds_main_menu(frontend)
 }
 
@@ -637,12 +637,19 @@ pub(crate) enum ExternalMenuWait {
     Reporting,
 }
 
-pub(crate) fn external_menu_wait(frontend: &FrontendState) -> Option<ExternalMenuWait> {
-    let external = frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
+/// An external network launch is at the main menu ([`ExternalMenuWait`]).
+fn external_waits_at_main_menu(frontend: &FrontendState) -> bool {
+    frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
         && (crate::app::shell_wol::spawned_visit(frontend.wol.as_ref())
-            || crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref()));
-    external.then(|| {
-        if frontend.external_progress.match_started.is_none() {
+            || crate::app::shell_network_setup::external(frontend.network_setup_protocol.as_ref()))
+}
+
+pub(crate) fn external_menu_wait(
+    frontend: &FrontendState,
+    external_launch: &crate::app::external_launch::ExternalLaunch,
+) -> Option<ExternalMenuWait> {
+    external_waits_at_main_menu(frontend).then(|| {
+        if external_launch.progress().match_started.is_none() {
             ExternalMenuWait::Joining
         } else {
             ExternalMenuWait::Reporting

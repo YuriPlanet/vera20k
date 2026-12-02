@@ -5,30 +5,11 @@
 //! Match-lifetime state lives in the match owners; process-lifetime GPU and
 //! audio objects live in `RendererState` / `AppAudioRuntime`.
 
-use crate::util::time::Instant;
-
 use crate::app::shell_random_map::{RandomMapGenerationJob, RandomMapGenerationRetention};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::ui::game_screen::GameScreen;
 
 pub(crate) struct FrontendState {
-    /// External offline launch: returning from the session closes the process for its client.
-    pub(crate) external_launch: bool,
-    pub(crate) external_launch_error: Option<String>,
-    /// The external launch's `ExpectedRulesDigest` refused it: this game's
-    /// rules parts, which the launch report names.
-    pub(crate) external_rules_mismatch: Option<crate::app::rules_parts::RulesParts>,
-    /// The external launch's or online lobby match's local result, first
-    /// decided wins (docs/spawn.md); see `App::record_match_result`.
-    pub(crate) match_result: Option<crate::app::cncnet::ExternalMatchResult>,
-    /// The decided network match's winners still in it, for the online
-    /// lobby's `finish` (docs/lobby-protocol.md).
-    pub(crate) match_winners: Option<Vec<String>>,
-    /// VERA: when `match_result` was decided, for the online lobby's
-    /// `finish` (`ended_ago`), which the score screen holds back.
-    pub(crate) match_result_at: Option<Instant>,
-    /// Frames, duration and opponent departure for the launch report.
-    pub(crate) external_progress: crate::app::cncnet::ExternalLaunchProgress,
     /// The Skirmish setup dialog's state.
     pub(crate) skirmish_shell_state: crate::ui::skirmish_shell::SkirmishShellState,
     /// Choose Map's last clicked game-type row `[0x008316FC]`: starts at -1,

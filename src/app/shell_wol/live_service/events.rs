@@ -532,7 +532,7 @@ pub(super) fn apply_event(
                 )
             });
             if p.announces_release() {
-                lobby_says_outdated(&mut state.frontend);
+                lobby_says_outdated(&mut state.frontend, state.external_launch.is_external());
             }
             let warning = p.warns_of_other_game();
             service_event(

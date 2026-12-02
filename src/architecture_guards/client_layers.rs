@@ -98,9 +98,10 @@ enum Layer {
     /// One-job owners and shared vocabulary: settings, the config,
     /// diagnostics, the platform and the OS glue it holds or calls (the quit
     /// guard, the macOS pointer), renderer, audio runtime, strings, process
-    /// assets, rules parts, the process leaves, mods, maps, the movie player,
-    /// the credits roll and the Movies & Credits page's state, shell layout,
-    /// multiplayer, `types.rs` and the browser glue.
+    /// assets, rules parts, the external launch, the process leaves, mods,
+    /// maps, the movie player, the credits roll and the Movies & Credits
+    /// page's state, shell layout, multiplayer, `types.rs` and the browser
+    /// glue.
     Leaf,
     /// `render/` and the browser GPU files it calls.
     Render,
@@ -136,6 +137,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/diagnostics/replay_video/", Layer::Entry),
     ("app/diagnostics/shell_capture", Layer::Entry),
     ("app/diagnostics/tactical_capture/", Layer::Entry),
+    ("app/external_launch.rs", Layer::Leaf),
     ("app/frame.rs", Layer::Entry),
     ("app/frontend/", Layer::Pages),
     ("app/frontend/cncnet_spawn.rs", Layer::Services),
@@ -818,7 +820,7 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/shell_wol/buddy.rs", Layer::Entry, 5),
     ("app/shell_wol/buddy.rs", Layer::Navigation, 2),
     ("app/shell_wol/leaf.rs", Layer::Entry, 3),
-    ("app/shell_wol/live_service.rs", Layer::Entry, 12),
+    ("app/shell_wol/live_service.rs", Layer::Entry, 7),
     ("app/shell_wol/live_service.rs", Layer::Pages, 23),
     ("app/shell_wol/live_service/events.rs", Layer::Entry, 3),
     ("app/shell_wol/live_service/events.rs", Layer::Pages, 10),
@@ -826,7 +828,7 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/shell_wol/live_service/http/browser.rs", Layer::Pages, 4),
     ("app/shell_wol/live_service/maps.rs", Layer::Entry, 2),
     ("app/shell_wol/live_service/maps.rs", Layer::Pages, 10),
-    ("app/shell_wol/live_service/match_start.rs", Layer::Entry, 7),
+    ("app/shell_wol/live_service/match_start.rs", Layer::Entry, 4),
     ("app/shell_wol/live_service/match_start.rs", Layer::Pages, 13),
     ("app/shell_wol/live_service/requests.rs", Layer::Entry, 4),
     ("app/shell_wol/live_service/requests.rs", Layer::Pages, 17),
@@ -860,7 +862,6 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/shell_wol/test_service.rs", Layer::Entry, 4),
     ("app/shell_wol/test_service.rs", Layer::Pages, 20),
     ("app/shell_wol/translation.rs", Layer::Entry, 2),
-    ("app/spawn_frame_cost.rs", Layer::Entry, 1),
     ("app/spawn_frame_cost.rs", Layer::Presentation, 1),
     ("app/startup.rs", Layer::Entry, 1),
     ("app/startup.rs", Layer::Pages, 1),
@@ -873,7 +874,6 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/ui_sound.rs", Layer::Entry, 3),
     ("app/updater/mod.rs", Layer::Entry, 7),
     ("app/updater/notes.rs", Layer::Entry, 1),
-    ("web.rs", Layer::Entry, 1),
     ("web/graphics_loss.rs", Layer::Leaf, 1),
     ("web/sim_worker.rs", Layer::Match, 1),
 ];

@@ -2038,7 +2038,9 @@ impl App {
                     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                     {
                         crate::web::status(&error);
-                        state.frontend.external_rules_mismatch = rules_mismatch;
+                        if let Some(parts) = rules_mismatch {
+                            state.external_launch.refuse_rules(parts);
+                        }
                         browser_spawn_failure = Some(error);
                     }
                     #[cfg(not(all(
@@ -2075,7 +2077,10 @@ impl App {
                 // (`updater::launch`); captures and hidden runs never check.
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 if self.shell_capture.is_none() && self.hidden_run.is_none() {
-                    crate::app::updater::launch(&mut state.frontend);
+                    crate::app::updater::launch(
+                        &mut state.frontend,
+                        state.external_launch.is_external(),
+                    );
                 }
                 // Clip the cursor to the window on first launch (
                 // default). A focus regain re-applies it if the OS dropped it.
@@ -3130,7 +3135,7 @@ impl ApplicationHandler for App {
                 // not; see the `Resized` arm above. A spawn test run's
                 // deliberately invisible window keeps running as if shown.
                 let invisible_spawn =
-                    Self::invisible_spawn_window(&state.platform, &state.frontend);
+                    Self::invisible_spawn_window(&state.platform, &state.external_launch);
                 Self::set_window_hidden(
                     &mut state.platform,
                     &mut state.frontend,
@@ -3261,8 +3266,9 @@ impl ApplicationHandler for App {
                             .match_diagnostics
                             .playback_capture_requested()
                         {
-                            state.frontend.external_launch_error =
-                                Some(format!("Replay capture failed: {err:#}"));
+                            state
+                                .external_launch
+                                .replace_failure(format!("Replay capture failed: {err:#}"));
                             event_loop.exit();
                         }
                     }
@@ -3554,6 +3560,7 @@ impl ApplicationHandler for App {
                         &mut state.frontend,
                         &mut state.maps,
                         &state.process_assets,
+                        state.external_launch.is_external(),
                     )
                 },
                 |state| crate::app::shell_wol::login_info::poll(&mut state.frontend),
@@ -3726,7 +3733,7 @@ impl ApplicationHandler for App {
             {
                 state.platform.frame_pacer.clear_render_continuation();
             }
-            if Self::invisible_spawn_window(&state.platform, &state.frontend) {
+            if Self::invisible_spawn_window(&state.platform, &state.external_launch) {
                 // An invisible window receives no RedrawRequested; drive the
                 // same frame directly, as the hidden capture drivers do. It
                 // stands for a visible window, so a still picture is probed.

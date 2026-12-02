@@ -741,7 +741,7 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
             if protocol.external {
                 // A watch stays in the lobby. Its service owns the grant and
                 // must receive a refused start so it can release the place.
-                if !state.frontend.external_launch {
+                if !state.external_launch.is_external() {
                     return super::actions::try_commit_start(state, seed);
                 }
                 super::commit_start(state, seed);

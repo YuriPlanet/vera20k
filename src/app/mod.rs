@@ -57,7 +57,7 @@ mod browser_lifecycle;
 ))]
 pub(crate) mod mobile_hud;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use cncnet::SpawnAction;
+pub(crate) use external_launch::SpawnAction;
 pub(crate) mod commander_feedback;
 mod config;
 mod cooperative_round;
@@ -70,6 +70,7 @@ pub(crate) mod quit_guard;
 /// Which screen the game opens on: the Display list's own translation between
 /// VERA's profile value and the window system's monitors.
 pub(crate) mod display_target;
+mod external_launch;
 mod frame;
 pub mod frontend;
 mod game_data_check;
@@ -458,10 +459,10 @@ impl App {
     /// or capture that failed, else the fresh start the run asked for
     /// (`app::restart`), which `entry::finish` starts once this copy is gone.
     pub fn finish_run(&mut self) -> Result<Option<crate::app::restart::Restart>> {
-        if let Some(error) = self.startup_failure.as_ref().or_else(|| {
+        if let Some(error) = self.startup_failure.as_deref().or_else(|| {
             self.state
                 .as_ref()
-                .and_then(|state| state.frontend.external_launch_error.as_ref())
+                .and_then(|state| state.external_launch.error())
         }) {
             anyhow::bail!("{error}");
         }

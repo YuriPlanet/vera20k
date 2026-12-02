@@ -28,7 +28,7 @@ impl App {
             return true;
         }
         // External launches report and leave through docs/spawn.md's path.
-        if state.frontend.external_launch {
+        if state.external_launch.is_external() {
             return false;
         }
         say_goodbye(state);
@@ -94,6 +94,7 @@ fn say_goodbye(state: &mut AppState) {
     }
     crate::app::shell_wol::retire_visit_for_exit(
         &mut state.frontend,
+        &mut state.external_launch,
         &state.platform.window,
         &mut state.match_state,
     );

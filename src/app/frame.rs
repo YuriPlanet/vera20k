@@ -267,7 +267,7 @@ impl App {
         wait_for_tick: bool,
     ) -> RuntimeServiceResult {
         // A spawn test switch counts what the pass costs this thread.
-        let cost = crate::app::spawn_frame_cost::begin(&state.frontend.external_progress);
+        let cost = state.external_launch.cost_span();
         let result = Self::service_match_runtime_pass(
             state,
             run,
@@ -275,7 +275,9 @@ impl App {
             catch_up_allowed,
             wait_for_tick,
         );
-        crate::app::spawn_frame_cost::end_service(&mut state.frontend.external_progress, cost);
+        state
+            .external_launch
+            .count_cost(crate::app::spawn_frame_cost::Sample::Service(cost));
         result
     }
 
@@ -536,7 +538,11 @@ impl App {
         crate::app::lan_service::poll(state, scenario_now_ms);
         crate::app::match_runtime::narrative_sync::service(state, scenario_now_ms);
         crate::app::match_runtime::stage_result::poll(state, scenario_now_ms);
-        Self::poll_external_launch_progress(&mut state.frontend, &state.match_state);
+        Self::poll_external_launch_progress(
+            &mut state.external_launch,
+            &state.frontend.screen,
+            &state.match_state,
+        );
         Self::poll_spawn_actions(state);
         #[cfg(any(
             target_os = "android",
@@ -578,6 +584,7 @@ impl App {
                 &mut state.match_state,
                 &state.process_assets,
                 &state.strings,
+                state.external_launch.is_external(),
             ) {
                 // A stopped frame has no suspended native frame to finish and
                 // its world must not run again: Stop goes straight to the shell.
@@ -597,6 +604,7 @@ impl App {
                         &state.strings,
                         &mut state.audio,
                         &state.settings,
+                        &mut state.external_launch,
                         scenario_now_ms,
                     );
                     crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
@@ -659,6 +667,7 @@ impl App {
                     &state.strings,
                     &mut state.audio,
                     &state.settings,
+                    &mut state.external_launch,
                     scenario_now_ms,
                 );
                 crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
@@ -686,6 +695,7 @@ impl App {
             &state.strings,
             &mut state.audio,
             &state.settings,
+            &mut state.external_launch,
             scenario_now_ms,
         );
         crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
@@ -728,7 +738,7 @@ impl App {
                 // Browser launchers receive the report after network cleanup,
                 // immediately before their engine exits.
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-                if state.frontend.external_launch {
+                if state.external_launch.is_external() {
                     Self::finish_browser_external_launch(state, None);
                     // The browser's frames always come from winit's loop.
                     if let Some(event_loop) = run.event_loop() {
@@ -903,6 +913,7 @@ impl App {
                 &state.strings,
                 &mut state.audio,
                 &state.settings,
+                &mut state.external_launch,
                 now_ms,
             );
             // The House's own Vox wait has finished before its result request.
@@ -1276,7 +1287,7 @@ impl App {
         // A slow PC's planned picture cost is paid every pass, drawn or not: a
         // hidden spawn window's passes seldom draw, and a slow GPU never
         // skips. The fixed switch's is paid by drawn pictures only.
-        let slow = crate::app::cncnet::SpawnSlowPc::of(&state.frontend);
+        let slow = crate::app::cncnet::SpawnSlowPc::of(&state.external_launch);
         crate::app::cncnet::SpawnSlowPc::spend(slow.draw);
         if matches!(pass, FramePass::Draw) {
             crate::app::cncnet::SpawnSlowPc::spend(slow.drawn);
@@ -1531,7 +1542,7 @@ impl App {
         }
         let draw_started = Instant::now();
         state.diag.frame_timer.sample(draw_started);
-        let picture_cost = crate::app::spawn_frame_cost::begin(&state.frontend.external_progress);
+        let picture_cost = state.external_launch.cost_span();
 
         // A finished teardown slide destroys its dialog and runs the result
         // (`0x00622720` returns into PrepareSession) before the next dialog is
@@ -1723,6 +1734,7 @@ impl App {
                     &state.strings,
                     &state.settings,
                     &state.saved_games,
+                    state.external_launch.is_external(),
                     &mut encoder,
                     &output.texture,
                 )?;
@@ -2013,6 +2025,7 @@ impl App {
                         &state.strings,
                         &state.settings,
                         &state.saved_games,
+                        &state.external_launch,
                         encoder,
                         texture,
                     )? {
@@ -2555,10 +2568,9 @@ impl App {
             .encode_color_vision(&mut encoder, &output.texture);
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
         let presented_at = Instant::now();
-        crate::app::spawn_frame_cost::end_picture(
-            &mut state.frontend.external_progress,
-            picture_cost,
-        );
+        state
+            .external_launch
+            .count_cost(crate::app::spawn_frame_cost::Sample::Picture(picture_cost));
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         if screenshot_requested {
             // Browser hand-off submits/presents inline. Ask for the snapshot
@@ -2573,24 +2585,26 @@ impl App {
                 .match_presentation
                 .unit_motion
                 .commit_presented();
-            if let Some(cost) = &mut state.frontend.external_progress.frame_cost {
-                cost.battlefield_presented(
-                    presented_at,
-                    &state.match_state.match_presentation.unit_motion,
-                    state.renderer.unit_frame.buffered_draws(),
-                    || {
-                        let frame = state.match_state.sim_runtime.frame()?;
-                        Some(
-                            frame
-                                .objects()
-                                .filter(|object| {
-                                    object.category()
-                                        != crate::map::entities::EntityCategory::Structure
-                                        && object.is_object_alive()
-                                        && !object.in_limbo()
-                                })
-                                .count(),
-                        )
+            if state.external_launch.progress().frame_cost.is_some() {
+                let population = || {
+                    let frame = state.match_state.sim_runtime.frame()?;
+                    Some(
+                        frame
+                            .objects()
+                            .filter(|object| {
+                                object.category() != crate::map::entities::EntityCategory::Structure
+                                    && object.is_object_alive()
+                                    && !object.in_limbo()
+                            })
+                            .count(),
+                    )
+                };
+                state.external_launch.count_cost(
+                    crate::app::spawn_frame_cost::Sample::Battlefield {
+                        at: presented_at,
+                        motion: &state.match_state.match_presentation.unit_motion,
+                        buffered: state.renderer.unit_frame.buffered_draws(),
+                        population: &population,
                     },
                 );
             }

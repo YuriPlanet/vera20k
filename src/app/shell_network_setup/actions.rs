@@ -1027,7 +1027,7 @@ pub(super) fn accept(
 pub(crate) fn commit_start(state: &mut AppState, agreed_seed: u32) {
     if let Err(error) = try_commit_start(state, agreed_seed) {
         log::error!("Could not start the network match: {error:#}");
-        if state.frontend.external_launch {
+        if state.external_launch.is_external() {
             App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
         } else if super::quick_match(state.frontend.network_setup_protocol.as_ref()) {
             crate::app::shell_wol::start_aborted(state);
