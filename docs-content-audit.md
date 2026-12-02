@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百一十七轮：`Networking.md` 续译 13 段（第 18–30 段）——快速匹配相对原版改动的首项提示与准入兜底、登录头 `Vera-Version`/`Vera-Build` 的版本与构建两段比较及浏览器网关转发顺序、大厅只列同版本房间与 426/`NewRelease` 更新链、`latest.json` 的 `build` 与 `NotRelease`/`BuildMismatch` 三类聊天行、中继部署覆盖 `OLDEST_ADMITTED` 的兼容工作流、开局失败与 30 秒准入四种提示、`start_rejected.phrases` 点名、只播音频的触发动作如何保持世界一致、房间标题 `标题 - 队伍格式 - 地图`、5 秒列表与 53 秒缓存、聊天翻译 14 种语言与 `»` 标记规则、单人类对局的本地调度与 `ordered_alone` 例外。结构仍与英文页一致（链接 45、标题 13、表格 27 行）。
 - 第一百一十六轮：`Networking.md`（105 KB、305 段）改为分段重译，本轮完成开头两段与「目前的生产路径」前四段：讲清构建与平台的联机入口、IPX→IPv4 UDP 的传输层替换、局域网大厅经「物理服务」把套接字交给对局、Guest/Sign In 两条登录路径、HTTPS 中继凭据与地图上传下载的线程差异、逻辑地图名拒绝带盘符/`..`/`CON` 的写法、约定起点编号与本地触发变量的清空范围、可变规则重建。顺带修正全页术语：表头 `权威业主`→权威所有者、`同一版本`→同一构建（2 处）、`该应用程序`→应用（2 处）、`本机调度/本机可靠消息`→原生、`本机踢`→本地踢出、`本机回放`→本地回放。结构（链接 45、标题 13、表格 27 行）与英文页一致。剩余约 290 段待续。
 - 第一百一十五轮：修复 `behavior-rule-engine-roadmap.md`——正文已是人工中文，但三张 mermaid 图与 `EventContext` 代码块的节点标识、`subgraph`、括号被替换成 `;`/`)`（与 `menu-reference.md` 同类的 glyph 损坏），按英文页逐行重建：31 行配置/内核/IO 流程图、10 行 `EventContext` 结构、9 行帧内执行顺序图、10 行阶段图全部恢复 `S0–S5`/`P0–P6` 节点与边；补齐 4 处缺失链接（B02/B17 的 `snapshot-layout.rs`、B20 的 `sim-bench.rs`、效果表 `BridgeLegacyTrigger` 的 `trigger_runtime.rs`），并把两处 `../../docs/phobos-attach-effect.md` 改为中文页同名链接。现链接 75、标题 39、表格 130 行与英文页一致，地址集合零差异。
 - 第一百一十四轮：整页重写 `ares-skipped-hooks.md`——15 节 221 行钩子表保留全部函数名与地址，此前被译成中文的函数名（`SaveGame`、`FileFindOpen`、`ExeRun`、`ExeTerminate`、`LoadRA2MD`、`BlowMeUp`、`GetModuleInternalVersion`、`GetModuleVersion`、`FetchResource`、`DirectDrawCreate`）全部还原；各节导语重译（ExtData 生命周期、读取器入口、拆卸、阵营存档、存档流与存档头、校验和、命令行、复制保护、调试日志、指针重绑、Win32 前端、DirectDraw、运输机、EVA 表），标题 `侧面`→阵营、`混合`→重绑、`曲面`→表面、`（同等）`→（等价）。结构指标与英文页一致，地址集合零差异。
@@ -3612,7 +3613,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3665,7 +3666,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3685,7 +3686,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k、determinism
@@ -3705,7 +3706,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -3725,7 +3726,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 结构差异 · 行内代码 · L5
   - 结构差异 · 标题层级 · L7
   - 标题层级不同：源文 5 个，译文 4 个
-  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`[VERA] ColorVisionMode=`、`SuperWeaponPerBuilding=`
+  - 译文缺少行内代码：`[JumpjetControls] SmoothFacing=`、`[JumpjetControls] LandNearby=`、`[General] AINearestEnemy=`、`SuperWeaponPerBuilding=`、`[VERA] ColorVisionMode=`
   - 译文缺少源文链接目标：Networking.md、ai-nearest-enemy.md、auto-repair.md、color-vision-config.md、dormant-stock-rules.md
 - 说明：
   - 标题与源文相同（可能是术语/专名）：vera20k
@@ -4050,7 +4051,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 需复核：
   - 结构差异 · 行内代码 · L3
   - 结构差异 · 链接 · L5
-  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Image`、`Panel`
+  - 译文缺少行内代码：`Battlefield`、`CommandBar`、`PowerBar`、`Panel`、`Image`
   - 译文缺少源文链接目标：../src/ui/veraui_default.ini、examples/veraui.ini
   - 5 段疑似残留英文正文：| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 
 - 说明：
@@ -4576,7 +4577,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4622,7 +4623,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/Networking.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`, so each player reaches the other only `、`, then the host with`、`. Run the guest with`、`and the guest with`
+  - 译文缺少行内代码：`, so each player reaches the other only `、`. Run the guest with`、`, then the host with`、`and the guest with`
   - 译文缺少源文链接目标：../services/relay/README.md、../tools/spawn/README.md、wasm-net.en.md#lan-wasm-lan
   - 1 段疑似残留英文正文：| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
 - 说明：
