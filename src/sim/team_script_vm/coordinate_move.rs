@@ -2,6 +2,7 @@
 //! leader's quarry threat the script actions ask for.
 
 use super::*;
+use crate::sim::team_script_vm::team_ai::team_member_join_up;
 
 impl Simulation {
     /// `Coordinate_Move @ 0x006EBAD0`: moves the team to its move target
@@ -70,7 +71,24 @@ impl Simulation {
                 let mut initiated = team.member_initiated(position, member);
                 let mut stray = team.stray(vm, rules);
                 if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
-                    let sent = self.team_member_join_up(team_id, position, member, rules);
+                    let sent = team_member_join_up(
+                        &self.substrate.occupancy,
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.substrate.voxel_anims,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.object_placement_scope,
+                        &self.house_alliances,
+                        &mut self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        team_id,
+                        position,
+                        member,
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                     if sent {
                         finished = false;
