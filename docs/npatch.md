@@ -127,9 +127,6 @@ its passengers out instead of killing them
 Each implemented fix records its issue, the NPExt changelog item it adopts,
 and the native site the defect lives at, next to the Rust that changes it.
 The sections follow the behavior chains of #3024.
-NPExt item 15 is not adopted: NPSE 2.0 keeps `Spawned=yes` aircraft selectable;
-the ext173 hook (`0x5F6C5C -> 0xC2D1DB`, `WhatAmI==2`, `[type+0xD54]`) is
-NPExt-only.
 
 ### Rules and repeated INI reads
 
@@ -374,6 +371,12 @@ NPExt-only.
   only for the two involved parties — the (former) controller and the
   owner the unit returns to. Native emitted a plain positional VocAt with
   no house filter, so every player heard it.
+- #2964 (NPExt changelog item 15): a `Spawned=yes` Aircraft is not
+  selectable. Stock `ObjectClass::CanBeSelected` (0x005F6C30) reads only
+  `Selectable=`, and its `TechnoClass::IsControllable` (0x00700C40) refusal
+  left the type selectable by a drag box; NPExt's ext173 hook
+  (`0x5F6C5C -> 0xC2D1DB`, `WhatAmI==2`, `[type+0xD54]`) closes that. Only
+  NPExt builds change; NPSE 2.0 keeps the original behavior.
 
 ## Original project and authors
 
