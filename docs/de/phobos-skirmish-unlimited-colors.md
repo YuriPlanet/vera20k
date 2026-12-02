@@ -34,7 +34,7 @@ Jeder Verbraucher der Konvertierung folgt dem Modus, da der Haken global ist: de
 ## Wo VERA20K es besitzt
 
 - `rules/skirmish_colors.rs` — `SkirmishColorMode`, der gelesene Schlüssel und die Prioritätsumwandlung; die Original-Antwort bleibt in `rules/color_scheme.rs`.
-- `rules/ruleset.rs` – der unveränderliche Modus und sein Konfigurations-Hash; `RuleSet::skirmish_colors()` beantwortet diesen Modus in einem Build ohne diese Funktion nie, daher tragen Anrufer kein `cfg`.
+- `rules/ruleset.rs` – der unveränderliche Modus und sein Konfigurations-Hash; `RuleSet::skirmish_colors()` beantwortet diesen Modus in einem Build ohne diese Funktion nie, daher tragen Aufrufer kein `cfg`.
 - `app/frontend/skirmish.rs` – der Start `HouseColorMap`.
 - `app/frontend/cncnet_spawn.rs` – die spawn.ini Farbzulassungsbreite.
 - `app/loading/progress_row.rs` / `pump.rs` / `pump/render.rs` – die Ladereihen, ihre Markierungsatlasschlüssel und der Kartenübertragungstext.

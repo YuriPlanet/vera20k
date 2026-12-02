@@ -52,7 +52,7 @@ SizeLimit=15              ; the largest Size= that may enter
 | `0x480534` | `10015740` | CellClass_AttachesToNeighbourOverlay | ported: `sim::cell_kernel::wall_connection_step` |
 | `0x4574D2` | `10015E70` | BuildingClass_Infiltrate_Standard | nicht anwendbar: eine Neulackierung der Seitenleiste; VERA zeichnet die Seitenleiste bei jedem Frame neu |
 | `0x457533` | `10015E70` | BuildingClass_Infiltrate_Standard | nicht zutreffend: wie oben |
-| `0x509303` | `10015EE0` | HouseClass_AllyWith_unused | nicht anwendbar: gamemd `0x005092F0` hat keinen Anrufer |
+| `0x509303` | `10015EE0` | HouseClass_AllyWith_unused | nicht anwendbar: gamemd `0x005092F0` hat keinen Aufrufer |
 | `0x4557BC` | `10016DF0` | BuildingClass_SensorArray_BuildingRedraw | nicht anwendbar: markiert ein getarntes feindliches Gebäude zum Neuzeichnen; VERA zeichnet jeden Frame neu |
 | `0x455923` | `10016DF0` | BuildingClass_SensorArray_BuildingRedraw | nicht zutreffend: wie oben |
 | `0x443414` | `10016F60` | BuildingClass_ActionOnObject | ported: `app::input::context_order::building_object_orders` raises event 0x60 (`AresTrenchRedirectRecord`; handler `Simulation::ares_respond_to_trench_redirect`); its Deactivated arm is `Simulation::click_order_receivers` ([ares-techno-hooks.md](ares-techno-hooks.md)) |

@@ -18,7 +18,7 @@ AIAllToHunt=true          ; boolean
 GatherWhenMCVDeploy=true  ; boolean
 ```
 
-Ein Computerhaus ohne Live-Gebäude, dessen Typ `Factory=` hat, verkauft jedes Gebäude und schickt jeden Techno auf die Jagd. `AIFireSale` und `AIAllToHunt` leiten diese beiden Anrufe unabhängig voneinander weiter. Bei einem positiven `AIFireSaleDelay` aktiviert der erste Auslöser einen Haus-Timer und der Verkauf wartet, bis er abgeschlossen ist; `All_To_Hunt` passiert immer noch bei jedem Tick. Zustand vier der Notrufsperre und `Manage_Build_Queue`s eigene Sammelrufe werden nicht durchgesteuert.
+Ein Computerhaus ohne Live-Gebäude, dessen Typ `Factory=` hat, verkauft jedes Gebäude und schickt jeden Techno auf die Jagd. `AIFireSale` und `AIAllToHunt` leiten diese beiden Aufrufe unabhängig voneinander weiter. Bei einem positiven `AIFireSaleDelay` aktiviert der erste Auslöser einen Haus-Timer und der Verkauf wartet, bis er abgeschlossen ist; `All_To_Hunt` passiert immer noch bei jedem Tick. Zustand vier der Notrufsperre und `Manage_Build_Queue`s eigene Sammelrufe werden nicht durchgesteuert.
 
 Wenn das MCV eines Computerhauses in seinem Bauhof stationiert wird, überspringt `GatherWhenMCVDeploy=no` `HouseClass::MoveGroundForcesToBase` und lässt die Starttruppe bei ihren bestehenden Aufträgen zurück. Der native Block wird nur für ein Scharmützel-Computerhaus eingegeben: `0x50B730` überspringt ihn für von Menschen oder Spielern gesteuerte Häuser.
 

@@ -48,6 +48,6 @@ und gibt `static_cast<int>(static_cast<double>(currentSpeed) * multiplier)` übe
 
 ## Reste
 
-- Der Multiplikator wird angewendet, wenn VERA20K einen Fußschritt auszahlt, nicht innerhalb eines einzelnen nativen `GetMovementSpeed` Ports; jeder Verbraucher, der nach der Schrittgeschwindigkeit eines liegenden Infanteristen fragt, sieht den konfigurierten Wert, aber ein Anrufer, der die Geschwindigkeit des Typs liest, ohne zu gehen, sieht dies nicht.
+- Der Multiplikator wird angewendet, wenn VERA20K einen Fußschritt auszahlt, nicht innerhalb eines einzelnen nativen `GetMovementSpeed` Ports; jeder Verbraucher, der nach der Schrittgeschwindigkeit eines liegenden Infanteristen fragt, sieht den konfigurierten Wert, aber ein Aufrufer, der die Geschwindigkeit des Typs liest, ohne zu gehen, sieht dies nicht.
 - Nicht positive Geschwindigkeiten kehren unverändert zurück, wobei der bestehende Retail-Armschutz beibehalten wird; der Haken selbst würde sie vervielfachen.
 - Geschwindigkeiten sind ganze Leptonen, wie es die native aktuelle Geschwindigkeit von `int` ist.

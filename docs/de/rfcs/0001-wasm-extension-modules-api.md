@@ -81,7 +81,7 @@ Eigenschaftswerte, Variablen und Ganzzahldatensatznutzlasten verwenden `i64`. Si
 - Zählrückgabefunktionen schreiben in einen Modulpuffer (`out`, `cap`) und schreiben die durch ihren nachgestellten Zeiger geschriebene Zahl.
 - `len` zählt immer Bytes. Bei Zeichenfolgen und Bytes zählt `cap` Bytes. Für Referenzpuffer (`out` in `find` und `client_find`) werden `i64` Einträge gezählt. Die geschriebene Zählung verwendet dieselbe Einheit. Die Ausgabe von `get_many` und `client_get_many` muss mindestens `n × m` Einträge vom Typ `i64` enthalten.
 - `name_of`, `rules_get` und `client_storage_read` schreiben die volle Länge an `len_out` und schreiben nichts an `out`, wenn sie `cap` überschreitet.
-- Ein ausgelagerter Anruf gibt seinen Status zurück und schreibt `count` und `next` in ein `FindResult` (feste Layouts). Beginnt mit `after=0`. Verwendet die Abfrage auf nachfolgenden Seiten erneut und wobei nur Einträge mit dem Sortierschlüssel ≥ `after`. [8.2](#82-search-scopes-find) gibt die Erstellungsserie, den Haus- oder Zellenindex, die Typ-ID oder die Einfügungsserie des stabilen Modifikators an. Wenn das Scan-Limit pro Aufruf (Haupttext 15.4) die Seite beendet, ist `next` der erste Schlüssel, der nicht untersucht wird, und `count` liegt möglicherweise unter der Kapazität oder bei 0. Auf einer vollständigen Seite können `next=last key+1` und die folgende Seite leer sein. Ansonsten `next=0`. Nur `next=0` markiert die letzte Seite. Eine gültige Abfrage ohne Kapazität schreibt `count=0`, `next=0` und gibt `Ok` zurück, ohne zu scannen.
+- Ein ausgelagerter Aufruf gibt seinen Status zurück und schreibt `count` und `next` in ein `FindResult` (feste Layouts). Beginnt mit `after=0`. Verwendet die Abfrage auf nachfolgenden Seiten erneut und wobei nur Einträge mit dem Sortierschlüssel ≥ `after`. [8.2](#82-search-scopes-find) gibt die Erstellungsserie, den Haus- oder Zellenindex, die Typ-ID oder die Einfügungsserie des stabilen Modifikators an. Wenn das Scan-Limit pro Aufruf (Haupttext 15.4) die Seite beendet, ist `next` der erste Schlüssel, der nicht untersucht wird, und `count` liegt möglicherweise unter der Kapazität oder bei 0. Auf einer vollständigen Seite können `next=last key+1` und die folgende Seite leer sein. Ansonsten `next=0`. Nur `next=0` markiert die letzte Seite. Eine gültige Abfrage ohne Kapazität schreibt `count=0`, `next=0` und gibt `Ok` zurück, ohne zu scannen.
 
 ### Status
 
@@ -414,7 +414,7 @@ Exportiert Funktionen nach Bedarf. Informationen zum Timing stehen unter [RFC 5]
 | `on_rules` | `()` | Einmal auf der Ebene des Moduls in der Regelverarbeitung | v1 |
 | `on_scenario_start` | `()` | Sobald das Szenario beginnt | v1 |
 | `on_frame` | `()` | Jeder Frame am Ende der Modulphase. Das SDK führt Rückrufe aus, die mit `onFrame(new Every(N), fn)` registriert sind. | v1 |
-| `on_events` | `(ptr, count: i32)` | Jeder Frame in der Modulphase nach `on_message`. Stellt in der Warteschlange befindliche Datensätze der Reihe nach über einen oder mehrere Anrufe hinweg bereit, jeweils mit `count` Einträgen vom Typ `EventRecord`. | v1 |
+| `on_events` | `(ptr, count: i32)` | Jeder Frame in der Modulphase nach `on_message`. Stellt in der Warteschlange befindliche Datensätze der Reihe nach über einen oder mehrere Aufrufe hinweg bereit, jeweils mit `count` Einträgen vom Typ `EventRecord`. | v1 |
 | `on_decide` | `(ptr, count: i32)` | Wird synchron aufgerufen, wenn die Engine an einem Entscheidungspunkt ein Ergebnis festschreibt. `count` Einträge vom Typ `DecideRecord`, immer 1 in Version 1. | v1 |
 | `on_message` | `(sender: i64, ptr, len)` | Einmal pro eingehender Client-Nachricht desselben Ursprungs. `sender` ist das Haus des Absenders. `ptr` zeigt in den Lieferbereich. | v1 (Phase 2) |
 
@@ -460,7 +460,7 @@ Alle sind v1 (Phase 2).
 
 | Export | Signatur | Wann |
 | --- | --- | --- |
-| `client_init` | `()` | SDK-generiert aus Top-Level-Code. Einmal vor dem ersten weiteren Anruf. |
+| `client_init` | `()` | SDK-generiert aus Top-Level-Code. Einmal vor dem ersten weiteren Aufruf. |
 | `client_on_start` | `()` | Sobald die Match-Benutzeroberfläche erstellt und das INI-Layout geladen ist. Für einen wiedereintretenden Spieler einmal nach dem Aufholen. |
 | `client_on_render` | `(dt: f32, alpha: f32)` | Einmal pro Renderframe. `dt` und `alpha` dienen nur der Präsentation. |
 | `client_on_events` | `(ptr, count: i32)` | Einmal pro Renderframe vor `client_on_render`. Verwendet `ClientEventRecord` (4.6). |
@@ -469,7 +469,7 @@ Alle sind v1 (Phase 2).
 
 Die Tabelle verwendet TypeScript. Rust verwendet Newtypes und Snake Case (`where_prop`). Namen sind vorläufig.
 
-| Zweck | TypeScript | Host-Anruf |
+| Zweck | TypeScript | Host-Aufruf |
 | --- | --- | --- |
 | Eine Eigenschaft lesen | `Techno.health(t)`, `House.money(h)`, `Cell.landType(c)` | `get` |
 | Schreibt eine Eigenschaft | `Techno.setOwner(t, h)`, `Techno.setMission(t, Mission.Hunt)`, `Trigger.setEnabled(t, false)` | `set` |
@@ -485,10 +485,10 @@ Die Tabelle verwendet TypeScript. Rust verwendet Newtypes und Snake Case (`where
 | Variablen | Deklarationen erzeugen `Wave.get()`, `Panicked.get(unit)`, `ReinforcementsBought.set(house, 1)`. Retail-variablen verwenden `Var.local(n).get()`, `Var.global(n).set(value)`. | Cache `lookup` bei der Initialisierung (Retail--IDs sind festgelegt). Ein `var_get` oder `var_set` pro Zugriff. Clients haben nur `client_var_get`. |
 | Namen | `Rules.technoType("E1")`, `Rules.weapon("RedEye2")`, `Rules.superWeaponType("NukeSpecial")` geben Referenzen zurück, ebenso wie `Rules.country(name)` für einen Ländernamen | Codiert die Typreferenz bei erfolgreichem `lookup`. Bei einem Fehler gibt das SDK `NO_HANDLE` zurück und behält `NotFound` bei. |
 | Regeln | `Rules.get(section, key)`, `Rules.set(section, key, value)` | `rules_get`, `rules_set` |
-| Suchen | `.first()` oder `.page(buffer, after)`. `.country(americans)` filtert nach Land. | Ein `find` pro `.page` Anruf. Verwendet zuerst Kapazität 1, ruft erneut von `next` auf, bis eine Übereinstimmung oder `next=0` vorliegt, und gibt dann 0 für keine Übereinstimmung zurück. „country“ nimmt einen aufgelösten Ländertypverweis und generiert eine Ländergleichheitsklausel. |
+| Suchen | `.first()` oder `.page(buffer, after)`. `.country(americans)` filtert nach Land. | Ein `find` pro `.page` Aufruf. Verwendet zuerst Kapazität 1, ruft erneut von `next` auf, bis eine Übereinstimmung oder `next=0` vorliegt, und gibt dann 0 für keine Übereinstimmung zurück. „country“ nimmt einen aufgelösten Ländertypverweis und generiert eine Ländergleichheitsklausel. |
 | Andere | `Cell.at(x, y)`, `Waypoint.cell(n)` only encode references. `Notify.id(name)`, `Notify.send(to, id, data)` | Kein Aufruf zur Einreichung von Referenzen. Benachrichtigungen verwenden `lookup`, `send_notify`. |
 | Registrierung | Oberste Ebene `onScenarioStart(fn)`, `onFrame(new Every(N), fn)`, `onMessage(fn)`, `namedAction(name, fn)`. Client `onStart(fn)`, `onRender(fn)`, `onClientEvent(ClientEvent.Click, fn)` | SDK-generierte Exporte |
-| Client | `Ui.find(name)`, `Ui.create(NodeKind.Text, parent)`, `Node.setLabel(n, text)`, `Node.setVisible(n, v)`, `Client.viewer()`, `Client.sendMessage(data)`, `Client.order(...)`, `Storage.read(key)`, `Node.setItems(n, items)` | Jeweils ein `client_*` Anruf. `Storage.read` ruft zweimal auf, wenn der Wert seinen Puffer überschreitet. `Node.setItems` verbindet Einträge mit `\n` und ruft `client_set_bytes` auf. |
+| Client | `Ui.find(name)`, `Ui.create(NodeKind.Text, parent)`, `Node.setLabel(n, text)`, `Node.setVisible(n, v)`, `Client.viewer()`, `Client.sendMessage(data)`, `Client.order(...)`, `Storage.read(key)`, `Node.setItems(n, items)` | Jeweils ein `client_*` Aufruf. `Storage.read` ruft zweimal auf, wenn der Wert seinen Puffer überschreitet. `Node.setItems` verbindet Einträge mit `\n` und ruft `client_set_bytes` auf. |
 
 - Ereignisansichten sind nur während ihres Rückrufs gültig. Benannte Felder lesen die ABI-Felder unten an Ort und Stelle, mit denselben Einheiten und leeren Werten. Gemeinsame Felder behalten ihre Namen. Entscheidungsansichten lesen das eingebettete Ereignis. `setResult(v)` schreibt `result` und setzt `handled=1`.
 - Siehe 5.1, 8.3 und 8.1 für `Target`, `VarTarget` bzw. `NameKind`. `.once()` wählt das einmalige Verhalten aus. `.house(h)` stellt das Haus ein. `.where`, `.whereOther` und `.whereHouse` prüfen die Eigenschaften des Subjekts, des anderen Objekts bzw. des Hauses.

@@ -70,7 +70,7 @@ Bei Sprachbezeichnern muss die Groß-/Kleinschreibung beachtet werden. Engine-Na
 
 ## 5. Ausdrücke
 
-Priorität von niedrig nach hoch: `||`, `&&`, `== != < <= > >=`, `+ -`, `* / %`, ein Yuan `! -`, Anruf/Mitglied.
+Priorität von niedrig nach hoch: `||`, `&&`, `== != < <= > >=`, `+ -`, `* / %`, ein Yuan `! -`, Aufruf/Mitglied.
 
 - `&&`, `||` Kurzschluss; Bedingung muss `bool` sein.
 - Ganzzahldivision/Modulo-Kürzung in Richtung Null; eine Division durch Null ist ein Laufzeitfehler.
@@ -117,7 +117,7 @@ Timing-Regeln (im Einklang mit dem Wasm-Modul, um zukünftige Konflikte zwischen
 - Gewöhnliche Ereignisse werden am Übermittlungspunkt in die Skriptwarteschlange geschrieben und in der Befehl ihres Eintritts in die Warteschlange zu Beginn der Modulphase des nächsten Frames übermittelt; es gibt keine Rückrufe im selben Frame, um eine Abhängigkeit von der Wiedereintrittsreihenfolge zu vermeiden.
 - Modulphasenposition: Ende des Trigger-Schritts von `advance_master_frame` (nach der Kartentrigger-Abfrage, vor Shroud/Teams/Objektdrehungen/Fabriken/Häusern), gleicher Slot wie RFC 0001 §5.
 
-Nachfolgende Versionen werden `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked` usw. hinzufügen; jedes Mal, wenn ein Punkt hinzugefügt wird, müssen der Clearing-Anrufpunkt und mögliche Aktionen in die Tabelle geschrieben werden.
+Nachfolgende Versionen werden `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked` usw. hinzufügen; jedes Mal, wenn ein Punkt hinzugefügt wird, müssen der Clearing-Aufrufpunkt und mögliche Aktionen in die Tabelle geschrieben werden.
 
 ## 8. Host-Funktion (v1-Manifest)
 
@@ -145,7 +145,7 @@ Zwang:
 
 - Es wird keine Abfrage bereitgestellt, die eine Sammlung zurückgibt. Wenn Sie Statistiken für „alle Einheiten“ erstellen möchten, verwenden Sie eine Engine-seitige Aggregation wie `CountUnits`.
 - Hostnamen, die nicht aufgeführt sind, melden während des Ladezeitraums einen Fehler und werden zur Laufzeit nicht abgedeckt.
-- Zusätzlich zur Anzahl der Schritte zählt jeder Host-Aufruf eine zusätzliche „Arbeitslast“ (gescannte Objekte werden anhand der Anzahl der Objekte berechnet), was mit dem Abrechnungskaliber von wasm übereinstimmt, um zu verhindern, dass ein Anruf das Budget umgeht.
+- Zusätzlich zur Anzahl der Schritte zählt jeder Host-Aufruf eine zusätzliche „Arbeitslast“ (gescannte Objekte werden anhand der Anzahl der Objekte berechnet), was mit dem Abrechnungskaliber von wasm übereinstimmt, um zu verhindern, dass ein Aufruf das Budget umgeht.
 
 ## 9. Staatsmodell
 

@@ -482,7 +482,7 @@ pub enum Side { Left, Right, Above, Below }
 - `pop_dialog` Direkt schließen, keine Taste erforderlich.
 - Besetztzustand (z. B. Verbindung): Der Host drückt ein `Modal`, der Inhalt ist ein `Text`, es gibt keine Schaltfläche, `escape = Ignore`. Nach Abschluss ruft der Host `pop_dialog` auf. Andere modale Boxen können über die Busy-Box verschoben werden; die darunter liegenden Ebenen ignorieren Eingaben (§6.4).
 - `EscapePolicy` und `auto_close` werden beim Drücken behoben. Um sie zu ändern, schließt der Host den Dialog und drückt erneut.
-- Es gibt kein separates Ereignis für das Öffnen des Bildschirms: Der Rückgabewert von `push_dialog` ist, dass das Öffnen abgeschlossen ist. Arbeiten, die nach der Eröffnung erledigt werden müssen, werden vom Gastgeber nach dem Anruf durchgeführt.
+- Es gibt kein separates Ereignis für das Öffnen des Bildschirms: Der Rückgabewert von `push_dialog` ist, dass das Öffnen abgeschlossen ist. Arbeiten, die nach der Eröffnung erledigt werden müssen, werden vom Gastgeber nach dem Aufruf durchgeführt.
 - Alle Schaltflächen des Meldungsfelds (§6.5) haben `Result` und `AutoClose` ist 1.
 
 ### 6.3 `DialogClosed` und Werteschnappschuss
@@ -990,7 +990,7 @@ Die Bibliothek ist nicht von winit abhängig. Der Host-Adapter ist verantwortlic
 
 ## 15. ABI-Übersetzung von RFC
 
-### 15.1 Anrufkorrespondenz
+### 15.1 Aufrufkorrespondenz
 
 | RFC-Schnittstelle | Bibliotheksaufruf |
 |---|---|
