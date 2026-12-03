@@ -47,6 +47,7 @@ Thumbs.db
 !/docs/en/
 !/docs/_config.yml
 !/docs/index.md
+!/docs/review-state.json
 !/docs/examples/
 !/docs/ar/
 !/docs/de/
