@@ -20,6 +20,7 @@ oracle families index their own fixtures and producers.
 | Run a committed test map headless or interactive, by scenario name | [capabilities](../docs/en/capabilities.md#test-maps), `python -m tools.run_test_map` |
 | Generate a large map, such as 500×500 with 30 starts | `python -m tools.scale_map large500.map --size 500 --starts 30` |
 | Time the 20,000-unit, 30-house battle: the simulation tick and the client frame, on the shipping profile | [the scale benchmark](../docs/en/scale-benchmark.md), `python -m tools.scale_bench` |
+| Rebuild the docs Atlas index, search index and per-document content packs | `python -m tools.build_docs_atlas` |
 | Find a built or preserved host executable for shell use | `python -m tools.cargo_run --resolve asset --profile release` (below) |
 | Run retail corpus checks or export a decoder-baseline candidate | [retail corpus](retail_corpus.md) |
 | Check hermetic gameplay fixtures against production-selected retail sources | [retail fixture contracts](retail_fixture_contracts.md), ordinary library tests with `RA2_DIR` |
