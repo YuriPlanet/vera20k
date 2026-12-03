@@ -390,3 +390,44 @@ fn inner_base_key_orders_the_perimeter_by_the_base_coordinate() {
     );
     assert!(ordinary.1 < 10 && inner.1 > 35, "{ordinary:?} {inner:?}");
 }
+
+/// game.exe's FindBaseSite (`0x004F03C0`) keys a `CloakGenerator=` type's
+/// sites by the distance from its centre coordinate
+/// (`0x004F05F7..0x004F069F`). Native execution (the spec's `site.json`,
+/// "inner-base key"): perimeter cells (18..22, 18) for a centre at cell
+/// (20,20) and at cell (5,20).
+#[test]
+fn ra2_cloak_generator_keys_sites_from_the_centre() {
+    let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[BuildingTypes]\n0=GAP\n1=POW\n[GAP]\nCloakGenerator=yes\n[POW]\nStrength=1\n",
+    ))
+    .unwrap();
+    let gap = rules.object("GAP").unwrap().clone();
+    let power = rules.object("POW").unwrap().clone();
+    let mut house = crate::sim::house_state::HouseState::new(
+        crate::sim::intern::StringInterner::new().intern("House"),
+        0,
+        None,
+        false,
+        0,
+        10,
+    );
+    house.set_base_center((20, 20));
+    assert_eq!(inner_base(&rules, &gap, &house, None), None);
+    rules.set_ra2_for_test(true);
+    assert_eq!(inner_base(&rules, &power, &house, None), None);
+    for (centre, native) in [
+        ((20, 20), [724000, 572005, 512007, 572009, 724011]),
+        ((5, 20), [3367000, 3620005, 3873007, 4127009, 4382011]),
+    ] {
+        house.set_base_center(centre);
+        let base = inner_base(&rules, &gap, &house, None).expect("the inner-base key");
+        for ((x, index), native) in [(18, 0), (19, 5), (20, 7), (21, 9), (22, 11)]
+            .into_iter()
+            .zip(native)
+        {
+            let key = SiteKey::InnerBase { base }.key(index, (x, 18), (20, 20));
+            assert_eq!(key, native, "centre {centre:?}, cell ({x},18)");
+        }
+    }
+}
