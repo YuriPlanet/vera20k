@@ -387,6 +387,7 @@ impl ShellArt {
         self.skirmish_chrome = None;
         self.main_menu_chrome = None;
         self.map_preview = None;
+        self.in_game_pictures.forget_device_art();
     }
 }
 
