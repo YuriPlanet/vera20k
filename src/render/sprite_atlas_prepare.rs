@@ -3,6 +3,54 @@
 use super::*;
 use crate::render::picture_atlas::PictureSources;
 
+/// The decoded game-pixel frames of the picture files drawn together, at
+/// most, on Android: a file group's decoded frames are held while its sprites
+/// are drawn, then released. Each is 5 bytes a canvas pixel and the cache
+/// holds a whole map's worth otherwise (docs/android.md, "Memory at match
+/// start"). Elsewhere every file is one group.
+#[cfg(target_os = "android")]
+const PICTURE_DECODE_CHUNK_BYTES: u64 = 192 << 20;
+#[cfg(not(target_os = "android"))]
+const PICTURE_DECODE_CHUNK_BYTES: u64 = u64::MAX;
+
+/// Split files whose decoded frames take `bytes` each into consecutive groups
+/// of at most `budget` bytes (a file larger than the budget is a group of its
+/// own), as ranges of file indices.
+fn picture_decode_chunks(bytes: &[u64], budget: u64) -> Vec<std::ops::Range<usize>> {
+    let mut chunks = Vec::new();
+    let (mut start, mut total) = (0, 0u64);
+    for (index, &size) in bytes.iter().enumerate() {
+        if index > start && total.saturating_add(size) > budget {
+            chunks.push(start..index);
+            (start, total) = (index, 0);
+        }
+        total = total.saturating_add(size);
+    }
+    if start < bytes.len() {
+        chunks.push(start..bytes.len());
+    }
+    chunks
+}
+
+#[cfg(test)]
+mod chunk_tests {
+    use super::picture_decode_chunks;
+
+    #[test]
+    fn files_group_up_to_the_budget_and_never_split() {
+        assert_eq!(
+            picture_decode_chunks(&[], 10),
+            Vec::<std::ops::Range<usize>>::new()
+        );
+        assert_eq!(picture_decode_chunks(&[4, 4, 4], u64::MAX), [0..3]);
+        assert_eq!(
+            picture_decode_chunks(&[4, 4, 4, 4, 4], 10),
+            [0..2, 2..4, 4..5]
+        );
+        assert_eq!(picture_decode_chunks(&[30, 4, 40], 10), [0..1, 1..2, 2..3]);
+    }
+}
+
 pub(crate) fn prepare_sprite_atlas(
     max_texture_dimension_2d: u32,
     entities: &crate::sim::entity_store::EntityStore,
@@ -1078,28 +1126,84 @@ pub(crate) fn prepare_sprite_atlas(
                 PictureBatch::plan(new_frames, asset_manager, PictureBatch::DECODE_BUDGET);
         } else {
             // The new frames' pictures, decoded side by side, then the frames
-            // drawn side by side.
-            pictures.prefetch(
-                new_frames.iter().map(|(_, source)| *source),
-                art,
-                asset_manager,
-                theater_name,
-            );
-            let drawn = crate::sim::parallel::map(&new_frames, |(frame, source)| {
-                let house = if frame.deferred {
-                    HouseColor::Deferred
-                } else {
-                    HouseColor::Own
-                };
-                pictures.frame(source, frame.frame, house)
-            });
+            // drawn side by side: a file group at a time, each group's decoded
+            // pictures released once its frames are drawn
+            // (`PICTURE_DECODE_CHUNK_BYTES`). Without a bound the group is
+            // every file.
+            let mut file_order: Vec<crate::render::picture_atlas::PictureFile> = Vec::new();
+            let mut file_frames: HashMap<_, Vec<usize>> = HashMap::new();
+            let mut file_bytes: Vec<u64> = Vec::new();
+            for (index, (frame, source)) in new_frames.iter().enumerate() {
+                let file = (frame.file.clone(), frame.size);
+                if let Some(frames) = file_frames.get_mut(&file) {
+                    frames.push(index);
+                    continue;
+                }
+                // A picture's decoded frames at game pixels: the canvas as
+                // declared (192 square when it is not), 5 bytes a pixel.
+                let canvas = source
+                    .decl
+                    .size
+                    .map_or([192, 192], |size| size.map(i32::unsigned_abs));
+                let count = routes.frame_count(source).map_or(1, u64::from);
+                file_bytes.push(
+                    count
+                        .saturating_mul(u64::from(canvas[0]))
+                        .saturating_mul(u64::from(canvas[1]))
+                        .saturating_mul(5),
+                );
+                file_frames.insert(file.clone(), vec![index]);
+                file_order.push(file);
+            }
+            let chunks = picture_decode_chunks(&file_bytes, PICTURE_DECODE_CHUNK_BYTES);
+            let mut drawn: Vec<Option<crate::render::picture_atlas::PictureFrame>> =
+                (0..new_frames.len()).map(|_| None).collect();
             // VERA-only, experimental (docs/zoom-one-pass.md): what streams each
             // new frame's file at its own resolution, for a camera zoomed in.
+            let mut hd_by_file = HashMap::new();
+            for range in &chunks {
+                let files = &file_order[range.clone()];
+                let mut indices: Vec<usize> = files
+                    .iter()
+                    .flat_map(|file| file_frames[file].iter().copied())
+                    .collect();
+                indices.sort_unstable();
+                pictures.prefetch(
+                    indices.iter().map(|&index| new_frames[index].1),
+                    art,
+                    asset_manager,
+                    theater_name,
+                );
+                let chunk_drawn = crate::sim::parallel::map(&indices, |&index| {
+                    let (frame, source) = &new_frames[index];
+                    let house = if frame.deferred {
+                        HouseColor::Deferred
+                    } else {
+                        HouseColor::Own
+                    };
+                    pictures.frame(source, frame.frame, house)
+                });
+                for (&index, frame) in indices.iter().zip(chunk_drawn) {
+                    drawn[index] = frame;
+                }
+                for file in files {
+                    let first = file_frames[file][0];
+                    if let Some(hd) = pictures.hd_source(new_frames[first].1) {
+                        hd_by_file.insert(file.clone(), hd);
+                    }
+                }
+                if chunks.len() > 1 {
+                    pictures.release(
+                        indices.iter().map(|&index| new_frames[index].1),
+                        files.iter().collect(),
+                    );
+                }
+            }
             let mut hd_files = HashSet::new();
-            for (frame, source) in &new_frames {
+            for (frame, _) in &new_frames {
                 let file = (frame.file.clone(), frame.size);
                 if hd_files.insert(file.clone())
-                    && let Some(hd) = pictures.hd_source(source)
+                    && let Some(hd) = hd_by_file.remove(&file)
                 {
                     prepared_pictures.hd_sources.push((file, hd));
                 }
@@ -1132,6 +1236,14 @@ pub(crate) fn prepare_sprite_atlas(
     }
     // The decoded pictures are done with; freeing a map's worth of them takes
     // a while, so a worker does it.
+    // On Android they go now, and the allocator's freed pages with them: the
+    // atlas upload that follows must not stack on this stage's memory.
+    #[cfg(target_os = "android")]
+    {
+        drop(pictures);
+        crate::util::android_memory::release_free_memory();
+    }
+    #[cfg(not(target_os = "android"))]
     if prepared_pictures.frames.is_empty() {
         drop(pictures);
     } else {

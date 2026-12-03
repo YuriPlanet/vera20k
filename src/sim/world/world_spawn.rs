@@ -3581,8 +3581,12 @@ pub(crate) fn refresh_ai_base_after_deploy(
         let country_name = house
             .country()
             .map(|country| interner.resolve(country).to_owned());
-        let (side_index, difficulty, tech_level) =
-            (house.side_index(), house.difficulty(), house.tech_level());
+        let (side_index, difficulty, profile, tech_level) = (
+            house.side_index(),
+            house.difficulty(),
+            house.ai_profile(),
+            house.tech_level(),
+        );
         match country_name {
             Some(country_name)
                 if preflight_recalc(
@@ -3590,6 +3594,7 @@ pub(crate) fn refresh_ai_base_after_deploy(
                     &country_name,
                     side_index,
                     difficulty,
+                    profile,
                     session.game_options().super_weapons,
                 )
                 .is_ok() =>
@@ -3604,6 +3609,7 @@ pub(crate) fn refresh_ai_base_after_deploy(
                     &country_name,
                     side_index,
                     difficulty,
+                    profile,
                     tech_level,
                     session.game_options().super_weapons,
                     &mut *rng,
@@ -3938,11 +3944,12 @@ impl Simulation {
                     country_name,
                     house.side_index(),
                     house.difficulty(),
+                    house.ai_profile(),
                     house.base_plan().nodes().is_empty(),
                 )
             })
         });
-        if let Some((country_name, side_index, difficulty, true)) = &recalc_context {
+        if let Some((country_name, side_index, difficulty, profile, true)) = &recalc_context {
             let Some(country_name) = country_name.as_deref() else {
                 // Controlled unavailable Rust prerequisite; no native
                 // constructor/placement transaction has started here.
@@ -3956,6 +3963,7 @@ impl Simulation {
                 country_name,
                 *side_index,
                 *difficulty,
+                *profile,
                 self.session.game_options().super_weapons,
             )
             .is_err()

@@ -3270,6 +3270,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
+            "set_original_ai",
+            "VERA's own switch with no native member: the Options page's Original AI box, which \
+             the app passes in for the rules the next offline scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
             "set_wasm_budget",
             "VERA's own switch with no native member: VERA.INI's [VERA] WasmBudget=, which the \
              app passes in for the Wasm module budget the next scenario reads",

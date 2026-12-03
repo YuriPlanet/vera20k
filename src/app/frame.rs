@@ -2017,6 +2017,7 @@ impl App {
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
+                    let _ = sim_tick::resume_trigger_movie_frame(state);
                 }
                 if state.movie_player.is_playing() {
                     crate::app::frontend::movies_credits_render::render_fullscreen_movie(
