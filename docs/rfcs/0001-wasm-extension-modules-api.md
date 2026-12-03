@@ -2,7 +2,7 @@
 
 [简体中文](0001-wasm-extension-modules-api.zh-CN.md)
 
-Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.3.0, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
+Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.3.1, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 
 ## Contents
 
@@ -355,6 +355,7 @@ See [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-an
 | Map `[VeraWasmRulesPack]`, `[VeraWasmUIPack]` | `1`, `2`, … | Standard base64, 70 characters per value (readers accept up to 127 bytes). Keys are consecutive decimals from 1 without leading zeros. Join by number, not file order. A repeated, missing or non-numeric key or an overlong value refuses the match. Decompress as chunked LZO in the `IsoMapPack5` format. | — |
 | Mod `rulesmd.ini` `[VeraWasm]` | `Api` | `major.minor`, matching the mod module's import version. Read but not checked in 0.1.0 | Required with modules |
 | Mod `rulesmd.ini` `[VeraWasm]` | `Budget`, `MapBudget` | Per-frame budgets for mod and map modules, respectively ([RFC 15.4](0001-wasm-extension-modules.md#154-preview-values)) | 500,000 and 100,000. Ceiling 500,000. Below 20,000 refuses the match. |
+| Mod `rulesmd.ini` `[VeraWasm]` | `UIBudget`, `MapUIBudget` | Per-render-frame budgets for the mod's and the map's `ui.wasm`, respectively ([RFC 15.4](0001-wasm-extension-modules.md#154-preview-values)) | 500,000 and 100,000. Ceiling 500,000. Below 20,000 refuses the match. |
 | Mod `rulesmd.ini` `[VeraWasm]` | `SeatBudget` | Budget added per claimed seat | 500,000. Ceiling 500,000. |
 | Mod `rulesmd.ini` `[VeraWasm]` | `Controller` | `yes` makes the lobby offer a "mod AI" option for computer seats ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)). The engine seats them from the launch settings; the lobby does not offer the option in 0.1.0 | `no` |
 | `VERA.INI` `[VERA]` | `WasmBudget` | Overrides the mod's `Budget`. Online, the host's value becomes a room setting. | None |
