@@ -27,6 +27,7 @@
 - 未译：41 篇上游新增英文页，含 `replay-video`、`autosave`、`hd-art`、`lightning-storm-concurrency` 等。
 - `npbug` 已并入 NPatch：上游 `capabilities.md` 写明 NPatch 同时承载 NPExt 的缺陷修复链，故删除 `de/npbug.md`、`zh-CN/npbug.md`，`de`/`zh-CN` 的能力段按新英文重写，`translation-baseline.json` 去掉两条。
 - `de/npatch.md`、`zh-CN/npatch.md` 按上游新版整篇重译（489 行）：补入「缺陷修复链（NPExt 变更日志）」9 节 62 条，并把旧的构建特性说明换成 `NPatch=yes` / `[VERA] NPatch=` 的按数据开关模型；结构核对为标题 12、条目 62、代码围栏 4，行内代码令牌零缺失。
+- `docs/rfcs/0002-vscr-language.md`（中文原文，261 行）随分支提交：英文版开头声明「以中文源为准」，此前权威原文缺失，如今中文根页 + `.en.md` + 德文版构成完整一套。
 - 同步后校验：`bad links 0 / bad anchors 0 / duplicate ids 0`。
 
 ## 修复进展（2026-12-02）
