@@ -69,6 +69,7 @@ Im normalen Spiel wird der gesamte Zustand alle 15 Frames für das Diagnose-Repl
 - [RA2-Modus](ra2-mode.md): in den Optionen aktivieren; der nächste Start spielt das Original-Red-Alert-2.
 - [Lobby-Spielerfarben](skirmish-colors.md): die dreißig Farben der Lobby und `[SkirmishColors]` für eigene.
 - [Schnittstellenlayout](interface-layout.md): `veraui.ini`, eigene Plätze für Seitenleiste, Kommandoleiste und deren Teile.
+- [VERA-KI](vera-ai.md): der stärkere Computergegner, den Scharmützel und Onlinematches spielen, und das Optionskästchen, das die KI des Originalspiels zurückbringt.
 - [Computerspieler wählen den nächsten Feind](ai-nearest-enemy.md): `[General] AINearestEnemy=` verhindert, dass im Jeder-gegen-jeden der Mensch als Feind gewählt wird.
 - [Sprungjets landen neben einer besetzten Zelle](jumpjet-land-nearby.md): `[JumpjetControls] LandNearby=` schickt einen abgewiesenen Nighthawk auf die nächste freie Zelle.
 - [Weiche Jumpjet-Ausrichtung](jumpjet-smooth-facing.md): `[JumpjetControls] SmoothFacing=` verhindert das Rucken des Rumpfs beim Start und Entladen.

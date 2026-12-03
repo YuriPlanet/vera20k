@@ -19,8 +19,8 @@
     },
     "de/Networking.md": {
       "source": "Networking.md",
-      "sourceHash": "041128c0afbfd933b26c9cf4e472c7f8d42e04180cbc87b29ce44f540c3be0c4",
-      "translationHash": "b783498b023148f022778114d9961a651e5fd4181290fe5ee0b0d6bafb35bc98"
+      "sourceHash": "f79f23bcfb978dbb657bae4d9731922298711fa34afe2401f4db5754e868f9ee",
+      "translationHash": "2070c1cdadc590685478c39bc7499116b06db4da88bffb942766ed8e9e783e75"
     },
     "de/ai-nearest-enemy.md": {
       "source": "ai-nearest-enemy.md",
@@ -29,8 +29,8 @@
     },
     "de/android.md": {
       "source": "android.md",
-      "sourceHash": "d39ddc52320c3f6f4ea7ff7541be11051891bbf3405c449422467558a268e7bf",
-      "translationHash": "85e13878eea9538f88a872d027cba8eb7234986ee745e51ca0b01708f33701ca"
+      "sourceHash": "77a91b505a37320df47d88bd27e0b7b6f5090cf856222e19362d764236c422e1",
+      "translationHash": "f4d58fe3a1cd071fea728e4b99e8d354c9672436245fd340f46bc7565a01352f"
     },
     "de/ares-anim-particles.md": {
       "source": "ares-anim-particles.md",
@@ -359,13 +359,13 @@
     },
     "de/index.md": {
       "source": "index.md",
-      "sourceHash": "c48d20ce10e6d772769876dbab9010a66d328a921e70c4bc751f3fae23ed2614",
-      "translationHash": "a5b7218b1f67e340815755b07eb848dbc10a4e285dd37fbc314e7f9817ccacf0"
+      "sourceHash": "1b7ca7f3ad212631f62ac75b15896b774f39fb8bb56621a1f659ea44d5e87e9d",
+      "translationHash": "13cdcc371bc13452f3e0c8aa605dc443232fa3ab82f5b4e552a02aa8a8b7387e"
     },
     "de/ini-commander-personalities.md": {
       "source": "ini-commander-personalities.md",
-      "sourceHash": "f7f065aedb5c34eba000999f3bd80b29b10aeddcc0e4d90fedfd9bb09dd8333f",
-      "translationHash": "ad8da42c53371eceef9a83436fa77c9e350cd898ff8ad143d93ed31cf299c156"
+      "sourceHash": "1bc5373ac179a70ee3d1bfb4d51e534be50c457f5afea5c1c94d9b664af7a74c",
+      "translationHash": "2d84c9e3574a27640a2c15c5bcfd089dff86ccfbff1529cb6a7831e6b77e1042"
     },
     "de/ini-directives.md": {
       "source": "ini-directives.md",
@@ -424,8 +424,8 @@
     },
     "de/menu-reference.md": {
       "source": "menu-reference.md",
-      "sourceHash": "fd66da6f7c2aa0e7607595407745b4e1857ff3cc3674a1d0232519b8f75c50fc",
-      "translationHash": "954404bf6232d307a35769ade214076aab385e02c2d4541d681e4a38d9e9fbe4"
+      "sourceHash": "6363ea0131e441d2b9ad0dc9d55a1c8f26c8daff7a889edc66c52e122f25cc5f",
+      "translationHash": "d14ab9d3cf5b92e8189937efc580b64275553e57b864c0d6b3b41e808f21bf67"
     },
     "de/minimap-beacons.md": {
       "source": "minimap-beacons.md",
@@ -654,8 +654,8 @@
     },
     "de/save-compatibility.md": {
       "source": "save-compatibility.md",
-      "sourceHash": "8339114b2bd68341954d0e047c644f5e9fcc8178e7626aff9edc5aebec9feb9d",
-      "translationHash": "f097236f48761992ab760b32a3e425771e43b18f44b86abaf9a503c9e8acf6ee"
+      "sourceHash": "0e02c5d77da0dff66d982d4d1f439f1036342684f1197e4588456b27f03e74c4",
+      "translationHash": "6d088b2d0ed13ee30d49dd8ff6e47aac575765ec4d932a6c84ddffc049d087f0"
     },
     "de/scale-benchmark.md": {
       "source": "scale-benchmark.md",
@@ -699,8 +699,8 @@
     },
     "de/spawn.md": {
       "source": "spawn.md",
-      "sourceHash": "e2c7d706efc1f39305bbc22faf766fa9cf55f0745f1a7840149fd6ce15df18ef",
-      "translationHash": "e91bc94058a339ab1f419f8db7c7eb769a21df2249a6c607ae87cac54d23e78b"
+      "sourceHash": "bb6cfc51316aa026524792429d459db2021e5b6411049ed6d66a119ae30c4028",
+      "translationHash": "f4ddf7e081ae16d1156390aaddf98ee003814d6eb7dcb86604b95c3afc1da692"
     },
     "de/superweapon-limit.md": {
       "source": "superweapon-limit.md",
@@ -736,6 +736,11 @@
       "source": "ts-webs.md",
       "sourceHash": "f0fe8dd4485e8635c8a185db42514408bead9f88baa94114b48d2554624559c3",
       "translationHash": "f5a2a6ddc2d80ff1a6c7b7ad3aa1d198caa8a6c00534c04ef8e5cbec7e76b805"
+    },
+    "de/vera-ai.md": {
+      "source": "vera-ai.md",
+      "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
+      "translationHash": "16c484a535283c54ca4e2905351a17b9000df067b3467fd9e4cf17f38bfa833e"
     },
     "de/verax.md": {
       "source": "verax.md",
@@ -829,8 +834,8 @@
     },
     "zh-CN/Networking.md": {
       "source": "Networking.md",
-      "sourceHash": "041128c0afbfd933b26c9cf4e472c7f8d42e04180cbc87b29ce44f540c3be0c4",
-      "translationHash": "75d69a8991e60636085c3a1b3f2828cbf8970767c6fb02afc560f174944e4872"
+      "sourceHash": "f79f23bcfb978dbb657bae4d9731922298711fa34afe2401f4db5754e868f9ee",
+      "translationHash": "900c91cffd65cd9ab03e1e8347e071a99f46c6a00cc1ce92d4972daebc99edb8"
     },
     "zh-CN/ai-nearest-enemy.md": {
       "source": "ai-nearest-enemy.md",
@@ -839,8 +844,8 @@
     },
     "zh-CN/android.md": {
       "source": "android.md",
-      "sourceHash": "d39ddc52320c3f6f4ea7ff7541be11051891bbf3405c449422467558a268e7bf",
-      "translationHash": "2ef30f0aba612d589fe05a1ea73d5a6558d57410e7f350bce69d9b99c6be5e0e"
+      "sourceHash": "77a91b505a37320df47d88bd27e0b7b6f5090cf856222e19362d764236c422e1",
+      "translationHash": "af70e769defbe8436c1ea475d6e755d5a0b5b51204f6313c9bdc3b8fe280ebd7"
     },
     "zh-CN/ares-anim-particles.md": {
       "source": "ares-anim-particles.md",
@@ -1159,13 +1164,13 @@
     },
     "zh-CN/index.md": {
       "source": "index.md",
-      "sourceHash": "c48d20ce10e6d772769876dbab9010a66d328a921e70c4bc751f3fae23ed2614",
-      "translationHash": "35615a323ab2cc9c5e1be2a385ac87740ec16ac265addb0033ada8703eab0213"
+      "sourceHash": "1b7ca7f3ad212631f62ac75b15896b774f39fb8bb56621a1f659ea44d5e87e9d",
+      "translationHash": "e208b3a2659621aecc3453f482e7551138a692c16cb0a9b16980e217c29d5ed4"
     },
     "zh-CN/ini-commander-personalities.md": {
       "source": "ini-commander-personalities.md",
-      "sourceHash": "f7f065aedb5c34eba000999f3bd80b29b10aeddcc0e4d90fedfd9bb09dd8333f",
-      "translationHash": "412e28d2bcd118109c887a714bea07676aab6a1415970c0f1e8f61da73baa250"
+      "sourceHash": "1bc5373ac179a70ee3d1bfb4d51e534be50c457f5afea5c1c94d9b664af7a74c",
+      "translationHash": "de394d53e15475147f8f1f190b7f1dcab3a7695d60c6cf9d42bbb808102d0bc1"
     },
     "zh-CN/ini-directives.md": {
       "source": "ini-directives.md",
@@ -1224,8 +1229,8 @@
     },
     "zh-CN/menu-reference.md": {
       "source": "menu-reference.md",
-      "sourceHash": "fd66da6f7c2aa0e7607595407745b4e1857ff3cc3674a1d0232519b8f75c50fc",
-      "translationHash": "fdcd97c6d549d5cc46cd87a2d979e8c61a070a112693d33c5fad224553b26122"
+      "sourceHash": "6363ea0131e441d2b9ad0dc9d55a1c8f26c8daff7a889edc66c52e122f25cc5f",
+      "translationHash": "342c80f2c553854dbf55d46b4f9726be32b523d1a5a24fca63335911bdf60316"
     },
     "zh-CN/minimap-beacons.md": {
       "source": "minimap-beacons.md",
@@ -1439,8 +1444,8 @@
     },
     "zh-CN/save-compatibility.md": {
       "source": "save-compatibility.md",
-      "sourceHash": "8339114b2bd68341954d0e047c644f5e9fcc8178e7626aff9edc5aebec9feb9d",
-      "translationHash": "7c49979e957deca2ed150c4b8ccc3cdbbd15fc23a2884032cd66f14a7d1b578d"
+      "sourceHash": "0e02c5d77da0dff66d982d4d1f439f1036342684f1197e4588456b27f03e74c4",
+      "translationHash": "661f6356a1b72131a8e5b7c0900acac5f8d4a7238fb006375b50be74bacbfe4a"
     },
     "zh-CN/scale-benchmark.md": {
       "source": "scale-benchmark.md",
@@ -1484,8 +1489,8 @@
     },
     "zh-CN/spawn.md": {
       "source": "spawn.md",
-      "sourceHash": "e2c7d706efc1f39305bbc22faf766fa9cf55f0745f1a7840149fd6ce15df18ef",
-      "translationHash": "37082c740aa427711628f332e1c0d191d3f894bc32163a733f7d9f8208b49c57"
+      "sourceHash": "bb6cfc51316aa026524792429d459db2021e5b6411049ed6d66a119ae30c4028",
+      "translationHash": "f15b65db0b88b1ed6dff05636e751b1b2d9f9047c97f3dd2c29de1c4a5058a62"
     },
     "zh-CN/superweapon-limit.md": {
       "source": "superweapon-limit.md",
@@ -1521,6 +1526,11 @@
       "source": "ts-webs.md",
       "sourceHash": "f0fe8dd4485e8635c8a185db42514408bead9f88baa94114b48d2554624559c3",
       "translationHash": "c5d768e328e75cbf46e5b21e051a09ec9519fb7cb665b1f93d0574ee3c7b3d65"
+    },
+    "zh-CN/vera-ai.md": {
+      "source": "vera-ai.md",
+      "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
+      "translationHash": "96dfd28998c10a04567ad1204e4b81047cd705c6cf510b96286499f7fb5c85f4"
     },
     "zh-CN/verax.md": {
       "source": "verax.md",

@@ -54,7 +54,7 @@ Entry1.Timeout=9999999
 | `TriggerDeny=` | `[AITriggerTypes]` 的键，逗号或空格分隔 | 空 | 这些触发退出该阵营的抽取：从不建造，也不计入。 |
 | `TriggerWeight.<id>=` | 百分比，`0..65535` | `100` | 该触发的权重为 `native * percent / 100`。 |
 | `TriggerRatio=` | `0..100` | `100` | 阵营 `+0x565C` 的起始值：队伍创建趟有多大概率去选触发。低 = 更有耐心。地图的 `RatioAITriggerTeam=` 与触发操作码 76 仍会覆盖它。 |
-| `TeamDelayPercent=` | `1..1000` | `100` | 为该阵营缩放 `[General] TeamDelays=`。低于 100 更急，高于 100 更蓄。`175 * HouseIndex` 的阶段错开不缩放，因此各阵营仍不会在同一帧一起重启。 |
+| `TeamDelayPercent=` | `1..1000` | `100` | 为该阵营缩放 `[General] TeamDelays=`；玩 [VERA AI](vera-ai.md) 时则缩放它自己的 `TeamDelays=`。低于 100 更急，高于 100 更蓄。`175 * HouseIndex` 的阶段错开不缩放，因此各阵营仍不会在同一帧一起重启。 |
 
 越界值会警告一次并回退默认值，而不是悄悄钳制。`TeamDelayPercent` 不会产生低于一帧的延迟，因为零帧重启会让阵营每一趟都造一队。
 

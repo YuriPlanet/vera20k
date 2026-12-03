@@ -54,7 +54,7 @@ Entry1.Timeout=9999999
 | `TriggerDeny=` | `[AITriggerTypes]` Schlüssel, durch Komma oder Leerzeichen getrennt | leer | Diese Auslöser beeinflussen die Auslosung dieses Hauses: nie gebaut, nie gezählt. |
 | `TriggerWeight.<id>=` | Prozent, `0..65535` | `100` | Dieser Auslöser wiegt `native * percent / 100`. |
 | `TriggerRatio=` | `0..100` | `100` | Der `+0x565C` Startwert des Hauses: wie oft ein Team-Creation-Pass überhaupt einen Auslöser auslöst. Niedrig = geduldig. `RatioAITriggerTeam=` und Trigger op 76 einer Karte überschreiben sie immer noch. |
-| `TeamDelayPercent=` | `1..1000` | `100` | Waage `[General] TeamDelays=` für dieses Haus. Unter 100 Anstürmen, über 100 Ansammlungen. Der Phasenversatz von `175 * HouseIndex` ist nicht skaliert, daher starten immer noch nicht alle Häuser bei einem Frame neu. |
+| `TeamDelayPercent=` | `1..1000` | `100` | Waage `[General] TeamDelays=` für dieses Haus bzw. die eigenen `TeamDelays=` der [VERA-KI](vera-ai.md), wenn es VERA-KI spielt. Unter 100 Anstürmen, über 100 Ansammlungen. Der Phasenversatz von `175 * HouseIndex` ist nicht skaliert, daher starten immer noch nicht alle Häuser bei einem Frame neu. |
 
 Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte zurückgesetzt, anstatt stillschweigend geklemmt zu werden. `TeamDelayPercent` erzeugt nie eine Verzögerung unter einem Frame, da ein Null-Frame-Neustart es einem Haus ermöglichen würde, bei jedem Pass ein Team zu bilden.
 
