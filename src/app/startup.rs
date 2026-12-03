@@ -1,7 +1,6 @@
 //! What the process shows as it starts and when it cannot go on: the
 //! retail splash and the first-run intro after it, the status card with its
-//! import dialog and the files it names, and the command line's
-//! `-SPEEDCONTROL`.
+//! import dialog and the files it names.
 
 use crate::app::frontend::startup_splash::StartupSplashPresentation;
 use crate::app::frontend::status_screen::CardUi;
@@ -27,16 +26,10 @@ pub(crate) struct Startup {
     /// The "import game files" dialog on the startup-failure card: what step it
     /// is on, and therefore which buttons the card shows.
     asset_import: AssetImport,
-    /// Immutable process flag from Parse_Command_Line52F94B (0xA8EDDC).
-    campaign_speed_control: bool,
 }
 
 impl Startup {
-    pub(crate) fn new(
-        files: StartupFiles,
-        splash: Option<StartupSplashPresentation>,
-        campaign_speed_control: bool,
-    ) -> Self {
+    pub(crate) fn new(files: StartupFiles, splash: Option<StartupSplashPresentation>) -> Self {
         Self {
             files,
             splash,
@@ -44,7 +37,6 @@ impl Startup {
             status_drawn: false,
             status_card: CardUi::default(),
             asset_import: AssetImport::default(),
-            campaign_speed_control,
         }
     }
 
@@ -109,11 +101,5 @@ impl Startup {
     /// The import dialog, for the status card that steps it.
     pub(crate) fn asset_import_mut(&mut self) -> &mut AssetImport {
         &mut self.asset_import
-    }
-
-    /// `-SPEEDCONTROL` was passed (`0xA8EDDC`): a campaign keeps its Game
-    /// Speed choice.
-    pub(crate) fn campaign_speed_control(&self) -> bool {
-        self.campaign_speed_control
     }
 }

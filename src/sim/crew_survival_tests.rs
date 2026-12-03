@@ -371,7 +371,16 @@ fn building_crew_keeps_distinct_native_caller_placement_and_rng() {
     let mut sim = sim_with_houses(31);
     let owner = sim.interner.intern("Americans");
     let id = sim
-        .construct_crew_limbo(&rules, "E1", owner, (15, 15), 0, &mut Default::default())
+        .construct_object_limbo_at_height(
+            "E1",
+            owner,
+            15,
+            15,
+            0,
+            0,
+            &rules,
+            &mut Default::default(),
+        )
         .unwrap();
     *sim.scenario_rng = SimRng::from_native_state_hex_for_test(row["rng_before"].as_str().unwrap());
     let unlimbo = CrewUnlimbo::Place {

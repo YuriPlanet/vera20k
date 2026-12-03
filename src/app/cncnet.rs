@@ -902,7 +902,6 @@ impl App {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     crate::ui::pause_menu::InGameMenuState::AbortConfirm,
                 );
                 let secondary = state.match_state.match_presentation.abort_secondary;
@@ -932,7 +931,6 @@ impl App {
                             &mut state.audio,
                             &state.persistence,
                             &mut state.settings,
-                            &state.startup,
                             AbortButton::Leave,
                         );
                     }
@@ -959,7 +957,6 @@ impl App {
                             &mut state.audio,
                             &state.persistence,
                             &mut state.settings,
-                            &state.startup,
                             AbortButton::Secondary,
                         );
                     }
@@ -987,7 +984,6 @@ impl App {
                             &mut state.audio,
                             &state.persistence,
                             &mut state.settings,
-                            &state.startup,
                             crate::ui::pause_menu::InGameMenuState::Closed,
                         );
                     }

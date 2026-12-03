@@ -512,7 +512,7 @@ fn cell_distance(dx: i16, dy: i16) -> i32 {
 /// the master's house at the master's cell, body facing and height (each
 /// the TechnoClass constructor's Scenario draw), left in limbo with the
 /// master as their SlaveOwner. The caller
-/// (`Simulation::commit_constructor_owned_techno_children`) makes each
+/// (`commit_constructor_owned_techno_children`) makes each
 /// construction in order (`construct_resolved_object_limbo_at_height`) and
 /// hands its answer to [`Self::add_slave`], then installs the manager
 /// ([`Self::install`]).
@@ -873,7 +873,28 @@ impl Simulation {
             }
             SlaveState::Dead => {
                 if node.timer.expired(now) {
-                    self.regrow_slave(master, node, rules, frame_effects);
+                    // `0x006AF650`: a new slave for the master's house
+                    // ([`regrow_slave_order`]), constructed in limbo, then
+                    // adopted ([`adopt_regrown_slave`]).
+                    if let Some(order) = regrow_slave_order(&self.substrate, master) {
+                        let slave = self.construct_object_limbo_at_height(
+                            order.slave_type,
+                            order.owner,
+                            order.cell.0,
+                            order.cell.1,
+                            0,
+                            order.z,
+                            rules,
+                            frame_effects,
+                        );
+                        adopt_regrown_slave(
+                            &mut self.substrate,
+                            &self.session,
+                            master,
+                            node,
+                            slave,
+                        );
+                    }
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
@@ -2049,7 +2070,42 @@ impl Simulation {
                 continue;
             };
             let (sub_x, sub_y) = crate::util::lepton::subcell_lepton_offset(Some(spot));
-            if !self.unlimbo_slave(slave, drop, (sub_x, sub_y), rules, frame_effects) {
+            // Unlimbo at facing 0 (its test composite is `unlimbo_slave`).
+            let revealed = unlimbo_slave_request(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.ares_firestorm,
+                slave,
+                drop,
+                (sub_x, sub_y),
+                rules,
+            )
+            .is_some_and(|reveal| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        slave,
+                        reveal,
+                        UninitContext::new(rules)
+                            .with_effects(frame_effects)
+                            .with_unlimbo_facing(Some(0)),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            });
+            if !revealed {
                 continue;
             }
             if let Some(source) = slave_owner_centre(&self.substrate.entities, master)
@@ -2081,14 +2137,82 @@ fn slave_owner_centre(entities: &EntityStore, master: u64) -> Option<(i32, i32)>
     Some((x, y))
 }
 
+/// `InfantryClass::Unlimbo @ 0x0051DFF0` at `(cell, request)` up to its
+/// Reveal, through the class Unlimbo ([`unlimbo_class_entry`]): its own
+/// PlaceInfantryInCell for the requested coordinate (a quadrant request
+/// takes its spot without a draw), then Object's class `+0x1AC` query
+/// (`0x005F4F1B`), which can refuse the slave. Neither DeploySlaves nor
+/// its callers (`0x006AFD60`, `0x006AF5F0`) raise `A8E7AC`. Answers the
+/// slave's Reveal request, or `None` when the placement finds no spot.
+/// The world caller (`deploy_slaves`) then makes the Reveal
+/// (`try_reveal_entity_with_context`) with facing 0, through which the
+/// Foot and Techno Unlimbo follow.
+#[must_use = "try_reveal_entity_with_context the slave with it, facing 0"]
+fn unlimbo_slave_request(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    slave: u64,
+    cell: (u16, u16),
+    request: (
+        crate::util::fixed_math::SimFixed,
+        crate::util::fixed_math::SimFixed,
+    ),
+    rules: &RuleSet,
+) -> Option<RevealRequest> {
+    let z = terrain_cell_level(map.resolved_terrain.as_ref(), cell.0, cell.1).unwrap_or(0);
+    // DeploySlaves6B04C0's Map4ACA10 caller placement remains in
+    // deploy_slaves; Infantry51DFF0 owns this second placement.
+    let (position, placement) = unlimbo_class_entry(
+        playfield_bounds,
+        object_placement_scope.depth(),
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        teams,
+        houses,
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        slave,
+        RevealPosition::new(cell.0, cell.1, z, None, request.0, request.1),
+        PlacementEvidence::EvaluateMark,
+        rules,
+    )?;
+    Some(RevealRequest {
+        position,
+        placement,
+        logic_eligible: true,
+    })
+}
+
 impl Simulation {
-    /// `InfantryClass::Unlimbo @ 0x0051DFF0` at `(cell, request)` with facing
-    /// 0, through the class Unlimbo ([`Simulation::unlimbo_class_entry`]): its
-    /// own PlaceInfantryInCell for the requested coordinate (a quadrant
-    /// request takes its spot without a draw), then Object's class `+0x1AC`
-    /// query (`0x005F4F1B`), which can refuse the slave. Neither DeploySlaves
-    /// nor its callers (`0x006AFD60`, `0x006AF5F0`) raise `A8E7AC`. The Foot
-    /// and Techno Unlimbo follow through the reveal.
+    /// The slave's Unlimbo whole, for the tests: [`unlimbo_slave_request`],
+    /// then the Reveal at facing 0, as its production world caller
+    /// (`deploy_slaves`) runs them for each node. False leaves the slave in
+    /// limbo.
+    #[cfg(test)]
     fn unlimbo_slave(
         &mut self,
         slave: u64,
@@ -2100,12 +2224,8 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let z = terrain_cell_level(self.map.resolved_terrain.as_ref(), cell.0, cell.1).unwrap_or(0);
-        // DeploySlaves6B04C0's Map4ACA10 caller placement remains in
-        // deploy_slaves; Infantry51DFF0 owns this second placement.
-        let Some((position, placement)) = unlimbo_class_entry(
+        unlimbo_slave_request(
             self.playfield_bounds(),
-            self.object_placement_scope_depth(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
             &mut self.substrate.entities,
@@ -2113,34 +2233,31 @@ impl Simulation {
             &self.terrain_objects,
             &self.session,
             &self.debug_tools,
+            &self.object_placement_scope,
             &mut self.scenario_rng,
             &self.fog,
             &self.house_alliances,
             &self.team_script_vm,
             &self.houses,
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
+            &self.map,
             &self.ares_firestorm,
             slave,
-            RevealPosition::new(cell.0, cell.1, z, None, request.0, request.1),
-            PlacementEvidence::EvaluateMark,
+            cell,
+            request,
             rules,
-        ) else {
-            return false;
-        };
-        let outcome = self.try_reveal_entity_with_context(
-            slave,
-            RevealRequest {
-                position,
-                placement,
-                logic_eligible: true,
-            },
-            UninitContext::new(rules)
-                .with_effects(frame_effects)
-                .with_unlimbo_facing(Some(0)),
-        );
-        matches!(outcome, RevealOutcome::Revealed { .. })
+        )
+        .is_some_and(|reveal| {
+            matches!(
+                self.try_reveal_entity_with_context(
+                    slave,
+                    reveal,
+                    UninitContext::new(rules)
+                        .with_effects(frame_effects)
+                        .with_unlimbo_facing(Some(0)),
+                ),
+                RevealOutcome::Revealed { .. }
+            )
+        })
     }
 }
 
@@ -2151,58 +2268,59 @@ fn limbo_slave(call_follow_ups: &mut CallFollowUps, slave: u64) {
     call_follow_ups.push(CallFollowUp::Limbo { id: slave });
 }
 
-impl Simulation {
-    /// `0x006AF650`: a new slave for the master's house, left in limbo with
-    /// the master as its SlaveOwner, and the node back in state 0 with its
-    /// timer at now for 0. A refused construction leaves the node lost; its
-    /// expired timer retries on the next visit.
-    fn regrow_slave(
-        &mut self,
-        master: u64,
-        node: &mut SlaveNode,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(slave_type) = self
-            .substrate
-            .slave_manager(master)
-            .map(|manager| manager.slave_type)
-        else {
-            return;
-        };
-        let Some((owner, cell, z)) = self.substrate.entities.get(master).map(|master| {
-            (
-                master.owner(),
-                (master.position.rx(), master.position.ry()),
-                master.position.z(),
-            )
-        }) else {
-            return;
-        };
-        let slave = self.construct_object_limbo_at_height(
-            slave_type,
-            owner,
-            cell.0,
-            cell.1,
-            0,
-            z,
-            rules,
-            frame_effects,
-        );
-        node.slave = slave;
-        let Some(slave) = slave else {
-            return;
-        };
-        // Sim-scale deviation (notes wait for the world caller): the new
-        // slave's Limbo (0x006AF650) applies after its SlaveOwner and the
-        // node's state are written.
-        limbo_slave(&mut self.substrate.call_follow_ups, slave);
-        if let Some(entity) = self.substrate.entities.get_mut(slave) {
-            entity.seldom.slave.owner = Some(master);
-        }
-        node.state = SlaveState::Ready;
-        node.timer.start(Self::now_frame(&self.session), 0);
+/// The new slave `0x006AF650` makes for a dead node ([`regrow_slave_order`]):
+/// the manager's slave type for the master's house, at the master's cell and
+/// height.
+struct RegrownSlave {
+    slave_type: InternedId,
+    owner: InternedId,
+    cell: (u16, u16),
+    z: u8,
+}
+
+/// `0x006AF650`'s order for a dead node's new slave, or `None` without the
+/// master's manager or the master. Its world caller
+/// ([`Simulation::slave_node_step`]) constructs the slave in limbo with it
+/// (facing 0), then runs [`adopt_regrown_slave`].
+#[must_use = "construct the slave in limbo with it, then adopt_regrown_slave"]
+fn regrow_slave_order(substrate: &ObjectSubstrate, master: u64) -> Option<RegrownSlave> {
+    let slave_type = substrate
+        .slave_manager(master)
+        .map(|manager| manager.slave_type)?;
+    let master = substrate.entities.get(master)?;
+    Some(RegrownSlave {
+        slave_type,
+        owner: master.owner(),
+        cell: (master.position.rx(), master.position.ry()),
+        z: master.position.z(),
+    })
+}
+
+/// `0x006AF650` after the constructor ([`regrow_slave_order`]): the node
+/// takes the new slave, left in limbo with the master as its SlaveOwner, and
+/// the node goes back to state 0 with its timer at now for 0. A refused
+/// construction (`None`) leaves the node lost; its expired timer retries on
+/// the next visit.
+fn adopt_regrown_slave(
+    substrate: &mut ObjectSubstrate,
+    session: &ScenarioSession,
+    master: u64,
+    node: &mut SlaveNode,
+    slave: Option<u64>,
+) {
+    node.slave = slave;
+    let Some(slave) = slave else {
+        return;
+    };
+    // Sim-scale deviation (notes wait for the world caller): the new
+    // slave's Limbo (0x006AF650) applies after its SlaveOwner and the
+    // node's state are written.
+    limbo_slave(&mut substrate.call_follow_ups, slave);
+    if let Some(entity) = substrate.entities.get_mut(slave) {
+        entity.seldom.slave.owner = Some(master);
     }
+    node.state = SlaveState::Ready;
+    node.timer.start(Simulation::now_frame(session), 0);
 }
 
 /// `InfantryClass::Mission_Harvest @ 0x00522E70`, the slave's Harvest

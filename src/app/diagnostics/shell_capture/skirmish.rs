@@ -2030,7 +2030,6 @@ impl SkirmishCapture {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         crate::ui::shell::abort::AbortButton::Leave,
                     );
                     self.route.push(json!({"screen": "in game", "frame": frame,

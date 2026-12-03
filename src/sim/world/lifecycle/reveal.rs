@@ -211,10 +211,22 @@ fn unlimbo_z(
     Some(input_z.max(ground_z))
 }
 
-/// The object's own Location (`Object+0x9C`), the coordinate a Reveal at the
-/// current position passes on.
-fn current_reveal_position(entities: &EntityStore, stable_id: u64) -> Option<RevealPosition> {
-    entities.get(stable_id).map(|entity| entity.position)
+/// The request for a Reveal at the object's own Location (`Object+0x9C`),
+/// the coordinate a Reveal at the current position passes on, with its
+/// placement admitted (`MarkSucceeded`) and logic entry allowed; `None` for a
+/// missing object. The caller makes that Reveal
+/// ([`Simulation::try_reveal_entity_with_context`]): in production,
+/// `board_passenger`'s recovery of a passenger its carrier refused.
+#[must_use = "try_reveal_entity_with_context the object with it"]
+pub(crate) fn current_reveal_request(
+    entities: &EntityStore,
+    stable_id: u64,
+) -> Option<RevealRequest> {
+    entities.get(stable_id).map(|entity| RevealRequest {
+        position: entity.position,
+        placement: PlacementEvidence::MarkSucceeded,
+        logic_eligible: true,
+    })
 }
 
 impl Simulation {
@@ -255,17 +267,10 @@ impl Simulation {
                 logic_registered: registered,
             };
         }
-        let Some(position) = current_reveal_position(&self.substrate.entities, stable_id) else {
+        let Some(request) = current_reveal_request(&self.substrate.entities, stable_id) else {
             return RevealOutcome::Failed(RevealFailure::MissingObject);
         };
-        let outcome = self.try_reveal_entity(
-            stable_id,
-            RevealRequest {
-                position,
-                placement: PlacementEvidence::MarkSucceeded,
-                logic_eligible: true,
-            },
-        );
+        let outcome = self.try_reveal_entity(stable_id, request);
         // What its sight left for the world lands with it: callers reveal
         // between frames.
         if crate::sim::world::follow_ups::has_world_follow_ups(
@@ -298,24 +303,20 @@ impl Simulation {
         outcome
     }
 
-    /// A nested Reveal retains the enclosing frame and receiver authorities.
+    /// For tests: a Reveal at the object's current Location
+    /// ([`current_reveal_request`]) that retains the enclosing frame and
+    /// receiver authorities, as `board_passenger`'s recovery makes it in
+    /// production.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn reveal_entity_with_context(
         &mut self,
         stable_id: u64,
         context: UninitContext<'_>,
     ) -> RevealOutcome {
-        let Some(position) = current_reveal_position(&self.substrate.entities, stable_id) else {
+        let Some(request) = current_reveal_request(&self.substrate.entities, stable_id) else {
             return RevealOutcome::Failed(RevealFailure::MissingObject);
         };
-        self.try_reveal_entity_with_context(
-            stable_id,
-            RevealRequest {
-                position,
-                placement: PlacementEvidence::MarkSucceeded,
-                logic_eligible: true,
-            },
-            context,
-        )
+        self.try_reveal_entity_with_context(stable_id, request, context)
     }
 
     /// `TechnoClass::Unlimbo`'s barrel elevation writes (`+0x370`,
@@ -1220,7 +1221,7 @@ impl Simulation {
 /// `BuildingClass::Unlimbo 0x00440D25..0x00440D6C`: only a campaign
 /// building the player has discovered (`+0x41B`), or whose Unlimbo cell's
 /// ground is not open to the player (`Cell+0x12C & 0x10`), is lit here
-/// ([`Self::light_building`]). Any other takes DiscoveredBy(PlayerPtr)
+/// ([`light_building`]). Any other takes DiscoveredBy(PlayerPtr)
 /// (`0x00440D61`, [`super::discovery::discover_by_player`]) and is lit
 /// when it opens. That call mostly repeats CellPUT's, which tests the
 /// height-projected cell's mapped bit instead; where CellPUT missed the

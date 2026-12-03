@@ -200,6 +200,7 @@ pub use techno_ai::{BuildingDelayedFire, DelayedFire};
 pub(crate) use techno_ai::{can_fire_at, weapon_at_index};
 mod command_schedule;
 mod planning;
+pub(crate) use planning::PlanningState;
 pub use planning::{
     PlanningAppendMessage, PlanningBadgeKind, PlanningDrawGraph, PlanningDrawNode,
     PlanningDrawSegment, PlanningPressRefusal, PlanningSelectionCheck,
@@ -908,8 +909,10 @@ pub(crate) use world_spawn::building_enter_idle_mode;
 pub(crate) use world_spawn::building_upgrade_host_at;
 #[cfg(test)]
 pub(crate) use world_spawn::can_undeploy_building_runtime;
+pub(crate) use world_spawn::construct_resolved_object_limbo_at_height;
 pub(crate) use world_spawn::construction_yard_redeploy_core_gate;
 pub(crate) use world_spawn::entity_object_type;
+pub(crate) use world_spawn::infantry_unlimbo_position;
 #[cfg(all(feature = "telemetry", test))]
 pub(crate) use world_spawn::insert_synthetic_techno_for_diagnostics;
 pub(crate) use world_spawn::is_evacuation_civilian;

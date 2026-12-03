@@ -16,6 +16,7 @@ use crate::sim::world::rally_cell_input::factory_rally_cell_input;
 use crate::sim::world::rally_cell_input::initialize_naval_rally_point;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 use crate::sim::world::{FrameEffects, PlacementEvidence};
 
 fn yard_fixture(rules: &RuleSet, name: &str, water: bool) -> (Simulation, u64) {
@@ -26,18 +27,25 @@ fn yard_fixture(rules: &RuleSet, name: &str, water: bool) -> (Simulation, u64) {
     };
     intern_rule_type_ids(&mut sim.interner, rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-    let id = sim
-        .construct_object_limbo_at_height(
-            name,
-            "Americans",
-            12,
-            12,
-            0,
-            0,
-            rules,
-            &mut FrameEffects::default(),
-        )
-        .unwrap();
+    let id = construct_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        name,
+        "Americans",
+        12,
+        12,
+        0,
+        0,
+        rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
     assert!(
         sim.reveal_constructed_object_at_height(
             id,

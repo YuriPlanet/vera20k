@@ -29,6 +29,7 @@ use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -1447,18 +1448,25 @@ fn a_factory_captured_while_its_door_opens_still_lets_the_product_out() {
             .unwrap();
         sim.spawn_object("GAPOWR", "Americans", 34, 30, 0, &rules)
             .unwrap();
-        let tank = sim
-            .construct_object_limbo_at_height(
-                "HTNK",
-                "Russians",
-                0,
-                0,
-                0,
-                0,
-                &rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
+        let tank = construct_object_limbo_at_height(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.houses,
+            &mut sim.planning,
+            "HTNK",
+            "Russians",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
         assert!(matches!(
             crate::sim::production::exit_produced_object(
                 &mut sim,

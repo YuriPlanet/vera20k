@@ -1532,11 +1532,7 @@ impl App {
                         },
                     ),
                     random: crate::app::process_random::ProcessRandom::new(frontend_seed.value),
-                    startup: crate::app::startup::Startup::new(
-                        startup_files,
-                        startup_splash,
-                        startup_options.campaign_speed_control,
-                    ),
+                    startup: crate::app::startup::Startup::new(startup_files, startup_splash),
                     exit: Default::default(),
                     device_loss: Default::default(),
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),
