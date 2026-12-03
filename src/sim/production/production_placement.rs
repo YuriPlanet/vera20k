@@ -90,14 +90,19 @@ pub fn placement_preview_for_owner_with_overlays(
         native_cells.as_ref(),
     );
     let mut reason = evaluation.reason;
-    // UpdateFoundationCenter4A9480/4A9485 stores proximity independently;
-    // Cell47EE6C/47EE73 checks it before IsClearToBuild.
     let in_build_area = evaluation.in_build_area;
     let replaces_tile = sim
         .map
         .resolved_terrain
         .as_ref()
         .is_some_and(|terrain| crate::sim::build_site::resolved_to_tile(terrain, obj));
+    let is_upgrade = obj.building_upgrade().host().is_some();
+    // The shrouded draw at 47ED82 reads the raw proximity stored at 4A9485.
+    // The placement gate can also pass via a compatible upgrade host.
+    let valid_in_shroud = in_build_area
+        && obj.category == ObjectCategory::Building
+        && replaces_tile
+        && (!is_upgrade || sim.is_within_build_area(rules, owner, obj, rx, ry));
     let owner_id = sim.interner.get(owner);
     let wall_overlay_id = overlay_registry.and_then(|registry| {
         obj.wall
@@ -135,10 +140,8 @@ pub fn placement_preview_for_owner_with_overlays(
                 crate::sim::vision::cell_is_shrouded(&sim.fog, query, viewer, (cx, cy))
             });
             let valid = if shrouded {
-                // Cell47ED79 branches to the proximity and ToTile checks.
-                // Passing both jumps straight to the valid frame at 47EEB3.
-                in_build_area && obj.category == ObjectCategory::Building && replaces_tile
-            } else if obj.building_upgrade().host().is_some() {
+                valid_in_shroud
+            } else if is_upgrade {
                 // Cell47EE61 tests the upgrade host and bypasses proximity.
                 owner_id.is_some_and(|owner| {
                     building_upgrade_host_at(
