@@ -252,6 +252,14 @@ impl SimRuntime {
             .resume_outcome_wait(&self.resources.rules, effects)
     }
 
+    pub fn resume_after_trigger_movie(
+        &mut self,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        self.simulation
+            .resume_after_trigger_movie(&self.resources.rules, effects)
+    }
+
     /// Complete a frame suspended by a checksum modal, using the same bound
     /// resources and without re-entering Logic or synchronized dispatch.
     pub fn resume_after_network_failure(

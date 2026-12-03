@@ -1611,3 +1611,82 @@ fn all02_empty_team_only_notifies_logic_tags() {
         );
     }
 }
+
+#[test]
+fn fullscreen_mission_movies_hold_the_spring_and_its_callers_in_the_same_frame() {
+    use crate::sim::runtime::SimRuntime;
+
+    let map = trigger_fixture_map(
+        "[VariableNames]\n9=Ready,1\n\
+         [Triggers]\nOUTER=Neutral,<none>,Outer,0,1,1,1,0\n\
+         MOVIES=Neutral,<none>,Movies,0,1,1,1,0\n\
+         FOLLOW=Neutral,<none>,Follow,1,1,1,1,0\n\
+         BLOCK=Neutral,<none>,Block,0,1,1,1,0\n\
+         [Tags]\nTOP=0,Outer,OUTER\nCLIPS=0,Movies,MOVIES\n\
+         AFTER=0,Follow,FOLLOW\nSTOP=0,Block,BLOCK\n\
+         [Events]\nOUTER=1,36,0,9\nMOVIES=1,47,0,9999\nFOLLOW=1,36,0,9\nBLOCK=1,36,0,9\n\
+         [Actions]\nOUTER=3,28,0,1,0,0,0,0,A,22,2,MOVIES,0,0,0,0,A,28,0,4,0,0,0,0,A\n\
+         MOVIES=6,10,0,5,0,0,0,0,A,53,2,FOLLOW,0,0,0,0,A,54,2,BLOCK,0,0,0,0,A,\
+         28,0,2,0,0,0,0,A,10,0,9,0,0,0,0,A,28,0,3,0,0,0,0,A\n\
+         FOLLOW=1,28,0,5,0,0,0,0,A\nBLOCK=1,28,0,6,0,0,0,0,A\n",
+    );
+    let mut sim = Simulation::new();
+    install_map_triggers(&mut sim, &map);
+    sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+    let mut headless = SimRuntime::from_simulation(sim.clone());
+    let mut client = SimRuntime::from_simulation(sim);
+    let mut effects = FrameEffects::default().with_trigger_movie_hold(true);
+    let before = client.simulation.session().binary_frame();
+
+    let prefix = client
+        .advance_frame(&[], 67, TickLane::Ordinary, &mut effects)
+        .unwrap();
+    assert!(prefix.trigger_movie_waiting);
+    assert_eq!(
+        prefix.trigger_effects,
+        [TriggerEffect::FullscreenMovie { index: 5 }]
+    );
+    assert_eq!(
+        client.simulation.trigger_runtime.globals_set,
+        BTreeSet::from([1])
+    );
+    assert_eq!(client.simulation.session().binary_frame(), before);
+    assert!(!prefix.tick.frame_committed);
+    assert!(
+        client
+            .advance_frame(&[], 67, TickLane::Ordinary, &mut effects)
+            .is_err()
+    );
+
+    let second = client.resume_after_trigger_movie(&mut effects).unwrap();
+    assert!(second.trigger_movie_waiting);
+    assert_eq!(
+        second.trigger_effects,
+        [TriggerEffect::FullscreenMovie { index: 9 }]
+    );
+    assert_eq!(
+        client.simulation.trigger_runtime.globals_set,
+        BTreeSet::from([1, 2])
+    );
+    assert_eq!(client.simulation.session().binary_frame(), before);
+
+    let suffix = client.resume_after_trigger_movie(&mut effects).unwrap();
+    assert!(!suffix.trigger_movie_waiting);
+    assert!(suffix.tick.frame_committed);
+    assert_eq!(
+        client.simulation.session().binary_frame(),
+        before.wrapping_add(1)
+    );
+    assert_eq!(
+        client.simulation.trigger_runtime.globals_set,
+        BTreeSet::from([1, 2, 3, 4, 5])
+    );
+    assert!(client.resume_after_trigger_movie(&mut effects).is_err());
+    headless
+        .advance_frame(&[], 67, TickLane::Ordinary, &mut FrameEffects::default())
+        .unwrap();
+    assert_eq!(
+        client.simulation.state_hash(),
+        headless.simulation.state_hash()
+    );
+}
