@@ -13,9 +13,13 @@ use crate::{ActionParams, FindPage, Invalid, Order, Query, Status};
 /// The import module name for client API 1.0 (`vera:client@<major>.<minor>`).
 pub const CLIENT_IMPORT_MODULE: &str = "vera:client@1.0";
 
-/// Operations per render frame for one client module (RFC 15.4), shared by
-/// that frame's `client_on_events` and `client_on_render` calls.
-pub const CLIENT_FRAME_BUDGET: u64 = 100_000;
+/// Operations per render frame for one client module at most, and the
+/// mod's `ui.wasm` default (RFC 15.4), shared by that frame's
+/// `client_on_events` and `client_on_render` calls. The mod sets its own
+/// and the map's with `[VeraWasm] UIBudget=` and `MapUIBudget=`.
+pub const CLIENT_FRAME_BUDGET: u64 = 500_000;
+/// A map's `ui.wasm` default operations per render frame (RFC 15.4).
+pub const CLIENT_MAP_FRAME_BUDGET: u64 = 100_000;
 /// Client events per render frame for one client module (RFC 15.4).
 pub const CLIENT_FRAME_EVENTS: usize = 1_024;
 /// The one-time budget of `client_init` and of `client_on_start`, each, as

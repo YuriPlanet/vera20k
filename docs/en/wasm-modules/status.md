@@ -666,7 +666,9 @@ map's `ui.wasm` run under `vera:client@1.0` on the presentation side.
   `client_module.rs` (`ClientModule`: load checks, `client_init`, `client_on_start`,
   `client_on_events` batches in the delivery area, `client_on_render(dt, alpha)`),
   `client_host.rs` (the 20 imports; the reads both worlds share go through
-  `host.rs` `Reads`). One budget of 100,000 operations and 1,024 events per render
+  `host.rs` `Reads`). One budget per render frame, 500,000 operations for the mod's
+  `ui.wasm` and 100,000 for a map's by default (`[VeraWasm] UIBudget`, `MapUIBudget`,
+  read with the simulation's budgets in `WasmPolicy`), and 1,024 events per render
   frame; `client_init` and `client_on_start` get 5,000,000 each (an assumption by
   analogy with the simulation's one-time calls). Floats are allowed; the rewrite still
   canonicalises NaNs. `client_random` is the sandbox's own xorshift.

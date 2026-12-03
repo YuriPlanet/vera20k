@@ -54,6 +54,8 @@ Budget=500000      ; mod 的 rules.wasm 每帧的运算量（默认值和上限�
 MapBudget=100000   ; 地图的 rules.wasm 每帧的运算量（默认 100000，上限 500000）
 MapWasm=yes        ; no：带 rules.wasm 的地图不能用这个 mod 开局
 MapUI=overlay      ; 地图的 ui.wasm 和 [VeraUI] 部件：overlay（默认）、full 或 no
+UIBudget=500000    ; mod 的 ui.wasm 每个渲染帧的运算量（默认值和上限都是 500000）
+MapUIBudget=100000 ; 地图的 ui.wasm 每个渲染帧的运算量（默认 100000，上限 500000）
 Controller=no      ; yes：由模组的模拟模块接管启动数据中标为“mod AI”的电脑座位（RFC 6i）
 SeatBudget=500000  ; 每个 "mod AI" 座位给 mod 预算增加的运算量
 ```
@@ -286,7 +288,7 @@ vera20k_sdk::on_events!(SHIELD_TYPES => load_shield_type, SHIELD => attach_shiel
 | 项目 | 限制 |
 | --- | --- |
 | 模块大小、内存 | 8 MiB；mod 的 32 MiB，地图的 16 MiB |
-| 每个渲染帧的工作量 | 100,000 运算；`client_init` 和 `client_on_start` 每次 5,000,000 |
+| 每个渲染帧的工作量 | mod 的 `ui.wasm` 默认 500,000 运算，地图的 100,000（`[VeraWasm] UIBudget`、`MapUIBudget`；最多 500,000，最少 20,000）；`client_init` 和 `client_on_start` 每次 5,000,000 |
 | 事件 | 每个渲染帧 1,024 个 |
 | 节点 | 每个模块最多是界面留给其他来源的节点数的一半 |
 | 热键 | 每个模块 256 个 |

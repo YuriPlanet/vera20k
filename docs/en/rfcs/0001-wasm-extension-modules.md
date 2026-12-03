@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.3.0 |
+| RFC version | 0.3.1 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -222,6 +222,8 @@ Budget=200000        ; Mod module budget per frame, capped by the engine
 MapBudget=100000     ; Map module budget per frame under this mod
 MapWasm=yes          ; no: maps with modules cannot start under this mod
 MapUI=overlay        ; overlay, full or no
+UIBudget=500000      ; Mod ui.wasm budget per render frame, capped by the engine
+MapUIBudget=100000   ; Map ui.wasm budget per render frame under this mod
 ```
 
 - These keys live in `rulesmd.ini`, which the mod digest covers. It excludes `mod.ini`. Every player in the room thus compares the same keys (section 11).
@@ -1062,7 +1064,7 @@ These are preview defaults, not frozen values. Values marked "measure" freeze wi
 | Log | Every line goes to the log file. The chat list shows 8 lines per frame, 160 characters each. The draft's 64 lines per frame and 256 bytes per line are not applied. | Excess is not shown |
 | Notifications | 256 bytes, 256 per frame | Measure in phase 2 |
 | Messages | 96 bytes. 2 per player per source per frame and 16 in any 15 frames. | Measure in phase 2 |
-| Client | 100,000 operations and 1,024 events per render frame. At most 32,768 events wait per source. 256 hotkeys per module, names up to 64 bytes. | Measure in phase 2 |
+| Client | Per render frame: the mod's `ui.wasm` 500,000 operations by default, capped at 500,000; a map's 100,000 by default, up to 500,000 set by the mod (`UIBudget`, `MapUIBudget`; below 20,000 refuses the match); 1,024 events. At most 32,768 events wait per source. 256 hotkeys per module, names up to 64 bytes. | Measure in phase 2 |
 | Client module orders | 1 per unit per 15 frames. 4 house-level orders per 15 frames. An excess returns `Refused` and does not enter the command stream. | Section 6i |
 | INI registration | 4,096 names per module. Names 1 to 63 bytes. | Section 6h |
 | Result areas | `Fire` 768 bytes, `Launch` 416 bytes, `ProjectileFrame` 56 bytes, `MoveFrame` 16 bytes, `PathFound` 192 bytes (24 cells), `MissionStep` 24 bytes, others 0. An area is smaller when the module's delivery area holds less past the record. | From appendix layouts |
@@ -1138,6 +1140,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.3.1** (2026-12-03): Client module budgets. The mod's `ui.wasm` gets 500,000 operations per render frame by default and at most; a map's keeps 100,000. The mod's `rulesmd.ini` sets them with `[VeraWasm] UIBudget=` and `MapUIBudget=`, read like `Budget=` and `MapBudget=` (below 20,000 refuses the match).
 - **0.3.0** (2026-11-30): House production control. A house takes modifiers: `BuildTimeMultiplier` (231) scales its build times. New house properties `IgnorePrerequisites` (232), which lifts the tech level, country and prerequisite gates for that house, and `InstantProduction` (233), a mask of factory kinds whose builds finish at once. `ProductionAllowed` answers 2 to grant one type past those gates. New viewpoint property `ProductionQueued` (234) on TechnoTypes. `rules_set` writes `[General] BuildSpeed=` and `BuildTimeMultiplier=` during a match. A client module may send one order per input event without `AutomationAllowed`. New local action `BeginPlacement` (9) and client event `PlacementEnded` (8). The developer trainer's Instant Build and Tech All use the same completion and CanBuild paths; that shared code is in every build, while the trainer itself stays a `debug-tools` tool. Example `sdk/examples/house-control`.
 - **0.2.0** (2026-11-27): Battlefield visuals. Modifiable properties `TintColor` (override of `0xRRGGBB`) and `TintIntensity` (additions) become preview and tint objects for every viewer beside the Phobos tints. `AttachAnim` takes its frame count (negative: until the new action `DetachAnim`, 1046). A `DoorOpen` write holds a war factory's or gate's drawn door open or shut; the door itself runs on. New object property `ImageOverride` (230, preview) draws one object as another TechnoType of its category, buildings excepted. Client node kinds `Decoration` (8) and `MapMarker` (9) become preview; a marker takes `Items` (its line's cells), `Width` (a ground circle) and `Hold` (battlefield, radar or both); `Palette` and `Anim` stay `later`. New client import `client_status` (21) and the `[VeraStatus]` sections of `veraui.ini` and maps register status templates over the battlefield ([status templates](../wasm-modules/status-templates.md)), whose `HideNative=` may hide the original's health strip, pips, marks and group numbers for mods and `MapUI=full` maps.
 - **0.1.0** (2026-11-26): Aligned the text with the engine now that phase 1, the control points and phase 2 are merged: where they differed, the text now follows the code, and design not yet built is kept and marked "not implemented in 0.1.0". New event and action kinds are numbered from 1000 (the drafts' 100000 + n is 1000 + n, map action `Module` is 1036), the type binding key is `Wasm.Tags`, the appendix lists property IDs, client event, action and node kind numbers and the real reference encodings of houses and superweapons, and section 15.4 gives the limits the engine enforces (among them 256 triggers per module, 1,024 records per frame, 256 chained firings per frame, 8,192 weighted stack slots, 8 MiB per module). Marked as not implemented: `[VeraVars]`, map action 1036, the bulk-memory restriction, `TargetArmor`, several load-time shape limits, the modifier layer cap, refusing a module map without `VeraMinVersion`, the `asset` commands for `ui.wasm`, and the lobby's `Api=` check and 6i options. Open questions 1 (the browser's own WebAssembly engine) and 5 (numbering) are settled. The Rust example uses the real SDK, and the TypeScript SDK is noted as in progress.

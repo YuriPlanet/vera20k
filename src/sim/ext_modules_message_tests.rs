@@ -249,8 +249,12 @@ fn ui_reinforcements_round_trip() {
         .split_once('|')
         .expect("VERA20K_TEST_UI_REINFORCEMENTS is rules.wasm|ui.wasm");
     let ui = std::fs::read(ui_path.trim()).expect("ui.wasm reads");
-    let client = vera20k_wasm_ext::ClientModule::load(&ui, vera20k_wasm_ext::Limits::MAP)
-        .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
+    let client = vera20k_wasm_ext::ClientModule::load(
+        &ui,
+        vera20k_wasm_ext::Limits::MAP,
+        vera20k_wasm_ext::client::CLIENT_MAP_FRAME_BUDGET,
+    )
+    .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
     for export in ["client_on_start", "client_on_render", "client_on_events"] {
         assert!(client.has_export(export), "ui.wasm exports {export}");
     }
@@ -358,8 +362,12 @@ fn house_control_demo_switches_its_controls() {
         .split_once('|')
         .expect("VERA20K_TEST_HOUSE_CONTROL is rules.wasm|ui.wasm");
     let ui = std::fs::read(ui_path.trim()).expect("ui.wasm reads");
-    let client = vera20k_wasm_ext::ClientModule::load(&ui, vera20k_wasm_ext::Limits::MAP)
-        .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
+    let client = vera20k_wasm_ext::ClientModule::load(
+        &ui,
+        vera20k_wasm_ext::Limits::MAP,
+        vera20k_wasm_ext::client::CLIENT_MAP_FRAME_BUDGET,
+    )
+    .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
     for export in ["client_on_start", "client_on_render", "client_on_events"] {
         assert!(client.has_export(export), "ui.wasm exports {export}");
     }

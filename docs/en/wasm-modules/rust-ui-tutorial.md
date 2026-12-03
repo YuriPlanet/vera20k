@@ -234,8 +234,8 @@ Step by step:
    simulation has delivered the tank, and stays hidden after a load. `Client::viewer()` is
    `House(NO_HANDLE)` for a spectator, who sees no button.
 
-Reading the variable every frame is cheap. A client module has 100,000 operations per
-drawn frame; most interfaces use a small part of it.
+Reading the variable every frame is cheap. A mod's client module has 500,000 operations
+per drawn frame (a map's 100,000); most interfaces use a small part of it.
 
 ## 5. Build and try it
 

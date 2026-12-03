@@ -10,7 +10,7 @@ lang: zh-CN
 
 | | |
 | --- | --- |
-| RFC 版本 | 0.3.0 |
+| RFC 版本 | 0.3.1 |
 | 状态 | 预览：已实现，未冻结 |
 | 创建日期 | 2026-11-16 |
 | 涉及的 API | `vera:sim@1.0`、`vera:client@1.0`（预览） |
@@ -228,6 +228,8 @@ Budget=200000        ; mod 模块每帧的额度，引擎设上限
 MapBudget=100000     ; 这个 mod 下地图模块每帧的额度
 MapWasm=yes          ; no：带模块的地图在这个 mod 下不能开局
 MapUI=overlay        ; overlay、full 或 no
+UIBudget=500000      ; mod 的 ui.wasm 每个渲染帧的额度，引擎设上限
+MapUIBudget=100000   ; 这个 mod 下地图 ui.wasm 每个渲染帧的额度
 ```
 
 - 这些键放在 `rulesmd.ini` 里，因为 mod 摘要包含这个文件而不包含 `mod.ini`，所以房间里的每个玩家都会比对它们（第 11 节）。
@@ -1068,7 +1070,7 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 | 日志 | 每行都写入日志文件；聊天列表每帧显示 8 行，每行 160 个字符；草案的每帧 64 行、每行 256 字节不执行 | 超出的不显示 |
 | 通知 | 256 字节；每帧 256 条 | 阶段 2 待测 |
 | 消息 | 96 字节；每名玩家每个来源每帧 2 条、任意 15 帧 16 条 | 阶段 2 待测 |
-| 客户端 | 每个渲染帧 100,000 运算、1,024 个事件；每个来源至多 32,768 个事件等待；每个模块 256 个热键，名字至多 64 字节 | 阶段 2 待测 |
+| 客户端 | 每个渲染帧：mod 的 `ui.wasm` 默认 500,000 运算，上限 500,000；地图的默认 100,000，mod 可设到 500,000（`UIBudget`、`MapUIBudget`；低于 20,000 拒绝开局）；1,024 个事件；每个来源至多 32,768 个事件等待；每个模块 256 个热键，名字至多 64 字节 | 阶段 2 待测 |
 | 客户端模块指令 | 每个单位每 15 帧 1 条；所属方级指令每 15 帧 4 条；超出返回 `Refused`，不进入命令流 | 第 6i 节 |
 | INI 注册 | 每个模块 4,096 个名字；名字 1 到 63 字节 | 第 6h 节 |
 | 结果区 | `Fire` 768 字节，`Launch` 416 字节，`ProjectileFrame` 56 字节，`MoveFrame` 16 字节，`PathFound` 192 字节（24 格），`MissionStep` 24 字节，其他为 0；模块的投递区在记录之后放不下时结果区相应变小 | 由附录布局算出 |
@@ -1144,6 +1146,7 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 
 ## 修订记录
 
+- **0.3.1**（2026-12-03）：客户端模块的额度。mod 的 `ui.wasm` 每个渲染帧默认 500,000 运算，也是上限；地图的仍是 100,000。mod 在 `rulesmd.ini` 里用 `[VeraWasm] UIBudget=`、`MapUIBudget=` 设置，读法和 `Budget=`、`MapBudget=` 相同（低于 20,000 拒绝开局）。
 - **0.3.0**（2026-11-30）：所属方生产控制。所属方可以加修饰器：`BuildTimeMultiplier`（231）缩放它的建造时间。新所属方属性 `IgnorePrerequisites`（232）为该所属方解除科技等级、国家和前提条件检查，`InstantProduction`（233）是立即完成生产的工厂种类掩码。`ProductionAllowed` 回答 2 为一个类型放行这些检查。TechnoType 新视点属性 `ProductionQueued`（234）。对局中 `rules_set` 可写 `[General] BuildSpeed=` 和 `BuildTimeMultiplier=`。客户端模块每个输入事件可以不经 `AutomationAllowed` 发出一条指令。新本地动作 `BeginPlacement`（9）和客户端事件 `PlacementEnded`（8）。开发者训练器的瞬间建造和科技全开走同一条完成生产和 CanBuild 路径；这部分共用代码在每个构建中都有，训练器本身仍是 `debug-tools` 工具。示例 `sdk/examples/house-control`。
 - **0.2.0**（2026-11-27）：战场视觉。可修饰属性 `TintColor`（覆盖 `0xRRGGBB`）和 `TintIntensity`（相加）成为 preview，和 Phobos 染色一起给对象染色，所有观看者一样。`AttachAnim` 支持帧数（负数：直到新动作 `DetachAnim`，1046）。写 `DoorOpen` 可以让战车工厂或大门的门一直画成开或关，门本身照常运行。新增对象属性 `ImageOverride`（230，preview），把单个对象画成同类别的另一个 TechnoType，建筑除外。客户端节点 `Decoration`（8）和 `MapMarker`（9）成为 preview；标记支持 `Items`（线经过的格子）、`Width`（地面圆）和 `Hold`（战场、雷达或两者）；`Palette` 和 `Anim` 仍为 `later`。新增客户端导入 `client_status`（21），以及 `veraui.ini` 和地图里的 `[VeraStatus]` 段，用来注册战场状态模板（[状态模板](../../en/wasm-modules/status-templates.md)）；其 `HideNative=` 可以为 mod 和 `MapUI=full` 的地图隐藏原版的血条、点、标记和编组数字。
 - **0.1.0**（2026-11-26）：第 1 阶段、控制点和第 2 阶段都已合入，本文据此与引擎对齐：两者不一致之处改为以代码为准，尚未实现的设计保留并标为“0.1.0 未实现”。新的事件和动作种类从 1000 起编号（草案的 100000 + n 即 1000 + n，地图动作 `Module` 为 1036）；类型绑定键为 `Wasm.Tags`；附录列出属性 ID、客户端事件、动作和节点种类的编号，以及所属方和超级武器引用的实际编码；第 15.4 节给出引擎实际执行的上限（其中每个模块 256 个触发器、每帧 1,024 条记录、每帧 256 次连锁触发、8,192 个加权栈槽、每个模块 8 MiB）。标为未实现的有：`[VeraVars]`、地图动作 1036、批量内存的限制、`TargetArmor`、若干加载时形状上限、修饰器层数上限、拒绝缺少 `VeraMinVersion` 的模块地图、`ui.wasm` 的 `asset` 命令，以及大厅的 `Api=` 检查和第 6i 节的选项。待定问题 1（浏览器自己的 WebAssembly 引擎）和 5（编号）已定。Rust 示例改用实际的 SDK，并注明 TypeScript SDK 正在实现中。

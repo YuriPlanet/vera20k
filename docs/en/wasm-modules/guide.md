@@ -73,6 +73,8 @@ Budget=500000      ; operations per frame for the mod's rules.wasm (default and 
 MapBudget=100000   ; operations per frame for a map's rules.wasm (default 100000, most 500000)
 MapWasm=yes        ; no: maps carrying a rules.wasm cannot start with this mod
 MapUI=overlay      ; a map's ui.wasm and [VeraUI] parts: overlay (default), full or no
+UIBudget=500000    ; operations per render frame for the mod's ui.wasm (default and most: 500000)
+MapUIBudget=100000 ; operations per render frame for a map's ui.wasm (default 100000, most 500000)
 Controller=no      ; yes: the mod module controls computer seats marked "mod AI" in the launch data (RFC 6i)
 SeatBudget=500000  ; operations each "mod AI" seat adds to the mod's budget
 ```
@@ -358,7 +360,7 @@ Client modules:
 | What | Limit |
 | --- | --- |
 | Module size, memory | 8 MiB; 32 MiB for a mod's, 16 MiB for a map's |
-| Work per render frame | 100,000 operations; `client_init` and `client_on_start` 5,000,000 each |
+| Work per render frame | 500,000 operations by default for a mod's `ui.wasm`, 100,000 for a map's (`[VeraWasm] UIBudget`, `MapUIBudget`; at most 500,000, at least 20,000); `client_init` and `client_on_start` 5,000,000 each |
 | Events | 1,024 a render frame |
 | Nodes | Half of what the interface admits from others, per module |
 | Hotkeys | 256 per module |

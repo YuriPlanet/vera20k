@@ -8,7 +8,7 @@ lang: zh-CN
 
 [English](../../en/rfcs/0001-wasm-extension-modules-api.md)
 
-[RFC 0001](0001-wasm-extension-modules.md) 的参考附录，版本 0.3.0，与正文在同一次提交中修改，不一致时以正文为准；规则只在正文中陈述，版本 1 的清单见[第 9 节](#9-版本-1-清单)和各表的层级列。
+[RFC 0001](0001-wasm-extension-modules.md) 的参考附录，版本 0.3.1，与正文在同一次提交中修改，不一致时以正文为准；规则只在正文中陈述，版本 1 的清单见[第 9 节](#9-版本-1-清单)和各表的层级列。
 
 ## 目录
 
@@ -361,6 +361,7 @@ bytes: u32,               // 投递区的字节数
 | 地图 `[VeraWasmRulesPack]`、`[VeraWasmUIPack]` | `1`、`2`…… | 标准 base64，每个值 70 个字符（读取最多接受 127 字节）；键为从 1 连续编号、无前导零的十进制数；按编号而不是按文件中的顺序拼接，重复、缺号、非数字键或超长的值拒绝开局；解码后按 `IsoMapPack5` 的分块 LZO 格式解压 | — |
 | mod `rulesmd.ini` `[VeraWasm]` | `Api` | `主.次`，与该 mod 模块的导入版本一致；0.1.0 读取但不检查 | 有模块时必需 |
 | mod `rulesmd.ini` `[VeraWasm]` | `Budget`、`MapBudget` | mod 模块、地图模块每帧的额度（[RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)） | 500,000、100,000；上限 500,000，低于 20,000 拒绝开局 |
+| mod `rulesmd.ini` `[VeraWasm]` | `UIBudget`、`MapUIBudget` | mod 和地图的 `ui.wasm` 每个渲染帧的额度（[RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)） | 500,000、100,000；上限 500,000，低于 20,000 拒绝开局 |
 | mod `rulesmd.ini` `[VeraWasm]` | `SeatBudget` | 每个认领席位增加的额度 | 500,000；上限 500,000 |
 | mod `rulesmd.ini` `[VeraWasm]` | `Controller` | `yes` 时大厅为电脑席位提供“mod AI”选项（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)）；引擎按开局设置安排这些席位，0.1.0 的大厅还不提供该选项 | `no` |
 | `VERA.INI` `[VERA]` | `WasmBudget` | 覆盖 mod 的 `Budget`；联机时由房主的值成为房间设置 | 没有 |

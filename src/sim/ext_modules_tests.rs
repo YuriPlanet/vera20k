@@ -875,8 +875,12 @@ fn muster_field_plays_from_its_interface() {
         return;
     };
     let ui = std::fs::read(ui_path).expect("ui.wasm reads");
-    let client = vera20k_wasm_ext::ClientModule::load(&ui, vera20k_wasm_ext::Limits::MOD)
-        .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
+    let client = vera20k_wasm_ext::ClientModule::load(
+        &ui,
+        vera20k_wasm_ext::Limits::MOD,
+        vera20k_wasm_ext::client::CLIENT_FRAME_BUDGET,
+    )
+    .unwrap_or_else(|e| panic!("ui.wasm loads: {e}"));
     for export in ["client_on_start", "client_on_render", "client_on_events"] {
         assert!(client.has_export(export), "ui.wasm exports {export}");
     }
