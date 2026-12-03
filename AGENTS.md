@@ -21,12 +21,10 @@ What it is for, in the order that decides when two of these pull apart:
 2. **It plays like the original.** With nothing turned on, a player sees and gets what
    `gamemd.exe` gives: native code and retail data establish what to reproduce, through
    a Rust-native architecture.
-3. **It runs big battles.** **20,000 units and 30 players**, also on older PCs. Where a
-   player cannot notice the difference, speed wins over gamemd's execution order.
-4. **It adds to the original.** Ares and Phobos features, and new ones only VERA has,
+3. **It adds to the original.** Ares and Phobos features, and new ones only VERA has,
    are wanted: extensions switch on from a mod's or map's data, VERA's own features
    from INI files or the Options screen. The original stays the default.
-5. **Playing online is easy.** A match starts from inside the game, and an older
+4. **Playing online is easy.** A match starts from inside the game, and an older
    version is told plainly when it can no longer join.
 
 ## Intent and autonomy
