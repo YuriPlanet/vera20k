@@ -99,6 +99,7 @@ use crate::sim::combat::world_receiver::{
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+#[cfg(debug_assertions)]
 use crate::sim::game_entity::GameEntity;
 use crate::sim::game_entity::ares_cell_spread_technos;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -319,6 +320,7 @@ impl Bomb {
     /// and its second frame in the blink half of `2 * rate`. A rate below 1
     /// counts `elapsed / (delay / frames)` over single frames, capped at the
     /// last stage's index. `None` where native divides by zero.
+    #[cfg(all(test, tests_sim_a_b))]
     fn ares_clock_frame(&self, frame: i32, frames: i32, delay: i32, rate: i32) -> Option<i32> {
         ares_clock_frame(
             self.start_frame,
@@ -1417,7 +1419,7 @@ impl BombBlast {
 #[path = "bomb_tests.rs"]
 mod tests;
 
-/// [`Bomb::ares_clock_frame`] of a bomb started at `start_frame`.
+/// Ares BombClass_GetCurrentFrame for a bomb started at `start_frame`.
 fn ares_clock_frame(
     start_frame: i32,
     death_bomb: bool,

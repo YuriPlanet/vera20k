@@ -370,6 +370,12 @@ def host_bin_profile(target: Path, executable: Path) -> str | None:
     return None
 
 
+# Loose terrain data copied beside each preserved executable (`<i>/Terrain/`) so a
+# saved game can run after its checkout is gone. Not manifest artifacts; label
+# retirement knows them by this list.
+TERRAIN_SIDECAR = ('vera_ice.mix', 'vera_ice_tiles.ini')
+
+
 def preserved_manifest(store: Path, label: str) -> tuple[Path, Path, list[dict]]:
     """Validate the shared schema-1 owner; selection and retention use it alike."""
     validate_label(label)
@@ -725,7 +731,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                         if terrain.is_dir():
                             loose = destination.parent / terrain.name
                             loose.mkdir()
-                            for name in ('vera_ice.mix', 'vera_ice_tiles.ini'):
+                            for name in TERRAIN_SIDECAR:
                                 shutil.copyfile(terrain / name, loose / name)
                         records.append({'source': str(path), 'file': destination.relative_to(staging).as_posix(),
                                         'sha256': hashlib.sha256(destination.read_bytes()).hexdigest()})

@@ -67,9 +67,11 @@ impl AresWarheadRules {
     pub(crate) fn attach_effect(&self) -> &AttachEffectRules {
         &self.attach_effect
     }
+    #[cfg(all(test, tests_rules_a_n))]
     pub(crate) fn affects_enemies(&self) -> bool {
         self.affects_enemies
     }
+    #[cfg(all(test, tests_rules_a_n))]
     pub(crate) fn affects_owner(&self) -> Option<bool> {
         self.affects_owner
     }

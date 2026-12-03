@@ -881,6 +881,7 @@ pub(crate) struct KillRecord {
 
 impl KillRecord {
     /// The house credited with the kill.
+    #[cfg(test)]
     pub(crate) const fn killer(self) -> Option<InternedId> {
         self.killed_by
     }
