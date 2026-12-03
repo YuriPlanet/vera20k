@@ -57,6 +57,9 @@ pub mod asset_tools;
 // Reads from sim/ state but never mutates it.
 pub mod render;
 
+#[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+mod horizon_match_profile;
+
 // Menus, dialogs and the in-game sidebar: layout and state, drawn by app/ and render/.
 pub mod ui;
 

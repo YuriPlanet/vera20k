@@ -166,13 +166,21 @@ impl GpuFrame {
     /// Hand the acquired surface texture to the queue. wgpu 30 moved
     /// presentation off `SurfaceTexture`, so the caller passes its queue.
     pub fn present(self, queue: &wgpu::Queue) {
+        self.present_with(queue, wgpu::Queue::present);
+    }
+
+    fn present_with(
+        self,
+        queue: &wgpu::Queue,
+        present: impl FnOnce(&wgpu::Queue, wgpu::SurfaceTexture),
+    ) {
         if let Some(surface) = self.surface {
             if let Some(presenter) = self.web_present {
                 presenter.present(&surface);
             }
             #[cfg(target_os = "horizon")]
             let size = (surface.texture.width(), surface.texture.height());
-            queue.present(surface);
+            present(queue, surface);
             #[cfg(target_os = "horizon")]
             {
                 unsafe extern "C" {
@@ -735,12 +743,35 @@ impl GpuContext {
         &self,
         encoder: wgpu::CommandEncoder,
         frame: GpuFrame,
+        _match_frame: bool,
     ) -> super::frame_handoff::FrameSubmission {
         let queue = (*self.queue).clone();
         let index = Arc::new(std::sync::OnceLock::new());
         let submitted = Arc::clone(&index);
+        #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+        let generation = if _match_frame && frame.surface.is_some() {
+            crate::horizon_match_profile::present_generation()
+        } else {
+            None
+        };
         self.handoff.send(move || {
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            let submitting = generation.map(|_| std::time::Instant::now());
             let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            if let (Some(generation), Some(started)) = (generation, submitting) {
+                let submit = started.elapsed();
+                frame.present_with(&queue, |queue, surface| {
+                    let presenting = std::time::Instant::now();
+                    queue.present(surface);
+                    crate::horizon_match_profile::presented(
+                        generation,
+                        submit,
+                        presenting.elapsed(),
+                    );
+                });
+                return;
+            }
             frame.present(&queue);
         });
         super::frame_handoff::FrameSubmission::new(index, self.handoff.waiter())
@@ -965,6 +996,8 @@ impl GpuContext {
         if let Some(target) = &self.capture_target {
             return Ok(Some(target.frame()));
         }
+        #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+        let acquiring = std::time::Instant::now();
         acquire_with_recovery(|recovery| {
             if let Some(recovery) = recovery {
                 log::warn!(
@@ -983,6 +1016,11 @@ impl GpuContext {
             Ok(surface.get_current_texture())
         })
         .map(|frame| {
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            crate::horizon_match_profile::note(&[(
+                crate::horizon_match_profile::Phase::Acquire,
+                acquiring.elapsed(),
+            )]);
             frame.map(|surface| {
                 let frame = GpuFrame::from_surface(surface);
                 match &self.web_present {

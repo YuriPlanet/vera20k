@@ -1,0 +1,266 @@
+//! Horizon match scoring. Render and simulation timings are wall times; the
+//! platform thread sampler reports CPU time separately.
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const WARMUP: u32 = 1_000;
+const SCORE_TICKS: u32 = 8_000;
+const OVERFLOW_MS: usize = 250;
+
+#[derive(Clone, Copy, Default)]
+struct Span {
+    count: u64,
+    micros: u64,
+}
+
+impl Span {
+    fn note(&mut self, elapsed: Duration) {
+        self.count += 1;
+        self.micros += elapsed.as_micros() as u64;
+    }
+
+    fn mean_ms(self) -> f64 {
+        self.micros as f64 / self.count.max(1) as f64 / 1_000.0
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Phase {
+    InlineTick,
+    WorkerTick,
+    Capture,
+    WorldCopy,
+    Objects,
+    RenderPrepare,
+    Encode,
+    MidSubmit,
+    HandoffWait,
+    Acquire,
+    FinalSubmit,
+    Present,
+}
+
+const PHASES: &[&str] = &[
+    "inline_tick",
+    "worker_tick",
+    "capture",
+    "world_copy",
+    "objects",
+    "render_prepare",
+    "encode",
+    "mid_submit",
+    "handoff_wait",
+    "acquire",
+    "final_submit",
+    "present",
+];
+
+struct Score {
+    generation: u64,
+    ticks: u32,
+    start: Option<Instant>,
+    end: Option<Instant>,
+    next_report: Option<Instant>,
+    final_reported: bool,
+    stopped: bool,
+    previous_present: Option<Instant>,
+    presents: u64,
+    cadence: [u64; OVERFLOW_MS + 1],
+    phases: [Span; PHASES.len()],
+}
+
+impl Score {
+    const fn new(generation: u64) -> Self {
+        Self {
+            generation,
+            ticks: 0,
+            start: None,
+            end: None,
+            next_report: None,
+            final_reported: false,
+            stopped: false,
+            previous_present: None,
+            presents: 0,
+            cadence: [0; OVERFLOW_MS + 1],
+            phases: [Span {
+                count: 0,
+                micros: 0,
+            }; PHASES.len()],
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.start.is_some() && self.end.is_none() && !self.stopped
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if self.generation == 0 || self.end.is_some() || self.stopped {
+            return;
+        }
+        self.ticks += 1;
+        if self.ticks == WARMUP {
+            self.start = Some(now);
+            self.next_report = Some(now);
+        } else if self.ticks == WARMUP + SCORE_TICKS {
+            self.end = Some(now);
+        }
+    }
+
+    fn note_present(&mut self, generation: u64, now: Instant, submit: Duration, present: Duration) {
+        if self.generation != generation || !self.active() {
+            return;
+        }
+        self.presents += 1;
+        if let Some(previous) = self.previous_present.replace(now) {
+            let micros = now.saturating_duration_since(previous).as_micros();
+            let bucket = micros.div_ceil(1_000).min(OVERFLOW_MS as u128) as usize;
+            self.cadence[bucket] += 1;
+        }
+        self.phases[Phase::FinalSubmit as usize].note(submit);
+        self.phases[Phase::Present as usize].note(present);
+    }
+
+    fn percentile_ms(&self, percent: u64) -> Option<usize> {
+        let total: u64 = self.cadence.iter().sum();
+        let rank = (total * percent).div_ceil(100);
+        if rank == 0 {
+            return None;
+        }
+        let mut seen = 0;
+        for (ms, count) in self.cadence.iter().enumerate() {
+            seen += count;
+            if seen >= rank {
+                return Some(ms);
+            }
+        }
+        None
+    }
+}
+
+static SCORE: Mutex<Score> = Mutex::new(Score::new(0));
+
+fn score() -> std::sync::MutexGuard<'static, Score> {
+    SCORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) fn match_installed() {
+    poll();
+    let mut score = score();
+    *score = Score::new(score.generation + 1);
+    log::info!(target: "switch::perf", "Match profile run={} warmup_ticks={WARMUP} score_ticks={SCORE_TICKS}", score.generation);
+}
+
+pub(crate) fn match_removed() {
+    poll();
+    score().stopped = true;
+}
+
+pub(crate) fn tick_committed() {
+    score().tick(Instant::now());
+}
+
+pub(crate) fn note(phases: &[(Phase, Duration)]) {
+    let mut score = score();
+    if score.active() {
+        for &(phase, elapsed) in phases {
+            score.phases[phase as usize].note(elapsed);
+        }
+    }
+}
+
+pub(crate) fn present_generation() -> Option<u64> {
+    let score = score();
+    score.active().then_some(score.generation)
+}
+
+pub(crate) fn presented(generation: u64, submit: Duration, present: Duration) {
+    score().note_present(generation, Instant::now(), submit, present);
+}
+
+pub(crate) fn name_thread(name: &std::ffi::CStr) {
+    unsafe extern "C" {
+        fn platform_perf_thread_name(name: *const std::ffi::c_char);
+    }
+    unsafe { platform_perf_thread_name(name.as_ptr()) };
+}
+
+/// Called by the existing memory monitor, with logging outside the lock.
+pub(crate) fn poll() {
+    let now = Instant::now();
+    let (run, ticks, elapsed, final_sample, presents, percentiles, phases) = {
+        let mut score = score();
+        let Some(started) = score.start else { return };
+        let final_sample = score.end.is_some();
+        if score.stopped
+            || score.final_reported
+            || (!final_sample && score.next_report.is_some_and(|next| now < next))
+        {
+            return;
+        }
+        score.final_reported = final_sample;
+        score.next_report = Some(now + Duration::from_secs(10));
+        (
+            score.generation,
+            score.ticks - WARMUP,
+            score.end.unwrap_or(now).saturating_duration_since(started),
+            final_sample,
+            score.presents,
+            [50, 95, 99].map(|p| score.percentile_ms(p)),
+            score.phases,
+        )
+    };
+    let percentile = |p| match p {
+        None => "-".to_owned(),
+        Some(OVERFLOW_MS) => ">249".to_owned(),
+        Some(ms) => ms.to_string(),
+    };
+    let seconds = elapsed.as_secs_f64().max(0.001);
+    let [p50, p95, p99] = percentiles.map(percentile);
+    log::info!(target: "switch::perf",
+        "Match score run={run} final={final_sample} ticks={ticks} wall_ms={:.3} presents={presents} fps={:.3} tps={:.3} p50_ms={p50} p95_ms={p95} p99_ms={p99}",
+        seconds * 1_000.0, presents as f64 / seconds, ticks as f64 / seconds);
+    let timings = PHASES
+        .iter()
+        .zip(phases)
+        .map(|(name, phase)| format!("{name}={}/{:.3}", phase.count, phase.mean_ms()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    log::info!(target: "switch::perf", "Match spans run={run} final={final_sample} count/mean_ms {timings}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_only_presentations_in_this_runs_scoring_interval() {
+        let now = Instant::now();
+        let mut score = Score::new(2);
+        score.note_present(2, now, Duration::ZERO, Duration::ZERO);
+        for _ in 0..WARMUP {
+            score.tick(now);
+        }
+        score.note_present(1, now, Duration::ZERO, Duration::ZERO);
+        score.note_present(2, now, Duration::ZERO, Duration::ZERO);
+        score.note_present(
+            2,
+            now + Duration::from_micros(26_100),
+            Duration::ZERO,
+            Duration::ZERO,
+        );
+        for _ in 0..SCORE_TICKS {
+            score.tick(now + Duration::from_secs(60));
+        }
+        score.note_present(
+            2,
+            now + Duration::from_secs(61),
+            Duration::ZERO,
+            Duration::ZERO,
+        );
+        assert_eq!(score.presents, 2);
+        assert_eq!(score.percentile_ms(95), Some(27));
+        assert_eq!(score.end, Some(now + Duration::from_secs(60)));
+    }
+}

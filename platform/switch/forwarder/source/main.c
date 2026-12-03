@@ -4,8 +4,10 @@
 #include <unistd.h>
 
 #define HBMENU_NRO "sdmc:/hbmenu.nro"
-#define DEFAULT_NRO "sdmc:/switch/vera20k/vera20k-client.nro"
-#define APP_STORE_NRO "sdmc:/switch/vera20k/vera20k-client.nro"
+#ifndef VERA_FORWARDER_NRO
+#define VERA_FORWARDER_NRO "sdmc:/switch/vera20k/vera20k-client.nro"
+#endif
+#define DEFAULT_NRO VERA_FORWARDER_NRO
 
 const char g_noticeText[] =
     "nx-hbloader " VERSION
@@ -363,9 +365,6 @@ void loadNro(void) {
         if (access(DEFAULT_NRO, F_OK) != -1) {
             memcpy(g_nextNroPath, DEFAULT_NRO, sizeof(DEFAULT_NRO));
             memcpy(g_nextArgv, DEFAULT_NRO, sizeof(DEFAULT_NRO));
-        } else if (access(APP_STORE_NRO, F_OK) != -1) {
-            memcpy(g_nextNroPath, APP_STORE_NRO, sizeof(APP_STORE_NRO));
-            memcpy(g_nextArgv, APP_STORE_NRO, sizeof(APP_STORE_NRO));
         } else {
             memcpy(g_nextNroPath, HBMENU_NRO, sizeof(HBMENU_NRO));
             memcpy(g_nextArgv, HBMENU_NRO, sizeof(HBMENU_NRO));

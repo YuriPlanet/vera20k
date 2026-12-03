@@ -162,6 +162,8 @@ impl FrameHandoff {
         let thread = std::thread::Builder::new()
             .name("frame-handoff".into())
             .spawn(move || {
+                #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+                crate::horizon_match_profile::name_thread(c"frame-handoff");
                 for job in inbox {
                     let run = std::panic::AssertUnwindSafe(|| run_job(job));
                     finished.finish(std::panic::catch_unwind(run).err());

@@ -314,7 +314,10 @@ pub(crate) const RENDER_PHASE_KEYS: [&str; RenderPhases::COUNT] = [
 // `diag` is read only with the telemetry dashboard.
 #[cfg_attr(not(feature = "telemetry-dashboard"), allow(unused_variables))]
 fn render_phases_wanted(performance_overlay: &PerformanceOverlay, diag: &DiagnosticsState) -> bool {
-    if cfg!(feature = "perf") {
+    if cfg!(any(
+        feature = "perf",
+        all(target_os = "horizon", feature = "horizon-frame-profile")
+    )) {
         return true;
     }
     #[cfg(feature = "telemetry-dashboard")]

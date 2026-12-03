@@ -92,6 +92,8 @@ impl Monitor {
                     unsafe {
                         platform_perf_poll()
                     };
+                    #[cfg(feature = "horizon-frame-profile")]
+                    crate::horizon_match_profile::poll();
                     // Publish the last sample even if the render thread hangs.
                     log::logger().flush();
                     match stopped.recv_timeout(Duration::from_secs(2)) {

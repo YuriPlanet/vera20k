@@ -28,6 +28,8 @@ WGPU_ARCHIVES = {
     "wgpu-core-deps-windows-linux-android": "7586165fd5f6d881cb9ce4bb71f40d6caab2c0f1837e3fc1d9788a197fb6004f",
 }
 CLIENT_VERSION = "0.0.27"
+PROFILE_TITLE_ID = "0100f5255645c000"
+PROFILE_NRO = "sdmc:/switch/vera20k-profile/vera20k-client-profile.nro"
 os.environ["VERA20K_SWITCH_VERSION"] = CLIENT_VERSION
 CLIENT_TITLE = "VER20K:红警2启动器"
 CLIENT_AUTHOR = "无言独上西楼"
@@ -66,7 +68,7 @@ def run(*arguments, **kwargs):
     return subprocess.run(list(map(str, arguments)), cwd=ROOT, check=True, **kwargs)
 
 
-def build_guide_romfs(sdk: Path, work: Path, nacp: Path) -> Path:
+def build_guide_romfs(sdk: Path, work: Path, nacp: Path, title_id: str, profile: bool) -> Path:
     from PIL import Image
 
     romfs = work / "guide-romfs"
@@ -79,12 +81,14 @@ def build_guide_romfs(sdk: Path, work: Path, nacp: Path) -> Path:
 
     cc = sdk / "devkitA64/bin/aarch64-none-elf-gcc"
     flags = ["-march=armv8-a", "-mtune=cortex-a57", "-mtp=soft", "-fPIE"]
+    if profile:
+        flags.append(f'-DVERA_FORWARDER_NRO="{PROFILE_NRO}"')
     elf = work / "vera20k-client-forwarder.elf"
     run(cc, f"-specs={sdk / 'libnx/switch.specs'}", *flags, "-g", "-Wall", "-O2",
         "-ffunction-sections", "-D__SWITCH__", '-DVERSION="v2.4.3"',
         "-I", sdk / "libnx/include", ROOT / "forwarder/source/main.c",
         ROOT / "forwarder/source/trampoline.s", "-L", sdk / "libnx/lib", "-lnx", "-o", elf)
-    package(ROOT, sdk, elf, nacp, title_id=CLIENT_TITLE_ID, artifact="vera20k-client-forwarder",
+    package(ROOT, sdk, elf, nacp, title_id=title_id, artifact="vera20k-client-forwarder",
             output_path=romfs / "nsp_forwarder.nsp")
     return romfs
 
@@ -399,13 +403,18 @@ def main():
     dist.mkdir(exist_ok=True)
     nacp = work / f"{artifact}.nacp"
     title = (
-        CLIENT_TITLE if args.client
+        "VERA20k Frame Profile" if args.profile_sim
+        else CLIENT_TITLE if args.client
         else "VERA20k GPU Probe" if args.gpu
         else "VERA20k Core Probe"
     )
-    title_id = CLIENT_TITLE_ID if args.client else GPU_TITLE_ID if args.gpu else TITLE_ID
+    title_id = (
+        PROFILE_TITLE_ID if args.profile_sim
+        else CLIENT_TITLE_ID if args.client
+        else GPU_TITLE_ID if args.gpu else TITLE_ID
+    )
     output_artifact = (
-        "vera20-client-profile"
+        "VERA20k-Frame-Profile"
         if args.client and args.profile_sim
         else client_nsp_artifact(CLIENT_VERSION)
         if args.client
@@ -419,7 +428,7 @@ def main():
     elf2nro_args = [str(dist / f"{nro_artifact}.nro"), f"--nacp={nacp}",
         f"--icon={icon_path(ROOT, sdk, artifact)}"]
     if args.client:
-        guide_romfs = build_guide_romfs(sdk, work, nacp)
+        guide_romfs = build_guide_romfs(sdk, work, nacp, title_id, args.profile_sim)
         elf2nro_args.append(f"--romfsdir={guide_romfs}")
     run(sdk / "tools/bin/elf2nro", elf, *elf2nro_args)
     if args.nsp:

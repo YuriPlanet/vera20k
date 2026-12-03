@@ -2783,6 +2783,11 @@ fn advance_one_simulation_frame(
         inline_cost,
     );
     if let Some(tick_cost) = tick_cost {
+        #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+        crate::horizon_match_profile::note(&[(
+            crate::horizon_match_profile::Phase::InlineTick,
+            tick_cost,
+        )]);
         state
             .platform
             .frame_pacer
@@ -2896,6 +2901,11 @@ fn finish_threaded_output(
         .frame_pacer
         .record_frame_cost(tick_cost, true);
     crate::app::spawn_frame_cost::tick(&mut state.frontend.external_progress, tick_cost, true);
+    #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+    crate::horizon_match_profile::note(&[(
+        crate::horizon_match_profile::Phase::WorkerTick,
+        tick_cost,
+    )]);
     let committed = finish_simulation_frame(state, finish, output, Some(tick_cost), mouse_scroll);
     // The draw left this tick's radar-terrain marks with it
     // (`App::drain_radar_terrain_marks`); they go to the minimap now.
@@ -3169,6 +3179,10 @@ fn finish_simulation_frame(
             frame_overlay_updates = overlay_updates;
             frame_overlay_removals = overlay_removals;
             frame_committed = tick_result.frame_committed;
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            if frame_committed {
+                crate::horizon_match_profile::tick_committed();
+            }
             if tick_result.frame_committed {
                 drained_combat_lights =
                     crate::app::presentation::combat_lights::materialize_combat_lights(

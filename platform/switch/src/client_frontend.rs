@@ -2,7 +2,10 @@
 
 use anyhow::{Context, Result};
 
+#[cfg(not(feature = "horizon-frame-profile"))]
 const DIRECTORY: &str = "sdmc:/switch/vera20k";
+#[cfg(feature = "horizon-frame-profile")]
+const DIRECTORY: &str = "sdmc:/switch/vera20k-profile";
 
 #[cfg(feature = "horizon-frame-profile")]
 #[unsafe(no_mangle)]
@@ -134,7 +137,7 @@ fn commit_user_save() -> Result<()> {
 }
 
 fn import_legacy_saves() -> Result<()> {
-    let legacy = std::path::Path::new("sdmc:/switch/vera20k/saves");
+    let legacy = std::path::Path::new(DIRECTORY).join("saves");
     let savedata = std::path::Path::new("vera20k-user:/saves");
     let marker = savedata.join(".legacy-import-complete");
     // A fresh Switch user has no save data yet: never let the legacy import

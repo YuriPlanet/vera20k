@@ -428,7 +428,13 @@ impl SimHost {
             let started = Instant::now();
             self.presentation = Some(Box::new(runtime.presentation_copy(viewer, reuse)));
             let mut costs = self.snapshot_costs.get();
-            costs.copy += started.elapsed();
+            let elapsed = started.elapsed();
+            costs.copy += elapsed;
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            crate::horizon_match_profile::note(&[(
+                crate::horizon_match_profile::Phase::WorldCopy,
+                elapsed,
+            )]);
             costs.copies += 1;
             self.snapshot_costs.set(costs);
         }
@@ -452,7 +458,13 @@ impl SimHost {
                 self.status_amounts,
             ));
             let mut costs = self.snapshot_costs.get();
-            costs.capture += started.elapsed();
+            let elapsed = started.elapsed();
+            costs.capture += elapsed;
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            crate::horizon_match_profile::note(&[(
+                crate::horizon_match_profile::Phase::Capture,
+                elapsed,
+            )]);
             costs.captures += 1;
             self.snapshot_costs.set(costs);
             frame
@@ -562,6 +574,10 @@ impl SimHost {
             self.dominator_ripples.resume_in(&mut incoming.simulation);
         }
         self.runtime = runtime;
+        #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+        if self.runtime.is_some() {
+            crate::horizon_match_profile::match_installed();
+        }
         // The first copy of the world is a whole one, tens of milliseconds
         // at 20,000 objects. Taken while the scenario loads, the first lent
         // tick only brings it up to date.
@@ -576,6 +592,10 @@ impl SimHost {
     /// Remove the installed runtime, retaining the process's Dominator ripples.
     pub(crate) fn take_runtime(&mut self) -> Option<SimRuntime> {
         self.reclaim(true);
+        #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+        if self.runtime.is_some() {
+            crate::horizon_match_profile::match_removed();
+        }
         self.report_early_returns();
         self.job_result = None;
         self.lend_cost = None;
@@ -676,7 +696,11 @@ impl SimWorker {
             .name("simulation".into())
             // The main thread's size: a tick recurses as deep there.
             .stack_size(crate::util::GAME_STACK_BYTES)
-            .spawn(move || run_jobs(&job_queue, &send_back))
+            .spawn(move || {
+                #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+                crate::horizon_match_profile::name_thread(c"simulation");
+                run_jobs(&job_queue, &send_back);
+            })
             .expect("start the simulation thread");
         Self { jobs, returned }
     }

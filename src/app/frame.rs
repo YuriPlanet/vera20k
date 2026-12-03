@@ -2369,7 +2369,11 @@ impl App {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .end(&mut encoder, sample);
         }
-        let submission = state.renderer.gpu.hand_off_frame(encoder, output);
+        let submission = state.renderer.gpu.hand_off_frame(
+            encoder,
+            output,
+            screen_page == ScreenPage::Battlefield && game_render_output.is_some(),
+        );
         let presented_at = Instant::now();
         crate::app::spawn_frame_cost::end_picture(
             &mut state.frontend.external_progress,
@@ -2418,6 +2422,32 @@ impl App {
         }
         let handoff_waited = state.renderer.gpu.take_handoff_wait();
         if let Some((mut phases, handoff_started)) = measured_phases {
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            if screen_page == ScreenPage::Battlefield {
+                use crate::horizon_match_profile::{Phase, note};
+                note(&[
+                    (Phase::Objects, phases.objects),
+                    (
+                        Phase::RenderPrepare,
+                        phases.terrain
+                            + phases.world
+                            + phases.debug
+                            + phases.shroud
+                            + phases.ui
+                            + phases.sidebar
+                            + phases.upload
+                            + phases.lights
+                            + phases.effects
+                            + phases.other,
+                    ),
+                    (Phase::Encode, phases.draw_calls),
+                    (
+                        Phase::MidSubmit,
+                        state.renderer.terrain_draw_renderer.frame_submit_time(),
+                    ),
+                    (Phase::HandoffWait, handoff_waited),
+                ]);
+            }
             // What handing frames to the driver cost this thread: every
             // bounded submission this frame (render_game's and any after it),
             // the send to the hand-off thread, and any wait for the last one.

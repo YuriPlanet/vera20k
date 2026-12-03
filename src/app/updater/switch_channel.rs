@@ -172,6 +172,9 @@ fn agent(timeout: Duration) -> ureq::Agent {
 /// Start the check on a worker; the caller opens the checking box. `asked`
 /// tells a clean answer from Options (a notice) from the silent startup check.
 pub(super) fn start(asked: bool) -> Result<Phase, &'static str> {
+    if cfg!(feature = "horizon-frame-profile") {
+        return Err("VERA:SwitchUpdateFailed");
+    }
     let (sender, result) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("vera-switch-update-check".into())
