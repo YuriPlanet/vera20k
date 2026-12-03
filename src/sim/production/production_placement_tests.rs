@@ -657,6 +657,70 @@ fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
 }
 
 #[test]
+fn shrouded_placement_markers_require_proximity_and_a_resolved_to_tile() {
+    let ini = IniFile::from_str(
+        "[Countries]\n0=Americans\n\
+         [BuildingTypes]\n0=GACNST\n1=MORPH\n2=UNRESOLVED\n3=GAPOWR\n\
+         [GACNST]\nOwner=Americans\nStrength=1000\nFactory=BuildingType\nBaseNormal=yes\n\
+         [MORPH]\nOwner=Americans\nStrength=100\nAdjacent=0\nToTile=SOURCE01\n\
+         [UNRESOLVED]\nOwner=Americans\nStrength=100\nAdjacent=0\nToTile=ABSENT\n\
+         [GAPOWR]\nOwner=Americans\nStrength=100\nAdjacent=0\n\
+         [Clear]\nBuildable=yes\n",
+    );
+    let art = IniFile::from_str(
+        "[GACNST]\nFoundation=1x1\n[MORPH]\nFoundation=1x1\n\
+         [UNRESOLVED]\nFoundation=1x1\n[GAPOWR]\nFoundation=1x1\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let near = (11, 10);
+    let far = (20, 10);
+    for (type_id, cell, in_build_area, tile_resolved) in [
+        ("MORPH", near, true, true),
+        ("MORPH", far, false, true),
+        ("UNRESOLVED", near, true, false),
+        ("GAPOWR", near, true, false),
+    ] {
+        let mut sim = placement_sim();
+        crate::map::resolved_terrain::install_clear_test_catalog(
+            sim.map.resolved_terrain.as_mut().unwrap(),
+            0,
+        );
+        spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+        ready_building(&mut sim, &rules, "Americans", type_id);
+        let viewer = sim.interner.get("Americans").unwrap();
+        sim.session.set_current_house_for_test(Some(viewer));
+        *sim.fog = crate::sim::vision::FogState::new(64, 64);
+        sim.fog.ensure_viewer(viewer);
+        let query = crate::map::resolved_terrain::NativeCellQuery::isolated(
+            sim.resolved_terrain().unwrap(),
+        );
+        assert!(crate::sim::vision::cell_is_shrouded(
+            &sim.fog, &query, viewer, cell
+        ));
+
+        let preview = preview_at(&sim, &rules, "Americans", type_id, cell, None);
+        assert_eq!(
+            preview.in_build_area, in_build_area,
+            "{type_id} at {cell:?}"
+        );
+        assert_eq!(
+            preview.foundation_visible, tile_resolved,
+            "{type_id} at {cell:?}"
+        );
+        assert_eq!(preview.cells.len(), 1);
+        assert_eq!(preview.cells[0].coord, cell);
+        assert_eq!(
+            preview.cells[0].valid,
+            in_build_area && tile_resolved,
+            "{type_id} at {cell:?}"
+        );
+        // The fixture's clear tile is non-Morphable. The green marker can
+        // bypass that check on shrouded ground while placement still blocks.
+        assert_eq!(preview.reason, Some(BuildingPlacementError::BlockedTerrain));
+    }
+}
+
+#[test]
 fn base_normal_false_structures_do_not_extend_build_area() {
     let mut sim = placement_sim();
     let rules = placement_radius_rules();

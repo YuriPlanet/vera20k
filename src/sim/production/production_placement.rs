@@ -91,17 +91,19 @@ pub fn placement_preview_for_owner_with_overlays(
     );
     let mut reason = evaluation.reason;
     // UpdateFoundationCenter4A9480/4A9485 stores proximity independently;
-    // Cell47EE6C/47EE73 rejects every active cell before IsClearToBuild when
-    // it is false. A terrain-refusal label cannot stand in for this result.
+    // Cell47EE6C/47EE73 checks it before IsClearToBuild.
     let in_build_area = evaluation.in_build_area;
+    let replaces_tile = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .is_some_and(|terrain| crate::sim::build_site::resolved_to_tile(terrain, obj));
     let owner_id = sim.interner.get(owner);
     let wall_overlay_id = overlay_registry.and_then(|registry| {
         obj.wall
             .then(|| wall_placement::linked_overlay_id(obj, registry))
             .flatten()
     });
-    // The cursor paints each cell with `CellClass::Is_Clear_To_Build`
-    // (`BuildingPlacement_per_cell_draw`, `0x0047EE93`) for the placing house.
     let mut cells = Vec::with_capacity(usize::from(width) * usize::from(height));
     //4A9070 is a separate rectangle visibility query using declared width
     //and height. It cannot reuse just the sparse active marker cells.
@@ -129,15 +131,15 @@ pub fn placement_preview_for_owner_with_overlays(
             // vision owner handles odd levels and the retained Dummy.
             // A headless evaluation with no current viewer enrolls no
             // client visibility; active local gameplay always has one.
-            let unshrouded = sim.session.current_house().is_none_or(|viewer| {
-                !crate::sim::vision::cell_is_shrouded(&sim.fog, query, viewer, (cx, cy))
+            let shrouded = sim.session.current_house().is_some_and(|viewer| {
+                crate::sim::vision::cell_is_shrouded(&sim.fog, query, viewer, (cx, cy))
             });
-            let upgrade = obj.building_upgrade().host().is_some();
-            let clear = if upgrade {
-                // Per-cell preview47EE61 is separate from ordinary
-                // Cell47C620. An admitted host jumps straight to the
-                // valid frame; an absent/invalid host stays red even on
-                // clear ground. It bypasses proximity, never shroud.
+            let valid = if shrouded {
+                // Cell47ED79 branches to the proximity and ToTile checks.
+                // Passing both jumps straight to the valid frame at 47EEB3.
+                in_build_area && obj.category == ObjectCategory::Building && replaces_tile
+            } else if obj.building_upgrade().host().is_some() {
+                // Cell47EE61 tests the upgrade host and bypasses proximity.
                 owner_id.is_some_and(|owner| {
                     building_upgrade_host_at(
                         &sim.substrate.occupancy,
@@ -158,7 +160,8 @@ pub fn placement_preview_for_owner_with_overlays(
                     })
                 })
             } else {
-                (!obj.wall || wall_overlay_id.is_some())
+                in_build_area
+                    && (!obj.wall || wall_overlay_id.is_some())
                     && crate::sim::build_site::is_clear_to_build(
                         sim.playfield_bounds(),
                         sim.object_placement_scope_depth(),
@@ -184,7 +187,7 @@ pub fn placement_preview_for_owner_with_overlays(
             };
             cells.push(BuildingPlacementCell {
                 coord: (cx, cy),
-                valid: (upgrade || in_build_area) && unshrouded && clear,
+                valid,
                 level: level as i8,
                 slope,
             });
@@ -195,11 +198,6 @@ pub fn placement_preview_for_owner_with_overlays(
     // resolved pointer (+E58) alone bypasses that visibility refusal.
     let local_owner =
         sim.session.current_house().is_some() && sim.session.current_house() == owner_id;
-    let replaces_tile = sim
-        .map
-        .resolved_terrain
-        .as_ref()
-        .is_some_and(|terrain| crate::sim::build_site::resolved_to_tile(terrain, obj));
     let foundation_visible = !local_owner || all_unshrouded || replaces_tile;
     if !foundation_visible && reason.is_none() {
         reason = Some(BuildingPlacementError::BlockedTerrain);
