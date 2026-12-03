@@ -111,7 +111,10 @@ use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_alpha_shape;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::unregister_non_entity_object;
-use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+use crate::sim::world::{
+    FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
+    UninitContext,
+};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
 pub(crate) use grapple::reset_parasite_grapple;
@@ -496,7 +499,23 @@ impl Simulation {
                 .as_ref(),
         );
         let mut context = UninitContext::new(rules).with_effects(effects);
-        if !self.parasite_unlimbo_owner(owner, coords, 0, rules, context.effects()) {
+        // vt+0xD8: the class half, then the Reveal, which snaps the body to
+        // DirType 0 (`0x006F6DAA`).
+        let placed = self
+            .parasite_unlimbo_request(owner, coords, rules)
+            .is_some_and(|request| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        owner,
+                        request,
+                        UninitContext::new(rules)
+                            .with_effects(context.effects())
+                            .with_unlimbo_facing(Some(0)),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            });
+        if !placed {
             self.uninit_with_context(owner, context);
             return;
         }
@@ -954,6 +973,8 @@ impl Simulation {
             )
         };
         // 0x0062A5E8..0x0062A61F: Unlimbo at the chosen cell's GetCoords.
+        // vt+0xD8: the class half, then the Reveal, which snaps the body to
+        // the direction (`0x006F6DAA`).
         let placed = cell.is_some_and(|cell| {
             let coords = target_cell_coord(
                 cell.0 as u16,
@@ -974,13 +995,20 @@ impl Simulation {
                 owner,
                 victim,
                 rules,
-            ) && self.parasite_unlimbo_owner(
-                owner,
-                coords,
-                round_facing16_to_8(released),
-                rules,
-                effects,
-            )
+            ) && self
+                .parasite_unlimbo_request(owner, coords, rules)
+                .is_some_and(|request| {
+                    matches!(
+                        self.try_reveal_entity_with_context(
+                            owner,
+                            request,
+                            UninitContext::new(rules)
+                                .with_effects(effects)
+                                .with_unlimbo_facing(Some(round_facing16_to_8(released))),
+                        ),
+                        RevealOutcome::Revealed { .. }
+                    )
+                })
         });
         if placed {
             parasite_reselect(
@@ -1172,16 +1200,25 @@ impl Simulation {
         } else {
             coords
         };
-        // 0x0062A2F8..0x0062A379: the 0xA8E7AC bracket around Unlimbo.
+        // 0x0062A2F8..0x0062A379: the 0xA8E7AC bracket around Unlimbo
+        // (vt+0xD8): the class half, then the Reveal, which snaps the body
+        // to the direction (`0x006F6DAA`).
         let placed = coords.is_some_and(|coords| {
             let bracket = self.object_placement_scope.open();
-            let result = self.parasite_unlimbo_owner(
-                owner,
-                coords,
-                round_facing16_to_8(victim_raw),
-                rules,
-                effects,
-            );
+            let result = self
+                .parasite_unlimbo_request(owner, coords, rules)
+                .is_some_and(|request| {
+                    matches!(
+                        self.try_reveal_entity_with_context(
+                            owner,
+                            request,
+                            UninitContext::new(rules)
+                                .with_effects(effects)
+                                .with_unlimbo_facing(Some(round_facing16_to_8(victim_raw))),
+                        ),
+                        RevealOutcome::Revealed { .. }
+                    )
+                });
             self.object_placement_scope.close(bracket);
             result
         });
@@ -1490,21 +1527,23 @@ pub(crate) struct LimboLaunch {
 }
 
 impl Simulation {
-    /// Unlimbo(coord, dir) (vt+0xD8) for a released or returning owner: the
-    /// class half ([`Simulation::unlimbo_class_entry`]: InfantryClass::Unlimbo
+    /// The class half of Unlimbo(coord, dir) (vt+0xD8) for a released or
+    /// returning owner ([`unlimbo_class_entry`]: InfantryClass::Unlimbo
     /// `0x0051DFF0`'s PlaceInfantryInCell `0x00481180` for an infantryman,
     /// then Object's class `Can_Enter_Cell` `0x005F4F1B..0x005F4F49` unless
-    /// the caller raised `0x00A8E7AC`), then the Reveal, which snaps the body
-    /// to `facing` (`0x006F6DAA`).
-    fn parasite_unlimbo_owner(
+    /// the caller raised `0x00A8E7AC`). Answers the owner's Reveal request,
+    /// or `None` when the placement finds no spot. The world callers
+    /// (`parasite_return_to_launch_cell`, `parasite_exit_unit`,
+    /// `parasite_pointer_expired`) then make the Reveal
+    /// (`try_reveal_entity_with_context`) with Unlimbo's direction, which
+    /// snaps the body (`0x006F6DAA`).
+    #[must_use = "try_reveal_entity_with_context the owner with it and Unlimbo's direction"]
+    fn parasite_unlimbo_request(
         &mut self,
         owner: u64,
         coord: DriveCoord,
-        facing: u8,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        use crate::sim::world::{PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest};
+    ) -> Option<RevealRequest> {
         let rx = (coord.x / 256) as u16;
         let ry = (coord.y / 256) as u16;
         // The stored level beside the coordinate: a deck release from
@@ -1523,7 +1562,7 @@ impl Simulation {
             crate::util::fixed_math::SimFixed::from_num(coord.x.rem_euclid(256)),
             crate::util::fixed_math::SimFixed::from_num(coord.y.rem_euclid(256)),
         );
-        let Some((position, placement)) = unlimbo_class_entry(
+        let (position, placement) = unlimbo_class_entry(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
@@ -1546,23 +1585,12 @@ impl Simulation {
             requested,
             PlacementEvidence::EvaluateMark,
             rules,
-        ) else {
-            return false;
-        };
-        matches!(
-            self.try_reveal_entity_with_context(
-                owner,
-                RevealRequest {
-                    position,
-                    placement,
-                    logic_eligible: true,
-                },
-                UninitContext::new(rules)
-                    .with_effects(effects)
-                    .with_unlimbo_facing(Some(facing)),
-            ),
-            RevealOutcome::Revealed { .. }
-        )
+        )?;
+        Some(RevealRequest {
+            position,
+            placement,
+            logic_eligible: true,
+        })
     }
 }
 

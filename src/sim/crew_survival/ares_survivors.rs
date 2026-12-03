@@ -24,7 +24,7 @@ use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::techno_select;
-use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
+use crate::sim::world::{FrameEffects, RevealOutcome, SimSoundEvent, UninitContext};
 use crate::util::fixed_math::SimFixed;
 
 ///100445E0 picks one Scenario direction, then CellPlace481180(0,0,0).
@@ -149,7 +149,20 @@ impl Simulation {
                     on_bridge,
                 }
             };
-            self.unlimbo_crew(rules, id, unlimbo, Some(facing), effects)
+            // Unlimbo (its test composite is `unlimbo_crew`).
+            self.unlimbo_crew_request(rules, id, unlimbo, Some(facing))
+                .is_some_and(|(request, unlimbo_facing)| {
+                    matches!(
+                        self.try_reveal_entity_with_context(
+                            id,
+                            request,
+                            UninitContext::new(rules)
+                                .with_effects(effects)
+                                .with_unlimbo_facing(unlimbo_facing),
+                        ),
+                        RevealOutcome::Revealed { .. }
+                    )
+                })
         };
         if !placed {
             if let Some(link) = prior_carrier

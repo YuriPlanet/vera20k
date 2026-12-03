@@ -51,7 +51,9 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
+use crate::sim::passenger::{
+    DepartureFailure, DepartureRoute, depart_cargo_head, release_unloading_passenger,
+};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
@@ -662,16 +664,22 @@ impl Simulation {
                 ) else {
                     return Err(DepartureFailure::Placement);
                 };
-                crate::sim::passenger::reveal_unloaded_passenger(
-                    sim,
-                    rules,
+                // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+                let request = release_unloading_passenger(
+                    &mut sim.substrate.entities,
                     aircraft,
                     cargo,
                     position,
                     placement,
-                    Some(facing),
-                    effects,
-                )?;
+                );
+                let outcome = sim.try_reveal_entity_with_context(
+                    cargo,
+                    request,
+                    UninitContext::new(rules)
+                        .with_effects(effects)
+                        .with_unlimbo_facing(Some(facing)),
+                );
+                DepartureFailure::from_ground_reveal(outcome)?;
                 // 10048920's success arm: the rates the AI copy brought from
                 // the Carryall go back to the cargo type's `ROT=` and
                 // `TurretROT=` (else `ROT=`), the body's through a module

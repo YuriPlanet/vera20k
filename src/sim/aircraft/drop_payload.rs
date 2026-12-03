@@ -387,7 +387,8 @@ fn drop_passenger(
 }
 
 /// `InfantryClass::SpawnParachuted @ 0x00521760` (vt+0xE8) at `landing`:
-/// ObjectClass::Paradrop, then, once it placed the passenger, Guard for a
+/// ObjectClass::Paradrop ([`paradrop`]'s checks and fall, then the Unlimbo
+/// and the canopy here), then, once it placed the passenger, Guard for a
 /// house controlled by a human, else Hunt (`HouseClass::IsControlledByHuman
 /// @ 0x0050B730`, Queue_Mission at `0x00521788`/`0x00521798`), and a forced
 /// Paradrop action (Do_Action `0x21`, `0x005217A8`). UnitClass keeps the
@@ -406,7 +407,44 @@ pub(crate) fn spawn_parachuted(
         passenger,
         [landing.x, landing.y, landing.z],
     ));
-    paradrop(sim, rules, passenger, landing, spot, effects)?;
+    let request = paradrop(sim, rules, passenger, landing, spot)?;
+    // ObjectClass::Paradrop's Unlimbo (vt+0xD8) facing south, then
+    // SetLocation (vt+0x1B4), which keeps the Z the fall gave it.
+    let outcome = sim.try_reveal_entity_with_context(
+        passenger,
+        request,
+        UninitContext::new(rules)
+            .with_effects(effects)
+            .with_unlimbo_facing(Some(PARADROP_UNLIMBO_FACING)),
+    );
+    if !matches!(outcome, RevealOutcome::Revealed { .. }) {
+        return Err(DepartureFailure::ParachuteReveal(outcome));
+    }
+    attach_parachute_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        passenger,
+    );
     let Some(rider) = sim.substrate.entities.get(passenger) else {
         return Ok(());
     };
@@ -461,7 +499,8 @@ pub(crate) fn spawn_parachuted(
     Ok(())
 }
 
-/// `ObjectClass::Paradrop @ 0x005F5940` at `landing`, in order:
+/// `ObjectClass::Paradrop @ 0x005F5940` at `landing` up to its Unlimbo, in
+/// order:
 /// - the coordinate over the playfield (`MapClass::IsCoordInPlayfield @
 ///   0x005785F0`);
 /// - a bridge cell (`+0x140 & 0x100`) sets OnBridge (`0x005F5986`), which
@@ -469,9 +508,12 @@ pub(crate) fn spawn_parachuted(
 ///   (`0x005F598D..0x005F5996`);
 /// - a Techno needs [`check_cell_passability`] with (SpeedType, 0, 0, zone,
 ///   MovementZone, -1, 1) (`0x005F599C..0x005F5A2D`);
-/// - Unlimbo (vt+0xD8) at the coordinate facing south, then SetLocation
-///   (vt+0x1B4), which the falling Z keeps ([`begin_parachute_descent`]);
-/// - the canopy ([`crate::sim::movement::parachute_descent::attach_parachute_anim`]).
+/// - the fall starts ([`begin_parachute_descent`]), whose Z the Unlimbo's
+///   SetLocation (vt+0x1B4) keeps.
+///
+/// Answers the request for the Unlimbo (vt+0xD8) at the coordinate. The
+/// caller, [`spawn_parachuted`], makes that Reveal facing south and then
+/// adds the canopy ([`crate::sim::movement::parachute_descent::attach_parachute_anim`]).
 ///
 /// A passenger refused over a bridge cell thus boards again with OnBridge
 /// set. Its next drop, over ground too, falls to the deck's height (GetHeight
@@ -483,8 +525,7 @@ fn paradrop(
     passenger: u64,
     landing: DriveCoord,
     spot: u8,
-    effects: &mut FrameEffects<'_>,
-) -> Result<(), DepartureFailure> {
+) -> Result<RevealRequest, DepartureFailure> {
     if !cell_is_in_playfield_leptons(
         (landing.x, landing.y, landing.z),
         sim.playfield_bounds(),
@@ -596,46 +637,11 @@ fn paradrop(
         .as_ref()
         .and_then(|terrain| terrain.cell(rx, ry))
         .map_or(0, |cell| cell.level.wrapping_add(u8::from(on_bridge) * 4));
-    let outcome = sim.try_reveal_entity_with_context(
-        passenger,
-        RevealRequest {
-            position: RevealPosition::new(rx, ry, level, None, position.sub_x(), position.sub_y()),
-            placement: PlacementEvidence::MarkSucceeded,
-            logic_eligible: true,
-        },
-        UninitContext::new(rules)
-            .with_effects(effects)
-            .with_unlimbo_facing(Some(PARADROP_UNLIMBO_FACING)),
-    );
-    if !matches!(outcome, RevealOutcome::Revealed { .. }) {
-        return Err(DepartureFailure::ParachuteReveal(outcome));
-    }
-    attach_parachute_anim(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.lighting_sources,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.houses,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &mut sim.alpha_shapes,
-        rules,
-        passenger,
-    );
-    Ok(())
+    Ok(RevealRequest {
+        position: RevealPosition::new(rx, ry, level, None, position.sub_x(), position.sub_y()),
+        placement: PlacementEvidence::MarkSucceeded,
+        logic_eligible: true,
+    })
 }
 
 /// Drop_Payload's success tail (`0x00415DF6..0x00415EAA`) up to the

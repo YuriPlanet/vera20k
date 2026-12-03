@@ -144,14 +144,37 @@ pub(crate) fn update_bunker(
                 building_id,
                 unit_id,
             ) {
-                scatter_occupy_cell_objects(
-                    sim,
-                    rules,
-                    registry,
-                    building_id,
-                    unit_id,
-                    frame_effects,
-                );
+                // The sweep (0x00458F15..0x00458FA4): each occupy cell's object other than the
+                // installing unit takes Scatter(GetCoords(), 1, 0) (vt+0x174) away from the
+                // building's centre, cell by cell. A receiver error is logged and leaves that
+                // object.
+                if let Some(building) = sim.substrate.entities.get(building_id) {
+                    let cells = entity_occupancy_cells(building);
+                    let centre = object_get_coords(building, sim.map.resolved_terrain.as_ref());
+                    for cell in cells {
+                        let Some(object) = occupy_cell_object(
+                            &sim.substrate.occupancy,
+                            &sim.substrate.entities,
+                            building_id,
+                            cell,
+                        )
+                        .filter(|&object| object != unit_id) else {
+                            continue;
+                        };
+                        if let Err(cause) = sim.scatter(
+                            object,
+                            Some(centre),
+                            ScatterFlags::new(true, false),
+                            rules,
+                            registry,
+                            frame_effects,
+                        ) {
+                            log::debug!(
+                                "bunker occupy-cell object {object} did not scatter: {cause}"
+                            );
+                        }
+                    }
+                }
                 set_state(&mut sim.substrate, building_id, BunkerState::ClearWait);
             }
         }
@@ -365,48 +388,6 @@ fn occupy_cells_hold_only(
         occupy_cell_object(occupancy, entities, building_id, cell)
             .is_none_or(|object| object == unit_id)
     })
-}
-
-/// State 0's sweep (`0x00458F15..0x00458FA4`): each occupy cell's object
-/// other than the installing unit takes `Scatter(GetCoords(), 1, 0)`
-/// (vt+0x174, [`Simulation::scatter`]) away from the building's centre, cell
-/// by cell. A receiver error is logged and leaves that object.
-fn scatter_occupy_cell_objects(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    registry: Option<&OverlayTypeRegistry>,
-    building_id: u64,
-    unit_id: u64,
-    frame_effects: &mut FrameEffects<'_>,
-) {
-    let Some(building) = sim.substrate.entities.get(building_id) else {
-        return;
-    };
-    let cells = entity_occupancy_cells(building);
-    let centre = object_get_coords(building, sim.map.resolved_terrain.as_ref());
-    for cell in cells {
-        let Some(object) = occupy_cell_object(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            building_id,
-            cell,
-        ) else {
-            continue;
-        };
-        if object == unit_id {
-            continue;
-        }
-        if let Err(cause) = sim.scatter(
-            object,
-            Some(centre),
-            ScatterFlags::new(true, false),
-            rules,
-            registry,
-            frame_effects,
-        ) {
-            log::debug!("bunker occupy-cell object {object} did not scatter: {cause}");
-        }
-    }
 }
 
 /// Building459069..4590F9 reads both virtual GetCoords, computes the full

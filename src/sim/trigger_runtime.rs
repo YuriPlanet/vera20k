@@ -175,7 +175,7 @@ enum DefinitionReference {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct RuntimeAction {
+pub(crate) struct RuntimeAction {
     entry: ActionEntry,
     reference: Option<DefinitionReference>,
     /// Original Read6DD5B0 materializes +90 once, including Vox753250.
@@ -914,7 +914,7 @@ pub(crate) enum TeamTagOrder {
 /// actor and packed Cell alongside the live Trigger. Direct TAction controls
 /// may deliberately supply no live instance.
 #[derive(Clone, Copy)]
-struct TriggerActionContext {
+pub(crate) struct TriggerActionContext {
     live_index: Option<usize>,
     incoming_house: Option<crate::sim::intern::InternedId>,
     input: TagEventInput,

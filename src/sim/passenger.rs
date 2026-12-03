@@ -74,12 +74,10 @@
 
 mod departure;
 pub(crate) mod garrison_eject;
-pub(crate) use departure::DepartureFailure;
+pub(crate) use departure::{DepartureFailure, release_unloading_passenger};
+pub use departure::{DepartureRoute, depart_cargo_head, exit_cell_position};
 #[cfg(any(test, feature = "test-support"))]
-pub use departure::depart_cargo_head_at_for_test;
-pub use departure::{
-    DepartureRoute, depart_cargo_head, exit_cell_position, reveal_unloaded_passenger,
-};
+pub use departure::{depart_cargo_head_at_for_test, reveal_unloaded_passenger};
 
 use vera20k_wasm_ext::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
 
@@ -114,6 +112,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::client_world;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::lifecycle::reveal::current_reveal_request;
 use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation, UninitContext};
 
 /// The cargo hold of a type that holds passengers: CargoClass `Passengers`
@@ -1624,7 +1623,9 @@ pub(crate) fn board_passenger(
             role.clear_carrier_relation();
             role.transporter = prior_transporter;
         }
-        let _ = sim.reveal_entity_with_context(pax_id, context);
+        if let Some(request) = current_reveal_request(&sim.substrate.entities, pax_id) {
+            let _ = sim.try_reveal_entity_with_context(pax_id, request, context);
+        }
         return false;
     }
     // Boarding keeps the passenger's TarCom and passive flag: neither arm

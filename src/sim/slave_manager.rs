@@ -2049,7 +2049,22 @@ impl Simulation {
                 continue;
             };
             let (sub_x, sub_y) = crate::util::lepton::subcell_lepton_offset(Some(spot));
-            if !self.unlimbo_slave(slave, drop, (sub_x, sub_y), rules, frame_effects) {
+            // Unlimbo at facing 0 (its test composite is `unlimbo_slave`).
+            let revealed = self
+                .unlimbo_slave_request(slave, drop, (sub_x, sub_y), rules)
+                .is_some_and(|reveal| {
+                    matches!(
+                        self.try_reveal_entity_with_context(
+                            slave,
+                            reveal,
+                            UninitContext::new(rules)
+                                .with_effects(frame_effects)
+                                .with_unlimbo_facing(Some(0)),
+                        ),
+                        RevealOutcome::Revealed { .. }
+                    )
+                });
+            if !revealed {
                 continue;
             }
             if let Some(source) = slave_owner_centre(&self.substrate.entities, master)
@@ -2082,14 +2097,18 @@ fn slave_owner_centre(entities: &EntityStore, master: u64) -> Option<(i32, i32)>
 }
 
 impl Simulation {
-    /// `InfantryClass::Unlimbo @ 0x0051DFF0` at `(cell, request)` with facing
-    /// 0, through the class Unlimbo ([`Simulation::unlimbo_class_entry`]): its
-    /// own PlaceInfantryInCell for the requested coordinate (a quadrant
-    /// request takes its spot without a draw), then Object's class `+0x1AC`
-    /// query (`0x005F4F1B`), which can refuse the slave. Neither DeploySlaves
-    /// nor its callers (`0x006AFD60`, `0x006AF5F0`) raise `A8E7AC`. The Foot
-    /// and Techno Unlimbo follow through the reveal.
-    fn unlimbo_slave(
+    /// `InfantryClass::Unlimbo @ 0x0051DFF0` at `(cell, request)` up to its
+    /// Reveal, through the class Unlimbo ([`unlimbo_class_entry`]): its own
+    /// PlaceInfantryInCell for the requested coordinate (a quadrant request
+    /// takes its spot without a draw), then Object's class `+0x1AC` query
+    /// (`0x005F4F1B`), which can refuse the slave. Neither DeploySlaves nor
+    /// its callers (`0x006AFD60`, `0x006AF5F0`) raise `A8E7AC`. Answers the
+    /// slave's Reveal request, or `None` when the placement finds no spot.
+    /// The world caller (`deploy_slaves`) then makes the Reveal
+    /// (`try_reveal_entity_with_context`) with facing 0, through which the
+    /// Foot and Techno Unlimbo follow.
+    #[must_use = "try_reveal_entity_with_context the slave with it, facing 0"]
+    fn unlimbo_slave_request(
         &mut self,
         slave: u64,
         cell: (u16, u16),
@@ -2098,12 +2117,11 @@ impl Simulation {
             crate::util::fixed_math::SimFixed,
         ),
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> Option<RevealRequest> {
         let z = terrain_cell_level(self.map.resolved_terrain.as_ref(), cell.0, cell.1).unwrap_or(0);
         // DeploySlaves6B04C0's Map4ACA10 caller placement remains in
         // deploy_slaves; Infantry51DFF0 owns this second placement.
-        let Some((position, placement)) = unlimbo_class_entry(
+        let (position, placement) = unlimbo_class_entry(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
@@ -2126,21 +2144,43 @@ impl Simulation {
             RevealPosition::new(cell.0, cell.1, z, None, request.0, request.1),
             PlacementEvidence::EvaluateMark,
             rules,
-        ) else {
-            return false;
-        };
-        let outcome = self.try_reveal_entity_with_context(
-            slave,
-            RevealRequest {
-                position,
-                placement,
-                logic_eligible: true,
-            },
-            UninitContext::new(rules)
-                .with_effects(frame_effects)
-                .with_unlimbo_facing(Some(0)),
-        );
-        matches!(outcome, RevealOutcome::Revealed { .. })
+        )?;
+        Some(RevealRequest {
+            position,
+            placement,
+            logic_eligible: true,
+        })
+    }
+
+    /// The slave's Unlimbo whole, for the tests: [`Self::unlimbo_slave_request`],
+    /// then the Reveal at facing 0, as its production world caller
+    /// (`deploy_slaves`) runs them for each node. False leaves the slave in
+    /// limbo.
+    #[cfg(test)]
+    fn unlimbo_slave(
+        &mut self,
+        slave: u64,
+        cell: (u16, u16),
+        request: (
+            crate::util::fixed_math::SimFixed,
+            crate::util::fixed_math::SimFixed,
+        ),
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        self.unlimbo_slave_request(slave, cell, request, rules)
+            .is_some_and(|reveal| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        slave,
+                        reveal,
+                        UninitContext::new(rules)
+                            .with_effects(frame_effects)
+                            .with_unlimbo_facing(Some(0)),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            })
     }
 }
 
