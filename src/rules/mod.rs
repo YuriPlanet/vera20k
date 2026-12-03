@@ -293,6 +293,7 @@ pub mod terrain_object_type;
 pub mod terrain_rules;
 pub(crate) mod theater;
 pub mod tiberium_type;
+pub mod vera_ai;
 pub mod voxel_anim_type;
 pub mod voxel_asset_catalog;
 mod voxel_model_plan;

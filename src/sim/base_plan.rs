@@ -287,6 +287,17 @@ impl BasePlanState {
         }
     }
 
+    /// VERA improvement: node `index` moves to the end, the nodes after it
+    /// shifting down; nothing past the end. A VERA AI house's extra war
+    /// factory that found no site waits there
+    /// (`ai_base_building::forget_failed_site`).
+    pub(crate) fn move_to_end(&mut self, index: usize) {
+        if index < self.nodes.len() {
+            let node = self.nodes.remove(index);
+            self.nodes.push(node);
+        }
+    }
+
     /// `DynamicVector<BaseNodeClass>::FindIndex @ 0x0042F5E0`, then the
     /// ordered removal: the first node whose type and both cell words equal
     /// `copy`'s goes.

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The lobby is HTTPS and LAN discovery is UDP broadcast;
+         ACCESS_NETWORK_STATE lets VeraActivity.bindLanNetwork find the Wi-Fi network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- OPPO/OnePlus Pencil double-click (side-key) broadcast. -->
+    <uses-permission android:name="com.oplus.ipemanager.permission.receiver.DOUBLE_CLICK" />
+
+    <!-- Vulkan is the shipping renderer baseline, so a device without it cannot
+         run the game. GLES-only devices are not supported yet (P4 decision). -->
+    <uses-feature
+        android:name="android.hardware.vulkan.level"
+        android:version="0"
+        android:required="true" />
+    <uses-feature
+        android:glEsVersion="0x00030000"
+        android:required="false" />
+
+    <application>
+
+        <!-- The ZIP export builds a cache file and hands it to the system share
+             panel; FileProvider is the only way another app can read it. -->
+        <provider
+            android:name="org.vera20k.ModZipFileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- GameActivity calls android_main in libvera20k_android.so through
+             `initializeNativeCode`: VeraActivity's companion loads that library
+             before onCreate (android/lib_main/src/lib.rs). configChanges lists
+             everything winit handles, so a rotation or split-screen resize
+             reaches Rust as a resize instead of destroying the activity.
+             `veraGameProcess` is the application's own process in the stand-alone
+             engine APK (single process) and `:game` in a launcher that embeds
+             this module, so a match runs apart from the launcher's UI. -->
+        <activity
+            android:name="org.vera20k.VeraActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Vera20k"
+            android:process="${veraGameProcess}"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale|locale|layoutDirection">
+        </activity>
+
+        <!-- The map-picture helper: its own process (`:mappic`), its own
+             library without the app's shell (`libvera20k_mappic.so`). A service
+             rather than an activity, so starting it never pauses the game. -->
+        <service
+            android:name="org.vera20k.MapPictureService"
+            android:exported="false"
+            android:process=":mappic" />
+    </application>
+
+</manifest>

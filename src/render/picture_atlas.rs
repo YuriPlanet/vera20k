@@ -923,6 +923,21 @@ impl PictureSources {
         self.decoded_frames(source)
     }
 
+    /// Forget the decoded pictures of `sources` and of the `files` they
+    /// were decoded from, once their frames are drawn: the atlas build that
+    /// draws a map's pictures a group at a time frees each group's before
+    /// decoding the next. A source another holder still shares stays alive.
+    pub(crate) fn release<'s>(
+        &mut self,
+        sources: impl IntoIterator<Item = &'s PictureSource>,
+        files: std::collections::HashSet<&PictureFile>,
+    ) {
+        for source in sources {
+            self.decoded.remove(source);
+        }
+        self.files.retain(|file, _| !files.contains(file));
+    }
+
     /// Decode each of `sources` not decoded yet, every file once, side by
     /// side on the worker pool, so the atlas build that follows finds them
     /// all decoded. A map whose art declares many pictures otherwise decodes
@@ -1427,29 +1442,33 @@ pub(crate) struct PagedFrame {
 }
 
 /// `levels` mip levels of `level0`, `channels` bytes a texel: each the 2x2
-/// mean of the level above, one after another, level 0 first.
+/// mean of the level above, one after another, level 0 first. Each level is
+/// read from the chain being built, so the only copy of `level0` is the
+/// chain's own.
 fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec<u8> {
-    let mut chain = level0.to_vec();
-    let (mut level, mut size) = (level0.to_vec(), size);
+    let mut chain =
+        Vec::with_capacity(level0.len() + level0.len() / 3 + channels * levels as usize);
+    chain.extend_from_slice(level0);
+    let (mut from, mut size) = (0, size);
     for _ in 1..levels {
         let next = size.map(|side| (side / 2).max(1));
-        let mut out = Vec::with_capacity(next[0] as usize * next[1] as usize * channels);
+        let level_len = size[0] as usize * size[1] as usize * channels;
         for y in 0..next[1] {
             for x in 0..next[0] {
                 let mut sum = [0u32; 4];
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let sx = (x * 2 + dx).min(size[0] - 1);
                     let sy = (y * 2 + dy).min(size[1] - 1);
-                    let at = (sy * size[0] + sx) as usize * channels;
+                    let at = from + (sy * size[0] + sx) as usize * channels;
                     for channel in 0..channels {
-                        sum[channel] += u32::from(level[at + channel]);
+                        sum[channel] += u32::from(chain[at + channel]);
                     }
                 }
-                out.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u8));
+                chain.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u8));
             }
         }
-        chain.extend_from_slice(&out);
-        (level, size) = (out, next);
+        from += level_len;
+        size = next;
     }
     chain
 }
@@ -1460,11 +1479,16 @@ fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec
 ///
 /// Art of each page scale packs onto pages of its own, a page side of at
 /// most `max_side / scale` game pixels.
+///
+/// The frames are placed at once, but a page is composed only when the
+/// iterator reaches it, and its frames' texels are freed with it: a caller
+/// that uploads each page before asking for the next holds one page's copy
+/// of the texels, not all of them twice.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn pack_picture_pages(
     frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
-) -> Vec<PackedPicturePage> {
+) -> impl Iterator<Item = PackedPicturePage> {
     // A browser adapter can advertise 16384. A page that size needs over a
     // GiB of upload buffers. Normally use at most 2048, but preserve a
     // larger single sprite when the actual adapter supports it.
@@ -1485,6 +1509,11 @@ pub(crate) fn pack_picture_pages(
     } else {
         max_side
     };
+    // A page's CPU copy, its mip chain and the upload's staging copy are
+    // each page-sized: on a phone the bound is the page, so keep it small
+    // (docs/android.md, "Memory at match start").
+    #[cfg(target_os = "android")]
+    let max_side = max_side.min(ANDROID_PICTURE_PAGE_SIDE);
     let mut by_scale: std::collections::BTreeMap<u32, Vec<(PictureFrameId, PictureFrame)>> =
         Default::default();
     for frame in frames {
@@ -1495,9 +1524,14 @@ pub(crate) fn pack_picture_pages(
     }
     by_scale
         .into_iter()
-        .flat_map(|(scale, group)| pack_scale(group, max_side, scale))
-        .collect()
+        .flat_map(move |(scale, group)| pack_scale(group, max_side, scale))
 }
+
+/// The side of the largest picture page on Android, in texels. A 4096 page
+/// is 64 MiB of colour, 16 MiB of indices and 32 MiB of house layer, against
+/// 1 GiB, 256 MiB and 512 MiB at the 16384 a GPU may advertise.
+#[cfg(target_os = "android")]
+const ANDROID_PICTURE_PAGE_SIDE: u32 = 4096;
 
 /// [`pack_picture_pages`] for frames of one page `scale`.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1505,7 +1539,7 @@ fn pack_scale(
     mut frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
     scale: u32,
-) -> Vec<PackedPicturePage> {
+) -> impl Iterator<Item = PackedPicturePage> {
     let page_side = max_side / scale;
     frames.sort_by_key(|(_, frame)| std::cmp::Reverse(frame.sprite.size[1]));
     let mut placed: Vec<Vec<((PictureFrameId, PictureFrame), [u32; 2])>> = Vec::new();
@@ -1547,7 +1581,7 @@ fn pack_scale(
     placed
         .into_iter()
         .zip(extents)
-        .map(|(frames, extent)| {
+        .map(move |(frames, extent)| {
             let sprites: Vec<(&PageSprite, [u32; 2])> = frames
                 .iter()
                 .map(|((_, frame), at)| (&frame.sprite, *at))
@@ -1571,7 +1605,6 @@ fn pack_scale(
                     .collect(),
             }
         })
-        .collect()
 }
 
 /// Copy a `size` plane of `channels` bytes a texel to `at` on a page plane
@@ -1651,7 +1684,7 @@ mod tests {
     /// frame no page fits is left out.
     #[test]
     fn pictures_pack_in_shelves_with_a_gap_around_each_and_keep_their_texels() {
-        let pages = pack_picture_pages(
+        let pages: Vec<_> = pack_picture_pages(
             vec![
                 plain_frame(0, [3, 1], 10),
                 plain_frame(1, [2, 2], 20),
@@ -1661,7 +1694,8 @@ mod tests {
                 plain_frame(4, [1, 37], 50),
             ],
             40,
-        );
+        )
+        .collect();
         assert_eq!(
             placements(&pages),
             [vec![(3, [2, 2]), (2, [14, 2]), (1, [36, 2]), (0, [2, 34])]]
@@ -1678,10 +1712,11 @@ mod tests {
         assert!(page.house.is_none());
 
         // Two frames that do not share a 20 page.
-        let pages = pack_picture_pages(
+        let pages: Vec<_> = pack_picture_pages(
             vec![plain_frame(0, [10, 10], 1), plain_frame(1, [10, 10], 2)],
             20,
-        );
+        )
+        .collect();
         assert_eq!(placements(&pages), [vec![(0, [2, 2])], vec![(1, [2, 2])]]);
         assert_eq!(pages[1].page.size, [14, 14]);
     }

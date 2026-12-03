@@ -58,7 +58,7 @@ Entry1.Timeout=9999999
 | `TriggerDeny=` | `[AITriggerTypes]` keys, comma or space separated | empty | Those triggers leave the draw for this house: never built, never counted. |
 | `TriggerWeight.<id>=` | percent, `0..65535` | `100` | That trigger weighs `native * percent / 100`. |
 | `TriggerRatio=` | `0..100` | `100` | The house's `+0x565C` starting value: how often a team-creation pass picks a trigger at all. Low = patient. A map's `RatioAITriggerTeam=` and trigger op 76 still overwrite it. |
-| `TeamDelayPercent=` | `1..1000` | `100` | Scales `[General] TeamDelays=` for this house. Below 100 rushes, above 100 builds up. The `175 * HouseIndex` phase stagger is not scaled, so houses still do not all restart on one frame. |
+| `TeamDelayPercent=` | `1..1000` | `100` | Scales `[General] TeamDelays=` for this house, or VERA AI's own when it plays [VERA AI](vera-ai.md). Below 100 rushes, above 100 builds up. The `175 * HouseIndex` phase stagger is not scaled, so houses still do not all restart on one frame. |
 
 Out-of-range values warn once and fall back to the default rather than being
 silently clamped. `TeamDelayPercent` never produces a delay below one frame,
