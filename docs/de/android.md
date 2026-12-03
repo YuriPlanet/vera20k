@@ -100,6 +100,8 @@ Ohne Installation bietet die Startkarte **Import Game Files** (`ui::asset_import
 
 Beide Wege brauchen denselben freien Platz und kopieren in einen neuen Ordner `files/ra2-staging-*`, während die alte Installation ausgewählt bleibt (`AssetImportJob.run`). Die Karte zählt die kopierten Megabytes in 16-MB-Schritten; Cancel wartet, bis die Teilkopie entfernt ist. Nur eine vollständige Kopie wird zu `files/ra2-import-*` umbenannt und dann in `config.toml` genannt. Ein mitten im Import getöteter Prozess entfernt seinen Staging-Ordner nie, deshalb löscht jeder Import zuerst jeden `ra2-staging-*`-Ordner (`removeAbandoned`), bevor er den freien Platz prüft; eine Installation trägt diesen Namen nie. Ein Ordner, den ein Abbruch unter einer älteren Version hinterließ, ist wie eine Installation benannt und bleibt, ebenso frühere Installationen. Der gewählte Ordner oder die ZIP wird nie verändert. Die Activity unterscheidet die beiden Antworten an ihrer URI (`DocumentsContract.isTreeUri`), beide kommen also über denselben `nativeOnFolderPicked`-Aufruf zurück.
 
+<a id="hd-map-previews"></a>
+
 ## HD-Kartenvorschauen
 
 Die Kartenliste zeichnet ihr eigenes Vorschaubild, bis ein schärferes Bild der gewählten Karte ankommt, wie auf dem Desktop. Unter Android lässt sich der versteckte `--map-picture`-Lauf nicht auf Desktop-Art starten: `current_exe()` ist `/system/bin/app_process64`, und ein nacktes app_process bricht mit `Error changing dalvik-cache ownership` ab. Der Lauf lebt dort deshalb in einem eigenen Prozess.
