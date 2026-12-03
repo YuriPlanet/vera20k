@@ -874,3 +874,34 @@ fn ai_nearest_enemy_distances_match_the_intended_native_search() {
         }
     }
 }
+
+/// game.exe `0x004E8C53..0x004E8CD4`: original RA2's no-factory block sells
+/// off and hunts only for a house with a tracked building (`+0x230`);
+/// gamemd's (`0x004FD879`) asks for none.
+#[test]
+fn ra2_no_factory_block_needs_a_tracked_building() {
+    for (ra2, buildings, hunts) in [(false, 0, true), (true, 0, false), (true, 1, true)] {
+        let mut rules = rules();
+        rules.set_ra2_for_test(ra2);
+        let (mut sim, names) = houses(true, 2);
+        let owner = names[0];
+        let tracking = sim.houses.get_mut(&owner).unwrap().tracking_mut_for_test();
+        tracking.set_buildings_for_test(buildings);
+        tracking.set_economy_for_test(1, 1, 0);
+        // Past the 900 frames that hold a house attacked at frame 0 in state 3.
+        sim.session.set_binary_frame_for_test(1000);
+        *sim.scenario_rng = SimRng::answering(1, 7, 1);
+        building_strategy(
+            &mut sim,
+            &rules,
+            owner,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(
+            sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
+            hunts,
+            "ra2 {ra2}, {buildings} buildings"
+        );
+    }
+}
