@@ -21,4 +21,11 @@ class LauncherIconTest {
         assertTrue(launcherEntryShown(COMPONENT_ENABLED_STATE_ENABLED, declared = false))
         assertFalse(launcherEntryShown(COMPONENT_ENABLED_STATE_DISABLED, declared = true))
     }
+
+    @Test
+    fun anEmbeddedLauncherApkHasNoIconToSwitch() {
+        assertTrue(iconSwitchAvailable(wantedDeclared = true, otherDeclared = true))
+        assertFalse(iconSwitchAvailable(wantedDeclared = false, otherDeclared = false))
+        assertFalse(iconSwitchAvailable(wantedDeclared = true, otherDeclared = false))
+    }
 }
