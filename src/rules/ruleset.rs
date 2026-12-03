@@ -982,6 +982,10 @@ pub struct RuleSet {
     /// Original-RA2 `[AI] TiberiumFarScan=` (cell radius to find a new ore
     /// patch, game.exe RulesClass+0x13E4). Absent in YR; default 0.
     pub tiberium_far_scan: i32,
+    /// Original-RA2 `[AI] MaximumBaseDefenseValue=` (game.exe RulesClass+0x9CC,
+    /// constructor 60), the cap of the base defense values game.exe derives
+    /// (`0x0045EAA0`). Read in RA2 Mode only; otherwise 60.
+    pub maximum_base_defense_value: i32,
     /// Signed `[General] AINavalYardAdjacency=` in cells. Native constructor
     /// default is 20 and the consumer shifts it left by eight without clamping.
     pub ai_naval_yard_adjacency: i32,
