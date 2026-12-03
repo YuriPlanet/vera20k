@@ -591,6 +591,7 @@ impl IniFile {
     }
 
     /// Remove a reserved configuration section before composing gameplay data.
+    #[cfg(all(test, tests_rules_o_z))]
     pub(crate) fn remove_section(&mut self, name: &str) {
         while let Some(position) = self
             .sections

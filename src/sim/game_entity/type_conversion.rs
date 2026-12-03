@@ -147,7 +147,7 @@ impl Simulation {
             return false;
         };
         let health = ConversionHealth::capture_in_place(actor, source, destination);
-        let actor = replace_live_type(
+        replace_live_type(
             &mut self.substrate.entities,
             &mut self.interner,
             id,
