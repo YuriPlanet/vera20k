@@ -44,6 +44,7 @@ pub(crate) fn launcher_values_from_profile(
         ares: profile.ares(),
         kratos: profile.kratos(),
         npatch: profile.npatch(),
+        phobos: profile.phobos(),
         graphics_api: profile.graphics_api(),
         color_vision: profile.color_vision(),
         // Without an HD art pack the list shows Off whatever was saved.
@@ -512,6 +513,25 @@ mod tests {
             let mut profile = RetailOptionsProfile::default();
             profile.choose_health_bars(mode);
             assert_eq!(launcher_values_from_profile(&profile).health_bars, mode);
+        }
+    }
+
+    /// The Extensions page starts on the retained profile's Phobos value, so
+    /// opening Options never shows Auto for a game whose next start reads On
+    /// or Off.
+    #[test]
+    fn phobos_setting_reaches_the_dialog_from_the_profile() {
+        use crate::util::extension_setting::ExtensionSetting;
+
+        let mut profile = RetailOptionsProfile::default();
+        for setting in [ExtensionSetting::On, ExtensionSetting::Off] {
+            profile.choose_phobos(setting);
+            assert_eq!(
+                launcher_values_from_profile(&profile).phobos,
+                setting,
+                "Phobos={}",
+                setting.ini_value()
+            );
         }
     }
 
