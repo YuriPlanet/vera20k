@@ -439,8 +439,8 @@
     },
     "de/npatch.md": {
       "source": "npatch.md",
-      "sourceHash": "3db4f7b29086020910ee59eadfce4690b958577b26241edc8867ad49bf7b6e3d",
-      "translationHash": "369d33ea56f6257c3762a66cff6ff0f79ae8b906961a7491f2a97afdac2e7516"
+      "sourceHash": "a222a0ebc580b2bd31bf113a094299a3a4e1200afd815f68f1e30c477a3c1d9e",
+      "translationHash": "5a34da16a7c2311bb1d75fc89bdba904a92deb13481f6172aa99c9b8c7561f9a"
     },
     "de/personal-rules.md": {
       "source": "personal-rules.md",
@@ -1239,8 +1239,8 @@
     },
     "zh-CN/npatch.md": {
       "source": "npatch.md",
-      "sourceHash": "3db4f7b29086020910ee59eadfce4690b958577b26241edc8867ad49bf7b6e3d",
-      "translationHash": "b89cc21c8c8b7a7d61dcd380f9e55442b0d2d0b9bad98f32daecc721bd8918cf"
+      "sourceHash": "a222a0ebc580b2bd31bf113a094299a3a4e1200afd815f68f1e30c477a3c1d9e",
+      "translationHash": "26f221ec4e786fe79a5f7ed23648183275a8cd99e5b97a92a56515d214634741"
     },
     "zh-CN/personal-rules.md": {
       "source": "personal-rules.md",
