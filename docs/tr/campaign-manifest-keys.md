@@ -36,7 +36,7 @@ lang: tr
 
 | Anahtar | Değerler | Varsayılan | Kullanıldığı yer ve etkisi |
 | --- | --- | --- | --- |
-| `RoleId.HouseId` | `FullControl` / `UnitsOnly` | — | Başlangıçta `FullControl` başka bir tarafın taktik ve tam yetki isteyen komutlarını açar. `UnitsOnly` taktik komutları açar. Örnek `Lead.Russians=FullControl`. Birincil tarafa özgü komutlar rolün kendi tarafına aittir. |
+| `RoleId.HouseId` | `FullControl` / `UnitsOnly` | — | Başlangıçta bildirilmiş bir role başka bir hedef taraf için ek yetki verir. `Lead.Russians=FullControl` taktik komutları ve tam denetim komutlarını ekler. `Support.Russians=UnitsOnly` taktik komutları ekler. Yalnızca birincil tarafa özgü komutlar yine rolün birincil tarafını kullanır. |
 
 ## `[Routes <id>]`
 

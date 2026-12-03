@@ -8,8 +8,6 @@ lang: tr
 
 [English](../) · [简体中文](../zh-CN/) · [Deutsch](../de/) · [العربية](../ar/) · [Русский](../ru/) · [Svenska](../sv/) · [ไทย](../th/) · **Türkçe**
 
-[Harekât bildirimleri](campaign-manifest.md)
-
 Red Alert 2: Yuri's Revenge — Rust ile sıfırdan yeniden yazıldı.
 
 Bu sayfa kodun kısa bir haritasıdır. Kodla çelişirse doğru olan koddur. Her modülün başındaki `//!` yorumu, modülün ne yaptığını ve nelere bağımlı olabileceğini açıklar.
@@ -26,7 +24,7 @@ Aşağıdaki yollar `src/` altındadır. Çalışma alanında iki crate var:
 - `app/` — pencere, girdi, yükleme ve kaydetme; sim, render, ui, audio ve net'i birbirine bağlar.
 - `ui/` — menüler, iletişim kutuları, oyun içi ekranlar ve yan panel.
 - `audio/` — ses efektleri ve müzik.
-- `net/` — LAN ve çevrimiçi UDP taşıması, güvenilir teslim ve eşzamanlı komut alışverişi.
+- `net/` — LAN ve çevrimiçi UDP taşıması, güvenilir teslim ve eşzamanlı komut alışverişi. LAN ve çevrimiçi oyunun nasıl işlediğini [Networking.md](../Networking.md) anlatır.
 - `rules/` — orijinal oyunun INI dosyaları ve katmanları.
 - `map/` — haritalar, ortamlar (theaters), arazi, tetikleyiciler ve rastgele harita oluşturucu.
 - `assets/` — orijinal dosya biçimleri için ayrıştırıcılar (`.mix`, `.shp`, `.vxl`, `.pal`, Bink videoları ve daha fazlası).
@@ -34,7 +32,7 @@ Aşağıdaki yollar `src/` altındadır. Çalışma alanında iki crate var:
 
 ## Parçalar nasıl birleşiyor
 
-Değişebilen tüm oyun durumu tek bir yapıda tutulur: `Simulation` (`src/sim/world/mod.rs`). `SimRuntime::advance_frame()` bir kareyi orijinal oyunun kare sırasıyla çalıştırır.
+Değişebilen oyun durumunun sahibi `Simulation` (`src/sim/world/mod.rs`)'dır. `SimRuntime` onu maç kaynaklarına bağlar; `SimRuntime::advance_frame()` karenin deterministik aşamalarını yürütür.
 
 Uygulama, oyuncu girdisini simülasyon için komutlara dönüştürür. Her kareden sonra yeni durumu render motoruna verir ve o karenin ürettiği sesleri çalar. Render işlemi yalnızca simülasyon durumunu okur; `sim/` ise hiçbir zaman `render/`, `ui/`, `audio/` veya `net/` modüllerine bağımlı değildir.
 
@@ -49,3 +47,38 @@ Aynı durum, girdiler ve rastgele tohum her platformda ve her işlemcide aynı s
 - Nesneler, orijinaldeki aktif nesne sırasına göre sırayla hareket eder.
 
 Normal oyun, tanılama amaçlı tekrar kaydı için tüm durumun hash'ini 15 karede bir alır; testler ve kıyaslamalar bunu her karede alabilir. Çok oyunculu oyun kare başına ayrı bir eşitleme sağlama toplamı kullanır; hesaplama, alışveriş ve karşılaştırma simülasyon, oturum ve ağ komut sahiplerince yapılır.
+
+## Özellik belgeleri
+
+- [Harekât bildirimleri](campaign-manifest.md) — aşamalar, roller, aktarılan durum, yerel denetimler ve oda kurulumu.
+- [Otomatik onarım](../auto-repair.md): Seçenekler'de işaretleyin, hasarlı binalarınız kendi kendine onarılsın.
+- [Renk görüşü filtresi](../color-vision-config.md): tüm görünüm alanını daltonize eden `[VERA] ColorVisionMode=` istemci seçeneği.
+- [Oyun sonu ekranları](../ini-end-game-screens.md): sonuç kartı, teması ve puan ekranının kendi görselleri.
+- [Feribot emri](../ferry.md): J'ye basıp bir bırakma noktasına tıklayın; taşıyıcı birimleri oraya götürsün ve daha fazlası için geri dönsün.
+- [Düzen çizgisi](../formation-line.md): F'yi basılı tutup sol düğmeyle sürükleyin, grup çizilen çizgi boyunca dizilsin.
+- [Sağlık çubuğu kipleri](../health-bars.md): `[VERA] HealthBars=` istemci seçeneği.
+- [RA2 kipi](../ra2-mode.md): Seçenekler'de işaretleyin, bir sonraki açılıştan itibaren özgün Red Alert 2 oynansın.
+- [Lobide oyuncu renkleri](../skirmish-colors.md): lobinin listelediği otuz renk ve bir modun kendi renkleri için `[SkirmishColors]`.
+- [Arayüz düzeni](../interface-layout.md): `veraui.ini`, bir modun yan panel, komut çubuğu ve yan panel parçaları için kendi yerleri.
+- [Bilgisayar oyuncuları en yakın düşmanı seçer](../ai-nearest-enemy.md): herkesin herkese karşı olduğu oyunda bilgisayar oyuncularının insanı düşman seçmesini engelleyen `[General] AINearestEnemy=` kural anahtarı.
+- [Jetpack'ler dolu karenin yanına iner](../jumpjet-land-nearby.md): iniş karesi reddedilen bir Nighthawk'ı en yakın boş kareye gönderen `[JumpjetControls] LandNearby=` kural anahtarı.
+- [Yumuşak jetpack yönelimi](../jumpjet-smooth-facing.md): Nighthawk gövdesinin kalkışta ve indirmede sıçramasını önleyen `[JumpjetControls] SmoothFacing=` kural anahtarı.
+- [Yüksek köprü güverteleri](../level-bridge-decks.md): yüksek bir köprü tek bir güverte yüksekliği tutar, böylece bir harita onu bir vadi ya da yamaç üzerinden geçirebilir.
+- [Mini harita işaretleri](../minimap-beacons.md): Seçenekler'de işaretleyin, B'ye basıp mini haritaya tıklayarak uzakta bir işaret koyun.
+- [Menü başvurusu](../menu-reference.md): bir oyuncunun maç içinde ve dışında açabildiği her sayfa ve menü, her ayarın nerede saklandığıyla birlikte.
+- [Harita biçimi](../map-format.md): daha büyük haritalar ve 30 oyuncuya kadar haritalar; harita düzenleyicileri ve araçları yazanlar için.
+- [Birincil fabrika rotasyonu](../primary-rotation.md): birkaç fabrika seçip I'ye basın, sırayla birincil olsunlar.
+- [Rastgele harita ekleri](../random-map-extras.md): üretilen haritaya ekleme yapan paylaşım kodları, ön ayarlar ve seçimler, bir modun kendileri için `RMGMD.INI [Extras]`.
+- [Dış başlatmalar](../spawn.md): bir başlatıcının `-SPAWN` maçından önce çalıştırdığı `vera20k --probe` ve `--generate-map`, tarayıcının `probe()` ve `generate_map()` işlevleri.
+- [İlişki renkleri](../relation-colours.md): Alt+A'ya basın; kendi tarafınız mavi, müttefikleriniz yeşil, düşmanlarınız kırmızı çizilsin.
+- [SHP bina kuleleri](../ini-shp-turret-anims.md): 32 karelik animasyon olarak çizilen bina kulesi için kural anahtarları.
+- [Yan panel yapı listesi sütunları](../sidebar-columns.md): Seçenekler'deki, yan panelin kendi genişliği içinde üç ile beş yapı resmini bir satıra yerleştiren liste.
+- [Skirmish hile kodları](../skirmish-cheats.md) çevrimdışı bir maçta kredi verir, haritayı açar ve araç oluşturur.
+- [Arazi deformasyonu](../terrain-deformation.md): skirmish oyun seçeneklerindeki, patlamaların zemini çökertmesini ve nükleer saldırıların krater bırakmasını sağlayan kutu.
+- [Süper silah sınırı](../superweapon-limit.md): skirmish oyun seçeneklerindeki, her süper silahtan 20'ye kadar izin veren ve her birinin kendi atışını doldurduğu kaydırıcı ile `SuperWeaponPerBuilding=` anahtarı.
+- [Tiberian Sun buzu](../ts-ice.md): Ice Lake, kar haritaları için paketlenmiş buz döşemeleri ve Firestorm'un buz mekaniği.
+- [Retail'in kapalı bıraktığı stok kuralları](../dormant-stock-rules.md): `Assaulter=`, `CanDetonateTimeBomb=` ve yalnızca bir modun ya da haritanın açtığı diğer gamemd anahtarları.
+- [Tiberian Sun iyon topu](../ts-ion-cannon.md): `Type=IonCannon`, bir kareye iyon patlaması atan Tiberian Sun süper silahı; bir mod ya da harita bunu listeye ekleyerek açar.
+- [Tiberian Sun limpetleri](../ts-limpets.md): `LimpetFactor=`, `AV=`, `IsLimpetMine=` ve `IsLimpetDrone=`, bir aracı yavaşlatan ve saldırganın onun içinden görmesini sağlayan Firestorm limpet mayınları.
+- [Tiberian Sun enkaz sesleri](../ts-anim-sounds.md): Yuri's Revenge'in kaldırdığı `BounceSound=` ve `ExpireSound=` anahtarları; zıplayan enkaz ve `[VoxelAnims]` için.
+- [Tiberian Sun ağları](../ts-webs.md): piyadeyi yerine çivileyen Firestorm'un `Webby=` savaş başlıkları, `IsWebImmune=` ve `Struggle` dizisiyle.

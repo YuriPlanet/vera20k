@@ -29,7 +29,7 @@ Map=maps/opening.map
 
 Bu dosyayla hazırlanmış görev, haritanın `[Basic] Player` bölümünde adı geçen fraksiyonu kullanır. Yazar denetimi görevi tek yerel kaynakla çalıştırır. Aynı görevi içeren odada tek oyun yeri vardır.
 
-`campaign.ini` dosyasını UTF-8 olarak kaydedin ve 64 KiB sınırında tutun. Noktalı virgül yorum başlatır. Bölüm adları, anahtarlar, görev, rol ve güzergâh kimlikleri ASCII büyük-küçük harf duyarsız karşılaştırılır. Kimlikler ASCII harfleri, rakamları, alt çizgi ve tireyi kullanır. Harita yolu seri klasörüne göredir ve eğik çizgi kullanır. Hem bildirim hem de haritaları seri içinde çözümlenmelidir. Sürücü harfi, üst klasör bölümü veya `CON` ve `COM1` gibi ayrılmış Windows aygıt adları olmadan sıradan dosya adları kullanın.
+`campaign.ini` dosyasını UTF-8 olarak kaydedin ve 64 KiB sınırında tutun. Noktalı virgül yorum başlatır. Bölüm adları, anahtarlar, görev, rol ve güzergâh kimlikleri ASCII büyük-küçük harf duyarsız karşılaştırılır. Kimlikler ASCII harfleri, rakamları, alt çizgi ve tire kullanır. Harita yolu seri klasörüne göredir ve eğik çizgi kullanır. Hem bildirim hem de haritaları seri içinde çözümlenmelidir. Sürücü harfi, üst klasör bölümü veya `CON` ve `COM1` gibi ayrılmış Windows aygıt adları olmadan sıradan dosya adları kullanın.
 
 Başlık araması tam yerel ayarı, ardından temel dili, ardından `Title` değerini kullanır. Örneğin `Title.zh-CN`, `Title.zh` öncesinde gelir. Kurulumdaki listeler çözümlenen başlığa göre sıralanır. Tüm çevirileri içeren tek bir bildirim gönderin. Bildirim özeti yorumları ve satır sonlarını kapsar; oda bunu haritanın tam SHA-256 değeri ve eklemeler açıldıktan sonraki harita özetiyle birlikte karşılaştırır.
 
