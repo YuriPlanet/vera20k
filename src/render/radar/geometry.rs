@@ -164,6 +164,24 @@ impl NativeRadarSurfaceGeometry {
         )
     }
 
+    /// Radar_Cell (`0x006565A0`): clip the two raw columns, then mark
+    /// the scaled rectangle and its one-pixel fringe on the primary surface.
+    pub(super) fn dirty_cell_pixels(self, cell: (u16, u16)) -> Option<[i32; 4]> {
+        let (x, y) = self.cell_to_raw_pixel(cell);
+        let left = x.max(0);
+        let right = (x + 2).min(self.raw_width);
+        if left >= right || y < 0 || y >= self.raw_height {
+            return None;
+        }
+        let scaled = |v| native_ftol(X87Chop53::mul(X87Chop53::load_i32(v), load_f32(self.zoom)));
+        Some([
+            (scaled(left) - 1).max(0),
+            (scaled(y) - 1).max(0),
+            (scaled(right) + 1).min(self.generated_width),
+            (scaled(y + 1) + 1).min(self.generated_height),
+        ])
+    }
+
     /// `RenderCellPixel @ 0x00655CB8..0x00655D03` inverse used for the
     /// shroud/fog query belonging to one generated-primary pixel.
     pub fn surface_pixel_to_visibility_cell(self, pixel: (i32, i32)) -> (u16, u16) {

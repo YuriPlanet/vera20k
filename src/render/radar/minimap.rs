@@ -63,6 +63,8 @@ use super::tracker::{
 };
 use super::viewport::NativeRadarViewportState;
 use super::visibility::{build_radar_object_update, radar_object_update_is_dummy_free};
+use super::visibility_cache::{DirtyRadarPixels, fill_visibility, repaint_visibility};
+use crate::sim::dirty_cells::RadarVisibilityMarks;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MinimapCellRadarSource {
@@ -161,6 +163,51 @@ fn prepare_logic_order_updates<'a>(
     )
 }
 
+#[derive(Clone, Copy)]
+struct ObjectPixel {
+    actor: u64,
+    store: RadarStore,
+}
+
+fn read_radar_plane(
+    fog: &FogState,
+    viewer: Option<InternedId>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> (Option<Vec<u8>>, (u16, u16), u8) {
+    let plane = viewer.and_then(|owner| fog.by_owner().get(&owner));
+    let dummy = viewer.zip(terrain).is_some_and(|(owner, terrain)| {
+        crate::sim::vision::cell_ground_mapped(
+            fog,
+            terrain,
+            owner,
+            crate::map::cell_index::NativeCellIdentity::Dummy,
+        )
+    });
+    (
+        plane.map(|plane| plane.cells_raw()),
+        plane.map_or((0, 0), |plane| (plane.width(), plane.height())),
+        if dummy {
+            crate::sim::vision::FLAG_REVEALED
+        } else {
+            0
+        },
+    )
+}
+
+fn live_visibility(
+    flags: Option<&[u8]>,
+    size: (u16, u16),
+    dummy: u8,
+    viewer: Option<InternedId>,
+    full_visibility: bool,
+) -> RadarVisibility<'_> {
+    match flags {
+        _ if full_visibility || viewer.is_none() => RadarVisibility::Revealed,
+        None => RadarVisibility::Shrouded,
+        Some(flags) => RadarVisibility::Plane { flags, size, dummy },
+    }
+}
+
 /// Minimap renderer — manages terrain image, unit overlay, and viewport rectangle.
 pub struct MinimapRenderer {
     /// The mapless fallback's terrain in the fixed native 140x108 radar
@@ -171,6 +218,10 @@ pub struct MinimapRenderer {
     compositor: RadarCompositor,
     /// This update's object, radar-event and beacon pixels, in store order.
     stores: Vec<RadarStore>,
+    object_pixels: Vec<ObjectPixel>,
+    cached_visibility: Vec<u8>,
+    pending_visibility: RadarVisibilityMarks,
+    pub(super) previous_border_pixels: Vec<(i32, i32)>,
     /// The fog generation, viewer and full-visibility switch whose cell
     /// flags the compositor holds.
     uploaded_visibility: Option<(u64, Option<InternedId>, bool)>,
@@ -280,6 +331,10 @@ impl MinimapRenderer {
             base_terrain_rgba: projection.base_rgba,
             compositor,
             stores: Vec::new(),
+            object_pixels: Vec::new(),
+            cached_visibility: Vec::new(),
+            pending_visibility: RadarVisibilityMarks::default(),
+            previous_border_pixels: Vec::new(),
             uploaded_visibility: None,
             rgba_scratch,
             white_texture,
@@ -405,6 +460,8 @@ impl MinimapRenderer {
             &self.base_terrain_rgba,
         );
         self.uploaded_visibility = None;
+        self.cached_visibility.clear();
+        self.previous_border_pixels.clear();
         self.structural_bridge_radar_color =
             super::helpers::structural_bridge_radar_color(overlay_radar_colors);
         self.playfield_bounds = playfield_bounds;
@@ -447,6 +504,10 @@ impl MinimapRenderer {
         self.radar_terrain_backlog.extend(cells);
     }
 
+    pub fn queue_radar_visibility_marks(&mut self, marks: RadarVisibilityMarks) {
+        self.pending_visibility.merge(marks);
+    }
+
     pub fn mark_stale(&mut self) {
         self.last_sim_tick = u64::MAX;
         self.last_fog_generation = u64::MAX;
@@ -455,6 +516,10 @@ impl MinimapRenderer {
         // timeline, so that timeline's undrawn marks go too.
         self.last_radar_terrain_dirty_generation = u64::MAX;
         self.radar_terrain_backlog.clear();
+        self.pending_visibility = RadarVisibilityMarks::default();
+        self.previous_border_pixels.clear();
+        self.cached_visibility.clear();
+        self.object_pixels.clear();
         self.uploaded_visibility = None;
         self.installed_playfield_authority = None;
         self.radar_tracker.reset_for_load_or_view();
@@ -506,26 +571,29 @@ impl MinimapRenderer {
         )>,
         relation_color_generation: u64,
     ) -> Option<u64> {
-        // RESIDUAL (dormant: retail rules set ShroudGrow=no and FogOfWar=no):
-        // gamemd repaints a radar cell only once it is marked
-        // (RadarClass::MarkCellPixelsDirty 0x006565A0, reached only through
-        // MapClass::NotifyCellVisibilityChanged 0x005865F0). Neither regrowth
-        // pass (RegrowShroud 0x004ACAC0, RegrowFog 0x004ACBC0) marks one;
-        // the 120-frame edge sweep 0x00578100 does only where a cell's shroud
-        // edge becomes -2. So its radar shows regrown cells late or, for fog,
-        // not at all. VERA composes shroud and fog from the live cell flags
-        // on every fog change and shows the regrowth at once.
+        let retain_pixels = self.native_radar_terrain.is_some()
+            && fog.radar_regrowth()
+            && !full_visibility
+            && local_owner.is_some();
+        let same_view = self
+            .uploaded_visibility
+            .is_some_and(|(_, owner, full)| owner == local_owner && full == full_visibility);
         let fog_generation = if full_visibility {
             0
         } else {
             fog.view_generation()
         };
         let visibility_owner = local_owner;
+        let previous_border = std::mem::take(&mut self.previous_border_pixels);
         if sim_tick == self.last_sim_tick
             && fog_generation == self.last_fog_generation
             && visibility_owner == self.last_visibility_owner
             && self.radar_terrain_backlog.generation() == self.last_radar_terrain_dirty_generation
             && relation_color_generation == self.last_relation_color_generation
+            && same_view
+            && self.pending_visibility.is_empty()
+            && (!retain_pixels
+                || (!self.cached_visibility.is_empty() && previous_border.is_empty()))
         {
             return None;
         }
@@ -667,7 +735,13 @@ impl MinimapRenderer {
                 cells.as_ref(),
             )
         });
-        self.stores.clear();
+        let mut current_objects = if retain_pixels {
+            Vec::with_capacity(winners.len())
+        } else {
+            let mut objects = std::mem::take(&mut self.object_pixels);
+            objects.clear();
+            objects
+        };
         // An undisguised object's pixel takes its owner's colour, the same
         // for every pixel of that house in this update.
         let mut owner_colors: Vec<(InternedId, [u8; 4])> = Vec::new();
@@ -716,9 +790,109 @@ impl MinimapRenderer {
                 && let Some(pixel) =
                     aperture_pixel(self.native_radar_surface, (entry.x as u32, entry.y as u32))
             {
-                self.stores.extend(RadarStore::at(pixel, color));
+                if let Some(store) = RadarStore::at(pixel, color) {
+                    current_objects.push(ObjectPixel {
+                        actor: entry.stable_id,
+                        store,
+                    });
+                }
             }
         }
+
+        let visibility = (fog_generation, visibility_owner, full_visibility);
+        let (full_refresh, marked_cells) =
+            std::mem::take(&mut self.pending_visibility).take_for(visibility_owner);
+        let tracker_pixels = self.radar_tracker.take_dirty_pixels();
+        if retain_pixels && let Some(terrain) = self.native_radar_terrain.as_ref() {
+            current_objects.sort_unstable_by_key(|pixel| pixel.store.pixel());
+            let geometry = terrain.geometry();
+            let mut dirty = DirtyRadarPixels::new(geometry);
+            for cell in marked_cells
+                .into_iter()
+                .chain(self.radar_terrain_backlog.cells().iter().copied())
+            {
+                dirty.mark_cell(cell);
+            }
+            for pixel in tracker_pixels.into_iter().chain(previous_border) {
+                dirty.mark(pixel);
+            }
+            // Animate or recolor the same tracked dot. A change of eligibility
+            // on its own does not repaint its old pixel after regrowth.
+            for old in &self.object_pixels {
+                let coord = old.store.pixel();
+                if let Ok(index) =
+                    current_objects.binary_search_by_key(&coord, |entry| entry.store.pixel())
+                {
+                    let current = current_objects[index];
+                    if current.actor == old.actor && current.store != old.store {
+                        dirty.mark_aperture(coord);
+                    }
+                }
+            }
+            let rebuild = full_refresh || !same_view;
+            let first_cache = self.cached_visibility.is_empty();
+            if rebuild || first_cache || dirty.any() {
+                let (flags, size, dummy) = read_radar_plane(fog, local_owner, resolved_terrain);
+                let live = live_visibility(flags.as_deref(), size, dummy, local_owner, false);
+                if rebuild {
+                    fill_visibility(&mut self.cached_visibility, terrain.shroud_cells(), live);
+                } else {
+                    if first_cache {
+                        let previous = self.compositor.uploaded_live_visibility().unwrap_or(live);
+                        fill_visibility(
+                            &mut self.cached_visibility,
+                            terrain.shroud_cells(),
+                            previous,
+                        );
+                    }
+                    repaint_visibility(
+                        &mut self.cached_visibility,
+                        terrain.shroud_cells(),
+                        live,
+                        &dirty,
+                    );
+                }
+                let (width, height) = geometry.generated_size();
+                self.compositor.set_visibility(
+                    device,
+                    queue,
+                    RadarVisibility::Pixels {
+                        flags: &self.cached_visibility,
+                        size: (width as u16, height as u16),
+                    },
+                );
+            }
+            if rebuild {
+                self.object_pixels = current_objects;
+            } else {
+                self.object_pixels
+                    .retain(|entry| !dirty.contains_aperture(entry.store.pixel()));
+                self.object_pixels.extend(
+                    current_objects
+                        .into_iter()
+                        .filter(|entry| dirty.contains_aperture(entry.store.pixel())),
+                );
+            }
+        } else {
+            self.cached_visibility.clear();
+            self.object_pixels = current_objects;
+            if self.native_radar_terrain.is_some() && self.uploaded_visibility != Some(visibility) {
+                let (flags, size, dummy) = read_radar_plane(
+                    fog,
+                    local_owner.filter(|_| !full_visibility),
+                    resolved_terrain,
+                );
+                self.compositor.set_visibility(
+                    device,
+                    queue,
+                    live_visibility(flags.as_deref(), size, dummy, local_owner, full_visibility),
+                );
+            }
+        }
+        self.uploaded_visibility = Some(visibility);
+        self.stores.clear();
+        self.stores
+            .extend(self.object_pixels.iter().map(|entry| entry.store));
 
         // `RadarClass::Update @ 0x00656EC0` composes object pixels, then the
         // ascending radar-event array, then the beacon loop (`0x00431700` →
@@ -749,48 +923,11 @@ impl MinimapRenderer {
             }
         }
 
-        let visibility = (fog_generation, visibility_owner, full_visibility);
         let consumed_radar_terrain_generation = staged_radar_terrain_update.finish_infallible(
             &mut self.last_radar_terrain_dirty_generation,
             || {
                 if let Some(terrain) = &self.native_radar_terrain {
                     self.compositor.refresh_terrain(queue, terrain);
-                    if self.uploaded_visibility != Some(visibility) {
-                        // The plane's flags, gathered from its shared chunks.
-                        let plane = local_owner.filter(|_| !full_visibility).map(|owner| {
-                            fog.by_owner()
-                                .get(&owner)
-                                .map(|plane| (plane.cells_raw(), (plane.width(), plane.height())))
-                        });
-                        // The fallback Cell a raised pixel can land on: open
-                        // as the viewer's retained Dummy record says.
-                        let dummy =
-                            local_owner
-                                .zip(resolved_terrain)
-                                .is_some_and(|(owner, terrain)| {
-                                    crate::sim::vision::cell_ground_mapped(
-                                        fog,
-                                        terrain,
-                                        owner,
-                                        crate::map::cell_index::NativeCellIdentity::Dummy,
-                                    )
-                                });
-                        let shown = match &plane {
-                            None => RadarVisibility::Revealed,
-                            Some(None) => RadarVisibility::Shrouded,
-                            Some(Some((flags, size))) => RadarVisibility::Plane {
-                                flags,
-                                size: *size,
-                                dummy: if dummy {
-                                    crate::sim::vision::FLAG_REVEALED
-                                } else {
-                                    0
-                                },
-                            },
-                        };
-                        self.compositor.set_visibility(device, queue, shown);
-                        self.uploaded_visibility = Some(visibility);
-                    }
                 } else {
                     self.compositor.set_fallback_base(queue, &self.rgba_scratch);
                 }

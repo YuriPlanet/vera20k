@@ -173,14 +173,14 @@ fn apply_screen_shake(
 }
 
 impl App {
-    /// Move the simulation's pending radar-terrain marks into the minimap's
-    /// backlog before a draw. While a tick runs on the simulation thread the
+    /// Move the simulation's pending radar marks into the minimap's backlog
+    /// before a draw. While a tick runs on the simulation thread the
     /// marks stay with it: that tick's tail hands them over
-    /// ([`sim_tick::drain_radar_terrain_marks`]) with the frame they belong
+    /// ([`sim_tick::drain_radar_marks`]) with the frame they belong
     /// to, and taking them here would wait for the tick.
-    fn drain_radar_terrain_marks(match_state: &mut MatchState) {
+    fn drain_radar_marks(match_state: &mut MatchState) {
         if !match_state.sim_runtime.is_lent() {
-            sim_tick::drain_radar_terrain_marks(match_state);
+            sim_tick::drain_radar_marks(match_state);
         }
     }
 
@@ -2577,9 +2577,9 @@ impl App {
                     crate::app::presentation::tactical_composite::CompositeCadence::PerMainTick
                 };
                 // Drawing reads the simulation and never writes it: the
-                // minimap keeps its own radar-terrain backlog, so the frame
+                // minimap keeps its own radar backlogs, so the frame
                 // moves the simulation's newly marked cells there first.
-                Self::drain_radar_terrain_marks(&mut state.match_state);
+                Self::drain_radar_marks(&mut state.match_state);
                 #[cfg(feature = "video")]
                 let (hide_ui, hide_cursor) = (
                     state.renderer.video.hides_ui(),

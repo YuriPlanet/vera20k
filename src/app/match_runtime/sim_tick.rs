@@ -2085,14 +2085,15 @@ pub(crate) fn service_beside_tick<R>(
     );
 }
 
-/// Move the simulation's pending radar-terrain marks into the minimap's
+/// Move the simulation's pending radar marks into the minimap's
 /// backlog. Without a minimap they stay with the simulation.
-pub(crate) fn drain_radar_terrain_marks(match_state: &mut super::state::MatchState) {
+pub(crate) fn drain_radar_marks(match_state: &mut super::state::MatchState) {
     let Some(minimap) = match_state.match_presentation.minimap.as_mut() else {
         return;
     };
-    if let Some(cells) = match_state.sim_runtime.take_radar_terrain_marks() {
-        minimap.queue_radar_terrain_cells(cells);
+    if let Some((terrain, visibility)) = match_state.sim_runtime.take_radar_marks() {
+        minimap.queue_radar_terrain_cells(terrain);
+        minimap.queue_radar_visibility_marks(visibility);
     }
 }
 
@@ -2645,9 +2646,9 @@ fn advance_one_simulation_frame(
         && state.match_state.sim_runtime.thread_enabled();
     if threaded {
         // The frame published for this tick shows every cell ticked so far;
-        // their radar-terrain marks go to the minimap with it, since no draw
-        // takes them while the tick is out (`App::drain_radar_terrain_marks`).
-        drain_radar_terrain_marks(&mut state.match_state);
+        // their radar marks go to the minimap with it, since no draw
+        // takes them while the tick is out (`App::drain_radar_marks`).
+        drain_radar_marks(&mut state.match_state);
     }
     let hash_interval = play_hash_interval(state.match_state.live_network.is_some());
     let slow = crate::app::cncnet::SpawnSlowPc::of(&state.external_launch);
@@ -3095,9 +3096,9 @@ fn finish_threaded_output(
         lent: true,
     });
     let committed = finish_simulation_frame(state, finish, output, Some(tick_cost), mouse_scroll);
-    // The draw left this tick's radar-terrain marks with it
-    // (`App::drain_radar_terrain_marks`); they go to the minimap now.
-    drain_radar_terrain_marks(&mut state.match_state);
+    // The draw left this tick's radar marks with it
+    // (`App::drain_radar_marks`); they go to the minimap now.
+    drain_radar_marks(&mut state.match_state);
     // A network frame stopped at Queue_AI on the simulation thread; its
     // exchange, dispatch and commit continue here, with the live session.
     if !pending_network_wait(&state.match_state.sim_runtime) {

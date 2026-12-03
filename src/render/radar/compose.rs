@@ -43,7 +43,6 @@ impl RadarStore {
         })
     }
 
-    #[cfg(test)]
     pub fn pixel(self) -> (u32, u32) {
         (self.pixel & 0xffff, self.pixel >> 16)
     }
@@ -67,6 +66,8 @@ pub(super) enum RadarVisibility<'a> {
         size: (u16, u16),
         dummy: u8,
     },
+    /// Cached visibility for each generated-surface pixel.
+    Pixels { flags: &'a [u8], size: (u16, u16) },
     /// A viewer without a plane has revealed nothing.
     Shrouded,
 }
@@ -542,6 +543,22 @@ impl RadarCompositor {
         self.hd.as_ref()
     }
 
+    pub fn uploaded_live_visibility(&self) -> Option<RadarVisibility<'_>> {
+        match self.params.visibility {
+            0 => Some(RadarVisibility::Revealed),
+            1 => Some(RadarVisibility::Plane {
+                flags: &self.plane_flags,
+                size: (
+                    self.params.plane_size[0] as u16,
+                    self.params.plane_size[1] as u16,
+                ),
+                dummy: self.params.dummy_flags as u8,
+            }),
+            2 => Some(RadarVisibility::Shrouded),
+            _ => None,
+        }
+    }
+
     /// Show `visibility`'s shroud and fog from the next composition on.
     pub fn set_visibility(
         &mut self,
@@ -554,28 +571,42 @@ impl RadarCompositor {
             RadarVisibility::Revealed => 0,
             RadarVisibility::Plane { flags, size, dummy } => {
                 self.params.dummy_flags = dummy.into();
-                let size = [u32::from(size.0), u32::from(size.1)];
-                debug_assert_eq!(flags.len(), (size[0] * size[1]) as usize);
-                let texture_size = [size[0].max(1), size[1].max(1)];
-                let current = self.plane.size();
-                if [current.width, current.height] != texture_size {
-                    self.plane = input_texture(
-                        device,
-                        "Radar cell flags",
-                        texture_size,
-                        wgpu::TextureFormat::R8Uint,
-                    );
-                    self.plane_flags.clear();
-                    self.inputs = None;
-                }
-                self.pending |= self.write_plane(queue, flags, size[0]);
-                self.params.plane_size = size;
+                self.upload_visibility_flags(device, queue, flags, size);
                 1
             }
             RadarVisibility::Shrouded => 2,
+            RadarVisibility::Pixels { flags, size } => {
+                self.upload_visibility_flags(device, queue, flags, size);
+                3
+            }
         };
         self.pending |= bytemuck::bytes_of(&previous) != bytemuck::bytes_of(&self.params);
         self.write_params(queue);
+    }
+
+    fn upload_visibility_flags(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        flags: &[u8],
+        size: (u16, u16),
+    ) {
+        let size = [u32::from(size.0), u32::from(size.1)];
+        debug_assert_eq!(flags.len(), (size[0] * size[1]) as usize);
+        let texture_size = [size[0].max(1), size[1].max(1)];
+        let current = self.plane.size();
+        if [current.width, current.height] != texture_size {
+            self.plane = input_texture(
+                device,
+                "Radar visibility flags",
+                texture_size,
+                wgpu::TextureFormat::R8Uint,
+            );
+            self.plane_flags.clear();
+            self.inputs = None;
+        }
+        self.pending |= self.write_plane(queue, flags, size[0]);
+        self.params.plane_size = size;
     }
 
     /// Upload the rows of `flags` that differ from the plane's, returning

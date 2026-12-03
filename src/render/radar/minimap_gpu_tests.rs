@@ -237,14 +237,27 @@ fn present(
     scene: &mut HeadlessScenario,
     presentations: &mut [Presented],
 ) -> crate::app::presentation::render::minimap_transaction::MinimapPresentationCommit {
+    present_with_visibility(gpu, scene, presentations, true)
+}
+
+fn present_with_visibility(
+    gpu: &Gpu,
+    scene: &mut HeadlessScenario,
+    presentations: &mut [Presented],
+    full_visibility: bool,
+) -> crate::app::presentation::render::minimap_transaction::MinimapPresentationCommit {
     let before = scene.sim().state_hash();
     // As a client frame does: move the simulation's marks into each
     // minimap's own backlog, then draw from the backlog.
     let cells = scene.runtime.take_radar_terrain_dirty();
+    let visibility = scene.runtime.take_radar_visibility_marks();
     for presented in presentations.iter_mut() {
         presented
             .minimap
             .queue_radar_terrain_cells(cells.iter().copied());
+        presented
+            .minimap
+            .queue_radar_visibility_marks(visibility.clone());
     }
     let runtime = &scene.runtime;
     let view = runtime.view();
@@ -272,7 +285,7 @@ fn present(
                     view.session().current_house(),
                     view.fog(),
                     view.house_alliances(),
-                    true,
+                    full_visibility,
                     view.control_projection(),
                     Some(&runtime.resources.rules),
                     Some(view.interner()),
@@ -296,6 +309,165 @@ fn present(
         "presentation/ack preserves simulation/RNG"
     );
     first.expect("at least one presentation")
+}
+
+#[test]
+#[ignore = "requires retail XMP03T4 and a GPU"]
+fn shroud_regrowth_waits_for_a_radar_repaint() {
+    use super::super::terrain::{DUMMY_CELL, NO_CELL};
+    use crate::sim::world::UninitContext;
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+    use crate::util::native_x87::NativeF64Bits;
+
+    let root = std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("physical retail root"));
+    let mut launch = crate::headless_scenario::battle_session(
+        "XMP03T4.MAP",
+        &[(LaunchCountry::France, AiDifficulty::Easy)],
+    );
+    launch.options.shroud = true;
+    launch.options.fog_of_war = false;
+    launch.options.unit_count = 0;
+    let mut scene =
+        crate::headless_scenario::load_session(&root, "XMP03T4.MAP", 0x12345678, launch).unwrap();
+    let owner = scene.sim().session().current_house().unwrap();
+    let gpu = Gpu::new();
+    let mut presentations = [new_presentation(
+        &gpu,
+        &scene,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    )];
+    let surface = presentations[0]
+        .minimap
+        .native_radar_terrain
+        .as_ref()
+        .unwrap();
+    let geometry = surface.geometry();
+    let (width, height) = geometry.generated_size();
+    let pick = |columns: std::ops::Range<i32>| {
+        (height / 3..height * 2 / 3)
+            .flat_map(|y| columns.clone().map(move |x| (x, y)))
+            .find_map(|(x, y)| {
+                let index = (y * width + x) as usize;
+                let pair = surface.shroud_cells()[index];
+                if pair.contains(&DUMMY_CELL) || surface.generated_rgb565()[index] == 0 {
+                    return None;
+                }
+                let shroud_cells: Vec<_> = pair
+                    .into_iter()
+                    .filter(|&cell| cell != NO_CELL)
+                    .map(|cell| (cell as u16, (cell >> 16) as u16))
+                    .collect();
+                let terrain_cell = surface.visibility_cell((x, y));
+                let [left, top, right, bottom] = geometry.dirty_cell_pixels(terrain_cell)?;
+                let is_marked = (left..right).contains(&x) && (top..bottom).contains(&y);
+                let is_hidden = shroud_cells
+                    .iter()
+                    .all(|&(rx, ry)| !scene.sim().fog().is_cell_revealed(owner, rx, ry));
+                (is_marked && is_hidden).then(|| {
+                    (
+                        terrain_cell,
+                        shroud_cells,
+                        aperture_pixel(Some(geometry), (x as u32, y as u32)).unwrap(),
+                    )
+                })
+            })
+            .expect("an initially isolated, shrouded terrain pixel")
+    };
+    let (first, first_cells, first_pixel) = pick(width / 8..width * 3 / 8);
+    let (second, second_cells, second_pixel) = pick(width * 5 / 8..width * 7 / 8);
+    for &(x, y) in first_cells.iter().chain(&second_cells) {
+        // Supply Cell+0x12C's visible-only value, eligible for the growth pass.
+        scene
+            .runtime
+            .simulation
+            .fog_mut_for_test()
+            .set_ground_bits_for_test(owner, x, y, 0x08);
+    }
+    let color_at = |picture: &[u8], (x, y)| {
+        let index = ((y * MINIMAP_WIDTH + x) * 4) as usize;
+        <[u8; 4]>::try_from(&picture[index..index + 4]).unwrap()
+    };
+    present_with_visibility(&gpu, &mut scene, &mut presentations, false);
+    let before = read_uploaded(&gpu, &mut presentations[0]);
+    assert_ne!(color_at(&before, first_pixel), COLOR_SHROUD);
+    assert_ne!(color_at(&before, second_pixel), COLOR_SHROUD);
+
+    let general = &mut scene.runtime.resources_mut().rules.general;
+    general.shroud_grow = true;
+    general.shroud_rate = NativeF64Bits::ONE;
+    ordinary_frame(&mut scene, None);
+    assert!(scene.sim().fog().radar_regrowth());
+    for &(x, y) in first_cells.iter().chain(&second_cells) {
+        assert!(!scene.sim().fog().is_cell_revealed(owner, x, y));
+    }
+    present_with_visibility(&gpu, &mut scene, &mut presentations, false);
+    let after_growth = read_uploaded(&gpu, &mut presentations[0]);
+    assert_eq!(
+        color_at(&after_growth, first_pixel),
+        color_at(&before, first_pixel)
+    );
+    assert_eq!(
+        color_at(&after_growth, second_pixel),
+        color_at(&before, second_pixel)
+    );
+
+    scene
+        .runtime
+        .simulation
+        .mark_radar_terrain_dirty_for_test([first]);
+    present_with_visibility(&gpu, &mut scene, &mut presentations, false);
+    let after_mark = read_uploaded(&gpu, &mut presentations[0]);
+    assert_eq!(color_at(&after_mark, first_pixel), COLOR_SHROUD);
+    assert_eq!(
+        color_at(&after_mark, second_pixel),
+        color_at(&before, second_pixel)
+    );
+
+    let waypoint = crate::map::waypoints::Waypoint {
+        index: 9,
+        rx: first.0,
+        ry: first.1,
+    };
+    scene
+        .runtime
+        .simulation
+        .install_waypoints(&[(waypoint.index, waypoint)].into_iter().collect());
+    assert!(
+        scene
+            .runtime
+            .simulation
+            .trigger_reveal_at_waypoint(9, UninitContext::new(&scene.runtime.resources.rules),)
+    );
+    assert!(scene.runtime.has_radar_visibility_marks());
+    present_with_visibility(&gpu, &mut scene, &mut presentations, false);
+    let waypoint_reveal = read_uploaded(&gpu, &mut presentations[0]);
+    assert_eq!(
+        color_at(&waypoint_reveal, first_pixel),
+        color_at(&before, first_pixel)
+    );
+
+    scene
+        .runtime
+        .simulation
+        .mark_radar_terrain_dirty_for_test([second]);
+    present_with_visibility(&gpu, &mut scene, &mut presentations, false);
+    let after_second_mark = read_uploaded(&gpu, &mut presentations[0]);
+    assert_eq!(color_at(&after_second_mark, second_pixel), COLOR_SHROUD);
+
+    scene.runtime.simulation.reveal_entire_map(
+        Some(owner),
+        UninitContext::new(&scene.runtime.resources.rules),
+    );
+    present_with_visibility(&gpu, &mut scene, &mut presentations, false);
+    let revealed = read_uploaded(&gpu, &mut presentations[0]);
+    assert_eq!(
+        color_at(&revealed, first_pixel),
+        color_at(&before, first_pixel)
+    );
+    assert_eq!(
+        color_at(&revealed, second_pixel),
+        color_at(&before, second_pixel)
+    );
 }
 
 fn backlogs_empty(presentations: &mut [Presented]) -> bool {
