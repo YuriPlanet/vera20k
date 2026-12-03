@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Die Engine liefert optionale Feature-Flags, die kein Standard- oder Release-Build kompiliert: `phobos`, `npatch`, `npbug` und die Diagnose-Builds (`debug-tools`, `telemetry-dashboard`, `perf`). Sie sind orthogonal und mischbar (`--features phobos,npatch,npbug`); eine implementierte Fähigkeit muss mit den anderen Anwesenden zusammenarbeiten, ohne davon auszugehen, dass sie abwesend sind. Ares gehört nicht dazu: Jeder Build enthält es und die Daten eines Spiels schalten es ein ([Ares](ares.md)). Eine Flagge, die nichts kompiliert, ist eine Lücke, die darauf wartet, von demjenigen gefunden zu werden, der sie zuerst versucht – diese Lücke wird als #2798 verfolgt, und #2789 (`telemetry-dashboard` für einen Tag nicht erstellbar von `main`) ist das, was sie kostet. `npbug` ist VERA20Ks eigene Opt-in-Bugfix-Erweiterung ([docs/npbug.md](npbug.md)).
+Die Engine liefert optionale Funktionsschalter, die kein Standard- oder Release-Build kompiliert: die Diagnose-Builds (`debug-tools`, `telemetry-dashboard`, `perf`) und das Werkzeug für Wiedergaben als Video (`video`, [replay-video.md](../replay-video.md)). Sie sind orthogonal und mischbar (`--features debug-tools,perf`); eine implementierte Fähigkeit muss mit den anderen Anwesenden zusammenarbeiten, ohne davon auszugehen, dass sie abwesend sind. Ares und NPatch gehören nicht dazu: jeder Build enthält beide, und die Daten eines Spiels schalten jedes ein ([Ares](ares.md), [NPatch](npatch.md)); NPatch trägt auch die Fehlerbehebungs-Ketten von NPExt. Phobos und VeraX gehören ebenso wenig dazu: kein Build kompiliert den Code, der noch hinter `cfg(feature = "phobos")` oder `cfg(feature = "verax")` steht und auf die Portierung wartet ([Phobos](phobos.md), [VeraX](verax.md)). Ein Schalter, den nichts kompiliert, ist ein Bruch, der auf den ersten wartet, der ihn versucht – diese Lücke wird als #2798 verfolgt, und #2789 (`telemetry-dashboard` einen Tag lang nicht aus `main` baubar) ist, was sie kostet.
 
 ## Die eine Liste
 
@@ -18,9 +18,9 @@ Die Fähigkeitsliste existiert in `tools/capability_tests.py` und nirgendwo sons
 
 ```
 python -m tools.capability_tests list                        # the registry
-python -m tools.capability_tests test phobos                 # full suite, phobos on
-python -m tools.capability_tests test phobos -- --test-threads=8
-python -m tools.capability_tests focus phobos                # dedicated modules only
+python -m tools.capability_tests test perf                 # full suite, perf on
+python -m tools.capability_tests test perf -- --test-threads=8
+python -m tools.capability_tests focus perf                # dedicated modules only
 python -m tools.capability_tests build npatch                # compile coverage only
 python -m tools.capability_tests check                       # the CI sequence
 ```
