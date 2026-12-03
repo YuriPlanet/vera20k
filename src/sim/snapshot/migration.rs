@@ -129,6 +129,11 @@ const NPATCH_SENSOR_DEPOSIT: u32 = 0xC2DC_4080;
 // VERA AI stores the AI each House plays (docs/vera-ai.md). Older worlds hold
 // none: every House converts to Original AI, the AI those matches played.
 const VERA_AI_PROFILE: u32 = 0xE1C5_4EBA;
+// RA2 Mode keeps each BuildingType's base defense values, derived from its
+// weapons after every Rules pass, with the processed type
+// (`ProcessedType::ra2_base_defense`, docs/ra2-mode.md). Older worlds hold
+// none: every type converts with zeros, the values those matches read.
+const RA2_BASE_DEFENSE: u32 = 0xE150_7610;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -162,7 +167,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == VERA_AI_PROFILE
+        && snapshot_layout() == RA2_BASE_DEFENSE
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -220,6 +225,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const NPATCH_DEPOSIT: (&str, &[&str]) = ("FogState", &["npatch_sensor_deposits"]);
     // VERA AI's per-House AI choice.
     const HOUSE_AI: (&str, &[&str]) = ("HouseState", &["ai_profile"]);
+    // RA2 Mode's derived base defense values.
+    const RA2_DEFENSE: (&str, &[&str]) = ("ProcessedType", &["ra2_base_defense"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -257,6 +264,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -293,6 +301,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -328,6 +337,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -360,6 +370,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -391,6 +402,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -419,6 +431,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -446,6 +459,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -471,6 +485,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -495,6 +510,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -517,6 +533,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -535,6 +552,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -554,6 +572,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -571,6 +590,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -589,6 +609,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -606,6 +627,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -624,6 +646,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -642,6 +665,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -658,6 +682,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -673,6 +698,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -688,6 +714,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -703,6 +730,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -717,6 +745,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -730,6 +759,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -742,6 +772,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -758,6 +789,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -768,15 +800,21 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
             HOUSE_AI,
+            RA2_DEFENSE,
         ],
-        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => {
-            &[STORM_MORE, HARVESTER_OPTION, NPATCH_DEPOSIT, HOUSE_AI]
-        }
+        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
+            STORM_MORE,
+            HARVESTER_OPTION,
+            NPATCH_DEPOSIT,
+            HOUSE_AI,
+            RA2_DEFENSE,
+        ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => {
-            &[STORM_MORE, NPATCH_DEPOSIT, HOUSE_AI]
+            &[STORM_MORE, NPATCH_DEPOSIT, HOUSE_AI, RA2_DEFENSE]
         }
-        STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI],
-        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI],
+        STORM_INSTANCES => &[NPATCH_DEPOSIT, HOUSE_AI, RA2_DEFENSE],
+        NPATCH_SENSOR_DEPOSIT => &[HOUSE_AI, RA2_DEFENSE],
+        VERA_AI_PROFILE => &[RA2_DEFENSE],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -792,7 +830,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != VERA_AI_PROFILE {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != RA2_BASE_DEFENSE {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -914,7 +952,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), VERA_AI_PROFILE);
+        assert_eq!(snapshot_layout(), RA2_BASE_DEFENSE);
     }
 
     #[test]
@@ -924,14 +962,17 @@ mod tests {
 
         let previous =
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
-        // Only the later storm, sensor-deposit and AI-profile fields are
-        // absent; the facts take no edit.
+        // Only the later storm, sensor-deposit, AI-profile and RA2 defense
+        // fields are absent; the facts take no edit.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
             .map(|(owner, _)| *owner)
             .collect();
-        assert_eq!(owners, ["LightningStorm", "FogState", "HouseState"]);
+        assert_eq!(
+            owners,
+            ["LightningStorm", "FogState", "HouseState", "ProcessedType"]
+        );
         // A Building stamps all six facts; nesting them one struct deeper
         // writes the same positional bytes.
         let facts = TypeFacts::new(EntityCategory::Structure);
@@ -962,7 +1003,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != VERA_AI_PROFILE
+            || snapshot_layout() != RA2_BASE_DEFENSE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

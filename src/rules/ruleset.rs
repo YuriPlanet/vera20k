@@ -975,10 +975,6 @@ pub struct RuleSet {
     /// Original-RA2 `[AI] TiberiumFarScan=` (cell radius to find a new ore
     /// patch, game.exe RulesClass+0x13E4). Absent in YR; default 0.
     pub tiberium_far_scan: i32,
-    /// Original-RA2 `[AI] MaximumBaseDefenseValue=` (game.exe RulesClass+0x9CC,
-    /// constructor 60), the cap of the base defense values game.exe derives
-    /// (`0x0045EAA0`). Read in RA2 Mode only; otherwise 60.
-    pub maximum_base_defense_value: i32,
     /// Original-RA2 `[General] HarvestersPerRefinery=` (game.exe
     /// RulesClass+0x1414, constructor 2), one number for every difficulty;
     /// gamemd reads a difficulty list instead

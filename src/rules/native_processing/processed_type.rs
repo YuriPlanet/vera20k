@@ -421,6 +421,12 @@ pub(super) struct ProcessedType {
     pub(super) prerequisite: Vec<Prerequisite>,
     pub(super) prerequisite_override: Vec<Prerequisite>,
     pub(super) weapon_slots: WeaponSlots,
+    /// Original RA2's BuildingType AntiAir, AntiArmor and AntiInfantry
+    /// (`+0x11D8/+0x11DC/+0x11E0`): the constructor's 0
+    /// (`0x00457C84..0x00457C92`), then what `0x0045EAA0` writes after each
+    /// Rules pass in RA2 Mode (`RulesPassProcessor::derive_ra2_base_defense_values`).
+    #[serde(default)]
+    pub(super) ra2_base_defense: [i32; 3],
     pub(super) techno_references: TechnoTypeReferences,
     pub(super) weapon: WeaponReadState,
     pub(super) warhead_anim: WarheadAnimReadState,
@@ -1128,6 +1134,7 @@ impl ProcessedType {
             prerequisite: Vec::new(),
             prerequisite_override: Vec::new(),
             weapon_slots: WeaponSlots::default(),
+            ra2_base_defense: [0; 3],
             weapon: WeaponReadState::default(),
             warhead_anim: WarheadAnimReadState::default(),
             warhead_particle: None,

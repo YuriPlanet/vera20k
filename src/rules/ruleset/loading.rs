@@ -71,99 +71,6 @@ impl RuleSet {
         for object in &mut self.object_list {
             object.ra2_occupy_fire = ra2;
         }
-        if ra2 {
-            self.derive_ra2_base_defense_values();
-        }
-    }
-
-    /// Original RA2's base defense values. game.exe reads no
-    /// `AntiAirValue=`/`AntiArmorValue=`/`AntiInfantryValue=` key: a
-    /// BuildingType keeps its constructor's 0 (`0x00457C84..0x00457C92`,
-    /// `+0x11D8..+0x11E0`) until `0x0045EAA0`, which `0x00652270` runs over
-    /// every BuildingType after each Rules pass (`RulesClass::Process
-    /// @ 0x006437F0`), derives them for an `IsBaseDefense=` type (`+0x138A`)
-    /// from its Primary weapon (`0x006DF5C0(0)`): `base = ftol(Damage /
-    /// (ROF * 0.025))`; an `AA=` projectile (`+0x274`) sets air from
-    /// `Verses[3]`, an `AG=` one (`+0x275`) armor from `Verses[4]` and
-    /// infantry from `Verses[0]`, each the product stored as a double, capped
-    /// at `[AI] MaximumBaseDefenseValue=` (`FCOM`, the cap when below the
-    /// product) and passed through `ftol`. The arithmetic runs in the mode
-    /// game.exe's `_ftol @ 0x0077F110` leaves set (53-bit, chop), as the
-    /// `Verses=` percentages were read; a negative product stays negative.
-    /// Without a Primary weapon nothing is written.
-    ///
-    /// VERA reads gamemd's `Anti*Value=` keys for every BuildingType, so RA2
-    /// Mode first sets every BuildingType back to the constructor's 0.
-    ///
-    /// RESIDUALS: a Primary weapon without a projectile or warhead faults
-    /// natively (null reads at `0x0045EAE3`/`0x0045EAF9`); VERA derives
-    /// nothing from it. game.exe derives after each Process pass (rules.ini,
-    /// the mode file, the map) and writes only the arms it reaches, so a
-    /// later file that turns `IsBaseDefense=`, `AA=` or `AG=` off or takes
-    /// the Primary away keeps the earlier pass's values; VERA projects the
-    /// merged files once, so such a type reads 0 there (and the AI stops
-    /// choosing it). No retail RA2 mode file sets these keys.
-    fn derive_ra2_base_defense_values(&mut self) {
-        use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
-        // [0x0079D2E8], the binary64 0.025 the ROF is scaled by.
-        const ROF_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0x3F99_9999_9999_999A);
-        let cap = self.maximum_base_defense_value;
-        let derived: Vec<Option<[i32; 3]>> = self
-            .object_list
-            .iter()
-            .map(|object| {
-                if object.category != ObjectCategory::Building || !object.is_base_defense {
-                    return None;
-                }
-                let weapon = object.primary().and_then(|id| self.weapon(id))?;
-                let projectile = weapon
-                    .projectile
-                    .as_deref()
-                    .and_then(|id| self.projectile(id))?;
-                let warhead = weapon.warhead.as_deref().and_then(|id| self.warhead(id))?;
-                let base = X87::ftol_i32_low_masked(X87::div(
-                    X87::load_i32(weapon.damage),
-                    X87::mul(X87::load_i32(weapon.rof), X87::load_f64(ROF_SCALE)),
-                ));
-                let capped = |armor: usize| {
-                    let product = X87::store_f64_masked_chop(X87::mul(
-                        X87::load_i32(base),
-                        X87::load_f64(NativeF64Bits::from_bits(
-                            warhead.verses_f64[armor].to_bits(),
-                        )),
-                    ));
-                    let limit = X87::load_i32(cap);
-                    let product = X87::load_f64(product);
-                    // `TEST AH,0x1` after `FCOM`: C0, set for less and
-                    // for unordered, keeps the cap.
-                    if matches!(
-                        X87::compare(limit, product),
-                        MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
-                    ) {
-                        X87::ftol_i32_low_masked(limit)
-                    } else {
-                        X87::ftol_i32_low_masked(product)
-                    }
-                };
-                let air = if projectile.aa { capped(3) } else { 0 };
-                let [armor, infantry] = if projectile.ag {
-                    [capped(4), capped(0)]
-                } else {
-                    [0, 0]
-                };
-                Some([air, armor, infantry])
-            })
-            .collect();
-        for (object, values) in self.object_list.iter_mut().zip(derived) {
-            if object.category != ObjectCategory::Building {
-                continue;
-            }
-            [
-                object.anti_air_value,
-                object.anti_armor_value,
-                object.anti_infantry_value,
-            ] = values.unwrap_or([0; 3]);
-        }
     }
 
     /// Test-only: play this game in RA2 Mode, or not, as a load would decide.
@@ -231,6 +138,21 @@ impl RuleSet {
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();
                 object.bind_weapon_offsets(slots.offsets());
+            }
+        }
+        // Original RA2 reads no `Anti*Value=` key: each BuildingType holds
+        // what `0x0045EAA0` derived over the Rules passes (0 for every type
+        // it never reached).
+        if crate::util::ra2_launch::enabled() {
+            for (name, values) in processed.ra2_base_defense_states() {
+                if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
+                    let object = &mut rules.object_list[handle.0 as usize];
+                    [
+                        object.anti_air_value,
+                        object.anti_armor_value,
+                        object.anti_infantry_value,
+                    ] = values;
+                }
             }
         }
         // Phobos TechnoTypeExt reads insignia keys on every reached pass, so
@@ -1502,17 +1424,6 @@ impl RuleSet {
         // has no such keys, so it reads the 0 default with no behavior change.
         let tiberium_near_scan = ini.section_or_empty("AI").read_int("TiberiumNearScan", 0);
         let tiberium_far_scan = ini.section_or_empty("AI").read_int("TiberiumFarScan", 0);
-        // Original-RA2 `[AI] MaximumBaseDefenseValue=` (game.exe ReadInt
-        // `0x0064D42C..0x0064D451` into RulesClass+0x9CC; constructor
-        // `0x006418CE` stores 60), the cap of the values
-        // `derive_ra2_base_defense_values` derives. Read in RA2 Mode only:
-        // VERA ports no gamemd consumer (rulesmd calls it obsolete).
-        let maximum_base_defense_value = if crate::util::ra2_launch::enabled() {
-            ini.section_or_empty("AI")
-                .read_int("MaximumBaseDefenseValue", 60)
-        } else {
-            60
-        };
         // Original-RA2 `[General] HarvestersPerRefinery=`: game.exe's
         // ReadGeneral reads one int (`0x0064B08D..0x0064B0A6`) into
         // RulesClass+0x1414 (constructor 2), where gamemd reads a difficulty
@@ -2105,7 +2016,6 @@ impl RuleSet {
             third_base_defense_counts,
             tiberium_near_scan,
             tiberium_far_scan,
-            maximum_base_defense_value,
             ra2_harvesters_per_refinery,
             ai_naval_yard_adjacency,
             initial_veteran,
@@ -2443,6 +2353,50 @@ mod tests {
             ("NALASR", [0, 19, 60]),
             ("GAPILL", [0, 19, 60]),
             ("NAPOWR", [0, 0, 0]),
+        ] {
+            let ty = rules
+                .object_in_category(ObjectCategory::Building, id)
+                .unwrap_or_else(|| panic!("{id} reads"));
+            assert_eq!(
+                [
+                    ty.anti_air_value,
+                    ty.anti_armor_value,
+                    ty.anti_infantry_value
+                ],
+                values,
+                "{id}"
+            );
+        }
+    }
+
+    /// game.exe derives the values after each Rules pass and writes only the
+    /// arms it reaches (`0x0045EAA0`): a later layer that turns
+    /// `IsBaseDefense=` or `AG=` off keeps the earlier pass's values, and a
+    /// new AA-only Primary rewrites only AntiAir. Native execution on these
+    /// retail weapons over the retail values: NASAM [54,0,0], GAPILL
+    /// [54,19,60], ATESLA [0,60,60].
+    #[test]
+    fn ra2_base_defense_values_keep_what_earlier_passes_wrote() {
+        let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini")
+        else {
+            return;
+        };
+        let mut layers =
+            RulesLayerStack::new(IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses"));
+        layers.push(
+            crate::rules::native_processing::RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[NASAM]\nIsBaseDefense=no\n[GAPILL]\nPrimary=RedEye2\n[InvisibleHigh]\nAG=no\n",
+            ),
+        );
+        crate::util::ra2_launch::set_override(true);
+        let rules = RuleSet::from_rules_layers(&layers);
+        crate::util::ra2_launch::clear_override();
+        let rules = rules.expect("the rules read");
+        for (id, values) in [
+            ("NASAM", [54, 0, 0]),
+            ("GAPILL", [54, 19, 60]),
+            ("ATESLA", [0, 60, 60]),
         ] {
             let ty = rules
                 .object_in_category(ObjectCategory::Building, id)

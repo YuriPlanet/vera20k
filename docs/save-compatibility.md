@@ -126,6 +126,12 @@ The `96902ab33` writer's layout `0xE1C54EBA` adds the AI each House plays
 (`HouseState::ai_profile`, [VERA AI](vera-ai.md)). Every older save converts
 with every House on Original AI, as those games played.
 
+The RA2 Mode AI writer's layout `0xE1507610` adds each BuildingType's base
+defense values, which RA2 Mode derives from its weapons after every Rules
+pass (`ProcessedType::ra2_base_defense`, [RA2 Mode](ra2-mode.md)). Every older
+save converts with zeros, the values those games read. A build before this
+writer cannot load its saves.
+
 Run the menu and compatibility tests with this command.
 
 ```sh
