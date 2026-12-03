@@ -20,6 +20,7 @@ typedef int InfoType;
 typedef u32 Mutex;
 typedef int PcvModuleId;
 typedef Service ClkrstSession;
+#define TickCountInfo_Total UINT64_MAX
 #define InfoType_ThreadTickCount 25
 #define InfoType_ThreadTickCountDeprecated 0xF0000002
 #define PcvModuleId_CpuBus 0

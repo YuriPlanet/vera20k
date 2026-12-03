@@ -1043,6 +1043,16 @@ fn keyboard_mapping(hid_key: u16) -> Option<(KeyCode, Key, KeyLocation)> {
         100 => standard(KeyCode::Backslash, Key::Character("\\".into())),
         104 => standard(KeyCode::F13, Key::Named(N::F13)),
         105 => standard(KeyCode::F14, Key::Named(N::F14)),
+        106 => standard(KeyCode::F15, Key::Named(N::F15)),
+        107 => standard(KeyCode::F16, Key::Named(N::F16)),
+        108 => standard(KeyCode::F17, Key::Named(N::F17)),
+        109 => standard(KeyCode::F18, Key::Named(N::F18)),
+        110 => standard(KeyCode::F19, Key::Named(N::F19)),
+        111 => standard(KeyCode::F20, Key::Named(N::F20)),
+        112 => standard(KeyCode::F21, Key::Named(N::F21)),
+        113 => standard(KeyCode::F22, Key::Named(N::F22)),
+        114 => standard(KeyCode::F23, Key::Named(N::F23)),
+        115 => standard(KeyCode::F24, Key::Named(N::F24)),
         224 => Some((
             KeyCode::ControlLeft,
             Key::Named(N::Control),
@@ -1368,6 +1378,47 @@ mod tests {
                     assert_eq!(keys[0].state, state);
                     assert!(!keys[0].repeat);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn controller_function_chords_emit_named_keys_and_release_without_clicks() {
+        DEVICES.with(|d| *d.borrow_mut() = Devices::default());
+        let event_loop = EventLoop::<()>::new(&mut PlatformSpecificEventLoopAttributes).unwrap();
+        let shared = &event_loop.active.p.shared;
+        let mut input = Input::new();
+        for (prefix, button, physical, logical) in [
+            (7, 2, KeyCode::F15, NamedKey::F15),
+            (7, 3, KeyCode::F16, NamedKey::F16),
+            (8, 0, KeyCode::F17, NamedKey::F17),
+            (8, 1, KeyCode::F18, NamedKey::F18),
+            (8, 2, KeyCode::F19, NamedKey::F19),
+            (8, 3, KeyCode::F20, NamedKey::F20),
+            (9, 0, KeyCode::F21, NamedKey::F21),
+            (9, 1, KeyCode::F22, NamedKey::F22),
+            (9, 2, KeyCode::F23, NamedKey::F23),
+            (9, 3, KeyCode::F24, NamedKey::F24),
+        ] {
+            let held = 1 << prefix;
+            DEVICES.with(|d| d.borrow_mut().held = held);
+            input.poll(shared);
+            for (mask, state) in [
+                (held | (1 << button), ElementState::Pressed),
+                (held, ElementState::Released),
+            ] {
+                DEVICES.with(|d| d.borrow_mut().held = mask);
+                let events = input.poll(shared);
+                assert!(!events.iter().any(|e| matches!(e, WindowEvent::MouseInput { .. })));
+                let keys: Vec<_> = events.into_iter().filter_map(|event| match event {
+                    WindowEvent::KeyboardInput { event, .. } => Some(event),
+                    _ => None,
+                }).collect();
+                assert_eq!(keys.len(), 1);
+                assert_eq!(keys[0].physical_key, PhysicalKey::Code(physical));
+                assert_eq!(keys[0].logical_key, Key::Named(logical));
+                assert_eq!(keys[0].state, state);
+                assert!(!keys[0].repeat);
             }
         }
     }

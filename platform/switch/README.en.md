@@ -68,8 +68,8 @@ These settings describe the test hardware. Clock speeds and frame rate vary by c
 ## Controls and frame rate
 
 - Move the pointer with the left stick. Pan the camera with the right stick or a two-finger drag.
-- D-pad Up and Down select control groups 1 and 2. With units selected, hold R and press Up or Down to assign them to a group. D-pad Left orders Guard. Hold D-pad Right and click the terrain to set waypoints.
-- A and B act as the left and right mouse buttons. X deploys and Y toggles alliances. L and R act as Shift and Ctrl, ZL and ZR act as Tab and Space, and `+` and `−` act as Escape and F10. Press `+` to skip a cutscene.
+- D-pad Left selects the same type, Up deploys, Right orders Guard, and holding Down enters Planning Mode.
+- A and B act as the left and right mouse buttons. X and Y toggle Sell and Repair. Hold L to speed up the pointer. R+A/B force attack or move, and R+X/Y order Scatter or Guard. With units selected, use ZL+A/B/X/Y to assign groups 1–4 and ZR+A/B/X/Y to select them. Plus and Minus send Escape and F10. Press Plus to skip a cutscene.
 - USB keyboards work in docked mode. A USB mouse also works in handheld mode. Selecting a text field opens the system keyboard.
 - Matches display at up to 30 FPS by default. Enable **Options → Display → High Refresh Rate in Battle** to raise the limit to 60 FPS.
 

@@ -4,32 +4,28 @@
 #include "perf.h"
 
 #define PERF_THREADS 64
-#define PERF_CORES 4
 
 typedef struct {
     Handle handle;
     u64 id;
     char name[24];
-    u64 ticks[PERF_CORES];
+    u64 ticks;
     bool valid;
 } PerfThread;
 
 static Mutex registry_lock;
 static PerfThread threads[PERF_THREADS];
-static u64 retired[PERF_CORES];
+static u64 retired;
 static u64 previous_poll;
 static unsigned dropped_threads;
 extern void platform_perf_log(const char *message);
 
-static Result read_ticks(Handle handle, u64 ticks[PERF_CORES]) {
-    Result result = 0;
+/* Atmosphere does not accumulate past thread time for individual cores. */
+static Result read_ticks(Handle handle, u64 *ticks)
+{
     InfoType kind = hosversionAtLeast(13, 0, 0)
         ? InfoType_ThreadTickCount : InfoType_ThreadTickCountDeprecated;
-    for (unsigned core = 0; core < PERF_CORES; ++core) {
-        Result rc = svcGetInfo(&ticks[core], kind, handle, core);
-        if (R_FAILED(rc)) result = rc;
-    }
-    return result;
+    return svcGetInfo(ticks, kind, handle, TickCountInfo_Total);
 }
 
 void platform_perf_thread_enter(const char *name) {
@@ -41,7 +37,7 @@ void platform_perf_thread_enter(const char *name) {
         *slot = (PerfThread){.handle = handle};
         svcGetThreadId(&slot->id, handle);
         snprintf(slot->name, sizeof(slot->name), "%s", name);
-        slot->valid = R_SUCCEEDED(read_ticks(handle, slot->ticks));
+        slot->valid = R_SUCCEEDED(read_ticks(handle, &slot->ticks));
         mutexUnlock(&registry_lock);
         return;
     }
@@ -62,13 +58,12 @@ void platform_perf_thread_name(const char *name) {
 }
 
 // The caller holds registry_lock, including across the close transaction.
-static void retire_thread(Handle handle, const u64 ticks[PERF_CORES], bool valid) {
+static void retire_thread(Handle handle, u64 ticks, bool valid) {
     for (unsigned i = 0; i < PERF_THREADS; ++i) {
         PerfThread *slot = &threads[i];
         if (slot->handle != handle) continue;
-        if (valid && slot->valid) {
-            for (unsigned core = 0; core < PERF_CORES; ++core)
-                retired[core] += ticks[core] - slot->ticks[core];
+        if (valid && slot->valid && ticks >= slot->ticks) {
+            retired += ticks - slot->ticks;
         }
         *slot = (PerfThread){0};
         break;
@@ -77,8 +72,8 @@ static void retire_thread(Handle handle, const u64 ticks[PERF_CORES], bool valid
 
 void platform_perf_thread_close(unsigned handle) {
     mutexLock(&registry_lock);
-    u64 ticks[PERF_CORES] = {0};
-    bool valid = R_SUCCEEDED(read_ticks(handle, ticks));
+    u64 ticks = 0;
+    bool valid = R_SUCCEEDED(read_ticks(handle, &ticks));
     retire_thread(handle, ticks, valid);
     mutexUnlock(&registry_lock);
 }
@@ -89,8 +84,8 @@ Result __wrap_threadClose(Thread *thread) {
     // Keeping the lock prevents a concurrent poll from advancing the baseline.
     mutexLock(&registry_lock);
     Handle handle = thread->handle;
-    u64 ticks[PERF_CORES] = {0};
-    bool valid = R_SUCCEEDED(read_ticks(handle, ticks));
+    u64 ticks = 0;
+    bool valid = R_SUCCEEDED(read_ticks(handle, &ticks));
     Result result = __real_threadClose(thread);
     if (R_SUCCEEDED(result)) retire_thread(handle, ticks, valid);
     mutexUnlock(&registry_lock);
@@ -130,10 +125,10 @@ void platform_perf_poll(void) {
     if (!previous_poll) {
         previous_poll = now;
         mutexLock(&registry_lock);
-        memset(retired, 0, sizeof(retired));
+        retired = 0;
         for (unsigned i = 0; i < PERF_THREADS; ++i) {
             if (threads[i].handle)
-                threads[i].valid = R_SUCCEEDED(read_ticks(threads[i].handle, threads[i].ticks));
+                threads[i].valid = R_SUCCEEDED(read_ticks(threads[i].handle, &threads[i].ticks));
         }
         mutexUnlock(&registry_lock);
         return;
@@ -144,27 +139,25 @@ void platform_perf_poll(void) {
     u64 started = armGetSystemTick();
     char lines[PERF_THREADS][320];
     unsigned count = 0, failures = 0, dropped;
-    u64 totals[PERF_CORES] = {0};
     mutexLock(&registry_lock);
-    memcpy(totals, retired, sizeof(totals));
-    memset(retired, 0, sizeof(retired));
+    u64 total = retired;
+    retired = 0;
     dropped = dropped_threads;
     for (unsigned i = 0; i < PERF_THREADS; ++i) {
         PerfThread *slot = &threads[i];
         if (!slot->handle) continue;
-        u64 ticks[PERF_CORES] = {0}, delta[PERF_CORES] = {0};
-        Result tick_rc = read_ticks(slot->handle, ticks);
-        bool sampled = slot->valid && R_SUCCEEDED(tick_rc);
+        u64 ticks = 0;
+        Result tick_rc = read_ticks(slot->handle, &ticks);
+        bool sampled = slot->valid && R_SUCCEEDED(tick_rc) && ticks >= slot->ticks;
+        u64 delta = 0;
         if (sampled) {
-            for (unsigned core = 0; core < PERF_CORES; ++core) {
-                delta[core] = ticks[core] - slot->ticks[core];
-                totals[core] += delta[core];
-            }
+            delta = ticks - slot->ticks;
+            total += delta;
         } else {
             ++failures;
         }
         slot->valid = R_SUCCEEDED(tick_rc);
-        memcpy(slot->ticks, ticks, sizeof(ticks));
+        slot->ticks = ticks;
         s32 preferred = -1, priority = -1;
         u64 mask = 0;
         Result mask_rc = svcGetThreadCoreMask(&preferred, &mask, slot->handle);
@@ -172,10 +165,9 @@ void platform_perf_poll(void) {
         double scale = 100.0 / (double)elapsed;
         snprintf(lines[count++], sizeof(lines[0]),
             "Thread id=%llu role=%s priority=%d preferred=%d affinity=%#llx "
-            "cpu_pct_by_core=[%.2f,%.2f,%.2f,%.2f] valid=%u rc=%#x/%#x/%#x",
+            "cpu_pct_one_core=%.2f valid=%u rc=%#x/%#x/%#x",
             (unsigned long long)slot->id, slot->name, priority, preferred,
-            (unsigned long long)mask, delta[0] * scale, delta[1] * scale,
-            delta[2] * scale, delta[3] * scale, sampled,
+            (unsigned long long)mask, delta * scale, sampled,
             tick_rc, mask_rc, priority_rc);
     }
     mutexUnlock(&registry_lock);
@@ -183,10 +175,9 @@ void platform_perf_poll(void) {
     double scale = 100.0 / (double)elapsed;
     snprintf(line, sizeof(line),
         "Thread window wall_ms=%.2f tracked=%u failures=%u dropped=%u "
-        "cpu_pct_by_core=[%.2f,%.2f,%.2f,%.2f] "
-        "coverage=main+wrapped_threadCreate includes_retired=true",
+        "cpu_pct_one_core=%.2f coverage=main+wrapped_threadCreate includes_retired=true",
         (double)elapsed * 1000.0 / armGetSystemTickFreq(), count, failures, dropped,
-        totals[0] * scale, totals[1] * scale, totals[2] * scale, totals[3] * scale);
+        total * scale);
     platform_perf_log(line);
     for (unsigned i = 0; i < count; ++i) platform_perf_log(lines[i]);
     report_clocks();
