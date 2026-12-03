@@ -64,18 +64,25 @@ pub(crate) fn preflight_recalc(
     } else {
         &rules.ai_slave_miner_number
     };
-    refinery_counts
-        .get(difficulty.table_index())
-        .ok_or(RecalcPreflightError::MissingRefineryDifficulty)?;
+    // game.exe reads no refinery count (`ra2_extra_refineries`).
+    if !rules.ra2() {
+        refinery_counts
+            .get(difficulty.table_index())
+            .ok_or(RecalcPreflightError::MissingRefineryDifficulty)?;
+    }
 
-    let defense_counts = defense_counts_override(rules, profile, side_index)
-        .or_else(|| rules.side_base_defense_counts(side_index))
-        .or(match side_index {
-            0 => Some(&rules.allied_base_defense_counts[..]),
-            1 => Some(&rules.soviet_base_defense_counts[..]),
-            2 => Some(&rules.third_base_defense_counts[..]),
-            _ => None,
-        });
+    let defense_counts = if rules.ra2() {
+        Some(ra2_base_defense_counts(rules, side_index))
+    } else {
+        defense_counts_override(rules, profile, side_index)
+            .or_else(|| rules.side_base_defense_counts(side_index))
+            .or(match side_index {
+                0 => Some(&rules.allied_base_defense_counts[..]),
+                1 => Some(&rules.soviet_base_defense_counts[..]),
+                2 => Some(&rules.third_base_defense_counts[..]),
+                _ => None,
+            })
+    };
     if defense_counts.is_some_and(|counts| counts.get(difficulty.table_index()).is_none()) {
         return Err(RecalcPreflightError::MissingDefenseDifficulty);
     }
@@ -236,7 +243,9 @@ pub(crate) fn recalc_base_plan(
         super_weapons,
     );
     let has_harvester = first_owner_compatible_harvester(rules, country.owner_bit()).is_some();
-    let duplicate_count = if has_harvester {
+    let duplicate_count = if rules.ra2() {
+        ra2_extra_refineries(difficulty)
+    } else if has_harvester {
         rules.ai_extra_refineries[difficulty.table_index()]
     } else {
         rules.ai_slave_miner_number[difficulty.table_index()].wrapping_sub(1)
@@ -315,16 +324,10 @@ pub(crate) fn recalc_base_plan(
     // campaign GameOptions never turn SuperWeapons off (`match_bootstrap`
     // copies only GameSpeed and BuildOffAlly), so `super_weapons` is already
     // true there.
-    let mut defense_count = match defense_counts_override(rules, profile, side_index)
-        .or_else(|| rules.side_base_defense_counts(side_index))
-    {
-        Some(counts) => counts.get(difficulty.table_index()).copied().unwrap_or(0),
-        None => match side_index {
-            0 => rules.allied_base_defense_counts[difficulty.table_index()],
-            1 => rules.soviet_base_defense_counts[difficulty.table_index()],
-            2 => rules.third_base_defense_counts[difficulty.table_index()],
-            _ => 0,
-        },
+    let mut defense_count = if rules.ra2() {
+        ra2_base_defense_counts(rules, side_index)[difficulty.table_index()]
+    } else {
+        yr_base_defense_count(rules, profile, side_index, difficulty)
     };
     // Ares 3.0 HouseClass_GenerateAIBuildList_PadWithN1 10023B30 (hook
     // 0x00505CF1, reached only past the `jle` at 0x00505CEB, so only with a
@@ -362,6 +365,43 @@ fn planning_repeats(candidate: &ObjectType, rules: &RuleSet) -> usize {
     } else {
         1
     }
+}
+
+/// gamemd's base defense count, Ares' side list first.
+fn yr_base_defense_count(
+    rules: &RuleSet,
+    profile: AiProfile,
+    side_index: i32,
+    difficulty: HouseDifficulty,
+) -> i32 {
+    match defense_counts_override(rules, profile, side_index)
+        .or_else(|| rules.side_base_defense_counts(side_index))
+    {
+        Some(counts) => counts.get(difficulty.table_index()).copied().unwrap_or(0),
+        None => match side_index {
+            0 => rules.allied_base_defense_counts[difficulty.table_index()],
+            1 => rules.soviet_base_defense_counts[difficulty.table_index()],
+            2 => rules.third_base_defense_counts[difficulty.table_index()],
+            _ => 0,
+        },
+    }
+}
+
+/// game.exe's base defense counts (`0x004EF8B5`, `0x004EFFDD..0x004EFFF3`):
+/// `SovietBaseDefenseCounts=` for side 1, `AlliedBaseDefenseCounts=` for
+/// every other side.
+fn ra2_base_defense_counts(rules: &RuleSet, side_index: i32) -> &[i32] {
+    if side_index == 1 {
+        &rules.soviet_base_defense_counts
+    } else {
+        &rules.allied_base_defense_counts
+    }
+}
+
+/// game.exe's extra refineries (`0x004EFD7A..0x004EFD88`): `2 - difficulty`,
+/// read from no key, harvester or not.
+fn ra2_extra_refineries(difficulty: HouseDifficulty) -> i32 {
+    2 - difficulty.table_index() as i32
 }
 
 fn recalc_candidate_allowed(
@@ -560,6 +600,53 @@ mod tests {
             .iter()
             .map(|node| node.type_or_control)
             .collect()
+    }
+
+    /// game.exe's plan (`0x004EF890`) inserts `2 - difficulty` extra
+    /// refineries whatever `AIExtraRefineries=` says (`0x004EFD7A..
+    /// 0x004EFD88`) and counts a side other than 1 as Allied
+    /// (`0x004EFFDD..0x004EFFF3`): no `ThirdBaseDefenseCounts=`.
+    #[test]
+    fn ra2_plans_two_minus_difficulty_refineries_and_allied_defenses_for_side_two() {
+        let mut rules = planner_rules(
+            "HARV",
+            "Americans,Russians,YuriCountry",
+            "0,0,0",
+            "1,1,1",
+            "0,0,0",
+            "0,0,0",
+            "3,3,3",
+            "",
+            "",
+        );
+        let reference = rules.object("REF").unwrap().base_plan_type_index;
+        let counts = |rules: &RuleSet, difficulty| {
+            let (plan, _) = generated_values(rules, "YuriCountry", 2, difficulty, 7);
+            let values = values(&plan);
+            let count = |value| values.iter().filter(|&&node| node == value).count();
+            (count(reference), count(-1))
+        };
+        assert_eq!(counts(&rules, HouseDifficulty::Hard), (1, 3));
+        rules.set_ra2_for_test(true);
+        assert_eq!(counts(&rules, HouseDifficulty::Hard), (3, 0));
+        assert_eq!(counts(&rules, HouseDifficulty::Easy), (1, 0));
+    }
+
+    /// game.exe's FirstBuildableFromArray (`0x004EF600`) refuses a type
+    /// whose super weapon the shell turned off even when it is `[AI]
+    /// BuildTech=`, which gamemd lets through.
+    #[test]
+    fn ra2_lets_no_build_tech_super_weapon_through_with_super_weapons_off() {
+        let mut rules = basic_rules(
+            "",
+            "[TECH]\nSuperWeapon=SW\n[SuperWeaponTypes]\n0=SW\n[SW]\nDisableableFromShell=yes\n",
+        );
+        let tech = rules.object("TECH").unwrap().clone();
+        let country = CountryBuildMasks::for_country(&rules, "Americans");
+        assert!(candidate_allowed(&tech, country, 0, false, &rules));
+        rules.set_ra2_for_test(true);
+        assert!(!candidate_allowed(&tech, country, 0, false, &rules));
+        assert!(candidate_allowed(&tech, country, 0, true, &rules));
     }
 
     /// A defense count past VERA's bound inserts only the bound: one more
