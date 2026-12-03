@@ -48,13 +48,16 @@ fn render_side_dialog_art(
     )
 }
 
-/// VERA's neutral dialog background. The selected mod can supply the image
-/// and its palette. The fallback is Red Alert 2's original pair, which uses
-/// a different palette from the regular mode-2 background.
+/// The atlas label of Red Alert 2's neutral dialog art ([`render_ra2_dialog_art`]).
+const RA2_DIALOG_LABEL: &str = "pudlgbgn.shp#ra2";
+
+/// VERA's neutral dialog background, and RA2 Mode's no-session one
+/// ([`mode_two_dialog_labels`]). The selected mod can supply the image and its
+/// palette. The fallback is Red Alert 2's original pair, which uses a different
+/// palette from the regular mode-2 background.
 fn render_ra2_dialog_art(assets: &AssetManager) -> Option<ChromePiece> {
     const SHAPE: &str = "PUDLGBGN.SHP";
     const PALETTE: &str = "DIALOG.PAL";
-    const LABEL: &str = "pudlgbgn.shp#ra2";
     let stock = assets.archive_with_source("ra2.mix -> local.mix");
     let palette = mod_art_candidates(assets, PALETTE)
         .find_map(|candidate| Palette::from_bytes(candidate.bytes).ok())
@@ -62,23 +65,32 @@ fn render_ra2_dialog_art(assets: &AssetManager) -> Option<ChromePiece> {
     mod_art_candidates(assets, SHAPE)
         .find_map(|candidate| {
             let shape = decode_ui_shp(candidate.bytes).ok()?;
-            let art = shp_piece(&shape, LABEL, &palette, 0).ok()?;
+            let art = shp_piece(&shape, RA2_DIALOG_LABEL, &palette, 0).ok()?;
             log::debug!("UI art {SHAPE} from {}", candidate.source);
             Some(art)
         })
         .or_else(|| {
             let shp = ShpFile::from_bytes(stock?.1.get_by_name(SHAPE)?).ok()?;
-            shp_piece(&shp, LABEL, &palette, 0).ok()
+            shp_piece(&shp, RA2_DIALOG_LABEL, &palette, 0).ok()
         })
 }
 
 /// The atlas label of each mode-2 dialog background slot: the stock art, or
 /// for the three side slots the rendered side pair. The no-session slot 0
-/// (`0x62225F`) is not patched and keeps `PUDLGBGN`.
-fn mode_two_dialog_labels(side_art: Option<&str>) -> [String; 4] {
-    std::array::from_fn(|slot| match side_art {
-        Some(label) if slot > 0 => label.to_owned(),
-        _ => format!("{}#0", MODE_TWO_DIALOG_ART[slot].0.to_ascii_lowercase()),
+/// (`0x62225F`) is not patched and keeps `PUDLGBGN`, except for `ra2_art`: RA2
+/// Mode with Red Alert 2's own pair loaded. That mode reads Red Alert 2's
+/// archives first, so the stock pair would put Red Alert 2's `PUDLGBGN.SHP`
+/// under `DIALOGN.PAL`, which only Yuri's Revenge ships: Red Alert 2's picture
+/// in Yuri's Revenge's colours. Each side slot's pair is one edition's either
+/// way.
+fn mode_two_dialog_labels(side_art: Option<&str>, ra2_art: bool) -> [String; 4] {
+    let neutral_art = ra2_art.then_some(RA2_DIALOG_LABEL);
+    std::array::from_fn(|slot| {
+        let art = if slot == 0 { neutral_art } else { side_art };
+        art.map_or_else(
+            || format!("{}#0", MODE_TWO_DIALOG_ART[slot].0.to_ascii_lowercase()),
+            str::to_owned,
+        )
     })
 }
 
@@ -369,6 +381,7 @@ impl SkirmishShellChromeAtlas {
     /// Original mode-2 paint (`621E90`, branch `6221D1`) selects neutral art
     /// outside a session, otherwise the scenario's side. Missing selected art or
     /// palette skips the SHP; it does not borrow another side's background.
+    /// RA2 Mode's neutral art is Red Alert 2's ([`mode_two_dialog_labels`]).
     pub fn mode_two_dialog_background(
         &self,
         side: Option<SidebarTheme>,
@@ -562,8 +575,10 @@ pub fn build_skirmish_shell_chrome_atlas(
             art.push(piece);
             label
         });
+    let ra2_dialog_art = render_ra2_dialog_art(assets);
+    let ra2_dialog_art_loaded = ra2_dialog_art.is_some();
     art.push_or(
-        render_ra2_dialog_art(assets),
+        ra2_dialog_art,
         "PUDLGBGN.SHP from ra2.mix -> local.mix",
         Need::Optional,
     );
@@ -797,9 +812,12 @@ pub fn build_skirmish_shell_chrome_atlas(
             .collect(),
         lower_side_640_lwscrns: first("lwscrns.shp"),
         lower_side_large_lwscrnl: first("lwscrnl.shp"),
-        mode_two_dialog_backgrounds: mode_two_dialog_labels(side_dialog_art.as_deref())
-            .map(|label| labels.get(&label)),
-        ra2_dialog_background: get("pudlgbgn.shp#ra2"),
+        mode_two_dialog_backgrounds: mode_two_dialog_labels(
+            side_dialog_art.as_deref(),
+            ra2_dialog_art_loaded && crate::util::ra2_launch::enabled(),
+        )
+        .map(|label| labels.get(&label)),
+        ra2_dialog_background: get(RA2_DIALOG_LABEL),
         button_up_left_30: get("bue_li30.pcx"),
         button_up_mid_30: get("bue_mi30.pcx"),
         button_up_right_30: get("bue_ri30.pcx"),
@@ -1273,20 +1291,44 @@ mod tests {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
         };
-        let stock = super::mode_two_dialog_labels(None);
+        let stock = super::mode_two_dialog_labels(None, false);
         assert_eq!(stock[1], "pudlgbga.shp#0");
         for missing in [("NOSUCH.SHP", "DIALOG.PAL"), ("PUDLGBGA.SHP", "NOSUCH.PAL")] {
             assert!(super::render_side_dialog_art(&assets, missing).is_none());
         }
         let side = super::render_side_dialog_art(&assets, ("PUDLGBGA.SHP", "DIALOGY.PAL"))
             .expect("a stock SHP under another palette renders");
-        let labels = super::mode_two_dialog_labels(Some(&side.label));
+        let labels = super::mode_two_dialog_labels(Some(&side.label), false);
         assert_eq!(labels[0], stock[0]);
         assert_eq!(
             labels[1..],
             [side.label.clone(), side.label.clone(), side.label]
         );
         assert_ne!(labels[1], stock[1]);
+    }
+
+    /// RA2 Mode reads Red Alert 2's `PUDLGBGN.SHP`, but only Yuri's Revenge
+    /// ships `DIALOGN.PAL`: there the no-session slot draws Red Alert 2's own
+    /// pair once that has loaded. The side slots keep theirs.
+    #[test]
+    fn ra2_mode_draws_red_alert_2s_own_neutral_dialog_art() {
+        assert_eq!(
+            super::mode_two_dialog_labels(None, true),
+            [
+                super::RA2_DIALOG_LABEL,
+                "pudlgbga.shp#0",
+                "pudlgbgs.shp#0",
+                "pudlgbgy.shp#0"
+            ]
+        );
+        assert_eq!(
+            super::mode_two_dialog_labels(Some("side"), true),
+            [super::RA2_DIALOG_LABEL, "side", "side", "side"]
+        );
+        assert_eq!(
+            super::mode_two_dialog_labels(Some("side"), false),
+            ["pudlgbgn.shp#0", "side", "side", "side"]
+        );
     }
 
     #[test]
