@@ -19,7 +19,7 @@ impl WolCapture {
             && self.phase == WolPhase::Loading
             && state.frontend.screen == GameScreen::Loading
         {
-            self.complete_peer_loading(&mut state.frontend, &mut state.match_state.session, frame)?;
+            self.complete_peer_loading(&mut state.loading, &mut state.match_state.session, frame)?;
         }
         match self.phase {
             WolPhase::Main
@@ -28,6 +28,7 @@ impl WolCapture {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
@@ -608,6 +609,7 @@ impl WolCapture {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             crate::app::shell_rules::active_rules(
@@ -1157,7 +1159,7 @@ impl WolCapture {
                     ensure!(
                         self.exit_consumed
                             && state.match_state.session_mode() == SessionMode::Wol
-                            && state.frontend.loading_session.is_none()
+                            && !state.loading.is_loading()
                             && state.match_state.scenario_exit.is_none()
                             && state.frontend.multiplayer_setup.is_none()
                             && state.frontend.network_setup_protocol.is_none(),
@@ -2353,6 +2355,7 @@ impl WolCapture {
                         .context("a two-player map")?;
                     crate::app::shell_network_setup::commit_map_selection(
                         state.config.game_config(),
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &state.shell_layout,
                         &state.maps,

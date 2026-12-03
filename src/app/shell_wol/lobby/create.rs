@@ -2,6 +2,7 @@
 //! record and its ExInfo, a room's republished limits, and the leave before
 //! a create.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_wol::service::WolServiceRequest;
 use crate::app::{App, AppState};
 use crate::ui::wol_lobby::*;
@@ -343,6 +344,7 @@ pub(super) fn leave_then_create(
 /// (`0x0078AC10`'s 0x62B tail), focus on the chat edit. The Buddy List
 /// runner takes its stop path back to `0x116`.
 pub(super) fn create_ended(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -356,6 +358,7 @@ pub(super) fn create_ended(
 ) {
     if buddy_runner(frontend.wol.as_ref()) {
         super::buddy::stopped(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,

@@ -21,6 +21,7 @@ use vera20k_gui::{DialogId, DialogKind, Gui, InputEvent, NodeKind, Prop, UiEvent
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
@@ -101,6 +102,7 @@ impl Action {
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -112,7 +114,6 @@ impl Action {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     InGameMenuState::Closed,
                 )
             }
@@ -125,6 +126,7 @@ impl Action {
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -136,7 +138,6 @@ impl Action {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     InGameMenuState::AbortConfirm,
                 )
             }
@@ -150,6 +151,7 @@ impl Action {
                     &state.config,
                     &state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -161,7 +163,6 @@ impl Action {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     ModalOutcome::LeaveMatch { destruct: false },
                 )
             }
@@ -217,6 +218,7 @@ impl Buttons {
     fn for_state<R>(
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
@@ -231,6 +233,7 @@ impl Buttons {
         match crate::app::input::precedence::input_layer(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
@@ -545,6 +548,7 @@ pub(crate) enum CardEvent {
 pub(crate) fn handle_event<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -561,6 +565,7 @@ pub(crate) fn handle_event<R>(
     let Some(buttons) = Buttons::for_state(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

@@ -2,6 +2,7 @@
 //!
 //! Extracted from app.rs for file-size limits.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_runtime::sim_host::SimWrite;
 use std::collections::{BTreeMap, HashMap};
 
@@ -161,6 +162,7 @@ pub(crate) fn install_world_presentation(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
@@ -294,11 +296,7 @@ pub(crate) fn install_world_presentation(
             .sim_runtime
             .runtime()
             .map_or(-1, |runtime| runtime.simulation.session().scenario_side());
-        let pair = process_assets.side_dialog_background(side);
-        if frontend.shell_dialog_background != pair {
-            frontend.shell_dialog_background = pair;
-            frontend.skirmish_shell_chrome = None;
-        }
+        shell_art.use_dialog_background(process_assets.side_dialog_background(side));
     }
     // GAME.FNT is process artwork, so retain the established process fallback
     // when optional font preparation did not produce a replacement, and keep
@@ -619,7 +617,7 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
         }
         crate::app::loading::pump::clear_loading_state(
             &mut state.renderer,
-            &mut state.frontend,
+            &mut state.loading,
             &mut state.process_assets,
         );
         crate::app::App::start_fullscreen_movie(
@@ -686,7 +684,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     crate::app::telemetry_capture::reset_observation(&mut state.diag, &mut state.match_state);
     crate::app::loading::pump::clear_loading_state(
         &mut state.renderer,
-        &mut state.frontend,
+        &mut state.loading,
         &mut state.process_assets,
     );
 
@@ -784,6 +782,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.platform,
         &state.config,
         &mut state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.match_state,
         rules_source,
@@ -1144,12 +1143,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // the in-game menu or a network dialog opens: the menu's opening
             // (`App::enter_in_game_menu_state`) and the frame loop build it
             // again then, and the shell's return to its page builds it as
-            // every entry does (`App::ensure_skirmish_shell_chrome`).
-            state.frontend.skirmish_shell_chrome = None;
-            // The main menu's chrome atlas likewise: the first shell screen
-            // after the match builds it again
-            // (`App::ensure_main_menu_shell_chrome`).
-            state.frontend.main_menu_shell_chrome = None;
+            // every entry does (`App::ensure_skirmish_shell_chrome`). The main
+            // menu's chrome atlas likewise: the first shell screen after the
+            // match builds it again (`App::ensure_main_menu_shell_chrome`).
+            state.shell_art.release_chrome();
             // VERA: the picture behind the match's menus, which the match
             // keeps until it retires (`App::retire_finished_scenario`).
             let rules = crate::app::shell_rules::active_rules(
@@ -1162,7 +1159,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             );
             crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
                 &state.renderer,
-                &mut state.frontend,
+                &mut state.shell_art,
                 &state.shell_layout,
                 &state.match_state,
                 rules,

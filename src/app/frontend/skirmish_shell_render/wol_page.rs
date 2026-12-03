@@ -5,6 +5,7 @@
 
 use super::gui_paint::{ButtonArt, GuiStyle, HostRows, paint_gui_styled};
 use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::match_runtime::state::MatchState;
@@ -38,15 +39,17 @@ fn side(
 /// (`0x006221D1`) picks the neutral background in the shell and the
 /// scenario side's in a match.
 fn paint_box(
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     dialog: RectPx,
 ) -> WolLobbyPaint {
-    paint_box_on(frontend, match_state, rules, dialog, SCALE)
+    paint_box_on(shell_art, frontend, match_state, rules, dialog, SCALE)
 }
 
 fn paint_box_on(
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -54,7 +57,7 @@ fn paint_box_on(
     scale: ShellScale,
 ) -> WolLobbyPaint {
     let mut paint = WolLobbyPaint::default();
-    let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() else {
+    let Some(atlas) = shell_art.skirmish_chrome() else {
         return paint;
     };
     paint.controls = shell_paint::paint_modal_sprites(
@@ -81,6 +84,7 @@ fn extend(paint: &mut WolLobbyPaint, widgets: HudPaint) {
 fn paint_widget_box(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
@@ -91,7 +95,7 @@ fn paint_widget_box(
     text_of: &dyn Fn(i32) -> Option<String>,
     rows_of: &dyn Fn(i32) -> Option<HostRows>,
 ) -> WolLobbyPaint {
-    let mut paint = paint_box(frontend, match_state, rules, rect);
+    let mut paint = paint_box(shell_art, frontend, match_state, rules, rect);
     let c = dialogs;
     let Some(root) = c.root_in(dialog) else {
         return paint;
@@ -106,7 +110,7 @@ fn paint_widget_box(
         paint_gui_styled(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -132,6 +136,7 @@ fn rows(lines: &[LanChatLine]) -> HostRows {
 fn paint_surrender_box(
     ime: &ImeState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
@@ -140,7 +145,7 @@ fn paint_surrender_box(
 ) -> WolLobbyPaint {
     use crate::app::input::surrender::{self, BODY, SurrenderButton};
     let layout = surrender::layout(renderer, &frontend.screen);
-    let mut paint = paint_box(frontend, match_state, rules, layout.dialog);
+    let mut paint = paint_box(shell_art, frontend, match_state, rules, layout.dialog);
     let Some(root) = surrender::root(&match_state.match_presentation) else {
         return paint;
     };
@@ -176,7 +181,7 @@ fn paint_surrender_box(
         paint_gui_styled(
             ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -194,6 +199,7 @@ fn paint_surrender_box(
 pub(crate) fn paint_wol_page_dialog(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
@@ -207,6 +213,7 @@ pub(crate) fn paint_wol_page_dialog(
     paint_widget_box(
         ime,
         bit_font,
+        shell_art,
         frontend,
         dialogs,
         match_state,
@@ -224,6 +231,7 @@ pub(crate) fn paint_wol_page_dialog(
 pub(crate) fn paint_wol_page_received(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
@@ -237,6 +245,7 @@ pub(crate) fn paint_wol_page_received(
     paint_widget_box(
         ime,
         bit_font,
+        shell_art,
         frontend,
         dialogs,
         match_state,
@@ -255,6 +264,7 @@ pub(crate) fn paint_wol_page_received(
 pub(crate) fn paint_wol_add_buddy(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
@@ -266,6 +276,7 @@ pub(crate) fn paint_wol_add_buddy(
     paint_widget_box(
         ime,
         bit_font,
+        shell_art,
         frontend,
         dialogs,
         match_state,
@@ -285,6 +296,7 @@ pub(crate) fn paint_wol_add_buddy(
 pub(crate) fn paint_wol_verify(
     ime: &ImeState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
@@ -295,7 +307,7 @@ pub(crate) fn paint_wol_verify(
 ) -> WolLobbyPaint {
     if let Some(message) = &verify.mismatch {
         let mut paint = WolLobbyPaint::default();
-        let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() else {
+        let Some(atlas) = shell_art.skirmish_chrome() else {
             return paint;
         };
         let parts = crate::app::shell_network_setup::verify_mismatch_parts(&renderer.gpu, message);
@@ -311,7 +323,7 @@ pub(crate) fn paint_wol_verify(
         let draw = super::paint_shell_box(
             ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -327,7 +339,14 @@ pub(crate) fn paint_wol_verify(
         return paint;
     }
     let scale = layout.scale;
-    let mut paint = paint_box_on(frontend, match_state, rules, layout.dialog, scale);
+    let mut paint = paint_box_on(
+        shell_art,
+        frontend,
+        match_state,
+        rules,
+        layout.dialog,
+        scale,
+    );
     let Some((gui, root)) = verify.widgets() else {
         return paint;
     };
@@ -367,7 +386,7 @@ pub(crate) fn paint_wol_verify(
                     paint_gui_styled(
                         ime,
                         &renderer.bit_font,
-                        frontend,
+                        shell_art,
                         dialogs,
                         rules,
                         strings,
@@ -403,6 +422,7 @@ pub(crate) struct SurrenderDraw {
 pub(crate) fn surrender_draw(
     ime: &ImeState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
@@ -428,6 +448,7 @@ pub(crate) fn surrender_draw(
     let paint = paint_surrender_box(
         ime,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         match_state,
@@ -480,6 +501,7 @@ impl SurrenderDraw {
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         renderer: &'a RendererState,
+        shell_art: &'a ShellArt,
         frontend: &'a FrontendState,
     ) {
         let batch = &renderer.batch_renderer;
@@ -487,8 +509,7 @@ impl SurrenderDraw {
             renderer.render_width(&frontend.screen),
             renderer.render_height(&frontend.screen),
         );
-        if let (Some((buffer, count)), Some(atlas)) =
-            (&self.controls, frontend.skirmish_shell_chrome.as_ref())
+        if let (Some((buffer, count)), Some(atlas)) = (&self.controls, shell_art.skirmish_chrome())
         {
             batch.draw_with_buffer_ui_passthrough(pass, &atlas.texture, buffer, *count);
         }

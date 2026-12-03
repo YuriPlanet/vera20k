@@ -488,6 +488,7 @@ impl App {
             MovieReturn::CampaignDefeat(defeat) => Self::open_campaign_replay_prompt(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,

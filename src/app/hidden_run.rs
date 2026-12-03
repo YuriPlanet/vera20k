@@ -13,6 +13,7 @@ use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::session::TacticalCaptureSession;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::map_picture::session::MapPictureSession;
 use crate::app::match_runtime::state::MatchState;
@@ -140,6 +141,7 @@ impl HiddenRun {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &mut MatchState,
         rules_source: crate::app::shell_rules::RulesSource,
@@ -154,6 +156,7 @@ impl HiddenRun {
                 config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
                 match_state,
                 rules_source,

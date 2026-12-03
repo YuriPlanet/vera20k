@@ -526,6 +526,7 @@ pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
                 &state.config,
                 &mut state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -538,7 +539,6 @@ pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 id,
                 right,
             )

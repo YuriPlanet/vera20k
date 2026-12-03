@@ -550,6 +550,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
         match crate::app::loading::pump::present_saved_game_loading(
             &mut state.platform,
             &mut state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &state.movie_player,
             &state.movies,
@@ -602,6 +603,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.saved_games,
             &mut state.dialogs,
@@ -614,7 +616,6 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             path,
             result,
         );
@@ -642,6 +643,7 @@ pub(crate) fn try_load_save_file(
     if let Err(error) = crate::app::loading::pump::present_saved_game_loading(
         &mut state.platform,
         &mut state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &state.movie_player,
         &state.movies,

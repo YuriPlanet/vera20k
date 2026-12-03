@@ -2,6 +2,7 @@
 //!
 //! Split from the presentation render path. Part of the app layer — may depend on everything.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::cursor::{
     CursorTargets, current_cursor_feedback_kind, cursor_id_for_feedback,
@@ -3306,6 +3307,7 @@ pub(crate) fn static_default_cursor(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
@@ -3315,6 +3317,7 @@ pub(crate) fn static_default_cursor(
     if !crate::app::state::use_software_cursor(
         platform,
         renderer,
+        shell_art,
         frontend,
         match_state,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
@@ -3358,6 +3361,7 @@ pub(crate) fn build_software_cursor_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
@@ -3368,6 +3372,7 @@ pub(crate) fn build_software_cursor_instances(
     if !crate::app::state::use_software_cursor(
         platform,
         renderer,
+        shell_art,
         frontend,
         match_state,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),

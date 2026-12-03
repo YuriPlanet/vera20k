@@ -6,6 +6,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::FamilyPage;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::{ShellExitThen, ShellSlideKind};
@@ -331,19 +332,22 @@ impl App {
     /// The score page `0x108` owns the result screen once its model is set
     /// and its art and the shell chrome exist; otherwise the result screen
     /// uses the asset-independent status card when retail score art is absent.
-    pub(super) fn score_shell_active(frontend: &FrontendState) -> bool {
+    pub(super) fn score_shell_active(shell_art: &ShellArt, frontend: &FrontendState) -> bool {
         matches!(frontend.screen, GameScreen::MissionResult { .. })
             && frontend.score_page.is_some()
             && frontend.score_art.is_some()
-            && frontend.main_menu_shell_chrome.is_some()
+            && shell_art.main_menu_chrome().is_some()
     }
 
     /// Campaign victories own the native StandaloneScore dialog `0x103`.
     /// This page has no Skirmish score-art dependency.
-    pub(super) fn campaign_score_shell_active(frontend: &FrontendState) -> bool {
+    pub(super) fn campaign_score_shell_active(
+        shell_art: &ShellArt,
+        frontend: &FrontendState,
+    ) -> bool {
         matches!(frontend.screen, GameScreen::MissionResult { .. })
             && frontend.campaign_score_page.is_some()
-            && frontend.main_menu_shell_chrome.is_some()
+            && shell_art.main_menu_chrome().is_some()
     }
 
     /// `ScoreDialog__Run` `0x005C9720` after a skirmish win or loss: the side
@@ -352,6 +356,7 @@ impl App {
     /// shell size and started SCORE.
     pub(crate) fn open_score_page(
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -363,7 +368,7 @@ impl App {
     ) {
         use crate::ui::score_shell::{ScorePage, ScoreTexts, format_elapsed, format_game_number};
         // The page draws the main menu's chrome, dropped for the match.
-        Self::ensure_main_menu_shell_chrome(renderer, frontend, process_assets);
+        Self::ensure_main_menu_shell_chrome(renderer, shell_art, frontend, process_assets);
         let texts = ScoreTexts {
             game: format_game_number(&model, &strings.text("TXT_GAME")),
             time: format_elapsed(&model, &strings.text("TXT_TIME_FORMAT_HOURS")),
@@ -736,7 +741,7 @@ impl App {
         state.match_state.input.zoom_level = 1.0;
         state.match_state.input.zoom_target = 1.0;
         // VERA: the match's menus' picture (`prepare_in_game_pictures`).
-        state.frontend.in_game_pictures = Default::default();
+        state.shell_art.release_in_game_pictures();
     }
 
     /// The main menu's chrome atlas: built at startup, dropped when a match
@@ -747,36 +752,18 @@ impl App {
     /// no frame tries again.
     pub(crate) fn ensure_main_menu_shell_chrome(
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
     ) -> bool {
-        if frontend.main_menu_shell_chrome.is_some() {
+        if shell_art.main_menu_chrome().is_some() {
             return true;
         }
         if frontend.main_menu_shell_error.is_some() {
             return false;
         }
-        let Some(assets) = process_assets.manager() else {
-            log::warn!(
-                "Could not prepare the main menu shell chrome: process asset manager is unavailable"
-            );
-            return false;
-        };
-        let started = crate::util::time::Instant::now();
-        let built = crate::render::main_menu_shell_chrome::build_main_menu_shell_chrome_atlas(
-            &renderer.gpu,
-            &renderer.batch_renderer,
-            assets,
-        );
-        match built {
-            Ok(atlas) => {
-                log::info!(
-                    "Main-menu shell chrome built in {:.0} ms",
-                    started.elapsed().as_secs_f64() * 1e3
-                );
-                frontend.main_menu_shell_chrome = Some(atlas);
-                true
-            }
+        match shell_art.ensure_main_menu_chrome(renderer, process_assets) {
+            Ok(ready) => ready,
             Err(error) => {
                 log::warn!("{error:#}");
                 frontend.main_menu_shell_error =
@@ -822,6 +809,7 @@ impl App {
             Self::enter_native_skirmish_from_single_player(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.maps,
@@ -880,6 +868,7 @@ impl App {
     pub(super) fn enter_native_skirmish_from_single_player(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         maps: &Maps,
@@ -894,7 +883,7 @@ impl App {
             && (maps.modes().is_empty() || maps.catalog().shell_maps().is_empty())
         {
             Self::open_shell_notice(
-                window, renderer, frontend,
+                window, renderer, shell_art, frontend,
                 dialogs, process_assets, strings, options_profile,
                 "No playable skirmish maps were found in this mod's client catalog. Check that the full mod folder was extracted.".into(),
             );
@@ -913,7 +902,7 @@ impl App {
         // Prepare dialog 0x102 from the process-lifetime MIX list before
         // destroying its 0x100 source. Active YR's FUN_00534E50 registers the
         // neutral pair on that shared list before the shell SHPs are loaded.
-        if !Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile)
+        if !Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile)
         {
             log::warn!("Skirmish shell chrome unavailable; retaining the Single Player shell");
             return;
@@ -1046,6 +1035,7 @@ impl App {
     pub(crate) fn open_launcher_options_dialog(
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1056,8 +1046,8 @@ impl App {
         // State 5 destroys `0xE2` (and its RA2TS static) before Options runs;
         // closing Options creates a new `0xE2` with its own entry slide.
         Self::destroy_current_shell_dialog(frontend, dialogs);
-        Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-        if frontend.skirmish_shell_chrome.is_none() {
+        Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+        if shell_art.skirmish_chrome().is_none() {
             frontend.main_menu_shell_error = Some(crate::i18n::tr("VERA:OptionsArtworkMissing"));
             platform.window.request_redraw();
             return;
@@ -1131,10 +1121,13 @@ impl App {
         labels
     }
 
-    pub(crate) fn native_launcher_options_active(frontend: &FrontendState) -> bool {
+    pub(crate) fn native_launcher_options_active(
+        shell_art: &ShellArt,
+        frontend: &FrontendState,
+    ) -> bool {
         frontend.screen == GameScreen::MainMenu
             && frontend.options_dialog.is_some()
-            && frontend.skirmish_shell_chrome.is_some()
+            && shell_art.skirmish_chrome().is_some()
     }
 
     /// Play an Options dialog's cues, then run its preview events in order;
@@ -1144,6 +1137,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &mut RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
@@ -1177,6 +1171,7 @@ impl App {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 maps,
                 match_state,
@@ -1252,6 +1247,7 @@ impl App {
             &mut state.platform,
             &state.config,
             &mut state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.maps,
             &mut state.match_state,
@@ -1287,6 +1283,7 @@ impl App {
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -1298,7 +1295,6 @@ impl App {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         result,
                     )
                 });
@@ -1312,6 +1308,7 @@ impl App {
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -1323,7 +1320,6 @@ impl App {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     dialog,
                     result,
                     None,
@@ -1345,6 +1341,7 @@ impl App {
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -1356,12 +1353,12 @@ impl App {
                             &mut state.audio,
                             &state.persistence,
                             &mut state.settings,
-                            &state.startup,
                             LauncherParentResult::Back,
                         );
                         crate::app::updater::open_check(
                             &state.platform.window,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.process_assets,
@@ -1381,6 +1378,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -1392,7 +1390,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         result: crate::ui::main_menu_dialogs::options::LauncherParentResult,
     ) {
         // The key page and VERA's Mods page are children of Options: closing
@@ -1412,6 +1409,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -1423,7 +1421,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             dialog,
             result,
             None,
@@ -1436,6 +1433,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -1447,7 +1445,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
         opened: crate::ui::main_menu_dialogs::options::LauncherOptionsPacked,
     ) {
@@ -1455,6 +1452,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -1466,7 +1464,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             dialog,
             LauncherParentResult::Back,
             Some(opened),
@@ -1523,6 +1520,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -1534,7 +1532,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
     ) {
         let Some(dialog) = frontend.options_dialog.take() else {
             return;
@@ -1543,6 +1540,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -1554,7 +1552,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             dialog,
             LauncherParentResult::Terminal,
             None,
@@ -1836,6 +1833,7 @@ impl App {
             &mut state.platform,
             &state.config,
             &mut state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.maps,
             &mut state.match_state,
@@ -1894,6 +1892,7 @@ impl App {
             Self::activate_mod_import_button(
                 &mut state.platform,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2007,6 +2006,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2018,6 +2018,7 @@ impl App {
             Purpose::UpdateProgress => crate::app::updater::cancel_download(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2031,6 +2032,7 @@ impl App {
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &mut state.match_state,
@@ -2046,6 +2048,7 @@ impl App {
             Purpose::ModFiles(which) => Self::answer_mod_files(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2061,6 +2064,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.movies,
                 &mut state.dialogs,
@@ -2074,6 +2078,7 @@ impl App {
             Purpose::ModMade(dir) => Self::answer_mod_made(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2092,6 +2097,7 @@ impl App {
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2110,6 +2116,7 @@ impl App {
                 0 => Self::open_add_mod(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -2118,6 +2125,7 @@ impl App {
                 2 => Self::open_append_import(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -2131,6 +2139,7 @@ impl App {
                 0 | 2 => Self::answer_mod_export(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -2194,6 +2203,7 @@ impl App {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -2205,7 +2215,6 @@ impl App {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
         );
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
@@ -2215,6 +2224,7 @@ impl App {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -2226,7 +2236,6 @@ impl App {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
         );
         if crate::app::input::precedence::route_page(
             &state.frontend,
@@ -2243,7 +2252,11 @@ impl App {
                 state.maps.catalog().shell_maps(),
                 state.maps.modes(),
             );
-            Self::teardown_skirmish_shell(&mut state.frontend, &mut state.dialogs);
+            Self::teardown_skirmish_shell(
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+            );
             state.frontend.multiplayer_shell_runtime.persist_snapshot();
         }
     }
@@ -2317,6 +2330,7 @@ impl App {
         use crate::app::frontend::shell_transition::{ShellExitStart, begin_shell_exit};
         match begin_shell_exit(
             &state.renderer,
+            &state.shell_art,
             &mut state.frontend,
             &state.movie_player,
             &state.movies,
@@ -2351,6 +2365,7 @@ impl App {
     pub(super) fn drive_shell_exit(state: &mut AppState) {
         if let Some(then) = crate::app::frontend::shell_transition::advance_shell_exit(
             &state.platform,
+            &state.shell_art,
             &mut state.frontend,
             &state.movie_player,
             &state.movies,
@@ -2508,6 +2523,7 @@ impl App {
             Action::Skirmish => Self::enter_native_skirmish_from_single_player(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.maps,
@@ -2529,6 +2545,7 @@ impl App {
             {
                 let results = Self::open_load_saved_game_page(
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -2564,6 +2581,7 @@ impl App {
             Action::ExitGame => Self::open_exit_confirm(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2575,6 +2593,7 @@ impl App {
                 Self::open_terminal_confirm(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -2591,6 +2610,7 @@ impl App {
             Action::Options => Self::open_launcher_options_dialog(
                 &state.platform,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2607,6 +2627,7 @@ impl App {
                 Self::open_shell_notice(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -2627,6 +2648,7 @@ impl App {
                         Self::open_lan_lobby(
                             &state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -2643,6 +2665,7 @@ impl App {
                     }
                     _ => {
                         let step = Self::open_wol_welcome_page(
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -2663,6 +2686,7 @@ impl App {
     fn open_exit_confirm(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -2672,6 +2696,7 @@ impl App {
         Self::open_terminal_confirm(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -2684,6 +2709,7 @@ impl App {
     fn open_terminal_confirm(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -2705,6 +2731,7 @@ impl App {
         Self::open_shell_message_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -2724,6 +2751,7 @@ impl App {
             Self::open_shell_notice(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -2760,6 +2788,7 @@ impl App {
     pub(super) fn open_shell_message_box(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -2769,8 +2798,12 @@ impl App {
     ) {
         // The SHP modal sources PUDLGBGN/MNBTTN from the skirmish chrome atlas; load
         // it on demand so the box renders straight from the main menu.
-        let _ =
-            Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+        let _ = Self::ensure_skirmish_shell_chrome(
+            renderer,
+            shell_art,
+            process_assets,
+            options_profile,
+        );
         // Host the modal as a TRUE LIFO push over the active shell (D-B3):
         // teardown pops back to it with focus restored. (ensure_active would
         // reset_to-clobber the stack — the prior "0x120 over 0xE2" comment
@@ -2785,6 +2818,7 @@ impl App {
     pub(crate) fn open_shell_notice(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -2799,6 +2833,7 @@ impl App {
         Self::open_shell_message_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,

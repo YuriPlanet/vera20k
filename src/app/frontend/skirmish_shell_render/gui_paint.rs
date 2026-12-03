@@ -39,7 +39,7 @@ use super::{
     SHELL_DROPDOWN_DEPTH, SHELL_DROPDOWN_TEXT_DEPTH, SHELL_LABEL_TEXT_RGB, SHELL_MODAL_PANEL_RGB,
     SHELL_SWATCH_DEPTH,
 };
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::ime::ImeState;
 use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
@@ -610,7 +610,7 @@ fn items(gui: &Gui, node: NodeId, prop: Prop) -> &[String] {
 pub(crate) fn paint_gui_children(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -621,7 +621,7 @@ pub(crate) fn paint_gui_children(
     paint_gui_styled(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,
@@ -640,7 +640,7 @@ pub(crate) fn paint_gui_children(
 pub(crate) fn paint_gui_styled(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -652,7 +652,7 @@ pub(crate) fn paint_gui_styled(
 ) -> HudPaint {
     let mut paint = HudPaint::default();
     paint_gui_styled_into(
-        &mut paint, ime, bit_font, frontend, dialogs, rules, strings, gui, root, scale, overlays,
+        &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, gui, root, scale, overlays,
         style,
     );
     paint
@@ -664,7 +664,7 @@ pub(crate) fn paint_gui_styled_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -674,12 +674,12 @@ pub(crate) fn paint_gui_styled_into(
     overlays: &[RectPx],
     style: GuiStyle<'_>,
 ) {
-    if let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() {
+    if let Some(atlas) = shell_art.skirmish_chrome() {
         paint_gui_into(
             paint,
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -699,7 +699,7 @@ pub(crate) fn paint_gui_styled_into(
 pub(crate) fn paint_gui_ids(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -711,7 +711,7 @@ pub(crate) fn paint_gui_ids(
 ) -> HudPaint {
     let mut paint = HudPaint::default();
     paint_gui_ids_into(
-        &mut paint, ime, bit_font, frontend, dialogs, rules, strings, gui, root, ids, scale, style,
+        &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, gui, root, ids, scale, style,
     );
     paint
 }
@@ -721,7 +721,7 @@ pub(crate) fn paint_gui_ids_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -739,7 +739,7 @@ pub(crate) fn paint_gui_ids_into(
             paint,
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -752,12 +752,12 @@ pub(crate) fn paint_gui_ids_into(
     }
 }
 
-/// [`paint_gui_styled`] on `atlas`, for a renderer that holds the shell
-/// chrome while it paints (the Skirmish family's).
+/// [`paint_gui_styled`] on `atlas`, for a renderer that already has the
+/// shell chrome in hand (the Skirmish family's).
 pub(crate) fn paint_gui_with(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -773,7 +773,7 @@ pub(crate) fn paint_gui_with(
         &mut paint,
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,
@@ -798,7 +798,7 @@ pub(crate) fn paint_gui_into(
     paint: &mut HudPaint,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -928,7 +928,7 @@ pub(crate) fn paint_gui_into(
                         let frame = super::chrome::right_panel_button_sdbtnanm_frame_index(
                             visual, !enabled,
                         );
-                        let chrome = frontend.main_menu_shell_chrome.as_ref();
+                        let chrome = shell_art.main_menu_chrome();
                         paint.draw(Material::Column, |out, _| {
                             out.extend(chrome.and_then(|chrome| {
                                 shell_paint::column_button(chrome, rect, frame, SHELL_CONTROL_DEPTH)

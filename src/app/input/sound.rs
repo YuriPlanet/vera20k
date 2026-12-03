@@ -4,6 +4,7 @@ use super::dialog_page::InGameDialog;
 use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -54,6 +55,7 @@ pub(crate) fn open(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -65,7 +67,6 @@ pub(crate) fn open(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     if !audio.launcher_audio_available() {
         return;
@@ -77,6 +78,7 @@ pub(crate) fn open(
         platform,
         config,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -88,7 +90,6 @@ pub(crate) fn open(
         audio,
         persistence,
         settings,
-        startup,
         InGameMenuState::Sound,
     );
     let positions = volume_positions(settings);
@@ -165,6 +166,7 @@ fn back(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -176,7 +178,6 @@ fn back(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     let Some(dialog) = match_state.match_presentation.sound_dialog.take() else {
         return;
@@ -189,6 +190,7 @@ fn back(
         platform,
         config,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -200,7 +202,6 @@ fn back(
         audio,
         persistence,
         settings,
-        startup,
         InGameMenuState::Menu,
     );
 }
@@ -208,6 +209,7 @@ fn activate(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -219,7 +221,6 @@ fn activate(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     id: SoundButton,
 ) {
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -228,6 +229,7 @@ fn activate(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -239,7 +241,6 @@ fn activate(
             audio,
             persistence,
             settings,
-            startup,
         ),
         SoundButton::Play => {
             settings.choose_in_game_music(true);
@@ -345,6 +346,7 @@ pub(super) fn pointer(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -356,7 +358,6 @@ pub(super) fn pointer(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
     let Some(layout) = super::dialog_page::layout(
@@ -416,6 +417,7 @@ pub(super) fn pointer(
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -427,7 +429,6 @@ pub(super) fn pointer(
                 audio,
                 persistence,
                 settings,
-                startup,
                 button,
             ),
             Some(SoundControl::Shuffle) => toggle_score_option(&mut audio.theme, settings, true),

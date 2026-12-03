@@ -9,6 +9,7 @@ use super::WolPage;
 use super::leaf::{self, Pointer};
 use super::service::{self, WolServiceRequest};
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
@@ -98,6 +99,7 @@ fn color_rows(rules: Option<&crate::rules::ruleset::RuleSet>, strings: &Strings)
 /// The ladder requests (`0x00799DAD..0x00799E47`) need the ladder service
 /// `[0xAC1170]`; none is modelled, so none is sent.
 pub(super) fn open(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -144,7 +146,7 @@ pub(super) fn open(
         colors,
     };
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     dialogs.reset_to(DIALOG);
     let Some(root) = sync(dialogs, renderer) else {
         return;

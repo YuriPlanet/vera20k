@@ -21,6 +21,7 @@
 //! through callback `0x005D36A0` to result 1 (the shell).
 
 use super::{App, AppState};
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_bootstrap::PreparedCampaignStartup;
 
 /// What a lost campaign mission does after its audio teardown.
@@ -56,6 +57,7 @@ impl App {
             None => Self::open_campaign_replay_prompt(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -70,6 +72,7 @@ impl App {
     pub(super) fn open_campaign_replay_prompt(
         window: &crate::app::state::PlatformWindow,
         renderer: &crate::app::renderer_state::RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut crate::app::frontend::state::FrontendState,
         dialogs: &mut crate::ui::shell::controller::DialogController,
         process_assets: &crate::app::process_assets::ProcessAssets,
@@ -84,6 +87,7 @@ impl App {
         Self::open_shell_message_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,

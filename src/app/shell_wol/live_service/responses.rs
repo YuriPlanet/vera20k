@@ -38,6 +38,7 @@ pub(super) fn apply_response(
                 &state.frontend.screen,
             );
             maps::response(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -946,7 +947,10 @@ pub(super) fn apply_response(
             // A match keeps its relay through a lobby outage; this asks
             // again after it.
             if super::in_match(state.frontend.wol.as_ref())
-                || crate::app::loading::pump::network_loading_active(&state.frontend)
+                || crate::app::loading::pump::network_loading_active(
+                    &state.frontend.screen,
+                    &state.loading,
+                )
             {
                 return;
             }

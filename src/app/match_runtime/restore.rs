@@ -203,6 +203,7 @@ pub(crate) fn commit_prepared_load(
         &state.platform,
         &state.config,
         &mut state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.match_state,
         rules_source,

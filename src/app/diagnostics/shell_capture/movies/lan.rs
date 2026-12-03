@@ -1079,6 +1079,7 @@ impl LanCapture {
                 MainMenuCaptureSnapshot::from_state(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.match_state,
                     rules,
@@ -1119,12 +1120,9 @@ impl LanCapture {
                     .collect::<Vec<_>>();
                 for index in &peers {
                     ensure!(
-                        crate::app::loading::pump::accept_network_loading_progress(
-                            &mut state.frontend,
-                            &state.match_state.session,
-                            *index,
-                            terminal,
-                        ),
+                        state
+                            .loading
+                            .accept_progress(&state.match_state.session, *index, terminal),
                         "controlled peer completion was refused"
                     );
                 }
@@ -1165,6 +1163,7 @@ impl LanCapture {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
                             active_rules(
@@ -1702,6 +1701,7 @@ impl LanCapture {
                                 .context("a map for three players")?;
                             crate::app::shell_network_setup::commit_map_selection(
                                 state.config.game_config(),
+                                &mut state.shell_art,
                                 &mut state.frontend,
                                 &state.shell_layout,
                                 &state.maps,
@@ -2703,6 +2703,7 @@ impl LanCapture {
                         &state.platform,
                         &state.config,
                         &state.renderer,
+                        &state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &mut state.maps,
@@ -2829,6 +2830,7 @@ impl LanCapture {
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         active_rules(
@@ -2849,27 +2851,21 @@ impl LanCapture {
             LanPhase::Loading
                 if state.frontend.screen == GameScreen::Loading
                     && self.target == LanTarget::RemoteLoadingProgress
-                    && crate::app::loading::pump::next_native_loading_frame(&state.frontend)
+                    && crate::app::loading::pump::next_native_loading_frame(&state.loading)
                         == Some(crate::app::loading::pump::NextLoadingFrame::First) =>
             {
                 // The original renderer has now created its immutable source
                 // rows. Supply only the remote service milestone, never local progress.
                 ensure!(
-                    crate::app::loading::pump::accept_network_loading_progress(
-                        &mut state.frontend,
-                        &state.match_state.session,
-                        1,
-                        50
-                    ),
+                    state
+                        .loading
+                        .accept_progress(&state.match_state.session, 1, 50),
                     "remote loading service input refused"
                 );
                 ensure!(
-                    !crate::app::loading::pump::accept_network_loading_progress(
-                        &mut state.frontend,
-                        &state.match_state.session,
-                        0,
-                        50
-                    ),
+                    !state
+                        .loading
+                        .accept_progress(&state.match_state.session, 0, 50),
                     "local loading progress accepted remote input"
                 );
                 self.event(
@@ -3576,7 +3572,7 @@ impl LanCapture {
                     );
                     ensure!(
                         state.match_state.session_mode() == SessionMode::Lan
-                            && state.frontend.loading_session.is_none()
+                            && !state.loading.is_loading()
                             && state.match_state.scenario_exit.is_none()
                             && state.match_state.match_presentation.in_game_menu
                                 == crate::ui::pause_menu::InGameMenuState::Closed,
@@ -4239,13 +4235,18 @@ impl LanCapture {
         }
         self.abort_return() && self.phase == LanPhase::Loading && *screen == GameScreen::InGame
     }
-    pub(super) fn ready(&self, frontend: &FrontendState, match_state: &MatchState) -> Result<bool> {
+    pub(super) fn ready(
+        &self,
+        frontend: &FrontendState,
+        loading: &LoadingScreen,
+        match_state: &MatchState,
+    ) -> Result<bool> {
         if let Some(live) = &self.live {
             return Ok(live.ready());
         }
         if self.phase == LanPhase::CoopNextLoading {
             return Ok(frontend.screen == GameScreen::Loading
-                && crate::app::loading::pump::next_native_loading_frame(frontend)
+                && crate::app::loading::pump::next_native_loading_frame(loading)
                     == Some(crate::app::loading::pump::NextLoadingFrame::First));
         }
         if self.phase == LanPhase::RemoteProgress {
@@ -4265,7 +4266,7 @@ impl LanCapture {
                 "network handoff became offline"
             );
             return Ok(frontend.screen == GameScreen::Loading
-                && crate::app::loading::pump::next_native_loading_frame(frontend)
+                && crate::app::loading::pump::next_native_loading_frame(loading)
                     == Some(crate::app::loading::pump::NextLoadingFrame::First));
         }
         Ok(self.phase == LanPhase::Settle(0)
@@ -4279,13 +4280,14 @@ impl LanCapture {
     pub(super) fn receipt(
         &self,
         frontend: &FrontendState,
+        loading: &LoadingScreen,
         match_state: &MatchState,
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Result<Value> {
         if let Some(live) = &self.live {
             return live.receipt(frontend, match_state, rules);
         }
-        let presentation = crate::app::loading::pump::network_loading_presentation(frontend);
+        let presentation = crate::app::loading::pump::network_loading_presentation(loading);
         if self.target == LanTarget::HostObserverGo {
             use crate::render::loading_screen_chrome::LoadingArtVariant;
             let loading = presentation
@@ -4584,6 +4586,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &state.platform,
             &state.config,
             &state.renderer,
+            &state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &mut state.maps,
@@ -4634,6 +4637,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
         App::handle_random_map_setup_mouse_down(
             &state.platform.window,
             &state.renderer,
+            &state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.match_state,
@@ -4643,6 +4647,7 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &mut state.maps,

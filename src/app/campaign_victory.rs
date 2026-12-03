@@ -384,6 +384,7 @@ impl App {
                 Self::open_shell_message_box(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,

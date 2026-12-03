@@ -18,6 +18,7 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition;
@@ -43,6 +44,7 @@ impl App {
     pub(super) fn shell_menu_key<R>(
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -64,6 +66,7 @@ impl App {
             || event.repeat
             || frontend.shell_message_box.is_some()
             || shell_transition::current_shell_slide_target(
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
@@ -105,6 +108,7 @@ impl App {
         Self::open_shell_menu(
             platform,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -164,6 +168,7 @@ impl App {
     fn open_shell_menu(
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -172,8 +177,8 @@ impl App {
         options_profile: &RetailOptionsProfile,
     ) {
         // The box's art; without it nothing could draw or close the menu.
-        Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-        if frontend.skirmish_shell_chrome.is_none() {
+        Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+        if shell_art.skirmish_chrome().is_none() {
             return;
         }
         let csf = |key: &str, fallback: &str| strings.label(key, fallback);
@@ -189,6 +194,7 @@ impl App {
         Self::open_shell_message_box(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -205,6 +211,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &mut RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
@@ -236,6 +243,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             maps,
             match_state,
@@ -254,6 +262,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &mut RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
@@ -273,6 +282,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             maps,
             match_state,
@@ -301,6 +311,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &mut RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
@@ -319,6 +330,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             maps,
             match_state,
@@ -378,6 +390,7 @@ impl App {
     pub(super) fn answer_shell_menu(state: &mut AppState, answer: usize) {
         match answer {
             0 => match shell_transition::current_shell_slide_target(
+                &state.shell_art,
                 &state.frontend,
                 &state.movie_player,
                 &state.movies,
@@ -389,6 +402,7 @@ impl App {
                         App::open_launcher_options_dialog(
                             &state.platform,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.dialogs,
                             &state.process_assets,
@@ -401,6 +415,7 @@ impl App {
                 None => Self::open_launcher_options_dialog(
                     &state.platform,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -455,6 +470,7 @@ impl App {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -466,7 +482,6 @@ impl App {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
         );
         if state
             .frontend

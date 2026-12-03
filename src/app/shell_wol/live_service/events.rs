@@ -121,6 +121,7 @@ pub(super) fn apply_event(
             }) {
                 log::warn!("Could not watch the match: {error:#}");
                 fail_watch(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -651,6 +652,7 @@ pub(super) fn apply_event(
             let admitted = service.receive_lobby_start(payload, |service, start| {
                 // The lobby ended a visit to the public lobby for the match.
                 super::lobby::visit_ends(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,

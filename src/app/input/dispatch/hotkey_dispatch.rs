@@ -20,6 +20,7 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
@@ -250,6 +251,7 @@ fn handle_hotkey_pressed_inner(
                 &state.config,
                 &mut state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -262,7 +264,6 @@ fn handle_hotkey_pressed_inner(
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 command,
             )
         }
@@ -275,6 +276,7 @@ fn handle_hotkey_pressed_inner(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -286,7 +288,6 @@ fn handle_hotkey_pressed_inner(
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 crate::app::input::diplomacy::DiplomacyRequest::Hotkey,
             );
         }
@@ -523,6 +524,7 @@ fn dispatch_retail_hotkey(
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -535,7 +537,6 @@ fn dispatch_retail_hotkey(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     command: HotkeyCommand,
 ) {
     let mut sounds = UiSounds::default();
@@ -698,6 +699,7 @@ fn dispatch_retail_hotkey(
             config,
             renderer,
             diag,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -709,7 +711,6 @@ fn dispatch_retail_hotkey(
             audio,
             persistence,
             settings,
-            startup,
             SidebarAction::ToggleRepairMode,
         ),
         HotkeyCommand::ToggleSell => apply_sidebar_action(
@@ -717,6 +718,7 @@ fn dispatch_retail_hotkey(
             config,
             renderer,
             diag,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -728,7 +730,6 @@ fn dispatch_retail_hotkey(
             audio,
             persistence,
             settings,
-            startup,
             SidebarAction::ToggleSellMode,
         ),
         HotkeyCommand::CenterBase => jump_camera_to_base(
@@ -893,6 +894,7 @@ fn dispatch_retail_hotkey(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -904,7 +906,6 @@ fn dispatch_retail_hotkey(
             audio,
             persistence,
             settings,
-            startup,
         ),
         HotkeyCommand::CenterView => crate::app::input::camera::center_view_on_selection(
             platform,
@@ -1563,6 +1564,7 @@ pub(crate) fn dispatch_command_bar(
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -1575,7 +1577,6 @@ pub(crate) fn dispatch_command_bar(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     command: usize,
     right: bool,
 ) {
@@ -1700,6 +1701,7 @@ pub(crate) fn dispatch_command_bar(
         config,
         renderer,
         diag,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -1712,7 +1714,6 @@ pub(crate) fn dispatch_command_bar(
         audio,
         persistence,
         settings,
-        startup,
         action,
     );
 }
@@ -1736,6 +1737,7 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
         &state.config,
         &mut state.renderer,
         &state.diag,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -1748,7 +1750,6 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
         &mut state.audio,
         &state.persistence,
         &mut state.settings,
-        &state.startup,
         command,
     );
 }
@@ -1798,6 +1799,7 @@ pub(super) fn open_pause_menu(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -1809,7 +1811,6 @@ pub(super) fn open_pause_menu(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     // Two states have no tick left to consume the event below: a network
     // match that is waiting for the relay to resume, and a result that is
@@ -1827,6 +1828,7 @@ pub(super) fn open_pause_menu(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -1838,7 +1840,6 @@ pub(super) fn open_pause_menu(
             audio,
             persistence,
             settings,
-            startup,
             crate::ui::pause_menu::InGameMenuState::Menu,
         );
         return;
@@ -1854,6 +1855,7 @@ fn handle_options_hotkey(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -1865,7 +1867,6 @@ fn handle_options_hotkey(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     // Only Escape reaches a hotkey while paused, and the in-game menu takes
     // Escape whenever it is open, so the only pause seen here is the debug one.
@@ -1883,6 +1884,7 @@ fn handle_options_hotkey(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -1894,7 +1896,6 @@ fn handle_options_hotkey(
             audio,
             persistence,
             settings,
-            startup,
         );
     }
 }

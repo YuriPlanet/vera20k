@@ -9,6 +9,7 @@ use super::{chrome::*, *};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
@@ -50,7 +51,7 @@ pub(crate) enum ColumnArt {
 pub(crate) fn paint_page(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -77,9 +78,9 @@ pub(crate) fn paint_page(
         },
         ..Default::default()
     };
-    if frontend.skirmish_shell_chrome.is_some() {
+    if shell_art.skirmish_chrome().is_some() {
         return paint_gui_styled(
-            ime, bit_font, frontend, dialogs, rules, strings, gui, panel, scale, covered, style,
+            ime, bit_font, shell_art, dialogs, rules, strings, gui, panel, scale, covered, style,
         );
     }
     // Without the control art only the side's column paints: its art is
@@ -98,7 +99,7 @@ pub(crate) fn paint_page(
                 .is_some_and(|art| art == ButtonArt::Side)
         }) {
             super::gui_paint::paint_gui_into(
-                &mut paint, ime, bit_font, frontend, dialogs, rules, strings, None, gui, node,
+                &mut paint, ime, bit_font, shell_art, dialogs, rules, strings, None, gui, node,
                 scale, covered, style,
             );
         }
@@ -112,7 +113,7 @@ pub(crate) fn paint_options_settings(
     draw: &mut crate::render::shell_paint::ModalDraw,
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
@@ -123,7 +124,7 @@ pub(crate) fn paint_options_settings(
     let page = paint_page(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,
@@ -209,6 +210,7 @@ fn wide_options_instances(
 pub(crate) fn render_launcher_options<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -255,9 +257,8 @@ pub(crate) fn render_launcher_options<R>(
     let sliding = wave.is_some();
     // Like the sibling family pages, the monitor shows its current frame
     // with no timer while the entry slide runs.
-    let frames = frontend
-        .skirmish_shell_chrome
-        .as_ref()
+    let frames = shell_art
+        .skirmish_chrome()
         .map_or(0, |atlas| atlas.launcher_warning_frames.len());
     let monitor_frame = if leaving {
         None
@@ -282,10 +283,7 @@ pub(crate) fn render_launcher_options<R>(
         (title, status)
     };
     let dialog = frontend.options_dialog.as_ref().expect("launcher active");
-    let atlas = frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .expect("launcher atlas");
+    let atlas = shell_art.skirmish_chrome().expect("launcher atlas");
     let width = renderer.render_width(&frontend.screen);
     let height = renderer.render_height(&frontend.screen);
     let wide_panel = layout
@@ -331,6 +329,7 @@ pub(crate) fn render_launcher_options<R>(
     let mut statics = paint_panel_statics(
         &platform.ime,
         &renderer.bit_font,
+        shell_art,
         frontend,
         dialogs,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
@@ -349,7 +348,7 @@ pub(crate) fn render_launcher_options<R>(
         paint_page(
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -371,6 +370,7 @@ pub(crate) fn render_launcher_options<R>(
     super::in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -763,6 +764,7 @@ pub(super) fn set_difficulty(
 pub(crate) fn resume_after_wol_result<'a>(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -799,6 +801,7 @@ pub(crate) fn resume_after_wol_result<'a>(
         super::actions::request_campaign_start(
             game_config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,

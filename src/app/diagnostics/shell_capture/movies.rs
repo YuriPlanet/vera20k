@@ -7,6 +7,7 @@ use super::*;
 use crate::app::App;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_movies_credits::MovieReturn;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
@@ -435,6 +436,7 @@ impl MoviesCapture {
                 App::poll_mod_files(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -698,7 +700,7 @@ impl MoviesCapture {
                 );
             }
             if let Some(startup) =
-                crate::app::loading::pump::loading_campaign_startup(&state.frontend)
+                crate::app::loading::pump::loading_campaign_startup(&state.loading)
             {
                 let observed = campaign_startup_receipt(startup);
                 if let Some(prior) = self.observed_campaign_startup.as_ref() {
@@ -827,6 +829,7 @@ impl MoviesCapture {
                 let snapshot = MainMenuCaptureSnapshot::from_state(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.match_state,
                     rules,
@@ -1987,6 +1990,7 @@ impl MoviesCapture {
                 if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &state.frontend,
                     &state.match_state,
                     rules,
@@ -2105,6 +2109,7 @@ impl MoviesCapture {
                     if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
                         crate::app::shell_rules::active_rules(
@@ -2119,6 +2124,7 @@ impl MoviesCapture {
                     ))? {
                         let cleanup = campaign_abort_cleanup_receipt(
                             &state.frontend,
+                            &state.loading,
                             &state.movie_player,
                             &state.match_state,
                             &state.process_assets,
@@ -2138,7 +2144,9 @@ impl MoviesCapture {
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
+        loading: &LoadingScreen,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
@@ -2160,10 +2168,10 @@ impl MoviesCapture {
             return Ok(self.phase == Phase::SavedGameButtonsChecked);
         }
         if let Some(lan) = self.lan.as_ref() {
-            return lan.ready(frontend, match_state);
+            return lan.ready(frontend, loading, match_state);
         }
         if let Some(wol) = self.wol.as_ref() {
-            return wol.ready(frontend, match_state);
+            return wol.ready(frontend, loading, match_state);
         }
         if matches!(
             self.target,
@@ -2179,10 +2187,17 @@ impl MoviesCapture {
                 self.observed_campaign_runtime.is_some() && self.observed_exit_cascade,
                 "campaign abort return omitted its installed-game/EXIT observations"
             );
-            campaign_abort_cleanup_receipt(frontend, movie_player, match_state, process_assets)?;
+            campaign_abort_cleanup_receipt(
+                frontend,
+                loading,
+                movie_player,
+                match_state,
+                process_assets,
+            )?;
             return steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 match_state,
                 rules,
@@ -2208,7 +2223,7 @@ impl MoviesCapture {
                 return Ok(false);
             }
             if let MoviesTarget::CatalogFirstLive(row) = self.target
-                && let Some(startup) = crate::app::loading::pump::loading_campaign_startup(frontend)
+                && let Some(startup) = crate::app::loading::pump::loading_campaign_startup(loading)
             {
                 let expected = process_assets
                     .client_campaigns()
@@ -2222,7 +2237,7 @@ impl MoviesCapture {
             }
             if let MoviesTarget::CampaignStart { side, .. } = self.target
                 && target.explicit_scenario().is_none()
-                && let Some(startup) = crate::app::loading::pump::loading_campaign_startup(frontend)
+                && let Some(startup) = crate::app::loading::pump::loading_campaign_startup(loading)
             {
                 ensure!(
                     startup
@@ -2235,11 +2250,11 @@ impl MoviesCapture {
             return match target {
                 CampaignStartTarget::LoadingFirst => {
                     let ready = frontend.screen == GameScreen::Loading
-                        && crate::app::loading::pump::next_native_loading_frame(frontend)
+                        && crate::app::loading::pump::next_native_loading_frame(loading)
                             == Some(crate::app::loading::pump::NextLoadingFrame::First);
                     if ready {
                         ensure!(
-                            crate::app::loading::pump::loading_campaign_startup(frontend).is_some(),
+                            crate::app::loading::pump::loading_campaign_startup(loading).is_some(),
                             "first loading frame has no campaign request"
                         );
                     }
@@ -2388,6 +2403,7 @@ impl MoviesCapture {
             } => {
                 frontend.shell_exit.is_none()
                     && crate::app::frontend::shell_transition::current_shell_slide_target(
+                        shell_art,
                         frontend,
                         movie_player,
                         movies,
@@ -2463,7 +2479,7 @@ impl MoviesCapture {
                 frontend.screen == GameScreen::MainMenu
                     && frontend.shell_route == ShellRoute::SinglePlayer
                     && frontend.campaign.is_none()
-                    && frontend.loading_session.is_none()
+                    && !loading.is_loading()
                     && frontend.shell_exit.is_none()
                     && Self::slide_settled(frontend, ShellSlideKind::SinglePlayer)
             }
@@ -2481,7 +2497,9 @@ impl MoviesCapture {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
+        loading: &LoadingScreen,
         movie_player: &MoviePlayer<MovieReturn>,
         dialogs: &crate::ui::shell::controller::DialogController,
         match_state: &MatchState,
@@ -2511,6 +2529,7 @@ impl MoviesCapture {
             } else if crate::app::state::use_software_cursor(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 match_state,
                 rules,
@@ -2545,13 +2564,13 @@ impl MoviesCapture {
             });
         }
         if let Some(target) = self.target.campaign_start() {
-            let startup = crate::app::loading::pump::loading_campaign_startup(frontend)
+            let startup = crate::app::loading::pump::loading_campaign_startup(loading)
                 .map(campaign_startup_receipt)
                 .or_else(|| self.observed_campaign_startup.clone())
                 .context("campaign startup receipt missing at readback")?;
             let map_source = match target {
                 CampaignStartTarget::LoadingFirst => {
-                    crate::app::loading::pump::loading_map_source(frontend)
+                    crate::app::loading::pump::loading_map_source(loading)
                 }
                 CampaignStartTarget::FirstLive
                 | CampaignStartTarget::InitialSaved
@@ -2669,6 +2688,7 @@ impl MoviesCapture {
                 manifest["runtime_observation"] = json!("first-live-frame-before-Escape-press");
                 manifest["cleanup"] = campaign_abort_cleanup_receipt(
                     frontend,
+                    loading,
                     movie_player,
                     match_state,
                     process_assets,
@@ -2723,10 +2743,10 @@ impl MoviesCapture {
             manifest["shell_return"] = json!({"screen": format!("{:?}", frontend.screen),
                 "route": format!("{:?}", frontend.shell_route),
                 "campaign_page_present": frontend.campaign.is_some(),
-                "loading_session_present": frontend.loading_session.is_some()});
+                "loading_session_present": loading.is_loading()});
         }
         if let Some(lan) = self.lan.as_ref() {
-            manifest["lan"] = lan.receipt(frontend, match_state, rules)?;
+            manifest["lan"] = lan.receipt(frontend, loading, match_state, rules)?;
         }
         if let Some(wol) = self.wol.as_ref() {
             manifest["wol"] = wol.receipt(config.game_config(), frontend, dialogs);
@@ -2855,6 +2875,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -2866,7 +2887,6 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             InGameMenuState::Closed,
         );
     }
@@ -2971,6 +2991,7 @@ fn process_source_ini_hashes(process_assets: &ProcessAssets) -> Result<Value> {
 
 fn campaign_abort_cleanup_receipt(
     frontend: &FrontendState,
+    loading: &LoadingScreen,
     movie_player: &MoviePlayer<MovieReturn>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
@@ -2980,8 +3001,8 @@ fn campaign_abort_cleanup_receipt(
         "campaign abort did not return to the ordinary main menu"
     );
     ensure!(
-        frontend.loading_session.is_none()
-            && crate::app::loading::pump::loading_campaign_startup(frontend).is_none()
+        !loading.is_loading()
+            && crate::app::loading::pump::loading_campaign_startup(loading).is_none()
             && match_state.startup.startup().is_none()
             && match_state.startup.receipt().is_none()
             && !match_state.startup.campaign_installed()
@@ -3021,8 +3042,8 @@ fn campaign_abort_cleanup_receipt(
     );
     Ok(json!({
         "screen": format!("{:?}", frontend.screen), "route": format!("{:?}", frontend.shell_route),
-        "loading_session_present": frontend.loading_session.is_some(),
-        "loading_campaign_startup_present": crate::app::loading::pump::loading_campaign_startup(frontend).is_some(),
+        "loading_session_present": loading.is_loading(),
+        "loading_campaign_startup_present": crate::app::loading::pump::loading_campaign_startup(loading).is_some(),
         "accepted_match_startup_present": match_state.startup.startup().is_some(),
         "match_startup_receipt_present": match_state.startup.receipt().is_some(),
         "campaign_installation_present": match_state.startup.campaign_installed(),

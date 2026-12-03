@@ -7,6 +7,7 @@ use vera20k_gui::{Key, NodeKind, NodeSpec, Prop, Value};
 use super::leaf::{self, Pointer};
 use super::service::{self, WolServiceRequest};
 use super::{WolPage, WolVisit};
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
@@ -56,6 +57,7 @@ pub(crate) fn account_form_layout(
 /// art, the empty backdrop and `UI__BeginDialog(0x10F)`. The nickname is the
 /// process global the flow prefilled.
 pub(super) fn open(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -87,7 +89,7 @@ pub(super) fn open(
         super::login_info::refresh(&mut frontend.login_info);
     }
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     sync(frontend, dialogs, renderer);
 }
 

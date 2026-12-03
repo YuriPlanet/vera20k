@@ -25,6 +25,7 @@ use super::{
     PhysicalSize, PlatformState, SfxPlayer, WindowEvent, WindowId,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::maps::Maps;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -110,6 +111,7 @@ impl App {
                 &mut state.platform,
                 &state.config,
                 &mut state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.maps,
                 &mut state.match_state,
@@ -665,6 +667,7 @@ impl App {
         let layer = crate::app::input::precedence::input_layer(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
@@ -898,6 +901,7 @@ impl App {
                             &mut state.platform,
                             &state.config,
                             &mut state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.maps,
                             &mut state.match_state,
@@ -1122,6 +1126,7 @@ impl App {
             Self::handle_skirmish_setups_key(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.maps,
                 &state.match_state,
@@ -1246,6 +1251,7 @@ impl App {
         let layer = crate::app::input::precedence::input_layer(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
@@ -1321,6 +1327,7 @@ impl App {
         let layer = crate::app::input::precedence::input_layer(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
@@ -1395,6 +1402,7 @@ impl App {
                 Self::open_launcher_options_dialog(
                     &state.platform,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -1552,6 +1560,7 @@ impl App {
                 &state.config,
                 &mut state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1564,7 +1573,6 @@ impl App {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
             );
         }
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
@@ -1611,6 +1619,7 @@ impl App {
             || Self::shell_menu_key(
                 &state.platform,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1659,6 +1668,7 @@ impl App {
                 && Self::choose_map_search_key(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.maps,
@@ -1762,6 +1772,7 @@ impl App {
                         Self::handle_skirmish_setups_key(
                             &state.platform.window,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.maps,
                             &state.match_state,
@@ -1960,6 +1971,7 @@ impl App {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -1971,7 +1983,6 @@ impl App {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                     );
                 }
                 return;
@@ -2000,6 +2011,7 @@ impl App {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -2011,7 +2023,6 @@ impl App {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         crate::ui::shell::abort::AbortButton::Resume,
                     );
                 }
@@ -2052,6 +2063,7 @@ impl App {
                 &state.config,
                 &mut state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -2064,7 +2076,6 @@ impl App {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
             );
         }
         let unmodified = event.key_without_modifiers();
@@ -2219,8 +2230,11 @@ impl App {
         }
     }
 
-    fn campaign_score_animation_deadline(frontend: &FrontendState) -> Option<Instant> {
-        if Self::campaign_score_shell_active(frontend) {
+    fn campaign_score_animation_deadline(
+        shell_art: &ShellArt,
+        frontend: &FrontendState,
+    ) -> Option<Instant> {
+        if Self::campaign_score_shell_active(shell_art, frontend) {
             frontend
                 .campaign_score_page
                 .as_ref()
@@ -3284,6 +3298,7 @@ impl ApplicationHandler for App {
         match crate::app::frontend::status_screen::handle_event(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
@@ -3584,6 +3599,7 @@ impl ApplicationHandler for App {
             WindowEvent::DroppedFile(path) => Self::mod_import_drop(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -3757,6 +3773,7 @@ impl ApplicationHandler for App {
             Self::update_skirmish_setups_scroll(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.maps,
                 &state.match_state,
@@ -3852,6 +3869,7 @@ impl ApplicationHandler for App {
                     Self::poll_mod_files(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -3871,6 +3889,7 @@ impl ApplicationHandler for App {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &state.movies,
                         &mut state.dialogs,
@@ -3904,6 +3923,7 @@ impl ApplicationHandler for App {
                     Self::poll_skirmish_opponent_scroll(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
@@ -3931,7 +3951,7 @@ impl ApplicationHandler for App {
                         &mut state.strings,
                     )
                 },
-                |state| Self::campaign_score_animation_deadline(&state.frontend),
+                |state| Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend),
             ];
             // Captures and hidden runs replay sealed input: they never read
             // the library, the login page's counts or the map pictures, no
@@ -3942,6 +3962,7 @@ impl ApplicationHandler for App {
                         &state.platform,
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.maps,
                         &state.process_assets,
@@ -3952,7 +3973,8 @@ impl ApplicationHandler for App {
                 |state| {
                     crate::app::shell_maps::poll_pictures(
                         &state.platform,
-                        &mut state.frontend,
+                        &mut state.shell_art,
+                        &state.frontend,
                         &mut state.maps,
                         &state.settings,
                     )
@@ -3969,6 +3991,7 @@ impl ApplicationHandler for App {
                     crate::app::mods::poll(
                         &state.platform,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
@@ -4104,7 +4127,7 @@ impl ApplicationHandler for App {
                 let mut deadline = session.next_wake_deadline();
                 self.capture_render_not_before = Some(deadline);
                 if let Some(animation_deadline) =
-                    Self::campaign_score_animation_deadline(&state.frontend)
+                    Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend)
                 {
                     deadline = deadline.min(animation_deadline);
                 }

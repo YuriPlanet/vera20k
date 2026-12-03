@@ -813,6 +813,7 @@ impl OpeningCapture {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -824,7 +825,6 @@ impl OpeningCapture {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             InGameMenuState::Menu,
         );
         try_load_save_file(state, &unlocked).context("load the unlocked save in the lock")?;
@@ -836,6 +836,7 @@ impl OpeningCapture {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -847,7 +848,6 @@ impl OpeningCapture {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             InGameMenuState::Closed,
         );
         self.loaded_frame = Some(installed_frame(&state.match_state.sim_runtime)?);
@@ -875,6 +875,7 @@ impl OpeningCapture {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &state.shell_art,
                 &state.frontend,
                 &mut state.match_state,
                 rules_source,

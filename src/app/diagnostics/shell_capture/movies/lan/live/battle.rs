@@ -2,6 +2,7 @@
 //! mutates the simulation, fabricates a peer command, or advances a frame.
 
 use super::*;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::entity_pick::ScreenPickSource;
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyResolution};
 use crate::app::input::{commands, dispatch, keyboard};
@@ -355,6 +356,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -366,7 +368,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -389,6 +390,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -400,7 +402,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -443,6 +444,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -454,7 +456,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -479,6 +480,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -490,7 +492,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -511,6 +512,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -522,7 +524,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -547,6 +548,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -558,7 +560,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -584,6 +585,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -595,7 +597,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -682,6 +683,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -693,7 +695,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPILE",
                         false,
                     )?;
@@ -727,6 +728,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -738,7 +740,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPILE",
                         false,
                     )?;
@@ -881,6 +882,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -892,7 +894,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -918,6 +919,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -929,7 +931,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -1224,6 +1225,7 @@ impl BattleOpening {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
@@ -1235,7 +1237,6 @@ impl BattleOpening {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -1262,6 +1263,7 @@ impl BattleOpening {
                     &state.config,
                     &state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -1273,7 +1275,6 @@ impl BattleOpening {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     "E1",
                     false,
                 )?;
@@ -4359,6 +4360,7 @@ fn cameo(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
@@ -4370,7 +4372,6 @@ fn cameo(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     type_id: &str,
     right: bool,
 ) -> Result<()> {
@@ -4396,6 +4397,7 @@ fn cameo(
         config,
         renderer,
         diag,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -4407,7 +4409,6 @@ fn cameo(
         audio,
         persistence,
         settings,
-        startup,
         SidebarAction::CameoPress {
             type_id: type_id.into(),
             right,

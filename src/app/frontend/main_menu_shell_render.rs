@@ -1,5 +1,6 @@
 //! Initial main-menu shell render glue for dialog 0xE2.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::util::time::{Duration, Instant};
 use std::sync::Arc;
 
@@ -376,10 +377,10 @@ pub(crate) fn movie_draw(
 /// loaded.
 fn wide_picture<'a>(
     renderer: &RendererState,
-    frontend: &'a FrontendState,
+    shell_art: &'a ShellArt,
     page: WidePage,
 ) -> Option<&'a MovieBackdrop> {
-    let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+    let atlas = shell_art.skirmish_chrome()?;
     let pictures = &atlas.wide_pictures;
     pictures.get(&renderer.gpu, &renderer.batch_renderer, page)
 }
@@ -387,11 +388,12 @@ fn wide_picture<'a>(
 /// Keep the movie's blurred copy while a wide page has no picture to draw.
 pub(super) fn sync_wide_backdrop(
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     layout: &MenuPageLayout,
     page: WidePage,
 ) {
-    let blurred = layout.is_wide() && wide_picture(renderer, frontend, page).is_none();
+    let blurred = layout.is_wide() && wide_picture(renderer, shell_art, page).is_none();
     if let Some(movie) = frontend.main_menu_movie.as_mut() {
         movie.show_backdrop(&renderer.gpu, &renderer.batch_renderer, blurred);
     }
@@ -404,6 +406,7 @@ pub(super) fn sync_wide_backdrop(
 /// the panel. None on a page that is not wide.
 pub(super) fn wide_backdrop_draws<'a>(
     renderer: &RendererState,
+    shell_art: &'a ShellArt,
     frontend: &'a FrontendState,
     layout: &MenuPageLayout,
     page: WidePage,
@@ -421,7 +424,7 @@ pub(super) fn wide_backdrop_draws<'a>(
         let backdrop = frontend.main_menu_movie.as_ref()?.backdrop()?;
         Some((backdrop, vec![backdrop.instance(beside_panel, depth)]))
     };
-    let shown = wide_picture(renderer, frontend, page)
+    let shown = wide_picture(renderer, shell_art, page)
         .map(|picture| {
             let quads = picture.around_movie(layout.screen, layout.movie, depth);
             (picture, quads)
@@ -441,6 +444,7 @@ pub(super) fn wide_backdrop_draws<'a>(
 /// wide.
 pub(super) fn wide_still_draws<'a>(
     renderer: &RendererState,
+    shell_art: &'a ShellArt,
     frontend: &'a FrontendState,
     layout: &MenuPageLayout,
     page: WidePage,
@@ -462,12 +466,12 @@ pub(super) fn wide_still_draws<'a>(
             WidePage::OnlineQuickMatch => online(crate::ui::wol_quick_match::DIALOG),
             _ => None,
         };
-        let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+        let atlas = shell_art.skirmish_chrome()?;
         let background = own.or(atlas.wide_shell_background.as_ref())?;
         Some((background, layout.screen))
     };
     let area = beside_panel(layout.right_panel.top.x, layout.scale);
-    let draw = wide_picture(renderer, frontend, page)
+    let draw = wide_picture(renderer, shell_art, page)
         .map(|picture| (picture, area))
         .or_else(blurred)
         .map(|(background, area)| TexturedDraw {
@@ -483,12 +487,12 @@ pub(super) fn wide_still_draws<'a>(
 /// lies under that in every window. None without that picture.
 pub(super) fn wide_aligned_draws<'a>(
     renderer: &RendererState,
-    frontend: &'a FrontendState,
+    shell_art: &'a ShellArt,
     layout: &MenuPageLayout,
     background: RectPx,
     page: WidePage,
 ) -> Option<Vec<TexturedDraw<'a>>> {
-    let pictures = &frontend.skirmish_shell_chrome.as_ref()?.wide_pictures;
+    let pictures = &shell_art.skirmish_chrome()?.wide_pictures;
     let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
     let picture = pictures.own(gpu, batch, page)?;
     let depth = shell_paint::WIDE_BACKDROP_DEPTH;
@@ -503,11 +507,11 @@ pub(super) fn wide_aligned_draws<'a>(
 /// [`wide_blurred_draws`] at its sides.
 pub(super) fn wide_score_draws<'a>(
     renderer: &RendererState,
-    frontend: &'a FrontendState,
+    shell_art: &'a ShellArt,
     layout: &MenuPageLayout,
     pages: &[WidePage],
 ) -> Option<Vec<TexturedDraw<'a>>> {
-    let pictures = &frontend.skirmish_shell_chrome.as_ref()?.wide_pictures;
+    let pictures = &shell_art.skirmish_chrome()?.wide_pictures;
     let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
     let picture = pages.iter().find_map(|&page| pictures.own(gpu, batch, page))?;
     let area = beside_panel(layout.right_panel.top.x, layout.scale);
@@ -532,19 +536,16 @@ pub(super) fn wide_blurred_draws<'a>(
 /// VERA: the darker ground of a family list box `window` over
 /// [`wide_still_draws`], inside its frame ring as
 /// [`push_family_list_backing`] has it on the 4:3 page.
-pub(super) fn wide_list_backing(
-    frontend: &FrontendState,
-    window: RectPx,
-) -> Option<TexturedDraw<'_>> {
-    wide_grounds(frontend, &[window])
+pub(super) fn wide_list_backing(shell_art: &ShellArt, window: RectPx) -> Option<TexturedDraw<'_>> {
+    wide_grounds(shell_art, &[window])
 }
 
 /// [`wide_list_backing`] behind each of `windows`.
 pub(super) fn wide_grounds<'a>(
-    frontend: &'a FrontendState,
+    shell_art: &'a ShellArt,
     windows: &[RectPx],
 ) -> Option<TexturedDraw<'a>> {
-    let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+    let atlas = shell_art.skirmish_chrome()?;
     let pixel = atlas.white_pixel?;
     let depth = shell_paint::PARENT_BACKGROUND_DEPTH;
     let shade = |&window: &RectPx| shell_paint::wide_list_shade(pixel, window, depth);
@@ -557,11 +558,11 @@ pub(super) fn wide_grounds<'a>(
 /// VERA: score `0x108`'s shaded `rect` over the player's picture, as dark as
 /// the proc leaves the side's art (`0x00621B80`, colour 0, weight `0x9F`).
 pub(super) fn wide_score_ground(
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     rect: RectPx,
     depth: f32,
 ) -> Option<TexturedDraw<'_>> {
-    let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+    let atlas = shell_art.skirmish_chrome()?;
     let shade = shell_paint::wide_shade(atlas.white_pixel?, rect, 159.0 / 255.0, depth);
     Some(TexturedDraw {
         texture: &atlas.texture,
@@ -740,6 +741,7 @@ fn menu_movie_bytes<'a>(
 pub(crate) fn render_main_menu_shell<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -776,6 +778,7 @@ pub(crate) fn render_main_menu_shell<R>(
         if render_main_menu(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
@@ -806,6 +809,7 @@ pub(crate) fn render_main_menu_shell<R>(
 fn render_main_menu<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -842,7 +846,7 @@ fn render_main_menu<R>(
         )?;
     }
     if frontend.main_menu_shell_error.is_some()
-        || !super::menu_page_render::family_art_ready(renderer, frontend, process_assets, settings)
+        || !super::menu_page_render::family_art_ready(renderer, shell_art, process_assets, settings)
     {
         frontend
             .main_menu_shell_error
@@ -863,7 +867,7 @@ fn render_main_menu<R>(
     let wide_main_menu = settings.wide_main_menu();
     let layout = shell_layout::main_menu_layout(&renderer.gpu, wide_main_menu);
     let page = layout.page();
-    sync_wide_backdrop(renderer, frontend, &page, WidePage::MainMenu);
+    sync_wide_backdrop(renderer, shell_art, frontend, &page, WidePage::MainMenu);
     // The teardown slide starts with a full dialog repaint (`0x00622C4F`)
     // that covers the children, and the engine pumps no messages until it
     // ends: the heading, status and version statics stay blank and the
@@ -871,7 +875,7 @@ fn render_main_menu<R>(
     let monitor = if backdrop || leaving {
         None
     } else {
-        paint_shell_monitor(frontend)
+        paint_shell_monitor(shell_art, frontend)
     };
     let status = if leaving || cover == MainMenuCover::Backdrop {
         None
@@ -906,7 +910,7 @@ fn render_main_menu<R>(
         &tree,
     );
     frame.backdrop = true;
-    frame.wide = wide_backdrop_draws(renderer, frontend, &page, WidePage::MainMenu);
+    frame.wide = wide_backdrop_draws(renderer, shell_art, frontend, &page, WidePage::MainMenu);
     frame
         .under
         .extend(movie_draw(&frontend.main_menu_movie, page.movie).filter(|_| movie_shown));
@@ -917,6 +921,7 @@ fn render_main_menu<R>(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
@@ -936,6 +941,7 @@ fn render_main_menu<R>(
         render_shell_message_box_over_page(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
@@ -969,6 +975,7 @@ const EXIT_CONFIRM_MODAL_DEPTHS: shell_paint::ModalDepths = shell_paint::ModalDe
 pub(crate) fn render_shell_message_box_over_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -1000,6 +1007,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
             build_shell_message_box_overlay(
                 &platform.ime,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 crate::app::shell_rules::active_rules(
@@ -1011,7 +1019,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
                 &parts,
             )
         }),
-        frontend.skirmish_shell_chrome.as_ref(),
+        shell_art.skirmish_chrome(),
     ) else {
         return;
     };
@@ -1026,6 +1034,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
             crate::app::input::precedence::presented(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
@@ -1053,6 +1062,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
             cursor: crate::app::frontend::shell_pass::top_software_cursor(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
@@ -1120,6 +1130,7 @@ fn sync_shell_menu_settings(
 fn build_shell_message_box_overlay(
     ime: &ImeState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -1128,7 +1139,7 @@ fn build_shell_message_box_overlay(
 ) -> Option<shell_paint::ModalDraw> {
     use crate::app::frontend::state::ShellMessageBoxPurpose;
     let message_box = frontend.shell_message_box.as_ref()?;
-    let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+    let atlas = shell_art.skirmish_chrome()?;
     // VERA's own boxes pick their art: the Esc menu the Allied eagle, the
     // updater's Red Alert 2's. The others draw gamemd's.
     let background = match message_box.purpose {
@@ -1213,7 +1224,7 @@ fn build_shell_message_box_overlay(
     let mut draw = crate::app::frontend::skirmish_shell_render::paint_shell_box(
         ime,
         &renderer.bit_font,
-        frontend,
+        shell_art,
         dialogs,
         rules,
         strings,
@@ -1251,7 +1262,7 @@ fn build_shell_message_box_overlay(
             paint_gui_styled(
                 ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 rules,
                 strings,
@@ -1273,7 +1284,7 @@ fn build_shell_message_box_overlay(
             &mut draw,
             ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
             rules,
             strings,
@@ -1302,7 +1313,7 @@ fn build_shell_message_box_overlay(
             paint_gui_styled(
                 ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
                 rules,
                 strings,

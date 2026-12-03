@@ -394,6 +394,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
         App::open_shell_notice(
             &state.platform.window,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.process_assets,

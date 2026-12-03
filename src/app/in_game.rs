@@ -5,6 +5,7 @@ use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -168,6 +169,7 @@ impl App {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -179,7 +181,6 @@ impl App {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
         );
         state.match_state.match_presentation.options_page_category = None;
         state.match_state.match_presentation.in_game_menu =
@@ -459,6 +460,7 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &mut RendererState,
         diag: &DiagnosticsState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -471,7 +473,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
     ) {
         use crate::ui::pause_menu::InGameMenuState;
 
@@ -482,6 +483,7 @@ impl App {
                 config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -494,7 +496,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-                startup,
             ) || crate::app::input::pause_menu::back_from_options(
                 &mut match_state.match_presentation,
             ))
@@ -505,6 +506,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -516,7 +518,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             current.on_escape(),
         );
     }
@@ -534,6 +535,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -545,7 +547,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         next: crate::ui::pause_menu::InGameMenuState,
     ) {
         use crate::ui::pause_menu::InGameMenuState;
@@ -562,6 +563,7 @@ impl App {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -573,7 +575,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-                startup,
             );
         }
         if !next.is_open() {
@@ -588,7 +589,7 @@ impl App {
             // started: the menu's pages draw with it
             // (`native_in_game_shell_active`), so it is back before anything
             // in this frame reads the open state.
-            Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings);
+            Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
         if was_open != will_be_open {
             let locked = crate::app::input::campaign_input::is_locked(match_state);
@@ -655,7 +656,6 @@ impl App {
                 frontend,
                 match_state,
                 strings,
-                startup,
                 audio.launcher_audio_available(),
                 settings,
             );
@@ -737,6 +737,7 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -748,7 +749,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         outcome: crate::ui::pause_menu::ModalOutcome,
     ) {
         use crate::ui::pause_menu::ModalOutcome;
@@ -758,6 +758,7 @@ impl App {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -769,7 +770,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-                startup,
                 next,
             ),
             ModalOutcome::LeaveMatch { destruct } => {
@@ -781,6 +781,7 @@ impl App {
                     config,
                     renderer,
                     diag,
+                    shell_art,
                     frontend,
                     dialogs,
                     shell_layout,
@@ -792,7 +793,6 @@ impl App {
                     audio,
                     persistence,
                     settings,
-                    startup,
                 )
             }
             ModalOutcome::Observe => {
@@ -805,6 +805,7 @@ impl App {
                     platform,
                     config,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     shell_layout,
@@ -816,7 +817,6 @@ impl App {
                     audio,
                     persistence,
                     settings,
-                    startup,
                     crate::ui::pause_menu::InGameMenuState::Closed,
                 );
             }
@@ -828,6 +828,7 @@ impl App {
                     platform,
                     config,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     shell_layout,
@@ -839,7 +840,6 @@ impl App {
                     audio,
                     persistence,
                     settings,
-                    startup,
                     crate::ui::pause_menu::InGameMenuState::Closed,
                 );
             }
@@ -879,6 +879,7 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -890,7 +891,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
     ) {
         // The result is already decided and only its commander clip is left.
         // Leaving now cuts that clip: the card, the theme and the score page
@@ -920,6 +920,7 @@ impl App {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -931,7 +932,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-                startup,
                 crate::ui::pause_menu::InGameMenuState::Closed,
             );
             return;
@@ -967,6 +967,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -978,7 +979,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             crate::ui::pause_menu::InGameMenuState::Closed,
         );
     }
@@ -1389,6 +1389,7 @@ impl App {
             } => {
                 Self::open_score_page(
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,

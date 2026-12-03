@@ -13,6 +13,7 @@ use super::in_game_shell::{
 use super::preview::{build_preview_surface_instance, ensure_map_preview_texture};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -37,6 +38,7 @@ pub(crate) fn render_coop_score<R>(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -55,7 +57,7 @@ pub(crate) fn render_coop_score<R>(
 ) -> anyhow::Result<bool> {
     // The match dropped this art when it started; nothing before BC6 need
     // have built it again.
-    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings)
+    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
     }
@@ -94,6 +96,7 @@ pub(crate) fn render_coop_score<R>(
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 maps,
                 process_assets,
@@ -102,7 +105,7 @@ pub(crate) fn render_coop_score<R>(
                 preview,
             )
         }
-        None => frontend.skirmish_preview_texture = None,
+        None => shell_art.clear_map_preview(),
     }
     let shown = |id: u16| can_continue || !hidden_on_final_mission(id);
     let controller = &*dialogs;
@@ -114,10 +117,7 @@ pub(crate) fn render_coop_score<R>(
     let page = frontend.coop_score_page.as_ref().expect("view");
     let model = &page.model;
     let ui = &page.ui;
-    let atlas = frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .expect("checked above");
+    let atlas = shell_art.skirmish_chrome().expect("checked above");
     let rgb = |rgb: [u8; 3]| rgb.map(|channel| f32::from(channel) / 255.0);
 
     // Paint mode 1: RightPanel__Draw, the dialog background, then D5/D6.
@@ -272,7 +272,7 @@ pub(crate) fn render_coop_score<R>(
         Some(root) => super::gui_paint::paint_gui_with(
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -299,11 +299,9 @@ pub(crate) fn render_coop_score<R>(
         }),
         ..Default::default()
     };
-    if let (Some(preview), Some(rect)) = (
-        frontend.skirmish_preview_texture.as_ref(),
-        layout.control_rect(PREVIEW),
-    ) {
-        overlay.preview = build_preview_surface_instance(rect, preview.width, preview.height);
+    if let (Some(preview), Some(rect)) = (shell_art.map_preview(), layout.control_rect(PREVIEW)) {
+        let (width, height) = preview.size();
+        overlay.preview = build_preview_surface_instance(rect, width, height);
     }
     if let Some(root) = controller.root_in(COOP_SCORE_PAGE.dialog) {
         let enabled_of = |id: i32| match u16::try_from(id).ok()? {
@@ -319,7 +317,7 @@ pub(crate) fn render_coop_score<R>(
         let buttons = super::gui_paint::paint_gui_ids(
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -339,6 +337,7 @@ pub(crate) fn render_coop_score<R>(
     in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,

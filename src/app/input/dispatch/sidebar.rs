@@ -8,6 +8,7 @@ use super::{
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
@@ -670,6 +671,7 @@ pub(crate) fn apply_sidebar_action(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -681,7 +683,6 @@ pub(crate) fn apply_sidebar_action(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     action: SidebarAction,
 ) {
     apply_sidebar_action_inner(
@@ -689,6 +690,7 @@ pub(crate) fn apply_sidebar_action(
         config,
         renderer,
         diag,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -700,7 +702,6 @@ pub(crate) fn apply_sidebar_action(
         audio,
         persistence,
         settings,
-        startup,
         action,
     );
     super::commands::reconcile_paid_super_weapon_cursor(match_state);
@@ -711,6 +712,7 @@ fn apply_sidebar_action_inner(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -722,7 +724,6 @@ fn apply_sidebar_action_inner(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     action: SidebarAction,
 ) {
     if crate::app::input::campaign_input::is_locked(match_state) {
@@ -737,6 +738,7 @@ fn apply_sidebar_action_inner(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -748,12 +750,12 @@ fn apply_sidebar_action_inner(
             audio,
             persistence,
             settings,
-            startup,
         ),
         SidebarAction::OpenDiplomacy => crate::app::input::diplomacy::open(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -765,7 +767,6 @@ fn apply_sidebar_action_inner(
             audio,
             persistence,
             settings,
-            startup,
             crate::app::input::diplomacy::DiplomacyRequest::SidebarButton,
         ),
         SidebarAction::SelectTab(tab) => {

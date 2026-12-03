@@ -378,6 +378,7 @@ fn apply(state: &mut AppState, command: Command) {
                     &state.config,
                     &mut state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -390,7 +391,6 @@ fn apply(state: &mut AppState, command: Command) {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     bar,
                     false,
                 );
@@ -504,6 +504,7 @@ fn sidebar(state: &mut AppState, action: SidebarAction) {
         &state.config,
         &state.renderer,
         &state.diag,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -515,7 +516,6 @@ fn sidebar(state: &mut AppState, action: SidebarAction) {
         &mut state.audio,
         &state.persistence,
         &mut state.settings,
-        &state.startup,
         action,
     );
 }

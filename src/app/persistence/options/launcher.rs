@@ -9,6 +9,7 @@ use super::audio::{AudioVolume, apply_volume, set_volume};
 use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -110,6 +111,7 @@ pub(crate) fn dispatch_launcher_preview_event(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     match_state: &mut MatchState,
@@ -187,6 +189,7 @@ pub(crate) fn dispatch_launcher_preview_event(
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 maps,
                 match_state,
@@ -225,6 +228,7 @@ fn apply_box(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     match_state: &mut MatchState,
@@ -244,7 +248,8 @@ fn apply_box(
         // The shell atlas carries the same profile value; it is rebuilt (or
         // built) now, before another shell screen can paint.
         C::YrOriginalStyle => {
-            let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings);
+            let _ =
+                App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
         C::MouseWheelZoom if !on => crate::app::input::camera::reset_view_distance(
             platform,
@@ -406,6 +411,7 @@ pub(crate) fn dispatch_launcher_parent_result(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -417,7 +423,6 @@ pub(crate) fn dispatch_launcher_parent_result(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     dialog: OptionsDialogState,
     result: LauncherParentResult,
     opened: Option<LauncherOptionsPacked>,
@@ -441,6 +446,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -452,7 +458,6 @@ pub(crate) fn dispatch_launcher_parent_result(
                 audio,
                 persistence,
                 settings,
-                startup,
                 KeyboardParent::Launcher,
             );
             // Native caller blocks in A3. Our asynchronous child resumes this
@@ -461,6 +466,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 App::open_launcher_options_dialog(
                     platform,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,

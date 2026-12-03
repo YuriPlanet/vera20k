@@ -615,6 +615,7 @@ pub(crate) fn local_left(state: &mut AppState) {
         // No dialog: the nodes go with the setup; the runner's stage
         // timeout moves on.
         super::abandon_for_wol_runner(
+            &mut state.shell_art,
             &mut state.frontend,
             &state.shell_layout,
             &state.maps,
@@ -805,7 +806,7 @@ pub(super) fn negotiated(state: &mut AppState, result: u8) -> anyhow::Result<()>
             if !back_to_room {
                 protocol.requests.push(NetworkSetupRequest::Leave);
             }
-            state.frontend.skirmish_preview_texture = None;
+            state.shell_art.clear_map_preview();
             if quick_match {
                 // 0x130 closes without a slide and no setup dialog exists.
                 crate::app::shell_wol::quick_match::start_leave(state.frontend.wol.as_mut());

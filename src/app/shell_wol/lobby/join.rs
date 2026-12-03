@@ -69,6 +69,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
             lobby.members.clear();
         }
         super::buddy::stopped(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -213,6 +214,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
     };
     if switching_room(state.frontend.wol.as_ref()) {
         take_visit(
+            &mut state.shell_art,
             &mut state.frontend,
             &state.shell_layout,
             &state.maps,
@@ -652,6 +654,7 @@ pub(super) fn created(state: &mut AppState, result: Result<Vec<WolMember>, u32>)
                     super::quick_match::created(state, false);
                 } else {
                     create_ended(
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,

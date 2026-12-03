@@ -42,6 +42,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use vera20k_gui::{
     DialogId, Gui, InputEvent, InputResult, MouseButton as GuiButton, NodeId, NodeKind, Prop, Rect,
@@ -1085,7 +1086,10 @@ pub(crate) fn mouse_button(
             &state.config,
             &state.renderer,
             &state.diag,
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &mut state.match_state,
             rules_source,
             &state.shell_rules,
@@ -1094,7 +1098,6 @@ pub(crate) fn mouse_button(
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             node,
             right,
         )
@@ -1267,6 +1270,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         &state.config,
         &mut state.renderer,
         &state.diag,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -1279,7 +1283,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         &mut state.audio,
         &state.persistence,
         &mut state.settings,
-        &state.startup,
         id,
         right,
     ) {
@@ -1330,6 +1333,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1341,7 +1345,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::SelectTab(tab),
             );
             // [AudioVisual] GUITabSound, on every consumed tab click, the
@@ -1370,6 +1373,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1381,7 +1385,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::OpenDiplomacy,
             );
         }
@@ -1395,6 +1398,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1406,7 +1410,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::OpenPauseMenu,
             );
         }
@@ -1420,6 +1423,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1431,7 +1435,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::ToggleRepairMode,
             );
             // [AudioVisual] GUIMainButtonSound: the Repair/Sell toggle clicks
@@ -1460,6 +1463,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1471,7 +1475,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::ToggleSellMode,
             );
             play_ui_sounds(
@@ -1540,6 +1543,7 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                     &state.config,
                     &state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -1551,7 +1555,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     action,
                 );
             }
@@ -1570,7 +1573,10 @@ fn apply_sw(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &crate::app::diagnostics::state::DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
@@ -1579,7 +1585,6 @@ fn apply_sw(
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     node: NodeId,
     right: bool,
 ) -> bool {
@@ -1617,7 +1622,10 @@ fn apply_sw(
             config,
             renderer,
             diag,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
             rules_source,
             shell_rules,
@@ -1626,7 +1634,6 @@ fn apply_sw(
             audio,
             persistence,
             settings,
-            startup,
             SidebarAction::SuperWeaponPress { section, right },
         );
     }
@@ -1639,7 +1646,10 @@ fn apply_sw(
     _: &crate::app::config::Config,
     _: &RendererState,
     _: &crate::app::diagnostics::state::DiagnosticsState,
+    _: &mut ShellArt,
     _: &mut FrontendState,
+    _: &mut crate::ui::shell::controller::DialogController,
+    _: &crate::app::frontend::shell_layout::ShellLayout,
     _: &mut MatchState,
     _: crate::app::shell_rules::RulesSource,
     _: &crate::app::shell_rules::ShellRules,
@@ -1648,7 +1658,6 @@ fn apply_sw(
     _: &mut crate::app::audio_runtime::AppAudioRuntime,
     _: &PersistenceState,
     _: &mut RetailOptionsProfile,
-    _: &crate::app::startup::Startup,
     _: NodeId,
     _: bool,
 ) -> bool {

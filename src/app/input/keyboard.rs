@@ -1,5 +1,6 @@
 //! Shared A3 lifecycle/input. Original5FBEF0/5FB320 and command assignment5FBB38.
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::hotkeys::{self, BindingAssignmentError, catalog::registered_commands};
@@ -462,6 +463,7 @@ pub(crate) fn open(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -473,7 +475,6 @@ pub(crate) fn open(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     parent: KeyboardParent,
 ) {
     if parent == KeyboardParent::GameControls {
@@ -484,6 +485,7 @@ pub(crate) fn open(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -495,7 +497,6 @@ pub(crate) fn open(
             audio,
             persistence,
             settings,
-            startup,
             crate::ui::pause_menu::InGameMenuState::Keyboard,
         );
     }
@@ -632,6 +633,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -643,7 +645,6 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     exit,
                 )
             },
@@ -657,6 +658,7 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
@@ -668,7 +670,6 @@ fn close(state: &mut AppState, exit: KeyboardExit) {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             exit,
         );
     }
@@ -679,6 +680,7 @@ pub(crate) fn commit_close(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -690,7 +692,6 @@ pub(crate) fn commit_close(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     exit: KeyboardExit,
 ) {
     let Some(dialog) = frontend.keyboard_dialog.take() else {
@@ -716,6 +717,7 @@ pub(crate) fn commit_close(
         KeyboardParent::Launcher => App::open_launcher_options_dialog(
             platform,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -730,6 +732,7 @@ pub(crate) fn commit_close(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -741,7 +744,6 @@ pub(crate) fn commit_close(
             audio,
             persistence,
             settings,
-            startup,
             crate::ui::pause_menu::InGameMenuState::Menu,
         ),
     }

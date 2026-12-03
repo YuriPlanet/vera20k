@@ -1474,6 +1474,7 @@ fn app_state_contains_only_named_owners() {
         "settings",
         "saved_games",
         "external_launch",
+        "loading",
         "random",
         "startup",
         "exit",
@@ -1483,6 +1484,7 @@ fn app_state_contains_only_named_owners() {
         "movies",
         "dialogs",
         "shell_layout",
+        "shell_art",
     ];
     assert_eq!(
         fields, expected,
@@ -1490,8 +1492,8 @@ fn app_state_contains_only_named_owners() {
          new per-match fact belongs in MatchState (or one of its owners); a new \
          process fact belongs in the platform/config/renderer/diagnostics/frontend/\
          process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
-         random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout \
-         owner it is scoped to."
+         loading/random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
+         shell-art owner it is scoped to."
     );
 }
 
