@@ -32,6 +32,10 @@ pub(crate) mod line_trails;
 pub(crate) mod observer_strip;
 pub(crate) mod outcome_banner;
 pub(crate) mod overlay_index;
+#[cfg_attr(
+    not(target_os = "android"),
+    expect(dead_code, reason = "only the Android touch HUD and the Phobos placement ghost use it")
+)]
 pub(crate) mod placement_geometry;
 #[cfg(feature = "phobos")]
 pub(crate) mod placement_preview;

@@ -219,6 +219,7 @@ struct Hud {
     /// A building or a superweapon was being aimed at the last tick.
     aiming: bool,
     /// The placing building's SHP bounds, by type and theater; read once.
+    #[cfg(target_os = "android")]
     placement_bounds: std::collections::HashMap<(String, String, String), Option<[i32; 4]>>,
 }
 
@@ -274,11 +275,14 @@ pub(crate) fn tick(state: &mut AppState) {
         hud(|hud| *hud = Hud::default());
     }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
-    let publish_every = if state.match_state.input.targeting_mode.is_some() {
-        AIM_PUBLISH_EVERY_MS
-    } else {
-        PUBLISH_EVERY_MS
-    };
+    // Only Android's overlay moves its keys with `aimAt`; the browser page
+    // keeps the usual rate.
+    let publish_every =
+        if cfg!(target_os = "android") && state.match_state.input.targeting_mode.is_some() {
+            AIM_PUBLISH_EVERY_MS
+        } else {
+            PUBLISH_EVERY_MS
+        };
     let due = PUBLISHED.with(|published| {
         let mut published = published.borrow_mut();
         #[cfg(target_os = "android")]
@@ -1057,6 +1061,8 @@ pub(crate) fn column_copy_area(
 /// `x/y/w/h` for its SHP's render bounds and `fieldX/Y/W/H` for the
 /// battlefield, so the overlay can decide whether the confirm keys fit above
 /// it. None while no building is placed, or when the art gives no bounds.
+/// Android's overlay alone reads it; the browser page ignores `aimAt`.
+#[cfg(target_os = "android")]
 fn aim_at(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
@@ -1165,24 +1171,24 @@ fn snapshot(state: &mut AppState) -> Value {
         "repair": presentation.sidebar_gadget_state.repair_mode_on,
         "sell": presentation.sidebar_gadget_state.sell_mode_on,
     });
-    if let Some(aim_at) = aim_at(
-        &state.platform,
-        &state.renderer,
-        frontend,
-        match_state,
-        &state.process_assets,
-        crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
-            &state.shell_rules,
-            &state.match_state.sim_runtime,
-        ),
-        &state.settings,
-        state.config.high_terrain_building_lift(),
-    ) {
-        out["aimAt"] = aim_at;
-    }
     #[cfg(target_os = "android")]
     {
+        if let Some(aim_at) = aim_at(
+            &state.platform,
+            &state.renderer,
+            frontend,
+            match_state,
+            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            &state.settings,
+            state.config.high_terrain_building_lift(),
+        ) {
+            out["aimAt"] = aim_at;
+        }
         out["replay"] = json!(match_state.match_diagnostics.is_replay_playback());
     }
 
