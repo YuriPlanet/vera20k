@@ -28,7 +28,6 @@ For gameplay or online-play PRs you prepare, run it before opening the PR.
 
 Give the critic the request, exact commit and diff, relevant evidence, and validation
 results. The critic reports actionable findings with sources and impact, marks them
-confirmed or plausible, and lists coverage gaps. In Ghidra, use read-only calls
-such as `disassemble_function`.
+confirmed or plausible, and lists coverage gaps.
 
 The owner handles builds, fixes confirmed issues in the change, and verifies the fixes.
