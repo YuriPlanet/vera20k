@@ -297,15 +297,6 @@ pub(crate) struct MatchInputState {
     /// sticky gesture lives here, beside the other pointer bytes, so the match
     /// teardown ladder resets it with them.
     pub(crate) touch_mapper: crate::app::input::touch::TouchMouseMapper,
-    /// The browser touch HUD's 框选 switch (`app::mobile_hud`): a one-finger
-    /// drag draws the select box instead of panning the camera.
-    #[cfg_attr(
-        not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )),
-        expect(dead_code, reason = "only the touch HUD sets it")
-    )]
     /// The browser touch HUD's force-fire button: the next order is given as
     /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
     pub(crate) touch_force_fire: bool,

@@ -671,6 +671,14 @@ With it on, the battlefield fills the window and the radar floats in the
 corner. Tap **Build** to open or close the production drawer. Tap a card to
 queue it, or hold it to pause or cancel as you would with a right click. When a
 building or superweapon is ready, tap the desired spot and then **Confirm**.
+While a building is placed or a superweapon aimed, the Confirm/Cancel row
+follows the target instead of staying at the bottom: it sits above the
+target's SHP (for a superweapon, its targeting cursor's icon), its height taken
+from that SHP's top, and it moves aside from the minimap, the corner buttons
+and the target itself. The engine publishes the rectangle as `aimAt` in the
+overlay's state, every 40 ms while aiming, and the overlay polls every 33 ms so
+a fast drag keeps up; without a target rectangle the row stays at the bottom
+center.
 
 Drag one finger across the battlefield to box-select, double-tap one of your
 units to select the visible units of its type, or hold a unit to inspect it.

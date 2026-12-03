@@ -482,6 +482,7 @@ fn draw_status_group<'a>(
         group_rectangles,
         group_text,
         digital_text,
+        #[cfg(feature = "phobos")]
         digital_shapes,
         talk_bubble,
         ..

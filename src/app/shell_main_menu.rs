@@ -1192,6 +1192,7 @@ impl App {
     /// and Extensions pages sit beside it, and their last sidebar row is its
     /// Previous Page button); the opening page itself leaves, as its Back button
     /// does.
+    #[cfg(target_os = "android")]
     pub(crate) fn back_from_launcher_options(state: &mut AppState) {
         use crate::ui::main_menu_dialogs::options::Category;
         let Some(mut dialog) = state.frontend.options_dialog.take() else {

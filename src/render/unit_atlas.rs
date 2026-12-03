@@ -6,7 +6,7 @@
 //! (`0x00706ED0`), stores the image in its type's cache (`0x006C89E0`), and
 //! later hits blit the stored copy (`0x00707480`). Nothing is drawn ahead.
 //! This atlas does the same with its pictures: map load and each new voxel
-//! model mid-match only admit the model ([`admit_world_models`]), with its
+//! model mid-match only admit the model ([`admit_world_and_image_models`]), with its
 //! parsed files, HVA frame counts and the keys it can draw. The first
 //! [`UnitAtlas::get`] of a key rasterizes it on the software rasterizer and
 //! shelf-places it on a page; [`UnitAtlas::upload`] writes it before the
@@ -1187,6 +1187,7 @@ fn needed_unit_keys(
 /// its picture, as gamemd draws an image on its first cache miss. Map load
 /// and every tick whose world may hold a new model call this; a covered
 /// world costs one check per model.
+#[cfg(test)]
 pub(crate) fn admit_world_models(
     atlas: &mut Option<UnitAtlas>,
     entities: &crate::sim::entity_store::EntityStore,
@@ -1206,9 +1207,8 @@ pub(crate) fn admit_world_models(
     );
 }
 
-/// [`admit_world_models`] with the types a Wasm module's `ImageOverride`
-/// draws objects as (`Simulation::ext_module_images`): a voxel one no
-/// object of the map has is admitted too.
+/// Admit the world's voxel models and the types a Wasm module's
+/// `ImageOverride` draws objects as (`Simulation::ext_module_images`).
 pub(crate) fn admit_world_and_image_models<'i>(
     atlas: &mut Option<UnitAtlas>,
     entities: &crate::sim::entity_store::EntityStore,
