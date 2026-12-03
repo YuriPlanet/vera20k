@@ -102,8 +102,8 @@ pub(super) use sidebar::local_has_manageable_building;
 #[cfg(test)]
 pub(crate) use sidebar::wheel_action;
 pub(crate) use sidebar::{
-    WheelAction, apply_sidebar_action, local_queue_view, push_local_eva, sidebar_scroll_command,
-    wheel_notch,
+    WheelAction, apply_sidebar_action, local_queue_view, push_local_eva, sidebar_cameo_wheel,
+    sidebar_scroll_command, wheel_notch,
 };
 #[cfg(all(test, tests_app_input_d_z))]
 use unit_orders::deploy_key_command;
@@ -2239,6 +2239,203 @@ mod wheel_tests {
         assert_eq!(wheel_notch(0.0), None);
         assert_eq!(wheel_notch(-0.0), None);
         assert_eq!(wheel_notch(-1.0), Some(WheelAction::SidebarDown));
+    }
+
+    #[test]
+    fn hovered_unit_cameo_matches_mobile_units_only() {
+        use super::sidebar::hovered_unit_cameo;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::object_type::ObjectCategory;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::intern::StringInterner;
+        use crate::sim::production::{BuildOption, ProductionCategory};
+        use crate::ui::sidebar::cameo_order::CameoStrips;
+        use crate::ui::sidebar::{
+            ObserverEntry, SidebarChromeLayoutSpec, SidebarFrame, SidebarTab,
+            build_sidebar_view_with_spec, gadget_flash::SidebarGadgetState,
+        };
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=GAPOWR\n1=GAPILL\n\
+             [InfantryTypes]\n0=E1\n\
+             [VehicleTypes]\n0=MTNK\n1=DEST\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [GAPOWR]\nCost=800\nBuildCat=Power\n\
+             [GAPILL]\nCost=500\nBuildCat=Combat\n\
+             [E1]\nCost=200\n\
+             [MTNK]\nCost=700\n\
+             [DEST]\nCost=1000\nNaval=yes\n\
+             [ORCA]\nCost=1200\n",
+        ))
+        .expect("parse minimal rules");
+
+        let mut interner = StringInterner::new();
+        let make_option = |interner: &mut StringInterner,
+                           type_id: &str,
+                           object_category: ObjectCategory,
+                           queue_category: ProductionCategory,
+                           at_build_limit: bool| {
+            BuildOption {
+                type_id: interner.intern(type_id),
+                cost: 100,
+                object_category,
+                queue_category,
+                enabled: true,
+                at_build_limit,
+                reason: None,
+            }
+        };
+
+        let unit_options = [
+            make_option(
+                &mut interner,
+                "E1",
+                ObjectCategory::Infantry,
+                ProductionCategory::Infantry,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "MTNK",
+                ObjectCategory::Vehicle,
+                ProductionCategory::Vehicle,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "DEST",
+                ObjectCategory::Vehicle,
+                ProductionCategory::Ship,
+                true,
+            ),
+            make_option(
+                &mut interner,
+                "ORCA",
+                ObjectCategory::Aircraft,
+                ProductionCategory::Aircraft,
+                false,
+            ),
+        ];
+        let structure_options = [
+            make_option(
+                &mut interner,
+                "GAPOWR",
+                ObjectCategory::Building,
+                ProductionCategory::Building,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "GAPILL",
+                ObjectCategory::Building,
+                ProductionCategory::Defense,
+                false,
+            ),
+        ];
+        let gadget = SidebarGadgetState::default();
+        let make_view = |tab: SidebarTab, options: &[BuildOption]| {
+            let cameos = CameoStrips::layout_fixture(options, &[], &[]);
+            build_sidebar_view_with_spec(
+                SidebarChromeLayoutSpec::stock(),
+                SidebarFrame::native(1024, 768),
+                tab,
+                5000,
+                100,
+                0,
+                None,
+                &[],
+                options,
+                &[],
+                None,
+                Some(&interner),
+                &[],
+                &gadget,
+                None,
+                None,
+                None,
+                None,
+                [None; 2],
+                &cameos,
+            )
+        };
+        for (tab, expected_id, expected_cat, expected_limit) in [
+            (
+                SidebarTab::Infantry,
+                "E1",
+                ProductionCategory::Infantry,
+                false,
+            ),
+            (
+                SidebarTab::Vehicle,
+                "MTNK",
+                ProductionCategory::Vehicle,
+                false,
+            ),
+            (SidebarTab::Vehicle, "DEST", ProductionCategory::Ship, true),
+            (
+                SidebarTab::Vehicle,
+                "ORCA",
+                ProductionCategory::Aircraft,
+                false,
+            ),
+        ] {
+            let mut view = make_view(tab, &unit_options);
+            let item = view
+                .items
+                .iter_mut()
+                .find(|item| item.type_id == expected_id)
+                .expect("unit cameo visible");
+            item.at_build_limit = expected_limit;
+            let cx = item.rect.x + item.rect.w * 0.5;
+            let cy = item.rect.y + item.rect.h * 0.5;
+
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                Some((expected_id.to_string(), expected_cat, expected_limit)),
+                "mobile cameo {expected_id} should match"
+            );
+            // Outside cameo rect falls back to strip scrolling.
+            assert_eq!(hovered_unit_cameo(&view, &rules, 0.0, 0.0), None);
+
+            // Observer strip suppresses cameo wheel queuing.
+            view.observer = Some(vec![ObserverEntry {
+                origin: [0.0, 0.0],
+                side: 0,
+                country: 0,
+                name: "Obs".to_string(),
+                rgb: [255, 255, 255],
+                lines: Vec::new(),
+            }]);
+            assert_eq!(hovered_unit_cameo(&view, &rules, cx, cy), None);
+        }
+
+        // Building, Defense, and Superweapon cameos return None so strip scrolling still works.
+        for (tab, type_id) in [
+            (SidebarTab::Building, "GAPOWR"),
+            (SidebarTab::Defense, "GAPILL"),
+        ] {
+            let mut view = make_view(tab, &structure_options);
+            let idx = view
+                .items
+                .iter()
+                .position(|item| item.type_id == type_id)
+                .expect("structure cameo visible");
+            let rect = view.items[idx].rect;
+            let cx = rect.x + rect.w * 0.5;
+            let cy = rect.y + rect.h * 0.5;
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                None,
+                "structure cameo {type_id} should keep strip scrolling"
+            );
+
+            view.items[idx].is_superweapon = true;
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                None,
+                "superweapon cameo should keep strip scrolling"
+            );
+        }
     }
 }
 

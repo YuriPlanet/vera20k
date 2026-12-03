@@ -2188,18 +2188,36 @@ impl App {
                 {
                     crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
                 } else if let Some(action) = dispatch::wheel_notch(lines) {
-                    // Every wheel notch scrolls the active build strip by
-                    // one row. gamemd routes the wheel message straight to
-                    // the SidebarUp / SidebarDown commands and has no world
-                    // zoom.
-                    dispatch::sidebar_scroll_command(
+                    if !dispatch::sidebar_cameo_wheel(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend.screen,
+                        &state.diag,
+                        &state.frontend,
                         &mut state.match_state,
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
                         &state.settings,
                         action,
-                    );
+                    ) {
+                        // Every wheel notch scrolls the active build strip by
+                        // one row. gamemd routes the wheel message straight to
+                        // the SidebarUp / SidebarDown commands and has no world
+                        // zoom.
+                        dispatch::sidebar_scroll_command(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend.screen,
+                            &mut state.match_state,
+                            &state.settings,
+                            action,
+                        );
+                    }
                 }
             }
             _ => {}

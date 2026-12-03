@@ -2,8 +2,8 @@
 //! sidebar actions, plus the local production-queue and EVA helpers they use.
 
 use super::{
-    centre_placement_on_factory, is_alt_held, is_ctrl_held, open_pause_menu, press_super_weapon,
-    queue_deploy_undeploy_for_selected, queue_selection_snapshot_command,
+    centre_placement_on_factory, is_alt_held, is_ctrl_held, is_shift_held, open_pause_menu,
+    press_super_weapon, queue_deploy_undeploy_for_selected, queue_selection_snapshot_command,
 };
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
@@ -127,6 +127,235 @@ pub(crate) fn sidebar_scroll_command(
         visible_rows,
         1,
     );
+}
+
+/// Look up a mobile unit cameo under layout coordinates `(x, y)` in `view`.
+///
+/// Observer strips, superweapons, and structure/defense cameos return `None`
+/// so wheel notches over them keep scrolling the build strip.
+pub(super) fn hovered_unit_cameo(
+    view: &crate::ui::sidebar::SidebarView,
+    rules: &crate::rules::ruleset::RuleSet,
+    x: f32,
+    y: f32,
+) -> Option<(String, crate::sim::production::ProductionCategory, bool)> {
+    if view.observer.is_some() {
+        return None;
+    }
+    let item = view
+        .items
+        .iter()
+        .find(|item| !item.is_superweapon && item.rect.contains(x, y))?;
+    let category = rules
+        .object(&item.type_id)
+        .map(crate::sim::production::category_for_object)?;
+    if sidebar_eva::is_structure_strip(category) {
+        return None;
+    }
+    Some((item.type_id.clone(), category, item.at_build_limit))
+}
+
+/// Mouse-wheel increment/decrement when hovering directly over a mobile unit
+/// production cameo (Infantry, Vehicle, Aircraft, or Ship).
+///
+/// Returns `true` if the cursor is over a unit cameo and the wheel notch was
+/// consumed (including silent no-ops like decrementing at 0 or incrementing at
+/// build limit so the strip does not jump under the pointer). Returns `false`
+/// for structures, superweapons, observer view, or anywhere outside a unit
+/// cameo so the caller falls through to [`sidebar_scroll_command`].
+pub(crate) fn sidebar_cameo_wheel(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    action: WheelAction,
+) -> bool {
+    if crate::app::input::campaign_input::is_locked(match_state) {
+        return false;
+    }
+    let (x, y) = crate::app::state::sidebar_frame(
+        platform,
+        settings,
+        renderer,
+        &frontend.screen,
+        &match_state.match_presentation.sidebar_layout_spec,
+    )
+    .point_to_layout(match_state.input.cursor_x, match_state.input.cursor_y);
+    let Some((type_id, category, at_build_limit)) =
+        current_sidebar_view(&match_state.match_presentation).and_then(|view| {
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )?;
+            hovered_unit_cameo(view, rules, x, y)
+        })
+    else {
+        return false;
+    };
+    let shift = is_shift_held(&match_state.input);
+    let wheel = match action {
+        WheelAction::SidebarUp => sidebar_eva::CameoWheel::Increment,
+        WheelAction::SidebarDown => sidebar_eva::CameoWheel::Decrement { shift },
+    };
+    let queue = local_queue_view(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
+    let type_iid = local_interned(&match_state.sim_runtime, &type_id);
+    let own = preferred_command_owner(&match_state.sim_runtime).and_then(|owner| {
+        let sim = &match_state.sim_runtime.runtime()?.simulation;
+        match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .cameo_factory(sim, sim.interner().get(&owner)?, type_iid?)
+            .map(|factory| factory.cameo_state())
+    });
+    let request = type_iid.and_then(|id| {
+        match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .cameo_request(id)
+    });
+    let click = sidebar_eva::cameo_wheel(
+        &queue,
+        category,
+        type_iid,
+        own,
+        request,
+        wheel,
+        at_build_limit,
+    );
+    if matches!(click.order, Some(sidebar_eva::CameoOrder::Abandon { .. })) {
+        match_state.input.build_repeat.stop(&type_id);
+    }
+    let mut sounds = UiSounds::default();
+    if click.sound {
+        sounds.push(UiSound::GuiBuild);
+    }
+    if let Some(line) = click.eva {
+        push_local_eva(&mut match_state.match_audio, line);
+        crate::app::input::messages::post_eva_production_start(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+            line,
+            &type_id,
+        );
+        if line == sidebar_eva::EVA_CANCELED && sidebar_eva::cancel_names_clicked_type(click.order)
+        {
+            crate::app::input::messages::post_eva_cancel(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &mut sounds,
+                settings,
+                &type_id,
+                false,
+            );
+        }
+    }
+    let owner = preferred_command_owner(&match_state.sim_runtime).and_then(|name| {
+        match_state
+            .sim_runtime
+            .runtime()?
+            .simulation
+            .interner()
+            .get(&name)
+    });
+    if let (Some(runtime), Some(owner), Some(type_iid)) =
+        (match_state.sim_runtime.runtime(), owner, type_iid)
+    {
+        match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .record_cameo_click(
+                &runtime.simulation,
+                &runtime.resources.rules,
+                owner,
+                type_iid,
+                click,
+            );
+    }
+    match click.order {
+        Some(sidebar_eva::CameoOrder::Produce) => {
+            let ares = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )
+            .is_some_and(|rules| rules.ares());
+            let copies = sidebar_eva::produce_copies(
+                category,
+                own,
+                shift,
+                settings.shift_queue(),
+                settings.shift_queue_count(),
+                false,
+                ares,
+            );
+            queue_build_by_type(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &mut sounds,
+                settings,
+                &type_id,
+                copies,
+            );
+        }
+        Some(sidebar_eva::CameoOrder::Abandon { all }) => {
+            cancel_build_by_type(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                &mut sounds,
+                settings,
+                &type_id,
+                all,
+            );
+        }
+        _ => {}
+    }
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
+        &mut audio.sfx_player,
+        sounds,
+    );
+    true
 }
 
 /// The local player's queue of record, in queue order (empty without a sim).
