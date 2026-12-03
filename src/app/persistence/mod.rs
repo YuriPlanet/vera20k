@@ -48,10 +48,9 @@ const DEFAULT_SAVES_DIRECTORY: &str = "/saves";
 /// keeps only the index that maps an account to its folder.
 #[cfg(target_os = "horizon")]
 const LEGACY_SAVES_DIRECTORY: &str = "vera20k-user:/saves";
-#[cfg(all(target_os = "horizon", not(feature = "horizon-frame-profile")))]
+// The retail client and frame profiler share the selected account's saves.
+#[cfg(target_os = "horizon")]
 const SD_SAVES_ROOT: &str = "sdmc:/switch/vera20k/saves";
-#[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
-const SD_SAVES_ROOT: &str = "sdmc:/switch/vera20k-profile/saves";
 #[cfg(target_os = "horizon")]
 const SAVE_INDEX_PATH: &str = "vera20k-user:/save-index.txt";
 
