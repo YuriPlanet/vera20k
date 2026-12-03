@@ -1045,6 +1045,34 @@ pub(crate) fn column_copy_area(
     Some(frame.rect_to_frame(view.layout.minimap_rect(spec)))
 }
 
+/// Resolve the software cursor id used to size a superweapon's `aimAt`
+/// rectangle. Prefer the live `shown_cursor()` (which includes Ares custom
+/// cursors and `NoForceShield`), falling back to the armed superweapon's
+/// `Action=` cursor when `targeting_mode` is still armed on a frame whose
+/// cursor feedback is momentarily absent or overridden.
+#[cfg(target_os = "android")]
+fn super_weapon_aim_cursor_id(
+    input: &crate::app::input::state::MatchInputState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Option<crate::app::types::CursorId> {
+    if let Some(crate::app::types::CursorFeedbackKind::SuperWeaponTarget(id)) = input.shown_cursor()
+    {
+        return Some(id);
+    }
+    let Some(crate::app::types::TargetingMode::SuperWeapon(section)) =
+        input.targeting_mode.as_ref()
+    else {
+        return None;
+    };
+    Some(
+        rules
+            .and_then(|r| r.super_weapon(section))
+            .and_then(|sw| sw.action.as_deref())
+            .and_then(crate::app::input::cursor::super_weapon_cursor_id)
+            .unwrap_or(crate::app::types::CursorId::Default),
+    )
+}
+
 /// Where the building being placed shows on screen, as window fractions:
 /// `x/y/w/h` for its SHP's render bounds and `fieldX/Y/W/H` for the
 /// battlefield, so the overlay can decide whether the confirm keys fit above
@@ -1064,9 +1092,7 @@ fn aim_at(
     let input = &match_state.input;
     let presentation = &match_state.match_presentation;
     let frame_scale = renderer.frame_scale(&frontend.screen);
-    let rect = if let Some(crate::app::types::CursorFeedbackKind::SuperWeaponTarget(id)) =
-        input.shown_cursor()
-    {
+    let rect = if let Some(id) = super_weapon_aim_cursor_id(input, rules) {
         // The superweapon targeting icon is the software cursor itself.
         let cursor = presentation.software_cursor.as_ref()?;
         let sequence = cursor.get(id)?;

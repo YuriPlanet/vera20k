@@ -2423,17 +2423,42 @@ pub(crate) fn current_sidebar_view_hit(
     match_state: &MatchState,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    sidebar_view_hit(
-        crate::app::state::sidebar_frame(
-            platform,
-            settings,
-            renderer,
-            screen,
-            &match_state.match_presentation.sidebar_layout_spec,
-        ),
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
-    )
+    let frame = crate::app::state::sidebar_frame(
+        platform,
+        settings,
+        renderer,
+        screen,
+        &match_state.match_presentation.sidebar_layout_spec,
+    );
+    let (cursor_x, cursor_y) = (match_state.input.cursor_x, match_state.input.cursor_y);
+    // While the touch HUD is active, its floating left column shows only the
+    // radar aperture (`column_copy_area`); the rest of the column is live
+    // battlefield and must not swallow tactical cursors or superweapon fires.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if crate::app::mobile_hud::active() {
+        return touch_hud_sidebar_view_hit(
+            crate::app::mobile_hud::column_copy_area(match_state, frame),
+            cursor_x,
+            cursor_y,
+        );
+    }
+    sidebar_view_hit(frame, cursor_x, cursor_y)
+}
+
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+fn touch_hud_sidebar_view_hit(
+    radar_area: Option<crate::ui::sidebar::Rect>,
+    cursor_x: f32,
+    cursor_y: f32,
+) -> bool {
+    radar_area.is_some_and(|rect| rect.contains(cursor_x, cursor_y))
 }
 
 fn sidebar_view_hit(frame: crate::ui::sidebar::SidebarFrame, cursor_x: f32, cursor_y: f32) -> bool {
@@ -2575,6 +2600,26 @@ mod tests {
         assert!(!super::sidebar_view_hit(frame, 300.0, 671.0));
         assert!(super::sidebar_view_hit(frame, 300.0, 719.0));
         assert!(!super::sidebar_view_hit(frame, 300.0, 720.0));
+    }
+
+    #[test]
+    fn touch_hud_sidebar_view_hit_blocks_only_radar_not_battlefield_below_it() {
+        let radar_area = Some(crate::ui::sidebar::Rect {
+            x: 33.0,
+            y: 10.5,
+            w: 210.0,
+            h: 162.0,
+        });
+        // Inside the visible radar aperture still hits the sidebar.
+        assert!(super::touch_hud_sidebar_view_hit(radar_area, 120.0, 90.0));
+        // The battlefield directly below the minimap in the floating left
+        // column must not hit the sidebar (superweapon cursor & launch stay live).
+        assert!(!super::touch_hud_sidebar_view_hit(radar_area, 120.0, 300.0));
+        assert!(!super::touch_hud_sidebar_view_hit(radar_area, 120.0, 900.0));
+        // Live battlefield margins around the radar box do not hit either.
+        assert!(!super::touch_hud_sidebar_view_hit(radar_area, 15.0, 90.0));
+        assert!(!super::touch_hud_sidebar_view_hit(radar_area, 250.0, 90.0));
+        assert!(!super::touch_hud_sidebar_view_hit(None, 120.0, 90.0));
     }
 
     /// NoIvanBomb (0x36) draws NoMove's row 19 but stays its own action,
