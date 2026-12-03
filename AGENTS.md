@@ -23,6 +23,9 @@ contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
 
 ## Tests and builds
 
+- **Build discipline.** Batch edits before compiling. Start CI or Release workflows
+  only when asked.
+
 Before opening a PR, run only focused tests that cover the change.
 Use `--profile fast` for builds by default to keep compile times down.
 
