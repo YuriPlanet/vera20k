@@ -43,7 +43,7 @@ Der Ausgangspunkt vor Phase 0; die folgenden Phasen nehmen sie auseinander.
 ### Phase 0: Beim Zeichnen wird die Simulation nie geschrieben
 
 - [x] Die Hauptauslosungen benötigen eine gemeinsame Referenz (`app::state::process_main_draws`).
-- [x] Radar-Geländemarkierungen verlassen die Simulation einmal pro Frame (`SimRuntime::take_radar_terrain_dirty`, `App::drain_radar_terrain_marks`). Der `RadarTerrainBacklog` der Minikarte besitzt Wiedergabesversuche und Bestätigungen.
+- [x] Radar-Geländemarkierungen verlassen die Simulation einmal pro Frame (`SimRuntime::take_radar_terrain_dirty`, `App::drain_radar_terrain_marks`). Der `RadarTerrainBacklog` der Minikarte besitzt Wiedergabeversuche und Bestätigungen.
 - [x] `SimRuntime: Send` wird zur Kompilierungszeit aktiviert.
 - [x] Kein `sim_runtime.as_mut()` verbleibt unter `app/presentation` oder `render`.
 - [x] Das Zeichnen kann die Objekte der Live-Welt nicht erreichen: Es liest den Präsentations-Frame und die Weltkopie (Phase 2) und Debug-Builds zeichnen jeden Frame aus einer Kopie, deren Entitätsspeicher bei einem Lesevorgang in Panik gerät. `render_game` selbst nimmt immer noch `&mut AppState` an.

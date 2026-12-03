@@ -73,7 +73,7 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 | `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | the threat score reads `WarheadType::interaction`, the Ares verses table (`sim::combat::greatest_threat`) |
 | `0x70CF45` | `100542E0` | TechnoClass_EvalThreatRating | gleich |
 | `0x76110B` | `10057180` | WaveClass_RecalculateAffectedCells_Clear | Ares zeroes the count instead of freeing; `Vec::clear` (`sim::wave`) |
-| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | portiert mit den Kistenmultiplikatoren (`sim::crates::effects`); die Größe in einen 1.0-Slot zu schreiben ist das Originalprodukt |
+| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | portiert mit den Crate-Multiplikatoren (`sim::crates::effects`); die Größe in einen 1.0-Slot zu schreiben ist das Originalprodukt |
 | `0x523932` | `10041890` | InfantryTypeClass_CTOR_Initialize | setzt die Klangfelder der Sequenz auf Null, die der Standardkonstruktor nicht gesetzt hat; Rust-Sequenzen beginnen auf Null |
 | `0x72FA1A` | `1002FA50` | Sides_MixFileYuriFiles1 | `Sidebar.YuriFileNames` picks RADARY/BKGD*Y in `render::sidebar_chrome` (`SidebarArtNames::for_yuri`, with siblings `1002FA60`/`1002FA70`) |
 | `0x6FFF9E` | `10056D70` | TechnoClass_GetActionOnObject_IvanBombsB | skips stock's self-detonate rung; `Simulation::bomb_detonate_action` answers the Ares predicate in its place |
