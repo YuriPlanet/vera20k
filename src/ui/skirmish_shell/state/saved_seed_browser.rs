@@ -61,10 +61,11 @@ pub enum SavedSeedPromptPurpose<I = SavedSeedFile> {
         file_name: I,
     },
     Saved,
-    /// A conversion wrote its output: acknowledge, then return to the load
-    /// list with the converted save selected.
+    /// A conversion wrote its output. A yes answer also deletes the source
+    /// save; either way the load list then selects the converted save.
     Converted {
         file_name: I,
+        source: I,
     },
 }
 

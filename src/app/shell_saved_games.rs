@@ -220,14 +220,19 @@ impl App {
                 Ok(output) => {
                     // A conversion's output can sit next to its source with the
                     // same description, and the naming screen gives no other
-                    // signal: the box tells the player the list moved on.
+                    // signal: the box names the result and offers to retire
+                    // the original, which the list would keep showing as
+                    // another-versioned otherwise.
                     Self::show_saved_game_prompt(
                         &mut state.frontend,
                         &mut state.match_state.match_presentation,
                         &state.process_assets,
-                        SavedSeedPromptPurpose::Converted { file_name: output },
+                        SavedSeedPromptPurpose::Converted {
+                            file_name: output,
+                            source: source.clone(),
+                        },
                         crate::i18n::tr("VERA:SaveConverted"),
-                        false,
+                        true,
                     );
                 }
                 Err(error) => {
@@ -307,9 +312,16 @@ impl App {
                 }
             }
             SavedSeedPromptPurpose::Saved => Self::close_saved_game_browser(state),
-            SavedSeedPromptPurpose::Converted { file_name } => {
-                // The load list rebuilds from the repository, so the converted
-                // save appears there; selecting it shows what the box named.
+            SavedSeedPromptPurpose::Converted { file_name, source } => {
+                // The load list rebuilds from the repository below, so both the
+                // converted save and the removal appear there; selecting the
+                // converted save shows what the box named. Deleting the source
+                // is best-effort: a failure keeps it listed, loadable or not.
+                if affirmative {
+                    if let Err(error) = state.persistence.repository.delete(&source) {
+                        log::warn!("Convert save: could not retire {}: {error}", source.display());
+                    }
+                }
                 Self::return_to_saved_game_list(state, file_name);
             }
             SavedSeedPromptPurpose::Overwrite {
