@@ -213,7 +213,7 @@ class VeraActivity : GameActivity() {
         /** How many bytes may pass between two progress callbacks. */
         const val PROGRESS_STEP_BYTES = 16L shl 20
 
-        /** The intent extra a pinned shortcut carries (`docs/android.md`). */
+        /** The intent extra a pinned shortcut carries (`docs/en/android.md`). */
         const val EXTRA_ENTRY = "org.vera20k.ENTRY"
 
         /** The folders under `tmp/` that hold what Add Mod's pickers copied in. */
@@ -455,7 +455,7 @@ class VeraActivity : GameActivity() {
 
     /**
      * The run directory a launcher asked this launch to play in, read once
-     * ([RunDir], `docs/android.md` "Launching a match from a launcher").
+     * ([RunDir], `docs/en/android.md` "Launching a match from a launcher").
      *
      * Empty when this is an ordinary launch. Otherwise `dir:<absolute path>`
      * for an [RunDir.ACTION_SPAWN] intent whose [RunDir.EXTRA_RUN_DIR] passed

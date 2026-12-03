@@ -31,7 +31,7 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 ## 现状
 
-遭遇战、局域网和在线对战都已经能玩，VERA20K 还有不少原版没有的功能，比如阵型指令、地形变形和 RA2 模式。模组和地图还可以用 [Wasm 模块](docs/wasm-modules/guide.zh-CN.md)加入自己的代码。战役还没做完。接下来我们想把战役做完，让大规模战斗在旧电脑上也能流畅运行，再加入新的游戏模式和功能。我们还想修复 bug，改进随机地图生成器，并把界面做得更好，尤其是多人游戏的界面。
+遭遇战、局域网和在线对战都已经能玩，VERA20K 还有不少原版没有的功能，比如阵型指令、地形变形和 RA2 模式。模组和地图还可以用 [Wasm 模块](docs/en/wasm-modules/guide.zh-CN.md)加入自己的代码。战役还没做完。接下来我们想把战役做完，让大规模战斗在旧电脑上也能流畅运行，再加入新的游戏模式和功能。我们还想修复 bug，改进随机地图生成器，并把界面做得更好，尤其是多人游戏的界面。
 
 ## 参与贡献
 
@@ -106,12 +106,12 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 - **模组：** 在 **Options → Mods** 中，**Add Mod** 可以安装你下载的模组，**New Mod** 可以开始制作你自己的模组。每个模组在 `Mods` 中都有自己的文件夹。
 - **地图：** 把 `.map`、`.mpr` 或 `.yrm` 文件放进 `Maps`，即可在遭遇战中游玩。在线下载的地图也会保存在这里。
 - **音乐：** 把 WAV 或 AUD 文件放进 `musics`，并在其中添加 `music.ini`，在 `[Music]` 下写入 `enable=yes`。你的音乐会在对局中与游戏音乐一起播放；设置 `ExclusiveMode=yes` 则只播放你的音乐。
-- **高清美术：** [高清美术包](docs/hd-art.md)的安装和选择方式与模组相同。之后在 **Options** 中开启 **HD art**。
+- **高清美术：** [高清美术包](docs/en/hd-art.md)的安装和选择方式与模组相同。之后在 **Options** 中开启 **HD art**。
 - **语言：** `vera20k.<language>.ini` 文件可以添加语言或修改游戏文本。参见[翻译指南](src/i18n/README.md)。
 
-大厅设置、模组和地图都能改变对局规则。模组和地图可以通过 INI 文件启用 VERA20K 支持的 [Ares](docs/ares.md)、[Phobos](docs/phobos.md) 和 [Kratos](docs/zh-CN/kratos.md) 功能。模组也可以通过附带 `ares.mix` 来启用 Ares。部分 Phobos 功能尚未移植，游戏中暂时没有。
+大厅设置、模组和地图都能改变对局规则。模组和地图可以通过 INI 文件启用 VERA20K 支持的 [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md) 和 [Kratos](docs/zh-CN/kratos.md) 功能。模组也可以通过附带 `ares.mix` 来启用 Ares。部分 Phobos 功能尚未移植，游戏中暂时没有。
 
-想制作自己的模组，可以从[模组制作指南](docs/modding.md)开始。
+想制作自己的模组，可以从[模组制作指南](docs/en/modding.md)开始。
 
 ## 支持项目
 
@@ -173,7 +173,7 @@ VERA20K 与 Electronic Arts 无隶属关系，也未获其认可。
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 This product includes software developed by the [Kratos Authors](docs/zh-CN/kratos.md).
 
@@ -182,13 +182,13 @@ This product includes software developed by the [Kratos Authors](docs/zh-CN/krat
 ## 文档
 
 - [WebAssembly 预览版](docs/wasm.zh-CN.md)：在浏览器中运行的可选单人版本。
-- [模组制作指南](docs/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
-- [INI 配置方案](docs/ini-roots.md)：选择规则、美术和 AI 文件。
-- [Ares](docs/ares.md)、[Phobos](docs/phobos.md)、[Kratos](docs/zh-CN/kratos.md) 和 [NPatch](docs/npatch.md)：扩展的支持情况与限制。
-- [引擎概览](docs/index.md)：代码结构以及引擎各部分如何协同工作。
+- [模组制作指南](docs/en/modding.md)：模组能做什么、不能做什么，以及 VERA20K 与原版游戏的区别。
+- [INI 配置方案](docs/en/ini-roots.md)：选择规则、美术和 AI 文件。
+- [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md)、[Kratos](docs/zh-CN/kratos.md) 和 [NPatch](docs/en/npatch.md)：扩展的支持情况与限制。
+- [引擎概览](docs/en/index.md)：代码结构以及引擎各部分如何协同工作。
 - [开发者工具](tools/README.md)：构建、测试和资源检查。
 - [地图测试](tools/map_observation.md)：脚本化场景、截图和对局观察。
 - [原版对比](tools/native_oracle.md)：将行为与原版游戏进行对比。
-- [Ghidra 工作流程](docs/ghidra-workflow.md)：分析原版引擎。
+- [Ghidra 工作流程](docs/en/ghidra-workflow.md)：分析原版引擎。
 
 本文件译自 [README.md](README.md)，请与英文版保持同步。

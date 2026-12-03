@@ -1037,7 +1037,7 @@ pub struct SkirmishLaunchSession {
     pub mod_ai_slots: Vec<u8>,
     /// VERA AI: the computer seats (their `raw_slot_index`) that play
     /// Original AI whatever the match's `[General] VeraAI=` says
-    /// (docs/vera-ai.md). No room offers it yet; sim-bench seats one AI
+    /// (docs/en/vera-ai.md). No room offers it yet; sim-bench seats one AI
     /// against the other with it. Left out while empty, so a launch without
     /// such seats serializes as before. A replay rebuilds its seats without
     /// it, as it does the mod AI seats.

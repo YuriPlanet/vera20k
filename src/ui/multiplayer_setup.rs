@@ -49,7 +49,7 @@ pub(crate) const SEAT_MENU: u16 = 0x7F0F;
 /// room holds, spectators too.
 pub(crate) const ROOM_SIZE: u16 = 0x7F10;
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
-/// goes on hidden (docs/lobby-protocol.md "Visiting the lobby").
+/// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
 pub(crate) const LOBBY: u16 = 0x7F16;
 pub(crate) const CAMPAIGN_SERIES: u16 = 0x7F17;
 pub(crate) const CAMPAIGN_STAGE: u16 = 0x7F18;

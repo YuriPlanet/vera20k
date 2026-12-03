@@ -56,7 +56,7 @@ pub(crate) struct PlanningInputState {
     /// that 0x00638E60 then stops updating, until the release 0x0063AB00.
     right_hover: Option<Option<u64>>,
     /// The hover node last found with the world home, which a draw beside
-    /// a lent tick reads (docs/sim-thread.md): the hover asks the selection,
+    /// a lent tick reads (docs/en/sim-thread.md): the hover asks the selection,
     /// which reads the live objects. A `RefCell`: the draw asks through
     /// `&AppState`.
     hover_seen: std::cell::RefCell<Option<u64>>,

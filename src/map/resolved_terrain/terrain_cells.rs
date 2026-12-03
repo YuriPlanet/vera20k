@@ -1,5 +1,5 @@
 //! Terrain cell storage the presentation copy of the world keeps in step by
-//! copying only the chunks a write changed (docs/sim-thread.md,
+//! copying only the chunks a write changed (docs/en/sim-thread.md,
 //! [`ChunkedVec`]).
 //!
 //! `CellClass::RecalcAttributes @ 0x0047D2B0` runs whenever an object marks

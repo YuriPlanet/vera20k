@@ -698,7 +698,7 @@ fn queue_lan_go(
     protocol.lan_go = Some(super::super::LanGoWait::HostSending { pending });
 }
 
-/// A direct spawn host's start (docs/spawn.md): the launcher already
+/// A direct spawn host's start (docs/en/spawn.md): the launcher already
 /// validated the roster, teams and map, so only BC's tail runs: LAN start
 /// timing, then GO to every admitted guest. GO's replies, drain and
 /// completion are the ordinary LAN owners'.

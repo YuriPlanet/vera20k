@@ -1,6 +1,6 @@
 //! VERA-only: the multiplayer rules agreement in parts, so a launcher or a
 //! lobby can say which file or setting two players' games disagree on
-//! (docs/spawn.md, "Rules parts").
+//! (docs/en/spawn.md, "Rules parts").
 //!
 //! `ProcessAssets::multiplayer_rules_parts` builds it from the sources
 //! `ProcessAssets::multiplayer_rules_digest` digests, one file part per
@@ -66,7 +66,7 @@ pub(crate) struct RulesSettings {
     /// without it has the parts it had before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) building_production_queue: bool,
-    /// The Original AI switch (docs/vera-ai.md). Left out while off, so a
+    /// The Original AI switch (docs/en/vera-ai.md). Left out while off, so a
     /// game without it has the parts it had before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) original_ai: bool,
@@ -102,7 +102,7 @@ pub(crate) struct RulesSettings {
     /// The INI roots listed under `resources` and the theater suffix are all
     /// YR's (`ProcessAssets::stock_ini_roots`).
     pub(crate) ini_roots_stock: bool,
-    /// RA2 Mode is on (docs/ra2-mode.md). Left out while off, so a game
+    /// RA2 Mode is on (docs/en/ra2-mode.md). Left out while off, so a game
     /// without it has the parts it had before the setting was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) ra2: bool,

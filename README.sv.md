@@ -33,7 +33,7 @@ Spelar du på en Nintendo Switch? Testa den inofficiella [homebrew-porten](https
 
 ## Status
 
-Skirmish och matcher över LAN och internet fungerar, och VERA20K har redan funktioner som originalet aldrig hade, till exempel formationsorder, terrängdeformation och ett RA2-läge. Moddar och kartor kan också lägga till egen kod med [Wasm-moduler](docs/wasm-modules/guide.md). Kampanjerna är inte klara än. Härnäst vill vi göra klart dem, få stora slag att gå smidigt på äldre datorer och lägga till nya spellägen och funktioner. Vi vill också fixa buggar, förbättra generatorn för slumpkartor och göra gränssnittet bättre, framför allt för multiplayer.
+Skirmish och matcher över LAN och internet fungerar, och VERA20K har redan funktioner som originalet aldrig hade, till exempel formationsorder, terrängdeformation och ett RA2-läge. Moddar och kartor kan också lägga till egen kod med [Wasm-moduler](docs/en/wasm-modules/guide.md). Kampanjerna är inte klara än. Härnäst vill vi göra klart dem, få stora slag att gå smidigt på äldre datorer och lägga till nya spellägen och funktioner. Vi vill också fixa buggar, förbättra generatorn för slumpkartor och göra gränssnittet bättre, framför allt för multiplayer.
 
 ## Bidra
 
@@ -107,15 +107,15 @@ sparar dina inställningar i `VERA.INI`, med VERA:s egna alternativ i avsnittet 
 - **Moddar:** under **Options → Mods** installerar **Add Mod** en modd som du har laddat ner, och **New Mod** startar en egen. Varje modd får en egen mapp i `Mods`.
 - **Kartor:** lägg `.map`-, `.mpr`- eller `.yrm`-filer i `Maps` för att spela dem i Skirmish. Kartor som du laddar ner online sparas där också.
 - **Musik:** lägg WAV- eller AUD-filer i `musics` och lägg till en `music.ini` där med `enable=yes` under `[Music]`. Då spelas dina låtar i matcher tillsammans med spelets musik; med `ExclusiveMode=yes` spelas bara dina.
-- **HD-grafik:** ett [HD-grafikpaket](docs/hd-art.md) installeras och väljs som en modd. Slå sedan på **HD art** under **Options**.
+- **HD-grafik:** ett [HD-grafikpaket](docs/en/hd-art.md) installeras och väljs som en modd. Slå sedan på **HD art** under **Options**.
 - **Språk:** en fil `vera20k.<language>.ini` lägger till ett språk eller ändrar spelets texter. Se [översättningsguiden](src/i18n/README.md).
 
 Lobbyinställningar, moddar och kartor kan ändra reglerna för en match. Via sina INI-filer kan
-moddar och kartor aktivera de funktioner i [Ares](docs/ares.md), [Phobos](docs/phobos.md) och [Kratos](docs/kratos.md)
+moddar och kartor aktivera de funktioner i [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) och [Kratos](docs/en/kratos.md)
 som VERA20K stöder. En modd kan också aktivera Ares genom att inkludera `ares.mix`. Vissa
 Phobos-funktioner finns ännu inte i spelet, eftersom de inte har porterats än.
 
-Vill du skapa en egen modd kan du börja med [moddningsguiden](docs/modding.md).
+Vill du skapa en egen modd kan du börja med [moddningsguiden](docs/en/modding.md).
 
 ## Stöd projektet
 
@@ -180,20 +180,20 @@ ingen koppling till och stöds inte av Electronic Arts.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 **Läs [den juridiska informationen](LEGAL.md) innan du delar, säljer eller forkar VERA20K.**
 
 ## Dokumentation
 
-- [WebAssembly-förhandsversion](docs/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
-- [Moddningsguide](docs/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
-- [INI-profiler](docs/ini-roots.md): välja regel-, grafik- och AI-filer.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md) och [NPatch](docs/npatch.md): stöd för tilläggen och deras begränsningar.
-- [Motoröversikt](docs/index.md): kodens upplägg och hur motorns delar hänger ihop.
+- [WebAssembly-förhandsversion](docs/en/wasm.md): ett valfritt enspelarbygge som körs i webbläsaren.
+- [Moddningsguide](docs/en/modding.md): vad moddar kan och inte kan göra och hur VERA20K skiljer sig från originalspelet.
+- [INI-profiler](docs/en/ini-roots.md): välja regel-, grafik- och AI-filer.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) och [NPatch](docs/en/npatch.md): stöd för tilläggen och deras begränsningar.
+- [Motoröversikt](docs/en/index.md): kodens upplägg och hur motorns delar hänger ihop.
 - [Utvecklarverktyg](tools/README.md): byggen, tester och granskning av spelresurser.
 - [Karttester](tools/map_observation.md): skriptade scenarier, skärmbilder och observationer av matcher.
 - [Jämförelser med originalet](tools/native_oracle.md): jämföra beteendet med originalspelet.
-- [Arbetsflöde i Ghidra](docs/ghidra-workflow.md): undersöka originalmotorn.
+- [Arbetsflöde i Ghidra](docs/en/ghidra-workflow.md): undersöka originalmotorn.
 
 Översättning av [README.md](README.md); håll den uppdaterad i takt med den engelska versionen.

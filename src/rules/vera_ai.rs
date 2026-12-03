@@ -1,5 +1,5 @@
 //! VERA AI: computer players that read VERA's own values for some of
-//! gamemd's AI keys (docs/vera-ai.md).
+//! gamemd's AI keys (docs/en/vera-ai.md).
 //!
 //! VERA improvement. Each computer house carries the AI it plays
 //! ([`AiProfile`]), chosen once by the skirmish launch. A house that plays

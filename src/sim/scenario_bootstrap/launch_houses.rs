@@ -1103,7 +1103,7 @@ pub fn populate_launch_houses(
         // the constructor value zero and stamps generated computer slots with
         // Rules.MaxIQLevels in non-campaign sessions.
         if !slot.is_human {
-            // VERA improvement (docs/vera-ai.md): a computer slot plays VERA
+            // VERA improvement (docs/en/vera-ai.md): a computer slot plays VERA
             // AI unless the match turns it off (`[General] VeraAI=no`), the
             // launch seats it as Original AI or the slots build a campaign
             // world. Humans keep Original AI.

@@ -1,4 +1,4 @@
-//! VERA watching (docs/Networking.md "Watching"): a watcher's game plays the
+//! VERA watching (docs/en/Networking.md "Watching"): a watcher's game plays the
 //! match's stream without a seat of its own. It stands in one player's place
 //! for that player's sight, sidebar and sounds, and Tab moves it to the next
 //! player, and after the last to the observer's sidebar, which sees the whole
@@ -193,7 +193,7 @@ fn follow_next(
     );
 }
 
-/// A launcher's watcher (docs/spawn.md "Watching") is none of the players: it
+/// A launcher's watcher (docs/en/spawn.md "Watching") is none of the players: it
 /// starts on the observer's sidebar, with the whole map, as Tab's stop after
 /// the last player, and Tab goes on from there.
 pub(crate) fn begin_on_observers_view(

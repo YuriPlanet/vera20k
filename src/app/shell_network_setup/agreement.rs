@@ -16,7 +16,7 @@ pub(crate) struct MultiplayerAgreement {
 
 /// The build two games must share to play together: the package version and
 /// build.rs's hash of the sources and enabled Cargo features
-/// (docs/Networking.md, "Build check").
+/// (docs/en/Networking.md, "Build check").
 pub(crate) fn version() -> String {
     concat!(
         env!("CARGO_PKG_VERSION"),
@@ -140,7 +140,7 @@ pub(crate) fn rules_differ_text(mods: &Mods, process_assets: &ProcessAssets) -> 
 pub(crate) enum OriginalGameChange<'a> {
     /// The mod in use, by its title.
     Mod(&'a str),
-    /// RA2 Mode is on (`util::ra2_launch`, docs/ra2-mode.md).
+    /// RA2 Mode is on (`util::ra2_launch`, docs/en/ra2-mode.md).
     Ra2,
     /// `config.toml`'s INI roots that games compare (`IniRoots::agreed_files`)
     /// or its theater suffix are not YR's.
@@ -202,7 +202,7 @@ pub(crate) fn original_game_changes<'a>(
 
 /// `changes` as the `Vera-Changes` sign-in header names them, so that a room
 /// whose rules differ hears which of them only one game has
-/// (docs/lobby-protocol.md "Sign-in headers"): percent-encoded JSON with
+/// (docs/en/lobby-protocol.md "Sign-in headers"): percent-encoded JSON with
 /// `mod`, `ini_roots: true`, `ares: "on"|"off"` and `files` with `count`, each
 /// left out when unchanged, `{}` for the original game. `files` names the
 /// changed game files, then the original game's edited archives, which the

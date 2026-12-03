@@ -374,7 +374,7 @@ fn ini_demo_mods_reach_their_marks() {
 /// The Control Bench (`sdk/examples/control-bench`) played as a mod when
 /// `VERA20K_TEST_CONTROL_BENCH` names its built module
 /// (`VERA20K_TEST_CONTROL_BENCH_FRAMES` frames, 6000 by default). The test
-/// makes the mod's folder as a modder ships it (docs/modding.md): the module
+/// makes the mod's folder as a modder ships it (docs/en/modding.md): the module
 /// as `rules.wasm`; `rulesmd.ini`, the retail file with the bench's
 /// `rulesmd.ini` merged in, since a mod's `rulesmd.ini` takes the place of
 /// the game's; `mod.ini`; and the bench's `ControlBench.map`. The match then loads through

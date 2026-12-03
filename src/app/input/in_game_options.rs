@@ -65,7 +65,7 @@ fn init(
     // BBB init hides the row in GameMode 0 without `-SPEEDCONTROL`
     // ([0xA8EDDC], read at 4E2036..4E2079), or with Session+0x300, which
     // MPlayer_Defeated (4FC205) sets only for the local House. VERA shows it
-    // in every campaign mission (`docs/campaign-game-speed.md`).
+    // in every campaign mission (`docs/en/campaign-game-speed.md`).
     options.game_speed_hidden =
         matches!(relay, Some(None)) || world.is_some_and(|world| world.local_player_defeated());
     options.speed_context = context;
@@ -84,7 +84,7 @@ mod tests {
     use super::*;
 
     /// VERA shows the Game Speed row in every campaign mission, where BBB's
-    /// init hides it without `-SPEEDCONTROL` (`docs/campaign-game-speed.md`).
+    /// init hides it without `-SPEEDCONTROL` (`docs/en/campaign-game-speed.md`).
     #[test]
     fn gamespeed_row_shows_in_a_campaign_too() {
         for mode in [

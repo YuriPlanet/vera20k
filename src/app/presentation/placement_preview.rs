@@ -9,7 +9,7 @@
 //! ramp), and `Remap=no` uses `PlacementPreview.Palette` or the unit palette.
 //! Translucency is the per-type/global `TranslucencyLevel`. A building whose
 //! art declares `Picture=` takes the buildup and body from its pictures
-//! (VERA-only, experimental, docs/picture-model-art.md).
+//! (VERA-only, experimental, docs/en/picture-model-art.md).
 //!
 //! Residual: gamemd draws the wall auto-fill markers (`0x6D5730`/`0x6D59D0`/
 //! `0x6D5C50`) after the `0x6D528A` hook, so a native preview sits under
@@ -183,7 +183,7 @@ impl PlacementPreviewArt {
         }
 
         let art = rules.art();
-        // VERA-only, experimental (docs/picture-model-art.md): a building
+        // VERA-only, experimental (docs/en/picture-model-art.md): a building
         // whose art declares Picture= previews from its Buildup picture at
         // the same `Frames / 2 - 1`, else its body picture at frame 0, with
         // the placing house's ramp under `Remap=yes`. Its SHPs are never

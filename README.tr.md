@@ -34,7 +34,7 @@ Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sü
 
 ## Durum
 
-Çatışma modu ile yerel ağ ve internet maçları çalışıyor. VERA20K'de diziliş emirleri, arazi deformasyonu ve RA2 modu gibi orijinal oyunda hiç olmayan özellikler de var. Modlar ve haritalar [Wasm modülleriyle](docs/wasm-modules/guide.md) kendi kodlarını da ekleyebilir. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca hataları düzeltmek, rastgele harita oluşturucuyu geliştirmek ve özellikle çok oyunculu oyun için arayüzü iyileştirmek istiyoruz.
+Çatışma modu ile yerel ağ ve internet maçları çalışıyor. VERA20K'de diziliş emirleri, arazi deformasyonu ve RA2 modu gibi orijinal oyunda hiç olmayan özellikler de var. Modlar ve haritalar [Wasm modülleriyle](docs/en/wasm-modules/guide.md) kendi kodlarını da ekleyebilir. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca hataları düzeltmek, rastgele harita oluşturucuyu geliştirmek ve özellikle çok oyunculu oyun için arayüzü iyileştirmek istiyoruz.
 
 ## Katkıda bulunma
 
@@ -108,15 +108,15 @@ tercihlerinizi `VERA.INI` dosyasına kaydeder. VERA'ya özgü ayarlar `[VERA]` b
 - **Modlar:** **Options → Mods** içinde **Add Mod** indirdiğiniz bir modu kurar, **New Mod** ise kendi modunuzu başlatır. Her mod `Mods` içinde kendi klasörünü alır.
 - **Haritalar:** `.map`, `.mpr` veya `.yrm` dosyalarını `Maps` klasörüne koyarak çatışma modunda oynayabilirsiniz. Çevrim içi indirdiğiniz haritalar da oraya kaydedilir.
 - **Müzik:** WAV veya AUD dosyalarını `musics` klasörüne koyun ve oraya `[Music]` altında `enable=yes` yazan bir `music.ini` ekleyin. Şarkılarınız maçlarda oyunun müziğiyle birlikte çalar; `ExclusiveMode=yes` ile yalnızca sizinkiler çalar.
-- **HD grafik:** bir [HD grafik paketi](docs/hd-art.md) mod gibi kurulur ve seçilir. Ardından **Options** içinde **HD art** seçeneğini açın.
+- **HD grafik:** bir [HD grafik paketi](docs/en/hd-art.md) mod gibi kurulur ve seçilir. Ardından **Options** içinde **HD art** seçeneğini açın.
 - **Diller:** bir `vera20k.<language>.ini` dosyası yeni bir dil ekler veya oyunun metinlerini değiştirir. [Çeviri kılavuzuna](src/i18n/README.md) bakın.
 
 Lobi ayarları, modlar ve haritalar maç kurallarını değiştirebilir. Modlar ve haritalar, INI
-dosyaları aracılığıyla VERA20K'nin desteklediği [Ares](docs/ares.md), [Phobos](docs/phobos.md) ve [Kratos](docs/kratos.md)
+dosyaları aracılığıyla VERA20K'nin desteklediği [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) ve [Kratos](docs/en/kratos.md)
 özelliklerini etkinleştirebilir. Bir mod, `ares.mix` dosyasını içeriyorsa Ares'i de etkinleştirir.
 Bazı Phobos özellikleri henüz taşınmadığı için oyunda yok.
 
-Kendi modunuzu yapmak için [mod yapım kılavuzuyla](docs/modding.md) başlayabilirsiniz.
+Kendi modunuzu yapmak için [mod yapım kılavuzuyla](docs/en/modding.md) başlayabilirsiniz.
 
 ## Destek
 
@@ -183,20 +183,20 @@ tarafından desteklenmemektedir.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 **VERA20K'yı paylaşmadan, satmadan veya fork'lamadan önce [yasal bildirimi](LEGAL.md) okuyun.**
 
 ## Belgeler
 
-- [WebAssembly önizlemesi](docs/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
-- [Mod yapım kılavuzu](docs/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
-- [INI profilleri](docs/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md) ve [NPatch](docs/npatch.md): eklenti desteği ve sınırlamaları.
-- [Motora genel bakış](docs/index.md): kodun düzeni ve motorun parçalarının nasıl bir araya geldiği.
+- [WebAssembly önizlemesi](docs/en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
+- [Mod yapım kılavuzu](docs/en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
+- [INI profilleri](docs/en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) ve [NPatch](docs/en/npatch.md): eklenti desteği ve sınırlamaları.
+- [Motora genel bakış](docs/en/index.md): kodun düzeni ve motorun parçalarının nasıl bir araya geldiği.
 - [Geliştirici araçları](tools/README.md): derlemeler, testler ve oyun kaynaklarının incelenmesi.
 - [Harita testleri](tools/map_observation.md): betikli test senaryoları, ekran görüntüleri ve maç gözlemleri.
 - [Orijinalle karşılaştırmalar](tools/native_oracle.md): davranışı orijinal oyunla karşılaştırma.
-- [Ghidra iş akışı](docs/ghidra-workflow.md): orijinal motoru inceleme.
+- [Ghidra iş akışı](docs/en/ghidra-workflow.md): orijinal motoru inceleme.
 
 [README.md](README.md) dosyasının çevirisidir; lütfen İngilizce sürümle güncel tutun.

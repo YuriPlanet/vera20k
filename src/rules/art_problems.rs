@@ -1,4 +1,4 @@
-//! VERA-only, experimental (`docs/picture-model-art.md`): what is wrong with
+//! VERA-only, experimental (`docs/en/picture-model-art.md`): what is wrong with
 //! the declared picture and model art a load reads, for the player.
 //!
 //! Each problem is one line naming the art section, the key or file, what is

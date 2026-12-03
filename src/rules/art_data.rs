@@ -66,7 +66,7 @@ impl FactoryDoorArt {
     }
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): an art section's
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): an art section's
 /// `Picture=` and `PictureSize=`. A section with one draws and counts its
 /// frames from the picture and never opens its SHP.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -128,7 +128,7 @@ fn parse_picture_decl(section: &IniSection, size: Option<[i32; 2]>) -> Option<Pi
     Some(PictureDecl { file, size })
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): an art section's
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): an art section's
 /// `Model=` and `ModelSize=`. A section with one draws its voxel parts from
 /// the model and never opens its VXL or HVA.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -193,7 +193,7 @@ fn parse_model_decl(section_name: &str, section: &IniSection) -> Option<ModelDec
     Some(ModelDecl { file, size, voxels })
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): the art keys that
+/// VERA-only, experimental (docs/en/picture-model-art.md): the art keys that
 /// only choose what is drawn. What the simulation takes from the art they
 /// name (frame counts, admission, `ModelVoxels=`'s tilt half sizes) enters
 /// `RuleSet::file_inputs_hash`, which a network start certifies, so a peer
@@ -264,7 +264,7 @@ pub struct ArtEntry {
     /// in every Rules mode; only Ares' sidebar draws it.
     pub(crate) cameo_pcx: Option<String>,
     pub(crate) alt_cameo_pcx: Option<String>,
-    /// VERA-only, experimental (`docs/picture-model-art.md`): `CameoPicture=`
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): `CameoPicture=`
     /// and `AltCameoPicture=`, PNG cameos drawn in place of the SHP or PCX
     /// ones.
     pub(crate) cameo_picture: Option<String>,
@@ -710,7 +710,7 @@ pub struct AnimTypeRuntimeConfig {
     /// AnimType +180/+184), which a `Bouncer=` chunk plays where it bounces
     /// and where it comes down on dry ground. gamemd reads neither, so only
     /// an ART section that sets one plays it; the rules processor resolves
-    /// them as it does `StopSound=`. See docs/ts-anim-sounds.md.
+    /// them as it does `StopSound=`. See docs/en/ts-anim-sounds.md.
     pub bounce_sound: Option<String>,
     pub expire_sound: Option<String>,
 }
@@ -1972,7 +1972,7 @@ impl ArtRegistry {
         folded_entry_name(&self.entry_names, image_id).and_then(|name| self.entries.get(name))
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`, "Interface
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`, "Interface
     /// art"): `PictureSize=` of the section named `section`
     /// (case-insensitive), with or without `Picture=`.
     pub fn picture_size(&self, section: &str) -> Option<[i32; 2]> {
@@ -2538,7 +2538,7 @@ impl ArtRegistry {
         }
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`):
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`):
     /// [`Self::bind_one_anim_asset`] for an AnimType whose art declares
     /// `Picture=`. The picture's frame count stands in for the SHP header's
     /// (`427B50`, header `+6`) and its canvas height, `PictureSize=` else the
@@ -2640,7 +2640,7 @@ impl ArtRegistry {
     }
 
     /// Whether art section `section` declares `Picture=`, so its frames are
-    /// the picture's and its SHP is never opened (docs/picture-model-art.md).
+    /// the picture's and its SHP is never opened (docs/en/picture-model-art.md).
     pub fn declares_picture(&self, section: &str) -> bool {
         self.declared_entry(section)
             .is_some_and(|(_, entry)| entry.picture.is_some())
@@ -2648,7 +2648,7 @@ impl ArtRegistry {
 
     /// The art section an object's art metadata is read through
     /// ([`Self::resolve_metadata_entry`]) and its `Picture=`, when that
-    /// section declares one (docs/picture-model-art.md).
+    /// section declares one (docs/en/picture-model-art.md).
     pub fn resolve_declared_picture(
         &self,
         type_id: &str,
@@ -2662,7 +2662,7 @@ impl ArtRegistry {
         Some((section.as_str(), entry.picture.as_ref()?))
     }
 
-    /// VERA (docs/picture-model-art.md, "Pictures a game folder declares"):
+    /// VERA (docs/en/picture-model-art.md, "Pictures a game folder declares"):
     /// give every art section that declares no `Picture=` the one
     /// `game_folder_art` declares for the same section, when `found`, which
     /// says whether the game's archives hold a file, finds that picture and
@@ -2763,14 +2763,14 @@ impl ArtRegistry {
 
     /// Whether art section `section` declares `Model=`, so its voxel parts
     /// are the model's and its VXL and HVA are never opened
-    /// (docs/picture-model-art.md).
+    /// (docs/en/picture-model-art.md).
     pub fn declares_model(&self, section: &str) -> bool {
         self.declared_entry(section)
             .is_some_and(|(_, entry)| entry.model.is_some())
     }
 
     /// The art section a voxel object's image resolves to and its `Model=`,
-    /// when that section declares one (docs/picture-model-art.md). `image`
+    /// when that section declares one (docs/en/picture-model-art.md). `image`
     /// is the name the VXL would be read through
     /// ([`crate::rules::voxel_frame_catalog::voxel_image_id`]); the section is
     /// that image's, else the type's own, as [`Self::resolve_metadata_entry`]
@@ -3229,7 +3229,7 @@ impl ArtRegistry {
             .and_then(|entry| normalize_id(entry.alt_cameo.as_deref().unwrap_or_default()))
     }
 
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the normal and
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the normal and
     /// promoted cameo pictures (`CameoPicture=`, `AltCameoPicture=`), read
     /// from the section the Ares PCX cameos are read from
     /// ([`Self::resolve_declared_pcx_cameos`]).
@@ -3405,7 +3405,7 @@ impl ArtRegistry {
                 theater_ext,
                 theater_name,
             );
-            // VERA-only, experimental (docs/picture-model-art.md): the
+            // VERA-only, experimental (docs/en/picture-model-art.md): the
             // picture's middle frame, sized as an SHP frame is, by the
             // rectangle it draws on its canvas (`picture_file::drawn_size`).
             if let Some(decl) = self.get(&name).and_then(|entry| entry.picture.clone()) {

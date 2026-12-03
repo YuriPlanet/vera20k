@@ -178,7 +178,7 @@ enum MainMenuCover {
     /// The empty shell backdrop: shuttered column, no statics, no movie.
     Backdrop,
     /// VERA: the backdrop of an external network launch that is joining its
-    /// match (docs/spawn.md), with a connecting notice on the status line.
+    /// match (docs/en/spawn.md), with a connecting notice on the status line.
     /// gamemd has no such launch; buttons that could not be pressed made the
     /// wait look frozen.
     Joining,
@@ -1438,7 +1438,7 @@ mod tests {
 
     #[test]
     fn external_launch_wait_covers_the_menu_controls() {
-        // docs/spawn.md: a joining network launch takes no shell input, so it
+        // docs/en/spawn.md: a joining network launch takes no shell input, so it
         // must not paint the live buttons; it names what it waits for.
         assert_eq!(
             MainMenuCover::new(false, Some(ExternalMenuWait::Joining)),

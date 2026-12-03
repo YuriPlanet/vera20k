@@ -255,7 +255,7 @@ pub(crate) fn build_tile_atlas(
         );
     }
     // The Firestorm ice chain cracks, breaks and regrows any of its three
-    // families' tiles (docs/ts-ice.md).
+    // families' tiles (docs/en/ts-ice.md).
     if !grid.ice_tiles.is_empty() {
         let before = needed.len();
         for &tile_id in &grid.ice_tiles {
@@ -380,7 +380,7 @@ pub(crate) fn bind_rules_art_metadata(
 /// The largest game-folder art INI [`adopt_game_folder_pictures`] reads.
 const GAME_FOLDER_ART_MAX: usize = 64 << 20;
 
-/// VERA (docs/picture-model-art.md, "Pictures a game folder declares"): a
+/// VERA (docs/en/picture-model-art.md, "Pictures a game folder declares"): a
 /// game whose art is not the game folder's own (a mod's `artmd.ini`, or
 /// RA2 Mode's art) draws the pictures the game folder's art root and
 /// `artmd.ini` declare for the sections whose SHP neither the mod nor the

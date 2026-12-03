@@ -482,7 +482,7 @@ impl RuleSet {
         &self.personalities
     }
 
-    /// VERA AI's built-in values ([docs/vera-ai.md]).
+    /// VERA AI's built-in values ([docs/en/vera-ai.md]).
     pub fn vera_ai(&self) -> &crate::rules::vera_ai::VeraAiRules {
         &self.vera_ai
     }

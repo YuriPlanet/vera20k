@@ -1320,7 +1320,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
     assert_eq!(extended.building_type_bounds.len(), 2);
 }
 
-/// VERA-only, experimental (docs/zoom-one-pass.md, "picture streaming"): a
+/// VERA-only, experimental (docs/en/zoom-one-pass.md, "picture streaming"): a
 /// 4x picture's frames reach the atlas's pages at game pixels, one texel
 /// each, and its file is handed on to stream at 4x while zoomed in.
 #[test]

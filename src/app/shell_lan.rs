@@ -638,7 +638,7 @@ pub(crate) fn append_chat_sent_at(
 }
 
 /// [`append_chat`] for a line of the game room's: VERA keeps a lobby
-/// visitor's room going hidden (docs/lobby-protocol.md "Visiting the lobby"),
+/// visitor's room going hidden (docs/en/lobby-protocol.md "Visiting the lobby"),
 /// and the line goes to its transcript, not to the lobby page on screen.
 pub(crate) fn append_room_chat(
     renderer: &RendererState,

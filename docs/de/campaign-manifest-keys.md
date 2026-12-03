@@ -6,8 +6,6 @@ lang: de
 
 # Schlüssel in campaign.ini
 
-[English](../campaign-manifest-keys.md) · [简体中文](../zh-CN/campaign-manifest-keys.md) · **Deutsch** · [العربية](../ar/campaign-manifest-keys.md) · [Русский](../ru/campaign-manifest-keys.md) · [Svenska](../sv/campaign-manifest-keys.md) · [ไทย](../th/campaign-manifest-keys.md) · [Türkçe](../tr/campaign-manifest-keys.md)
-
 Ersetze `<id>` durch die Missions-ID. Boolesche Schlüssel akzeptieren `Yes`, `No`, `True`, `False`, `1` und `0`. Die Tabelle nennt die Standardwerte für Missionen aus dieser Datei. Ein Strich bedeutet, dass der Schlüssel fehlt. Lass unbenutzte optionale Einträge ganz weg. [Installation, Beispiele und Prüfung](campaign-manifest.md)
 
 ## `[Campaign]`
@@ -24,7 +22,7 @@ Ersetze `<id>` durch die Missions-ID. Boolesche Schlüssel akzeptieren `Yes`, `N
 | `Map` | Relativer Pfad | Erforderlich | Die Raumprüfung und der Kartenlader öffnen die Datei im Serienordner. Beispiel `Map=maps/opening.map`. Die aufgelöste Datei muss im Serienordner liegen. |
 | `MapSha256` | 64 Hexziffern | — | Bei der Kartenprüfung vergleicht das Spiel die SHA-256 der Datei mit dem angegebenen Wert. Die Spieler vergleichen ihre Kartendateien auch ohne diesen Eintrag. |
 | `MinPlayers` | 1–128 | `1` | Vor dem Start müssen mindestens so viele Spieler verbunden sein. Benötigt eine Mission beide Rollen, setze `MinPlayers=2`. Zuschauer zählen nicht mit. |
-| `MaxPlayers` | 1–128 | Rollen- und Raumgrenze | Die Raumzulassung begrenzt die Spielerzahl. Der kleinste Wert aus diesem Eintrag, der Rollenzahl und der Raumgrenze gilt. Ohne Rollenliste gibt es genau einen Platz. |
+| `MaxPlayers` | 1–128 | Rollen- und Raumgrenze | Die Raumzulassung begrenzt die Spielerzahl. Der kleinste Wert aus diesem Eintrag, der Zahl der verfügbaren Rollen (ohne Rollen: eine) und der Raumkapazität gilt. Für zwei Plätze `MaxPlayers=2` verwenden. |
 | `Title` | Text | `ID` | Missionsauswahl und Ergebnisdialog zeigen diesen Namen. Beispiel `Title=Durchbruch`. |
 | `Title.<locale>` | Text | `Title` | Missionsauswahl und Ergebnisdialog wählen diese Übersetzung für die aktive Sprache. Beispiel `Title.de=Durchbruch`. Die Rückfallregeln entsprechen `[Campaign] Title.<locale>`. |
 
@@ -50,7 +48,7 @@ Ersetze `<id>` durch die Missions-ID. Boolesche Schlüssel akzeptieren `Yes`, `N
 
 | Schlüssel | Werte | Standard | Zeitpunkt und Wirkung |
 | --- | --- | --- | --- |
-| `Globals` | `Yes` / `No` | `No` | Beim Verlassen der Mission werden die globalen Triggervariablen erfasst und vor dem ersten Bild der Zielkarte wiederhergestellt. |
+| `Globals` | `Yes` / `No` | `No` | Bei der Fortsetzung bleiben die globalen Triggervariablen der verlassenen Etappe erhalten. `Globals=Yes` gibt ihre aktuellen Werte vor dem ersten Frame an die nächste Karte weiter. |
 | `Countdown` | `Yes` / `No` | `No` | Am Ende erfasst das Spiel die Restzeit. Setze `Countdown=Yes` im Manifest und `[Basic] TimerInherit=Yes` in der Zielkarte. |
 | `MapStage` | `Yes` / `No` | `No` | Am Ende erfasst das Spiel den numerischen Fortschrittswert der Karte. `MapStage=Yes` überträgt ihn an die Zielkarte. Missions-IDs kommen aus den Routen. |
 | `House.<id>` | `Credits` / `Difficulty` / `Credits,Difficulty` | — | Am Ende werden Geld und/oder Schwierigkeit nach Fraktions-ID erfasst. `House.Americans=Credits,Difficulty` verlangt `Americans` auf beiden Karten. Die Zielkarte skaliert und begrenzt das Geld mit `CarryOverMoney` und `CarryOverCap`. |
@@ -81,8 +79,8 @@ Ersetze `<id>` durch die Missions-ID. Boolesche Schlüssel akzeptieren `Yes`, `N
 | `UsesDirectedHunterSeekerTargeting` | `Yes` / `No` | `No` | Beim Ares-Jäger kann eine KI-Fraktion ihren festgelegten Gegner wählen. Spielerfraktionen können aktive Ziele bevorzugen, soweit `RandomOnly` es zulässt. |
 | `UsesMatchCrates` | `Yes` / `No` | `No` | Während des Spiels gelten Mehrspielerkisten mit Zeitgebern und Prüfungen beim Einsammeln. Automatisches Erscheinen setzt die Kistenoption voraus. |
 | `UsesEliminationResults` | `Yes` / `No` | `No` | Bei der Ergebnisauswertung entscheidet die Ausschaltung von Fraktionen und die entsprechende Bereinigung folgt. Bei der Vorgabe können Kartentrigger Sieg und Niederlage setzen. |
-| `UsesRoomOptions` | `Yes` / `No` | `No` | Beim Start verwendet die Karte die Raumregeln für Sammlerimmunität und Wachstum und Ausbreitung von Erz. Die Werte kommen dann aus dem Startpfad. |
-| `UsesCampaignDiplomacy` | `Yes` / `No` | `Yes` | Beim Klick auf Diplomatie gelten Kampagnenbriefings. Der Schlüssel wählt auch das Kampagnenverhalten für passive und zivile Fraktionen. |
+| `UsesRoomOptions` | `Yes` / `No` | `No` | Beim Aufbau der Etappe gelten die Pregame-Flags im Raumstil. Der Startpfad lässt damit Sammlerimmunität und Erzwachstum/-ausbreitung zu, statt die `SpecialFlags`-Wahl der Karte für diese Felder. |
+| `UsesCampaignDiplomacy` | `Yes` / `No` | `Yes` | Beim Diplomatie-Knopf gilt das Kampagnen-Briefing-Verhalten. Diese Regel wählt auch den Kampagnen-Umgang mit passiven oder zivilen Häusern in der Diplomatie. Die gestaltete Rollentafel steht unter `NetworkDiplomacyBriefing`. |
 | `AllowsManualAlliances` | `Yes` / `No` | `No` | Beim Bündnisbefehl wird der Auftrag zugelassen, soweit die Regeln und Befehlsrechte ihn erlauben. |
 | `ModMapAdditions` | `Yes` / `No` | `No` | Beim Laden im grafischen Client können Kartenergänzungen des aktiven Mods einfließen. Verteile dieselben Moddateien. Setze für die lokale Autorenprüfung benötigte Werte in die Karte. |
 | `SharedAlliedVictory` | `Yes` / `No` | `No` | Bei Lockstep-Auswertung nach Ausschaltung können qualifizierte verbündete Überlebende den Sieg teilen. |

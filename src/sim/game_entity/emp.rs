@@ -2,7 +2,7 @@
 //! The Techno+504 counter and held Anim have one private owner; the existing powered-unit owner keeps +1C8.
 //! Installed Bullet46920B ->100536E0/10062320 and AI6FAF0D ->10053DF0.
 //! Evidence/transport bounds: tools/rules_oracle/ares_emp.{py,json,meta.json};
-//! full chain ownership and residuals: docs/ares-emp.md.
+//! full chain ownership and residuals: docs/en/ares-emp.md.
 use super::GameEntity;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;

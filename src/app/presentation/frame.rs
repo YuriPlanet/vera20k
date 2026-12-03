@@ -1,4 +1,4 @@
-//! The presentation frame (docs/sim-thread.md): the objects as drawing reads
+//! The presentation frame (docs/en/sim-thread.md): the objects as drawing reads
 //! them, captured once per world state instead of read from the world while
 //! drawing.
 //!

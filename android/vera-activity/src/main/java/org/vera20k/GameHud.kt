@@ -16,7 +16,7 @@ import android.view.View
  *
  * Without that entry, or when the class cannot be created, the built-in HUD is used and nothing else changes.
  * The factory needs a public no-argument constructor. What the HUD reads and sends is the engine's touch HUD
- * protocol (docs/wasm.md "Touch HUD"): [GameHudBridge.state] is `touch_hud_state`, [GameHudBridge.command] is
+ * protocol (docs/en/wasm.md "Touch HUD"): [GameHudBridge.state] is `touch_hud_state`, [GameHudBridge.command] is
  * `touch_hud_command`, [GameHudBridge.picture] is `touch_hud_picture`. All three belong to the UI thread.
  */
 interface GameHudBridge {

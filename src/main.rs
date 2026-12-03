@@ -61,15 +61,15 @@ fn run() -> Result<i32> {
     {
         return result;
     }
-    // docs/spawn.md "Version": this build's version; JSON on stdout.
+    // docs/en/spawn.md "Version": this build's version; JSON on stdout.
     if let Some(result) = vera20k::app::frontend::launch::try_version(std::env::args_os().skip(1)) {
         return result;
     }
-    // docs/spawn.md: headless launch compatibility probe; JSON on stdout.
+    // docs/en/spawn.md: headless launch compatibility probe; JSON on stdout.
     if let Some(result) = vera20k::app::frontend::launch::try_probe(std::env::args_os().skip(1)) {
         return result;
     }
-    // docs/spawn.md "Random maps": headless random-map file; JSON on stdout.
+    // docs/en/spawn.md "Random maps": headless random-map file; JSON on stdout.
     if let Some(result) =
         vera20k::app::frontend::launch::try_generate_map(std::env::args_os().skip(1))
     {

@@ -190,7 +190,7 @@ pub(crate) struct LanService {
     deferred_setup: std::collections::VecDeque<super::shell_network_setup::NetworkSetupRequest>,
     /// VERA-only: who the host kicked and may not rejoin yet.
     kept_out: Vec<KeptOut>,
-    /// A direct spawn launch (docs/spawn.md): the launcher admitted the
+    /// A direct spawn launch (docs/en/spawn.md): the launcher admitted the
     /// roster and the map, so discovery, join/confirm and map transfer never
     /// run; scope, nonces and endpoints come from [`DirectAdmission`].
     preadmitted: bool,

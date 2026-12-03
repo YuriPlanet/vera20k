@@ -24,7 +24,7 @@ const PUBLISH_EVERY_MS: f64 = 150.0;
 /// must move with it: publish far more often than the rest of the state.
 const AIM_PUBLISH_EVERY_MS: f64 = 40.0;
 
-/// The built-in layout the overlay plays under (docs/interface-layout.md):
+/// The built-in layout the overlay plays under (docs/en/interface-layout.md):
 /// the radar alone at the top left over the battlefield, no command bar, and
 /// no tooltips (a touch has no hover).
 const LAYOUT: &str = "\

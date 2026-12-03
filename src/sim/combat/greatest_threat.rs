@@ -1370,7 +1370,7 @@ fn disguise_detection_roll(
     rules: &RuleSet,
 ) -> bool {
     let roll = rng.next_range_i32_inclusive(0, 99);
-    // VERA improvement: VERA AI's own chance (docs/vera-ai.md).
+    // VERA improvement: VERA AI's own chance (docs/en/vera-ai.md).
     roll <= house.map_or(0, |house| {
         house.difficulty_value(house.ai_rules(rules).disabled_disguise_detection_percent())
     })
@@ -2877,7 +2877,7 @@ fn evaluate_candidate(
     if ctx.harvester_immune && ctx.harvester_unit_ids.contains(&candidate.type_ref()) {
         return None;
     }
-    // VERA: No Harvester Auto-Attack (`docs/no-harvester-auto-attack.md`)
+    // VERA: No Harvester Auto-Attack (`docs/en/no-harvester-auto-attack.md`)
     // refuses its harvesters in the truce's slot, without the truce bit or
     // its area-damage skip (`0x00489710`), so they are left out of every scan
     // but still hurt.

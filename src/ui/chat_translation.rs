@@ -2,7 +2,7 @@
 //! Options page ([`crate::ui::wol_options`]) picks the language other players'
 //! chat is translated into and whether a match's chat is translated too
 //! ([`ChatTranslation`]). Lines that need it go to the lobby's
-//! `POST /v1/translate` (`docs/lobby-protocol.md`) and the reply, without its
+//! `POST /v1/translate` (`docs/en/lobby-protocol.md`) and the reply, without its
 //! note naming the source language, is shown under the original, which always
 //! stays visible.
 

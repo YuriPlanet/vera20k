@@ -493,7 +493,7 @@ pub fn load_with_mod_module(
 }
 
 /// Test builds: [`load_session`] with the mod folder `mod_dir` selected, its
-/// files read as if copied on top of the installation (`docs/modding.md`):
+/// files read as if copied on top of the installation (`docs/en/modding.md`):
 /// its `rulesmd.ini` is the rules root, its `rules.wasm` the mod's module
 /// (`on_rules` runs while the rules are processed) and a map file in it is
 /// found by name before the installation's.

@@ -82,7 +82,7 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
 
     let local: vec2f = quad_pos[idx];
     // Snap the corners to whole world pixels, then scale by the zoom: each
-    // world pixel is one zoom-sized block (docs/zoom-one-pass.md), the same
+    // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
     // rounding as the other tactical blitters; at zoom 1 the plain rounding.
     let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
         - camera.camera_pos);

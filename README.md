@@ -34,7 +34,7 @@ On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chume
 
 ## Status
 
-Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
+Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/en/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
 
 ## Contributing
 
@@ -108,15 +108,15 @@ sound, graphics and controls or turn on VERA features. The game saves your prefe
 - **Mods:** in **Options → Mods**, **Add Mod** installs a mod you downloaded and **New Mod** starts your own. Each mod gets its own folder in `Mods`.
 - **Maps:** put `.map`, `.mpr` or `.yrm` files in `Maps` to play them in Skirmish. Maps you download online are saved there too.
 - **Music:** put WAV or AUD files in `musics` and add a `music.ini` there with `enable=yes` under `[Music]`. Your songs then play in matches alongside the game's music; `ExclusiveMode=yes` plays only yours.
-- **HD art:** an [HD art pack](docs/hd-art.md) is installed and picked like a mod. Then turn on **HD art** in **Options**.
+- **HD art:** an [HD art pack](docs/en/hd-art.md) is installed and picked like a mod. Then turn on **HD art** in **Options**.
 - **Languages:** a `vera20k.<language>.ini` file adds a language or changes the game's text. See [translating](src/i18n/README.md).
 
 Lobby settings, mods and maps can change the rules for a match. Mods and maps can enable supported
-[Ares](docs/ares.md), [Phobos](docs/phobos.md) and [Kratos](docs/kratos.md) features through their
+[Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) and [Kratos](docs/en/kratos.md) features through their
 INI files. A mod can also enable Ares by including `ares.mix`. Some Phobos features are not in the
 game yet: they still wait to be ported.
 
-To create a mod, start with the [modding guide](docs/modding.md).
+To create a mod, start with the [modding guide](docs/en/modding.md).
 
 ## Support
 
@@ -180,21 +180,21 @@ with or endorsed by Electronic Arts.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
-This product includes software developed by the [Kratos Authors](docs/kratos.md#original-project-and-authors).
+This product includes software developed by the [Kratos Authors](docs/en/kratos.md#original-project-and-authors).
 
 **Read the [legal notice](LEGAL.md) before you share, sell or fork VERA20K.**
 
 ## Documentation
 
-- [WebAssembly preview](docs/wasm.md): an opt-in single-player build that runs in a browser.
-- [Modding guide](docs/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
-- [INI profiles](docs/ini-roots.md): choosing rules, art and AI files.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md),
-  [NPatch](docs/npatch.md) and [VeraX](docs/verax.md): extension support and limitations.
-- [Engine overview](docs/index.md): code layout and how the engine fits together.
+- [WebAssembly preview](docs/en/wasm.md): an opt-in single-player build that runs in a browser.
+- [Modding guide](docs/en/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
+- [INI profiles](docs/en/ini-roots.md): choosing rules, art and AI files.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md),
+  [NPatch](docs/en/npatch.md) and [VeraX](docs/en/verax.md): extension support and limitations.
+- [Engine overview](docs/en/index.md): code layout and how the engine fits together.
 - [Developer tools](tools/README.md): builds, tests and asset inspection.
 - [Map testing](tools/map_observation.md): scripted scenarios, screenshots and match observations.
 - [Native comparisons](tools/native_oracle.md): comparing behavior with the original game.
-- [Ghidra workflow](docs/ghidra-workflow.md): inspecting the original engine.
+- [Ghidra workflow](docs/en/ghidra-workflow.md): inspecting the original engine.

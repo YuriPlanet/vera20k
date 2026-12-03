@@ -63,7 +63,7 @@ pub struct TileAtlas {
 }
 
 impl TileAtlas {
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): whether the tile
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether the tile
     /// draws read the atlas's HD twin this frame (`on`: the camera zooms in
     /// with HD art on, `render::hd_art::bind_hd_twins`), which
     /// `zdepth_bind_group` then binds; the twin is made the first time and

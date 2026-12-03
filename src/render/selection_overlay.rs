@@ -218,7 +218,7 @@ impl CenteredShapeStrip {
     /// `ShpFile::frame_to_rgba`, keeping its indices. This is the same
     /// resource path for windowed loading and offscreen GPU checks.
     ///
-    /// VERA-only, experimental (`docs/picture-model-art.md`, "Interface
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`, "Interface
     /// art"): every interface strip loads here, so `NAME.png` beside the SHP,
     /// in the same lookup, is drawn in its place when it fits, sized by
     /// `sizes` (`render::interface_picture`); it needs no SHP.
@@ -341,7 +341,7 @@ impl CenteredShapeStrip {
         })
     }
 
-    /// VERA-only, experimental (docs/picture-model-art.md):
+    /// VERA-only, experimental (docs/en/picture-model-art.md):
     /// [`Self::from_shp_on_device`] for a declared picture's frames,
     /// house-colour pixels in `ramp`. Each frame is its drawn rectangle at the
     /// origin a stored SHP frame has, centred by the `PictureSize=` canvas; an

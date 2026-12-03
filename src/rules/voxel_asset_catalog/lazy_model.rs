@@ -1,5 +1,5 @@
 //! The browser build's declared models (VERA-only, experimental,
-//! `docs/picture-model-art.md`), decoded in full when first drawn.
+//! `docs/en/picture-model-art.md`), decoded in full when first drawn.
 //!
 //! Binding admits every `Model=` of the rules, as the desktop does: it reads
 //! and decodes each file, refuses the same ones, takes the same digest and

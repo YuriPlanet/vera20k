@@ -27,7 +27,7 @@ const SCREEN_SIZE_UNSET: i32 = -1;
 
 /// Native substring switch chain, in order. Each stays accepted without a
 /// local effect: SPEEDCONTROL only shows Game Speed in a campaign, which VERA
-/// does in every campaign mission (`docs/campaign-game-speed.md`), and the
+/// does in every campaign mission (`docs/en/campaign-game-speed.md`), and the
 /// networking/debug switches have no counterpart here.
 /// `true` marks a branch that sets its flag and falls through to the later
 /// tests instead of jumping to the loop tail `0x0052FB17`: MPDEBUG

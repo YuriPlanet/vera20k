@@ -1,6 +1,6 @@
 # AI Takeover（接管电脑玩家）
 
-演示"驱动所属方"（[RFC 0001 第 6i 节](../../../docs/rfcs/0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)）：模块接管电脑所属方，用一个很小的脚本 AI 来玩。全部通过命令（`order`），不凭空造单位。
+演示"驱动所属方"（[RFC 0001 第 6i 节](../../../docs/en/rfcs/0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)）：模块接管电脑所属方，用一个很小的脚本 AI 来玩。全部通过命令（`order`），不凭空造单位。
 
 ## 它做什么
 
@@ -19,7 +19,7 @@
 cargo build --release
 ```
 
-把 `target/wasm32-unknown-unknown/release/ai_takeover.wasm` 改名为 `rules.wasm`，和 `mod.ini`、`rulesmd.ini` 一起放进 mod 文件夹（见 [docs/wasm-modules/guide.md](../../../docs/wasm-modules/guide.md)）。mod 的 `rulesmd.ini` 会整个替换原版，所以要把 `[VeraWasm]` 一节加进一份完整副本里。
+把 `target/wasm32-unknown-unknown/release/ai_takeover.wasm` 改名为 `rules.wasm`，和 `mod.ini`、`rulesmd.ini` 一起放进 mod 文件夹（见 [docs/en/wasm-modules/guide.md](../../../docs/en/wasm-modules/guide.md)）。mod 的 `rulesmd.ini` 会整个替换原版，所以要把 `[VeraWasm]` 一节加进一份完整副本里。
 
 ## 怎么玩
 

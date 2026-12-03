@@ -6,7 +6,7 @@
 //! so players start a match only with the same files. And a mod can carry
 //! the list as `mod-files.txt`, written by its maker, so a player's game can
 //! say whether their copy is the mod as it was made: the Mods page's Check
-//! Files ([`start`], `app::shell_mods`; docs/modding.md).
+//! Files ([`start`], `app::shell_mods`; docs/en/modding.md).
 //!
 //! The list in the folder is a claim, never proof: the pre-match check always
 //! reads the files themselves.
@@ -32,7 +32,7 @@ const FILES_DEPTH: usize = 6;
 /// Files in a mod's folder itself that players need not share, by
 /// [`name_key`]: `mod.ini`, the mod's account of itself; `veraui.ini`, which
 /// lays out the sidebar and only changes what a player sees
-/// (docs/interface-layout.md); and the list, which only says what the others
+/// (docs/en/interface-layout.md); and the list, which only says what the others
 /// are.
 const UNCOMPARED: [&str; 3] = [
     "MOD.INI",
@@ -389,7 +389,7 @@ fn collect_files(
             continue;
         };
         if kind.is_dir() {
-            // An HD art pack (`render::hd_art`, docs/hd-art.md): tens of
+            // An HD art pack (`render::hd_art`, docs/en/hd-art.md): tens of
             // thousands of pictures only the screen draws, which players need
             // not share and the check need not read.
             if prefix.1.is_empty() && key == HD_ART_FOLDER {

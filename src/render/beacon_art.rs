@@ -42,7 +42,7 @@ pub struct BeaconArt {
     radar: Option<ShpFile>,
     /// Each row's Convert of every RDRBEACN index at brightness 1000.
     radar_colors: Vec<[[u8; 4]; 256]>,
-    /// VERA-only, experimental (`docs/picture-model-art.md`, "Interface
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`, "Interface
     /// art"): `rdrbeacn.png` beside RDRBEACN.SHP at game pixels, drawn in
     /// place of the SHP's pixels; it needs no SHP.
     radar_picture: Option<RadarPicture>,

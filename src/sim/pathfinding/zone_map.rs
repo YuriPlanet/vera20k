@@ -988,7 +988,7 @@ impl ZoneGrid {
     /// have a later native repair callback use this to make the new class/height
     /// visible to earlier ordered neighbor repairs.
     /// Whether the cell's retained class and level already match `terrain`;
-    /// a shared copy (docs/sim-thread.md) is then left shared.
+    /// a shared copy (docs/en/sim-thread.md) is then left shared.
     pub(crate) fn base_cell_attributes_current(
         &self,
         terrain: &ResolvedTerrainGrid,

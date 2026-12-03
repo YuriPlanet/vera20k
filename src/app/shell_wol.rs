@@ -299,11 +299,11 @@ pub(crate) struct WolVisit {
     /// lands in exists.
     problem_line: Option<String>,
     /// VERA: whether the online lobby lets players watch matches, as its
-    /// list of them last answered (docs/lobby-protocol.md "Watching"); `None`
+    /// list of them last answered (docs/en/lobby-protocol.md "Watching"); `None`
     /// before the first answer.
     lobby_watches: Option<bool>,
     /// VERA: the lobby lets a room's players visit the public lobby, as
-    /// its sign-in answered (docs/lobby-protocol.md "Visiting the lobby").
+    /// its sign-in answered (docs/en/lobby-protocol.md "Visiting the lobby").
     lobby_visits: bool,
     /// VERA: the lobby takes Multiplayer Campaign rooms: its sign-in offered
     /// `campaign_rooms` and it has refused no campaign room's options since.
@@ -342,7 +342,7 @@ pub(crate) struct WolVisit {
     page_received: Option<Box<crate::ui::wol_page::WolPageReceived>>,
     /// The Quick Match runner's globals; the opponent outlives the runner.
     quick_match: quick_match::QuickMatchGlobals,
-    /// An external launch's relay match (docs/spawn.md) instead of a visit
+    /// An external launch's relay match (docs/en/spawn.md) instead of a visit
     /// the Internet button opened.
     spawned: Option<live_service::SpawnedVisit>,
 }
@@ -509,7 +509,7 @@ pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
 }
 
 /// VERA: whether the online lobby lets players watch matches, as its list of
-/// them last answered (docs/lobby-protocol.md "Watching"); `None` before the
+/// them last answered (docs/en/lobby-protocol.md "Watching"); `None` before the
 /// first answer.
 pub(crate) fn lobby_watches(wol: Option<&WolVisit>) -> Option<bool> {
     wol.and_then(|visit| visit.lobby_watches)
