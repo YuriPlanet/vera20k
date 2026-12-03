@@ -20,6 +20,9 @@ someone else's work, follow the
 [attribution rule](.agents/skills/review-pr/SKILL.md#contributor-attribution) and
 verify the resulting commit.
 
+Run one read-only [critic review](.agents/skills/_shared/review.md) before merging
+each PR. Fix confirmed issues in the change and verify the fixes.
+
 After each fetch, fast-forward the main checkout (`merge --ff-only origin/main`) when it
 is on `main` with no tracked changes and no Cargo run from it: sessions load this
 contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
