@@ -639,8 +639,8 @@
     },
     "de/rfcs/0001-wasm-extension-modules-api.md": {
       "source": "rfcs/0001-wasm-extension-modules-api.md",
-      "sourceHash": "7df14eb31b2d205f3ff7fb574d720ecb0f8dea071fd441146fd835b45f770571",
-      "translationHash": "fced9b5692919eec17d12a8d71148741252bca8c2f9509a24358fda56a41dec7"
+      "sourceHash": "765b78b6ab0c67e063fa4c56c046bf413a08f27ba5efc96b9bb0761fc05743f3",
+      "translationHash": "f38a0fd9814909e46b4228ca2486e7273c632d3be7682a3b12a8517e90667d1f"
     },
     "de/rfcs/0001-wasm-extension-modules.md": {
       "source": "rfcs/0001-wasm-extension-modules.md",

@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Referenzanhang zu [RFC 0001](0001-wasm-extension-modules.md), Version 0.0.20, überarbeitet im selben Commit wie der Haupttext, der Vorrang hat. Regeln werden nur im Haupttext angegeben. Der Inhalt der Version 1 befindet sich in [section 9](#9-version-1-inventory) und den Ebenenspalten.
+Referenzanhang zu [RFC 0001](0001-wasm-extension-modules.md), Version 0.3.0, überarbeitet im selben Commit wie der Haupttext, der Vorrang hat. Regeln werden nur im Haupttext angegeben. Der Inhalt der Version 1 befindet sich in [section 9](#9-version-1-inventory) und den Ebenenspalten.
 
 ## Inhalt
 
@@ -55,7 +55,7 @@ TypeScript verwendet `i64`-Aliase und Rust verwendet neue Typen. `NO_HANDLE = 0`
 | 100..149 | Roter Alarm 2 globale Variablen 0..49 |
 | Ab 1000 | Variablen in `vera.vars`, in der Ladereihenfolge (zuerst Mod, dann Map), dann Deklarationsreihenfolge |
 
-Namen sind innerhalb der Ereignis-, Aktions-, Clientaktions- und Eigenschaftstabellen eindeutig. Eigenschaften mit einem Namen haben eine gemeinsame ID und Werttyp und Einheiten folgen der Referenzart. Eigenschaften, Ereignisse und Aktionen behalten Retail-nummern. Neue Ereignisse und Aktionen verwenden die in ihren Tabellen angegebenen Zahlen (100000..199999), nur angehängt. Die Zeilenreihenfolge ist keine Identität.
+Namen sind innerhalb der Ereignis-, Aktions-, Clientaktions- und Eigenschaftstabellen eindeutig. Eigenschaften mit einem Namen haben eine gemeinsame ID und Werttyp und Einheiten folgen der Referenzart. Eigenschaften, Ereignisse und Aktionen behalten Retail-nummern. Neue Ereignisse und Aktionen verwenden die in ihren Tabellen angegebenen Zahlen (1000..199999), nur angehängt. Die Zeilenreihenfolge ist keine Identität.
 
 ### Werte <a id="values"></a>
 
@@ -122,7 +122,7 @@ Little Endian, mit natürlicher Feldausrichtung. Zahlen in Kommentaren sind Byte
 **Ereignisdatensatz**. In einem `on_events` Stapel einlesen.
 
 ```rust
-struct EventRecord {      // 112 bytes
+struct EventRecord {      // 120 bytes
     key: i32,             // 0   Dispatch key for the module action or decision handler
     kind: i32,            // 4   Event kind (section 4)
     trigger: i64,         // 8   Trigger that fired, always set
@@ -140,24 +140,26 @@ struct EventRecord {      // 112 bytes
     x: i32,               // 96  Position of event in leptons where listed
     y: i32,               // 100
     z: i32,               // 104
-    reserved: i32,        // 108 0
+    args: i32,            // 108 String ID (name kind String): argument text of a module action, entry name of IniEntry, value of IniKey. Otherwise 0
+    target: i32,          // 112 Target of a module action (ActionTarget, in 5.1 order). 0 for other records
+    reserved: i32,        // 116 0
 }
 ```
 
-Jeder Datensatz setzt `key`, `kind`, `trigger`, `holder` und `frame`. In Abschnitt 4 weggelassene Referenzfelder sind 0 (außer `house`, wie oben). Nicht aufgeführte ganzzahlige Nutzlastfelder sind −1. `reserved` ist immer 0.
+Jeder Datensatz setzt `key`, `kind`, `trigger`, `holder` und `frame`. In Abschnitt 4 weggelassene Referenzfelder sind 0 (außer `house`, wie oben). Nicht aufgeführte ganzzahlige Nutzlastfelder sind −1. `args` und `target` sind nur an den genannten Stellen ungleich 0. `reserved` ist immer 0.
 
 **Entscheidungsdatensatz**. Lesen und schreibt an Ort und Stelle in `on_decide` ([RFC 6f](0001-wasm-extension-modules.md#6f-decidable-events)).
 
 ```rust
-struct DecideRecord {     // 152 bytes
+struct DecideRecord {     // 160 bytes
     event: EventRecord,   // 0    As above
-    native: i64,          // 112  Engine's own result
-    previous: i64,        // 120  Previous link's result, or native value for first link
-    result: i64,          // 128  Written by handler
-    handled: i32,         // 136  Handler sets to 1. Zero preserves previous link's result
-    area: i32,            // 140  Result area in module memory, or 0 if unused by this kind
-    area_cap: i32,        // 144  Bytes available in result area
-    previous_len: i32,    // 148  Size in bytes of previous link's result, already copied into area
+    native: i64,          // 120  Engine's own result
+    previous: i64,        // 128  Previous link's result, or native value for first link
+    result: i64,          // 136  Written by handler
+    handled: i32,         // 144  Handler sets to 1. Zero preserves previous link's result
+    area: i32,            // 148  Result area in module memory, or 0 if unused by this kind
+    area_cap: i32,        // 152  Bytes available in result area
+    previous_len: i32,    // 156  Size in bytes of previous link's result, already copied into area
 }
 ```
 
@@ -302,6 +304,21 @@ struct ProjectileStep {   // 56 bytes: ProjectileFrame result area
     reserved3: i32,       // 36  0
     data: [u8; 16],       // 40  New module data (Data0 bytes 0..7, Data1 bytes 8..15)
 }
+struct MissionStepResult { // 24 bytes: MissionStep result area. The first link receives the mission body's outcome
+    target: i64,          // 0   Target: object or cell reference, 0 for none
+    destination: i64,     // 8   Destination: object or cell reference, 0 for none
+    mission: i32,         // 16  Mission to queue (Mission), -1 for none
+    delay: i32,           // 20  Frames until the mission body runs again (>= 1)
+}
+struct MoveStep {         // 16 bytes: MoveFrame result area
+    flags: i32,           // 0   Bit 0 take the frame and move by displacement, bit 1 turn to facing, bit 2 stop native movement (null destination)
+    facing: i32,          // 4   Body facing 0..255 (as the Facing property)
+    displacement: [i32; 2], // 8 x, y in leptons, each clamped to 2,048 either way
+}
+struct PathCell {         // 8 bytes: one cell of a PathFound result area (up to 24)
+    x: i32,               // 0   Cell x
+    y: i32,               // 4   Cell y
+}
 ```
 
 Der `out` Puffer in `get_many` und `client_get_many` enthält `n × m` zeilengroße `i64` Einträge. Die Eigenschaft `j` der Referenz `i` liegt bei `out[i * m + j]`. Eine Null- oder Weggang-Referenz schreibt 0 in die Zeile mit dem Status `Gone`. Jeder Eintrag verwendet den leeren Wert und Status des entsprechenden Skalar-Lesevorgangs. Schreibt die Anzahl der geschriebenen Slots (einschließlich leerer Werte) in `count_out` und gibt den ersten Nicht-`Ok`-Status in Zeilenreihenfolge zurück, oder `Ok`, wenn alles erfolgreich war. Ein gültiger leerer Stapel gibt `(0, Ok)` zurück.
@@ -354,7 +371,7 @@ Siehe [RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-
 | Mod `rulesmd.ini`, Abschnitt TechnoType, Waffe, Sprengkopf oder Projektil | `Vera.Tags` | Durch Kommas getrennte Tag-Abschnittsnamen | Keine |
 | Mod `rulesmd.ini` `[VeraVars]` | Variablenname | `Scope,Visibility,Default` (Namen aus 8.3) | Keine |
 | Karte `[VeraUI]`, `[VeraUI.<part>]` | `Parts`, Teileschlüssel | Wie hinzugefügt `veraui.ini` Teile (7.10) | Keine |
-| Karte `[Actions]` | Aktionsart 100036 | `100036,4,name,0,0,0,0,A`. The name may have `mod.` or `map.` | haben — |
+| Karte `[Actions]` | Aktionsart 1036 | `1036,4,name,0,0,0,0,A`. The name may have `mod.` or `map.` | haben — |
 | Tag-Bereich | `Trigger` | Durch Kommas getrennte Triggerabschnittsnamen | — |
 | Trigger-Bereich | `Event`, `Event<n>` | `name` oder `name(op,interval,id,value)` (`EventDef` Felder, nachgestellte Argumente optional). Alle Ereignisse müssen stattfinden. | Mindestens ein |
 | Trigger-Bereich | `Where<n>`, `Event<k>.Where<n>` | Filterklausel ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). `Where<n>` gehört zum ersten Ereignis. | Keine |
@@ -399,9 +416,10 @@ In der Verfügbarkeitsspalte bedeutet `init` `vera_init`, `rules` bedeutet `on_r
 | 21 | `action` | `(kind: i32, target: i64, params: ptr, len, out: ptr) -> i32` | Führt eine Aktion aus (Abschnitt 5, `ActionParams`). Schreibt das erstellte Objekt (`i64`), sonst 0. | alle |
 | 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | Benachrichtigt die Spieler des Hauses `to` oder die Beobachter, wenn `to` 0 ist. Bei Überschreitung der Größen- oder Anzahlanzahl pro Frame wird `Refused` zurückgegeben. | alle |
 | 23 | `order` | `(house: i64, ptr, len) -> i32` | Stellt einen Standard-Spielerbefehl (`Order`) für das Computerhaus `house` in die Warteschlange. Es führt den nächsten Frame aus, validiert wie die Spielereingabe dieses Hauses ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). | alle |
+| 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | Registriert einen INI-Namen (`IniKind`, [RFC 6h](0001-wasm-extension-modules.md#6h-ini-registration)). `section` ist ein `IniSection` für `Key`, 0 für ein Objektereignis oder 1 für ein globales Ereignis bei `Event`, und 0 bei `Registry`. `key` ist der Dispatch-Schlüssel des Handlers (bei `Event` ignoriert). `out` erhält ein `i32`: die Ereignis-ID bei `Event`, sonst 0. Ein bereits registrierter oder mit `Vera.` beginnender Name gibt `Refused` zurück. Ein ungültiger Name, das Überschreiten des Anzahllimits oder ein Aufruf außerhalb der Initialisierungsfunktion ist ein ungültiges Argument. | init |
 
 - In `on_rules` entspricht `set` bei Typ- und globalen Regelverweisen `rules_set` mit dem Wert in INI-Textform. `get` liest die bis zu diesem Punkt verarbeiteten Werte in der aktuellen Ebene. Trigger-, Aktions-, Variablen-, Modifikator- und `find`-Aufrufe sowie Lese- oder Schreibvorgänge für andere Referenzen geben `Unsupported` zurück.
-- Schreibfunktionen sind `set`, `modify`, `unmodify`, `rules_set`, `var_set`, `trigger_create`, `trigger_remove`, `trigger_bind`, `trigger_unbind`, `action`, `send_notify` und `order`.
+- Schreibfunktionen sind `set`, `modify`, `unmodify`, `rules_set`, `var_set`, `trigger_create`, `trigger_remove`, `trigger_bind`, `trigger_unbind`, `action`, `send_notify`, `order` und `ini_register`.
 
 <a id="12-exports"></a>
 ### 1.2 Exporte
@@ -450,6 +468,7 @@ Lesevorgänge machen nur sichtbar, was die Benutzeroberfläche des aktuellen Pla
 | 18 | `client_send_message` | `(ptr, len) -> i32` | Platziert eine Nachricht im Befehlsstream für `on_message` des Simulationsmoduls gleichen Ursprungs. Beobachter erhalten `Refused`. Es gelten Größen- und Ratenbeschränkungen ([RFC 11](0001-wasm-extension-modules.md#11-multiplayer)). |
 | 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | Lesespeicher für den Ursprung dieses Moduls. Schreibt die Länge (`i32`) in `len_out` oder −1 und `NotFound` für keinen Eintrag ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)). |
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | Schreibspeicher. `data_len` von 0 löscht den Schlüssel. ASCII-Schlüssel von 1..64 Byte, Werte ≤ 16 KiB, ≤ 256 Schlüssel und ≤ 256 KiB Gesamtschlüssel plus Werte pro Ursprung. Das Überschreiten eines Grenzwerts gibt `Refused` zurück und spart Speicherplatz. |
+| 21 | `client_status` | `(ptr, len) -> i32` | Registriert, ersetzt oder entfernt eine der Statusvorlagen dieser Quelle über dem Schlachtfeld, angegeben als Schlüssel ihres INI-Abschnitts mit `Name=` zuerst ([Statusvorlagen](../../wasm-modules/status-templates.md)). Eine Vorlage eines Namens, den die Quelle schon hat, ersetzt sie; eine ohne `ElementN=` entfernt sie. Ein Schlüssel, der nicht parst, ein Name, der sich nicht auflöst, oder ein überschrittenes Limit gibt `Refused` zurück und protokolliert den Grund; Text, der kein UTF-8 ist, ist ein ungültiges Argument. Vor 0.2.0 nicht umgesetzt |
 
 Nur `client_lookup`, `client_name_of`, `client_has_kind` und `client_log` sind in `client_init` verfügbar.
 
@@ -617,36 +636,44 @@ Nur mit `rules.ares_form()` verfügbar. Andernfalls gibt `trigger_create` 0 zur�
 
 Modifikatorereignisse werden nach Ziel gebunden. Bindet für ein Objekt dieses Objekt. Für ein Haus ist das Ereignis global und setzt `house`.
 
-Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermöglicht auch die Bindung an Waffen-, Sprengkopf- oder Projektiltypen ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). Die Stufe gilt für das gelieferte Formular. Von den Entscheidungsformularen ist nur `TakeDamage` `v1`. Die von `Fire`, `FatalDamage` und `TargetChanged` sind `later`. 100037 und 100038 sind reserviert (`OnBehavior`, `OnBehaviorExpire`).
+Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermöglicht auch die Bindung an Waffen-, Sprengkopf- oder Projektiltypen ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). Die Stufe gilt für das gelieferte Formular. Von den Entscheidungsformularen ist nur `TakeDamage` `v1`; die von `Fire` und `FatalDamage` sind Vorschau, die von `TargetChanged` später. 1037 und 1038 sind reserviert (`OnBehavior`, `OnBehaviorExpire`). 1044 bis 1065 teilen sich die Nummerierung mit den Aktionen in 4.5. Die Datensätze, die nur beim Szenariostart zugestellt werden, stehen in 4.7.
 
 | # | Ereignis | Felder | Wenn angehoben | Bindung | Entscheidungspunkt → Ergebnis (— bedeutet keine Entscheidung) | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100000 | `TakeDamage` | `other` Quelle (kann 0 sein), `value` positiver Schaden, nach Rüstungsmultiplikatoren, Immunitäten, Abfall, den Versen der betroffenen Rüstung, der Obergrenze, dem Gebäudeminimum und Ares-Keulung. Zugestellte Aufzeichnungen halten es vor dem Treffer gesund, Entscheidungen sehen es entfesselt. `id` Sprengkopf, `x`, `y`, `z` Subjektposition in Leptonen | Nach Schadensersatz | Objekt | Bevor Schaden entsteht, nur wenn dieser Wert über 0 liegt → endgültiger Schaden vor der Gesundheitsbegrenzung (begrenzt auf 0..2^31−1). Nullschaden und Heilung sind nicht gefragt. | v1 |
-| 100001 | `HitByWarhead` | `id` Sprengkopf, `value` Endschaden, `other` Quelle, `x`, `y`, `z` Subjektposition in Leptonen | Nachdem der Schaden akzeptiert wurde, ausgenommen Immuntreffer | Objekt | — | später |
-| 100002 | `AttackedBy` | `other` Angreifer, `value` Waffenslot (−1 für keine), `projectile` (kann 0 sein) | Am Ziel nach Schussschritt | Objekt | — | v1 |
-| 100003 | `FatalDamage` | `other` Angreifer (kann 0 sein), `value` Schaden, `id` Sprengkopf, `x`, `y`, `z` Subjektposition in Leptonen | Nach der Begehung eines tödlichen Schadens, vor der Todesbearbeitung, die erneut überprüft wird | Objekt | Während der Todesverarbeitung → Todesergebnis: Bits 0–31 Todeswaffen-ID plus 1 (0 für keine), Bit 32 spawnen Überlebende, Bit 33 hinterlassen Wrack | v1 |
-| 100004 | `Killed` | `other` Killer (kann 0 sein), `id` tödlicher Sprengkopf (−1 für keinen), `x`, `y`, `z` Todesposition in Leptonen | Nach der Aufnahme töten | Objekt | — | v1 |
-| 100005 | `Fire` | `other` Ziel (kann 0 sein), `cell` Zielzelle (immer gesetzt), `value` Waffenslot, `id` Waffe, `projectile` (kann 0 sein) | Nach Abschluss des Schusses | Objekt + Waffe | Vor dem Schuss → Anzahl der Einträge im Schussplan. Der Ergebnisbereich enthält ein `ProjectileSpec`-Array ([RFC 9](0001-wasm-extension-modules.md#9-example-projectile-trajectories)). | v1 |
-| 100006 | `SpawnFire` | `other` erzeugte Flugzeuge, `value` Waffenplatz, `projectile`. Ziel in `cell` oder der `Target`-Eigenschaft des erzeugten Flugzeugs | Nach ausgelösten Flugzeugbränden | Objekt | — | später |
-| 100007 | `HitTarget` | `other` target, `value` damage, `id` weapon, `projectile` | Auf Schütze nach Schadensersatz | Objekt + Waffe | — | später |
-| 100008 | `TargetChanged` | `other` neues Ziel (0, wenn gelöscht) | Nach dem Festlegen oder Löschen des Ziels | Objekt | Bevor das Ziel während der Drehung des Objekts festgelegt wird. Paralleles spekulatives Targeting löst kein Ereignis aus → ausgewählte Zielreferenz (0 für keine). Ein nicht angreifbares Ziel greift auf das native Ergebnis zurück. Verwendet `find` für Kandidaten. | später |
-| 100009 | `ProjectileIncoming` | `projectile`, `other` Feuerer (kann 0 sein) | Nach Projektilaufnahme | Objekt | — | später |
-| 100010 | `Detonated` | `projectile` (bei Lieferung bereits verschwunden), `cell`, `other` Quelle (kann 0 sein), `id` Gefechtskopf, `x`, `y`, `z` Detonationsposition in Leptonen | Nach der Detonation | Objekt + Waffe | — | später |
-| 100011 | `Birth` | `other` Produzent (kann 0 sein), `value` Produktionszeit (−1 für keine) | Nach der Objektplatzierung (Produktion, Verstärkung, Spawnen) | Objekt | — | v1 |
-| 100012 | `TransportEntered` | Auf Beifahrer (`subject`). `other` Transport oder Gebäude, `value` besetzter Raum, `value2` 1 Garnison / 0 Transportpassagier | Nach Abschluss der Eingabe | Objekt | — | v1 |
-| 100013 | `TransportExited` | Als `TransportEntered` | Nach Abschluss des Beendens | Objekt | — | v1 |
-| 100014 | `PassengerAdded` | Beim Transport oder Bauen (`subject`). `other` Passagier, `value` besetzter Raum, `value2` Garnisonsflagge | Als `TransportEntered` | Objekt | — | v1 |
-| 100015 | `PassengerRemoved` | Als `PassengerAdded` | Als `TransportExited` | Objekt | — | v1 |
-| 100016 | `Commanded` | Am Gerät (`subject`). `value` Befehl (`Command`), `other` Zielobjekt (kann 0 sein), `cell` Zielzelle (kann 0 sein), `value2` Befehlsserie, die von Einheiten geteilt wird, die mit einem Klick denselben Befehl erhalten | Nachdem die Simulation einen Spieler- oder KI-Befehl für das gebundene Objekt ausgeführt hat | Objekt | — | später |
-| 100017 | `Crushed` | `other` Brecher, `x`, `y`, `z` Position in Leptonen | Nach dem Zerkleinern | Objekt | — | später |
-| 100018 | `HouseTransfer` | `house` neues Haus, `value` 1 für Gedankenkontrolle | Vor der Übertragung, die erneut überprüft | Objekt | — | später |
-| 100019 | `HouseTransferred` | `house` altes Haus, `value` 1 für Gedankenkontrolle | Nach der Übertragung | Objekt | — | v1 |
-| 100020 | `ModifierStart` | `modifier`, `value` Eigenschafts-ID, `other` Quelle (kann 0 sein) | Nach dem Hinzufügen des Modifikators | Modifikatorziel | — | v1 |
-| 100021 | `ModifierExpire` | `modifier` (liest sich nach Lieferung als verschwunden), `value` Eigenschafts-ID | Nach Ablauf oder Entfernung | Modifikatorziel | — | v1 |
-| 100022 | `ModifierStacks` | `modifier`, `value` Anzahl der Modifikatoren der Gruppe 0 des Subjekts mit demselben Ursprung und derselben Eigenschaft | Nach dem Hinzufügen eines Modifikators der Gruppe 0, wenn diese Zahl 1 | überschreitet Modifikatorziel | — | v1 |
-| 100023 | `Timer` | `value` Bild des letzten Schusses | Alle `interval` Frames | Global | — | v1 |
-| 100024 | `SuperWeaponLaunched` | `id` Superwaffentyp, `house`, `cell` Ziel | Nach dem Start der Superwaffe | Global | — | v1 |
-| 100025 | `ProductionCancelled` | `house`, `id` Typ, `value` Credits zurückerstattet | Nachdem der Spieler oder die KI den Eintrag in die Produktionswarteschlange abgebrochen hat | Typ | — | später |
+| 1000 | `TakeDamage` | `other` Quelle (kann 0 sein), `value` positiver Schaden, nach Rüstungsmultiplikatoren, Immunitäten, Abfall, den Versen der betroffenen Rüstung, der Obergrenze, dem Gebäudeminimum und Ares-Keulung. Zugestellte Aufzeichnungen halten es vor dem Treffer gesund, Entscheidungen sehen es entfesselt. `id` Sprengkopf, `x`, `y`, `z` Subjektposition in Leptonen | Nach Schadensersatz | Objekt | Bevor Schaden entsteht, nur wenn dieser Wert über 0 liegt → endgültiger Schaden vor der Gesundheitsbegrenzung (begrenzt auf 0..2^31−1). Nullschaden und Heilung sind nicht gefragt. | v1 |
+| 1001 | `HitByWarhead` | `id` Sprengkopf, `value` Endschaden, `other` Quelle, `x`, `y`, `z` Subjektposition in Leptonen | Nachdem der Schaden akzeptiert wurde, ausgenommen Immuntreffer | Objekt | — | später |
+| 1002 | `AttackedBy` | `other` Angreifer, `value` Waffenslot (−1 für keine), `projectile` (kann 0 sein) | Am Ziel nach Schussschritt | Objekt | — | v1 |
+| 1003 | `FatalDamage` | `other` Angreifer (kann 0 sein), `value` Schaden, `id` Sprengkopf, `x`, `y`, `z` Subjektposition in Leptonen | Nach der Übernahme tödlichen Schadens, vor der Todesverarbeitung, die erneut prüft. Ein Tod ohne Schadensübernahme (Überrollen, Chrono-Löschung, Absturz, sterbende Passagiere und Sklaven im Inneren, Abwürfe) löst es aus, bevor der Abschuss vermerkt wird, `value` die verbleibende Gesundheit und `id` −1. Ein Verkauf ist kein Tod | Objekt | Am Eintritt des Todesarms des Schadenspfads, vor dessen Wirkungen → Todesplan (Bits in der Tabelle unten). Tode außerhalb des Schadenspfads werden nicht gefragt | v1 |
+| 1004 | `Killed` | `other` Killer (kann 0 sein), `id` tödlicher Sprengkopf (−1 für keinen), `x`, `y`, `z` Todesposition in Leptonen | Nach der Aufnahme töten | Objekt | — | v1 |
+| 1005 | `Fire` | `other` Ziel (kann 0 sein), `cell` Zielzelle (immer gesetzt), `value` Waffenslot, `id` Waffe, `projectile` (kann 0 sein) | Nach Abschluss des Schusses | Objekt + Waffe | Vor dem Feuern, sobald der Start eine Lösung und die Kugelnutzlast gebaut hat → Zahl der Einträge im Schussplan (0..16). Der Ergebnisbereich enthält ein `ProjectileSpec`-Array; das erste Glied erhält den nativen Schuss als einen Eintrag ([RFC 9](0001-wasm-extension-modules.md#9-example-projectile-trajectories)). | v1 |
+| 1006 | `SpawnFire` | `other` erzeugte Flugzeuge, `value` Waffenplatz, `projectile`. Ziel in `cell` oder der `Target`-Eigenschaft des erzeugten Flugzeugs | Nach ausgelösten Flugzeugbränden | Objekt | — | später |
+| 1007 | `HitTarget` | `other` target, `value` damage, `id` weapon, `projectile` | Auf Schütze nach Schadensersatz | Objekt + Waffe | — | später |
+| 1008 | `TargetChanged` | `other` neues Zielobjekt (0 bei Löschung oder einer Zelle), `cell` dessen Zelle (0 bei Löschung) | Nachdem der Zielsetzer das Ziel geändert hat, oder bei einem direkten Zielschreibvorgang der Engine (nicht das Anfangsziel eines neuen Objekts) | Objekt | Vor dem Setzen des Ziels im Zug des Objekts. Paralleles spekulatives Zielen löst kein Ereignis aus → gewählte Zielreferenz (0 für keine). Ein nicht angreifbares Ziel fällt auf das native Ergebnis zurück. Für Kandidaten `find` nutzen. | v1 |
+| 1009 | `ProjectileIncoming` | `projectile`, `other` Feuerer (kann 0 sein) | Nach Projektilaufnahme | Objekt | — | später |
+| 1010 | `Detonated` | Am Ursprung (`subject` und `other`, kann 0 sein). `projectile` (bei Zustellung bereits verschwunden), `cell`, `id` Gefechtskopf, `x`, `y`, `z` Detonationsposition in Leptonen | Nach der ganzen Detonation eines abgefeuerten Projektils (Streuung eingeschlossen). Todeswaffen, Animationswaffen und andere Detonationen ohne Projektil lösen keine aus | Objekt + Waffe | — | v1 |
+| 1011 | `Birth` | `other` Produzent (kann 0 sein), `value` Produktionszeit (−1 für keine) | Nach der Objektplatzierung (Produktion, Verstärkung, Spawnen) | Objekt | — | v1 |
+| 1012 | `TransportEntered` | Auf Beifahrer (`subject`). `other` Transport oder Gebäude, `value` besetzter Raum, `value2` 1 Garnison / 0 Transportpassagier | Nach Abschluss der Eingabe | Objekt | — | v1 |
+| 1013 | `TransportExited` | Als `TransportEntered` | Nach Abschluss des Beendens | Objekt | — | v1 |
+| 1014 | `PassengerAdded` | Beim Transport oder Bauen (`subject`). `other` Passagier, `value` besetzter Raum, `value2` Garnisonsflagge | Als `TransportEntered` | Objekt | — | v1 |
+| 1015 | `PassengerRemoved` | Als `PassengerAdded` | Als `TransportExited` | Objekt | — | v1 |
+| 1016 | `Commanded` | Auf Einheit (`subject`). `value` Befehl (`Command`), `other` Zielobjekt (kann 0 sein), `cell` Zielzelle (kann 0 sein), `value2` Befehlsserie, die Einheiten teilen, die denselben Befehl aus einem Klick erhalten | Nachdem die Simulation einen Spieler- oder KI-Befehl für das gebundene Objekt ausgeführt hat | Objekt | — | v1 |
+| 1017 | `Crushed` | `other` Überroller, `x`, `y`, `z` Position in Leptonen | Nachdem das Überrollen entschieden ist, bevor der Abschuss des Opfers vermerkt wird | Objekt | — | v1 |
+| 1018 | `HouseTransfer` | `house` neues Haus, `value` 1 für Gedankenkontrolle | Vor der Übertragung, die erneut überprüft | Objekt | — | später |
+| 1019 | `HouseTransferred` | `house` altes Haus, `value` 1 für Gedankenkontrolle | Nach der Übertragung | Objekt | — | v1 |
+| 1020 | `ModifierStart` | `modifier`, `value` Eigenschafts-ID, `other` Quelle (kann 0 sein) | Nach dem Hinzufügen des Modifikators | Modifikatorziel | — | v1 |
+| 1021 | `ModifierExpire` | `modifier` (liest sich nach Lieferung als verschwunden), `value` Eigenschafts-ID | Nach Ablauf oder Entfernung | Modifikatorziel | — | v1 |
+| 1022 | `ModifierStacks` | `modifier`, `value` Anzahl der Modifikatoren der Gruppe 0 des Subjekts mit demselben Ursprung und derselben Eigenschaft | Nach dem Hinzufügen eines Modifikators der Gruppe 0, wenn diese Zahl 1 | überschreitet Modifikatorziel | — | v1 |
+| 1023 | `Timer` | `value` Bild des letzten Schusses | Alle `interval` Frames | Global | — | v1 |
+| 1024 | `SuperWeaponLaunched` | `id` Superwaffentyp, `house`, `cell` Ziel | Nach dem Start der Superwaffe | Global | — | v1 |
+| 1025 | `ProductionCancelled` | `house`, `id` Typ, `value` erstattete Credits | Nachdem Spieler oder KI einen Eintrag der Produktionswarteschlange abbricht | Typ | — | später |
+| 1040 | `ModuleEvent` | `id` Ereignis-ID (wie `EventDef.id`), `subject` (0 für ein globales Ereignis), `other`, `value`, `value2`, `house` aus den `RaiseEvent`-Parametern ([RFC 6h](0001-wasm-extension-modules.md#6h-ini-registration)) | Wenn `RaiseEvent` ausgeführt wird | Objekt, wenn als Objektereignis registriert, sonst global | — | v1 |
+| 1048 | `MissionChanged` | `value` neue Mission (`Mission`) | Nachdem sich die aktuelle Mission ändert. Verzögert: Die Engine schreibt Missionswechsel von vielen Stellen ohne die Wirkungen eines Frames zur Hand, es gibt also noch keinen einzelnen Auslösepunkt | Objekt | — | später |
+| 1051 | `Deployed` | `value` 1 entfaltet, 0 eingefaltet, `other` das Objekt, das daraus wurde (0, wenn es selbst bleibt) | Nachdem ein Entfalten oder Einfalten abgeschlossen ist (eine Einheit zu einem Gebäude, ein einfacher Entfalter, ein Infanterist) | Objekt | — | v1 |
+| 1052 | `Promoted` | `value` neuer Rang (1 Veteran, 2 Elite) | Nachdem die Rangprobe eine Beförderung speichert | Objekt | — | v1 |
+| 1053 | `ExperienceGained` | `other` Opfer, `value` Zuwachs in Hundertstel eines Rangs (die Einheit `Experience`) | Auf jedem Empfänger, nachdem die Erfahrung eines Abschusses vergeben ist | Objekt | — | v1 |
+| 1054 | `Cloaked` | — | Nachdem das Tarnen abgeschlossen ist | Objekt | — | v1 |
+| 1055 | `Decloaked` | — | Nachdem das Enttarnen abgeschlossen ist | Objekt | — | v1 |
+| 1043 | `OrderRefused` | `subject` verweigerte Einheit (0 für einen hausweiten Befehl), `house` Haus, das den Befehl gab, `value` Befehl (`Command`), `value2` Grund (`RefuseReason`), `other` und `cell` Ziel des Befehls, `id` Typ für einen hausweiten Befehl (sonst −1) ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)) | Nachdem ein Befehl im Ausführungsschritt verweigert wurde, einmal pro Einheit oder einmal für einen hausweiten Befehl | Global | — | v1 |
 
 ### 4.4 Neue Wahlereignisse
 
@@ -654,11 +681,11 @@ Alle sind `v1` ohne Entscheidungsform. Siehe [RFC 6a](0001-wasm-extension-module
 
 | # | Ereignis | Lesen |
 | --- | --- | --- |
-| 100026 | `PropertyPoll` | `EventDef.id` ist eine Eigenschafts-ID. `op`, `value` und `interval` geben Vergleich, Schwellenwert und Intervall an. Akzeptiert für ein gebundenes Objekt nur `Health`, `HealthPercent`, `Ammo`, `PassengerCount`, `TransportSpaceLeft`, `Storage`, `Mission`, `Moving` und `LandType`. `Money` liest das Haus des Triggers (globales Ereignis). Andere Eigenschaften bei der Erstellung ablehnen. Das SDK-Feld `reading` lautet `EventRecord.value`. |
-| 100027 | `HousePowerPoll` | Leistungsabgabe minus Verbrauch |
-| 100028 | `ModifierCountPoll` | Anzahl der Modifikatoren für das Thema in der Gruppe `id` vom Ursprung dieses Moduls |
-| 100029 | `DistancePoll` | Abstand zu einer Zelle in Leptonen. `EventDef.value` ist eine Zell- oder Wegpunktreferenz. `op` vergleicht die Entfernung mit `id` (Leptonen). |
-| 100030 | `VariablePoll` | Variable `id`, liest je nach Deklaration das Subjekt, das Haus des Triggers oder den globalen Gültigkeitsbereich. Durch Schreiben der Variablen wird der Timer zurückgesetzt. |
+| 1026 | `PropertyPoll` | `EventDef.id` ist eine Eigenschafts-ID. `op`, `value` und `interval` geben Vergleich, Schwellenwert und Intervall an. Akzeptiert für ein gebundenes Objekt nur `Health`, `HealthPercent`, `Ammo`, `PassengerCount`, `TransportSpaceLeft`, `Storage`, `Mission`, `Moving` und `LandType`. `Money` liest das Haus des Triggers (globales Ereignis). Andere Eigenschaften bei der Erstellung ablehnen. Das SDK-Feld `reading` lautet `EventRecord.value`. |
+| 1027 | `HousePowerPoll` | Leistungsabgabe minus Verbrauch |
+| 1028 | `ModifierCountPoll` | Anzahl der Modifikatoren für das Thema in der Gruppe `id` vom Ursprung dieses Moduls |
+| 1029 | `DistancePoll` | Abstand zu einer Zelle in Leptonen. `EventDef.value` ist eine Zell- oder Wegpunktreferenz. `op` vergleicht die Entfernung mit `id` (Leptonen). |
+| 1030 | `VariablePoll` | Variable `id`, liest je nach Deklaration das Subjekt, das Haus des Triggers oder den globalen Gültigkeitsbereich. Durch Schreiben der Variablen wird der Timer zurückgesetzt. |
 
 ### 4.5 Nur-Entscheidungsereignisse
 
@@ -666,17 +693,28 @@ Erfordern einen Trigger mit einem Entscheidungshandler. Diese Ereignisse haben k
 
 | # | Ereignis | Felder | Entscheidungspunkt | Bindung | Ergebnisslot | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100031 | `ProductionAllowed` | `house`, `id` Typ | Einmal pro Frame für jedes Haus und jeden gebundenen Typ in einem festen Schritt. Seitenleiste und KI lesen das zwischengespeicherte Ergebnis. | Typ | 1 erlauben, 0 nicht zulassen | Vorschau |
-| 100032 | `ProductionQueued` | `house`, `id` Typ, `subject` 0 | Wenn der Spieler oder die KI den Typ zur Produktionswarteschlange hinzufügt, ausgenommen fortgesetzte oder erzwungene erneute Warteschlangen. Bei der Ablehnung eines Computerhauses lässt die Engine es erneut wählen | Gibt | ein 1 erlauben, 0 ablehnen. Bei einer Ablehnung bleibt der Gegenstand aus der Warteschlange und es werden keine Credits ausgegeben. | v1 |
-| 100033 | `Defeat` | `house` | Wenn der Defeat-Check der Engine dabei ist, dieses Haus zu besiegen. `EndFor` und Originalgewinn-/-verlustaktionen umgehen die Prüfung. | Global | 1 Niederlage, 0 Veto gegen diese Prüfung und erneute Frage bei der nächsten Prüfung | v1 |
-| 100034 | `CommandAllowed` | `subject`, `value` Befehl (`Command`), `other` Zielobjekt, `cell` Zielzelle | Bei der Simulation führt jeder Spieler- oder KI-Befehl einen gebundenen Gegenstand aus. Cursorvorschauen erhöhen es nicht. | Objekt | 1 erlauben, 0 ablehnen | Vorschau |
-| 100035 | `Launch` | `projectile`, `subject` Schütze, `other` Ziel, `cell` Zielzelle | Einmal, wenn jedes Projektil eines gebundenen Typs abgefeuert wird | Objekt + Waffe | Größe von `PathSpec` in Bytes (32 + 24 × Punktanzahl). Der Ergebnisbereich enthält ein `PathSpec`. | später |
-| 100036 | `ProjectileFrame` | `projectile`, `value` verstrichene Flugframes | Jedes Bild, während das Triebwerk die Projektile in der Reihenfolge des Triebwerks vorantreibt, nach der Zielauflösung und der Bildverschmelzung, bevor die Kandidatenposition berechnet wird, einmal pro gebundenem Projektil, das dieses Bild bewegt | Projektiltyp | Unbenutzt. Der Ergebnisbereich enthält ein `ProjectileStep`. `handled` von 0 nutzt native Weiterentwicklung. | später |
-| 100039 | `DamageIncoming` | `subject`, `other` Quelle (kann 0 sein), `id` Gefechtskopf, `value` signierter eingehender Schaden, `value2` `previous` durch Falloff geführt, die Verse der Panzerung im `EventDef.id` des Abzugs (−1 für das Subjekt) und die Kappe mit dem Zeichen von `previous`. Wenn Bit 0 von `EventDef.value` gesetzt ist, wird ein positiver Wert zunächst durch das Produkt der Rüstungsmultiplikatoren des Subjekts geteilt und in Richtung Null gekürzt. `x`, `y`, `z` Subjektposition in Leptonen | Eintrag für Techno-Schadensempfang, nach Infanterieanfällig, dem Parasitenpräfix und dem eigenen Schild der Engine, vor Todesverhütung, Subjektpanzerung und dem Minimum von 1. Es wird nicht nach null eingehendem Schaden, Ignorier-Verteidigungstreffern, psychedelischen oder temporalen Sprengköpfen oder Treffern gefragt, die Immunität, Eiserner Vorhang oder Loyalität ablehnen würden. Null Verse gegen die Rüstung des Subjekts verhindern die Anfrage nicht. | Objekt | Eingehender Schaden setzt sich im natürlichen Fluss fort. Es muss 0 sein oder das Vorzeichen `previous` haben, sonst bleibt das vorherige Ergebnis bestehen. Berechnet `value2` aus dem `previous` jedes Links neu. Ein Ergebnis von 0 unterdrückt das Minimum von 1. | Vorschau |
+| 1031 | `ProductionAllowed` | `house`, `id` Typ | Einmal pro Frame für jedes Haus und jeden gebundenen Typ in einem festen Schritt. Seitenleiste und KI lesen das zwischengespeicherte Ergebnis. | Typ | 1 erlauben, 0 verweigern, 2 über Techlevel-, Länder- und Voraussetzungsschranken gewähren (0.3.0; Raumbanne, `AllowType` und das Baulimit gelten weiter) | Vorschau |
+| 1032 | `ProductionQueued` | `house`, `id` Typ, `subject` 0 | Wenn der Spieler oder die KI den Typ zur Produktionswarteschlange hinzufügt, ausgenommen fortgesetzte oder erzwungene erneute Warteschlangen. Bei der Ablehnung eines Computerhauses lässt die Engine es erneut wählen | Gibt | ein 1 erlauben, 0 ablehnen. Bei einer Ablehnung bleibt der Gegenstand aus der Warteschlange und es werden keine Credits ausgegeben. | v1 |
+| 1033 | `Defeat` | `house` | Wenn der Defeat-Check der Engine dabei ist, dieses Haus zu besiegen. `EndFor` und Originalgewinn-/-verlustaktionen umgehen die Prüfung. | Global | 1 Niederlage, 0 Veto gegen diese Prüfung und erneute Frage bei der nächsten Prüfung | v1 |
+| 1034 | `CommandAllowed` | `subject`, `value` Befehl (`Command`), `other` Zielobjekt, `cell` Zielzelle | Bei der Simulation führt jeder Spieler- oder KI-Befehl einen gebundenen Gegenstand aus. Cursorvorschauen erhöhen es nicht. | Objekt | 1 erlauben, 0 ablehnen | Vorschau |
+| 1035 | `Launch` | `projectile`, `subject` Schütze (0 wenn verschwunden), `other` Zielobjekt, `cell` Zelle der Zielkoordinate | Einmal für jedes fliegende Projektil beim Start, nachdem es ins Spiel gekommen ist: Feuern, Schusspläne, Streuung, Airburst, Superwaffen und Triggerangriffe. `Inviso=`-Projektile werden nicht gefragt | Objekt + Waffe | Größe von `PathSpec` in Bytes (32 + 24 × Punktanzahl). Der Ergebnisbereich enthält ein `PathSpec`. Unbehandelt fliegt das Projektil nativ | Vorschau |
+| 1036 | `ProjectileFrame` | `subject` und `projectile` das Projektil, `value` verstrichene Flugframes | Jeden Frame, während die Engine Projektile in Engine-Reihenfolge fortschreibt, nach Warteanimation, Zielauflösung und Frame-Zündschnur, vor der Berechnung der Kandidatenposition, einmal pro gebundenem Projektil, das sich in diesem Frame bewegt | Projektiltyp | Unbenutzt. Der Ergebnisbereich enthält ein `ProjectileStep`. `handled` von 0 folgt dem `Launch`-Pfad oder dem nativen Fortschritt | Vorschau |
+| 1039 | `DamageIncoming` | `subject`, `other` Quelle (kann 0 sein), `id` Gefechtskopf, `value` signierter eingehender Schaden, `value2` `previous` durch Falloff geführt, die Verse der Panzerung im `EventDef.id` des Abzugs (−1 für das Subjekt) und die Kappe mit dem Zeichen von `previous`. Wenn Bit 0 von `EventDef.value` gesetzt ist, wird ein positiver Wert zunächst durch das Produkt der Rüstungsmultiplikatoren des Subjekts geteilt und in Richtung Null gekürzt. `x`, `y`, `z` Subjektposition in Leptonen | Eintrag für Techno-Schadensempfang, nach Infanterieanfällig, dem Parasitenpräfix und dem eigenen Schild der Engine, vor Todesverhütung, Subjektpanzerung und dem Minimum von 1. Es wird nicht nach null eingehendem Schaden, Ignorier-Verteidigungstreffern, psychedelischen oder temporalen Sprengköpfen oder Treffern gefragt, die Immunität, Eiserner Vorhang oder Loyalität ablehnen würden. Null Verse gegen die Rüstung des Subjekts verhindern die Anfrage nicht. | Objekt | Eingehender Schaden setzt sich im natürlichen Fluss fort. Es muss 0 sein oder das Vorzeichen `previous` haben, sonst bleibt das vorherige Ergebnis bestehen. Berechnet `value2` aus dem `previous` jedes Links neu. Ein Ergebnis von 0 unterdrückt das Minimum von 1. | Vorschau |
+| 1044 | `FireAllowed` | `subject` Schütze, `other` Zielobjekt (0 für eine Zelle), `cell` Zielzelle, `value` Waffenslot, `id` Waffe | Wenn die Feuerprüfung einer Feuerroutine einen Schuss erlaubt hat, bevor er feuert | Objekt | 1 erlauben, 0 veto (der Schütze wartet wie beim Nachladen) | Vorschau |
+| 1045 | `Retaliate` | `subject` beschädigtes Objekt, `other` Quelle, `id` Gefechtskopf | Nachdem die Engine entschieden hat, ob sie auf einen Treffer mit Quelle vergilt | Objekt | 1 vergelten, 0 nicht; `native` die Antwort der Engine. Vergeltung braucht die Quelle weiterhin in Reichweite | Vorschau |
+| 1046 | `DestinationSet` | `subject`, `other` natives Zielobjekt (0 für eine Zelle), `cell` dessen Zelle, `value` native Zielreferenz | Wenn der Zielsetzer ein nichtleeres Ziel erhält | Objekt | Zielreferenz (Objekt oder Zelle), 0 für keine. Ein verschwundenes Objekt, eine Zelle außerhalb der Karte oder eine, die der Setzer verweigert, behält das native Ziel | Vorschau |
+| 1047 | `CrushAllowed` | `subject` Opfer, `other` Überroller | Wenn ein Überroller, der eine Zelle betritt, einen Insassen überrollen will. Zelleintrittstests (Pfadabfragen) werden nicht gefragt | Objekt | 1 erlauben, 0 verschonen (das Opfer bleibt in der Zelle) | Vorschau |
+| 1049 | `HarvestCell` | `subject` Erntefahrzeug oder Sklavenverwalter, `cell` gescannte Zelle, `value` deren Referenz (0 für keine) | Wenn der Erzscan antwortet | Objekt | Zellreferenz zum Ernten, 0 für keine; eine Zelle außerhalb der Karte behält die native Antwort | Vorschau |
+| 1050 | `DeployAllowed` | `subject` | Bevor eine Einheit zu einem Gebäude entfaltet, ein einfacher Entfalter das Entfalten beginnt oder ein Infanterist entfaltet | Objekt | 1 erlauben, 0 verweigern (wie ein blockiertes Entfalten) | Vorschau |
+| 1060 | `IdleMission` | `subject` | Wenn ein Infanterist oder Fahrzeug müßig wird, nachdem die Engine die einzureihende Mission gewählt hat und bevor sie eingereiht wird. Nicht gefragt, wenn nichts eingereiht wird, und nicht für Flugzeuge und Gebäude | Objekt | Einzureihende Mission (`Mission`), 255 für keine. `native` ist die Wahl der Engine | Vorschau |
+| 1062 | `MissionStep` | `subject`, `value` die Mission, deren Körper lief (`Mission`), `other` Zielobjekt (0 für eine Zelle oder keines), `cell` Zielzelle | Jedes Mal, wenn der Missionskörper Guard, Sticky, Area Guard, Hunt oder Attack eines Infanteristen oder Fahrzeugs läuft, nach dem Körper und seinen Zufallsziehungen, bevor sein Missionstimer und die eingereihte Mission geschrieben werden. Flugzeuge und Gebäude werden nicht gefragt | Objekt | Unbenutzt. Der Ergebnisbereich enthält ein `MissionStepResult`, das mit dem Ergebnis des Körpers ankommt: Ziel und Zielort, die er hinterließ, die Mission, die er einreiht (−1 für keine) und seine Verzögerung. Jedes geänderte Feld wird über die eigenen Setter der Engine angewandt (der Zielort über `DestinationSet`); ein verschwundenes Objekt, eine Zelle außerhalb der Karte, eine unbekannte Mission oder eine Verzögerung unter 1 behalten die des Körpers. Was der Körper sonst tat (Feuern, Entfalten, eine durch Müßigwerden eingereihte Mission), bleibt | Vorschau |
+| 1063 | `MoveFrame` | `subject`, `x`, `y`, `z` seine Position, `value` 1, während sein Locomotor sich bewegt, `other` und `cell` sein Navigationsziel (Objekt oder Zelle) | Jeden Frame, in dem ein Fahrzeug oder Infanterist auf einem Drive-, Ship-, Walk-, Mech- oder Hover-Locomotor seine Locomotor-Verarbeitung ohne laufenden Schritt erreicht (ein Ketten- oder Unterzellenschritt läuft zuerst zu Ende), nach dem Frame eines aktiven `Push`. Nicht gefragt für transportierte, warpende oder Zug-Objekte und nicht für andere Locomotoren | Objekt | Unbenutzt. Der Ergebnisbereich enthält ein `MoveStep`, null für das erste Glied. Bit 0 nimmt den Frame: Die native Verarbeitung läuft nicht, und das Objekt bewegt sich um die Verschiebung; ein Schritt in eine andere Zelle prüft nur diese Zelle (auf der Karte, nicht von einem Brückendeck, wobei der eigene Zelleintrittstest des Objekts frei antwortet), sonst bleibt es. Die Engine behält seine Höhe, verschiebt seine Belegung, beendet seine Pfadwarteschlange und führt die Zellankunft auf einer neuen Zelle aus. `handled` von 0 oder kein Bit 0 überlässt den Frame dem Locomotor | Vorschau |
+| 1064 | `PathFound` | `subject`, `x`, `y`, `z` seine Position, `cell` die Zelle des Suchziels, `value` die Zellenzahl der nativen Route (0 für keine) | Wenn die Route einer Pfadsuche (oder ihr Scheitern) übernommen wird, nach der Suche und bevor die Route kopiert wird, wo die Suche auch lief (der Pfadstapel berechnet sie nur früh). Nicht gefragt für einen Zug, der seine eingereihte Route verlängert, oder eine Route mit einem Rohrschritt | Objekt | Zellenzahl (0..24); der Ergebnisbereich enthält so viele `PathCell`s, das erste Glied die native Route. 0 ist keine Route (das native Scheitern folgt); sonst ersetzen die Zellen, jede neben der vorigen und die erste neben der Zelle des Objekts, alle auf der Karte, die Route, sonst bleibt die native Route | Vorschau |
+| 1065 | `ApproachPoint` | `subject`, `x`, `y`, `z` seine Position, `other` Zielobjekt (0 für ein Zellziel), `value2` die Zellreferenz des Ziels, `cell` die gewählte Zelle, `value` deren Referenz | Wenn ein Objekt, das sich einem Ziel außer Reichweite nähert (Attack, Hunt, Area Guard, Rescue, Patrol und die Reichweitenprüfung der Engine), die Zelle zum Hinbewegen gewählt hat, nach der Suche und ihren Zufallsziehungen, bevor sie als Zielort gesetzt wird. Nicht gefragt, wenn die Annäherung ohne gewählte Zelle endet (Ziel in Reichweite, ein eingereihter Zielort, Aufgabe des Ziels, keine erreichbare Zelle) | Objekt | Zellreferenz zum Hinbewegen; eine Zelle auf der Karte ersetzt die gewählte, alles andere (auch 0) behält die des vorigen Glieds (für das erste die native Zelle). Der Zielort wird dann wie für die native Zelle gesetzt | Vorschau |
 
 ### 4.6 Arten von Clientsereignissen
 
-Lieferung in Render-Frame-Batches an `client_on_events` (`ClientEventRecord`). Alle sind `v1` (Phase 2).
+Lieferung in Render-Frame-Batches an `client_on_events` (`ClientEventRecord`). Der Client empfängt zuerst einen Schnappschuss (Ereignisse 20, 22, 25 und 26 auf das lokale Haus, `Click` auf die lokale Auswahl, dann `Frame`), danach jede Frame-Sequenz: Ereignisse, die auf `Frame` folgen, und `Frame`. Ein abgelehnter `KeyDown`/`Click` wird in diesem Frame nicht wiederholt; die nächste Wiederholung ist ein neuer Datensatz. Alle sind `v1` (Phase 2).
 
 | Art | Felder | Wann | Zustand |
 | --- | --- | --- | --- |
@@ -687,6 +725,17 @@ Lieferung in Render-Frame-Batches an `client_on_events` (`ClientEventRecord`). A
 | `MapClick` | `ref` Zelle, `value` 0 links / 1 rechts | Kartenklick, ausgenommen Klicks, die `Click` oder `Dismiss` | generiert haben Stets. Wenn der Cursor `CaptureMapClick` 1 ist, erreicht der Klick das Spiel nicht. |
 | `SelectionChanged` | — | Lokale Auswahländerungen. Liest mit `client_find` und einer `Selected=1`-Klausel. | Immer |
 | `Notify` | `source`, `id` notification ID, `data`, `data_len` | An dieses Gerät gerichtete Benachrichtigung kommt an ([RFC 10](0001-wasm-extension-modules.md#10-client-modules)) | Immer |
+| `SimEvent` | `kind` 25, `subject` lokales Haus, `other` Haus, dessen Sichtbarkeit sich geändert hat, `value` neue Stufe (0 unbekannt, 1 entdeckt, 2 vollständig aufgedeckt) | Nur Client |
+| `PlacementEnded` | `kind` 26, `cell` die platzierte Zelle, `value` Ergebnis (`PlacementResults`) | Nur Client |
+
+### 4.7 Datensätze der Szenariostart-Zustellung
+
+Nur beim Szenariostart zugestellt, an das Modul, das sie registriert hat, vor `on_scenario_start` dieses Moduls ([RFC 6h](0001-wasm-extension-modules.md#6h-ini-registration)). Sie können nicht in Triggern genutzt werden. Sie in `EventDef` zu nutzen ist ein ungültiges Argument. `key` ist der Dispatch-Schlüssel aus der Registrierung, `trigger`, `holder` und `target` sind 0, und `id` ist −1. Alle sind `v1`.
+
+| # | Datensatz | Felder |
+| --- | --- | --- |
+| 1041 | `IniEntry` | `args` Eintragsabschnittsname, `value` Position in der zusammengeführten Liste (ab 0; ein wiederholter Eintragsname wird nur beim ersten Mal geliefert) |
+| 1042 | `IniKey` | `subject` Typreferenz des Abschnitts (globale Regelreferenz für `General`), `args` zusammengeführter Wert |
 
 ## 5. Aktionsarten <a id="5-action-kinds"></a>
 
@@ -870,55 +919,58 @@ Ares-Aktionen geben `Unsupported` zurück, wenn Ares deaktiviert ist.
 
 ### 5.3 Atomare Aktionen <a id="53-atomic-actions"></a>
 
-Nummern dienen der Identität und werden nur angehängt. 100041 ist reserviert (`ApplyEffect`). Nur-Code-Aktionen übergeben Daten variabler Länge über `action`. Aktionen, die nicht als Rückgabe eines Handles dokumentiert sind, geben den Wert 0 an, und der Status wird durch denselben Aufruf zurückgegeben. In Version 1 gelten `Modify` und `RemoveModifiers` nur für Objekte.
+Nummern dienen der Identität und werden nur angehängt. 1041 und 1044 sind reserviert. Nur-Code-Aktionen übergeben Daten variabler Länge über `action`. Aktionen, die nicht als Rückgabe eines Handles dokumentiert sind, geben den Wert 0 an, und der Status wird durch denselben Aufruf zurückgegeben. In Version 1 gelten `Modify` und `RemoveModifiers` nur für Objekte. 1044 bis 1065 teilen sich die Nummerierung mit den Ereignissen in 4.5.
 
 | # | Name | Ziel | Parameter | Wirkung und Ergebnis ungleich Null | RNG | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100000 | `FireWeapon` | Objekt (Schütze) | `id` weapon, or −1 to use slot `value` (default 0, primary). Aim at `cell`, then `other`, then the current target in that order. No target gives `Gone` | Wird ausgelöst oder gibt `Refused` zurück, wenn es jetzt nicht ausgelöst werden kann | nativ | v1 |
-| 100001 | `LaunchSuperWeapon` | `House` | `id` Superwaffentyp, `cell` (erforderlich, Auslassung ist ein ungültiges Argument) | Startet die Superwaffe dieses Hauses | nativ | v1 |
-| 100002 | `SpawnAnim` | Zelle | `id` Animation | Erstellt eine Animation | nativ | v1 |
-| 100003 | `AttachAnim` | Objekt | `id` Animation, `value2` Frames (negativ bedeutet, bis entfernt) | Hängt die Animation an das Objekt | an nativ | später |
-| 100004 | `Remove` | Objekt | — | Entfernt ohne Todes-, Überlebens- oder Tötungsgutschrift | keine | v1 |
-| 100005 | `Kill` | Objekt | `other` optionale Quelle | Tötet über den Schadenspfad mit Schaden in Höhe der aktuellen Gesundheit und ignoriert die Verteidigung. Führt Todesanimationen und Überlebenslogik aus und nennt dabei die Quelle | nativ | v1 |
-| 100006 | `Damage` | Objekt | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Wendet Sprengkopf- und Panzerungsregeln mit Tötungs- und Erfahrungspunkte an | nativ | v1 |
-| 100007 | `Heal` | Objekt | `value` Gesundheitspunkte | Stellt Gesundheit wieder her, ohne Tötungsguthaben | keine | v1 |
-| 100008 | `CreateObject` | Zellen- oder Fabrikgebäude | `id` Typ, `house` Besitzer, `arg` erste Mission (`Mission`, 255 für Standard). Kopiert das Tag von `other`, wenn es ungleich Null ist | Gibt bei Erfolg das neue Objekt zurück. In einer Fabrik öffnet sich die Tür und die Einheit geht zum Sammelpunkt hinaus und wartet, falls sie blockiert wird. Eine inkompatible Fabrik oder eine besetzte Zielzelle ergibt (0, abgelehnt) | nativ | v1 |
-| 100009 | `SetMission` | Objekt | `arg` Mission, `cell` oder `other` Missionsziel | Stellt eine Mission wie einen Spielerbefehl in die Warteschlange. `Move` mit einer Zelle bewegt sich dorthin | keine | v1 |
-| 100010 | `Teleport` | Objekt | `cell` Ziel, `arg` Richtlinie für besetzte Zellen (`Blocked`) | Chronoshift-Uhrwerk. `Nearby` wählt eine nahe gelegene Zelle, `Fail` lehnt ab | nativ | v1 |
-| 100011 | `ClearTarget` | Objekt | — | Löscht das aktuelle Ziel | keine | v1 |
-| 100012 | `ClearDisguise` | Objekt | — | Entfernt die Verkleidung eines Spions oder eines Mirage-Panzers | keine | v1 |
-| 100013 | `ClearMindControl` | Objekt | — | Gibt die Gedankenkontrolle frei und stellt den ursprünglichen Besitzer wieder her | keine | v1 |
-| 100014 | `AddExperience` | Objekt | `value` Erfahrungspunkte | Fügt Erfahrung hinzu | keine | v1 |
-| 100015 | `AddMoney` | `House` | `value` Betrag (kann negativ sein) | Passt Geld an | keine | v1 |
-| 100016 | `AllowType` | `House` | `id` Typ, `value` 1 zum Erlauben oder 0 zum Verbieten | Aktualisiert die erstellbare Liste | keine | v1 |
-| 100017 | `SetOwner` | Objekt | `house` neuer Besitzer | Überträgt das Eigentum, wie beim Schreiben von `Owner` | keine | v1 |
-| 100018 | `AddAmmo` | Objekt | `value` Munition | Fügt Munition hinzu | keine | v1 |
-| 100019 | `AddPassenger` | Objekt (Transport) | `other` Passagier | Steigt in den Passagier ein | nativ | v1 |
-| 100020 | `RemovePassenger` | Objekt (Transport) | `other` Passagier | Entlädt den Passagier | nativ | später |
-| 100021 | `SetProperty` | Objekt, `House` oder Zelle | `id` Eigenschaft, `value` neuer Wert | Schreibt eine beschreibbare Eigenschaft, wie in `set` | keine | v1 |
-| 100022 | `Modify` | Objekt oder `House` | `id` Eigenschaft, `arg` Operation (`ModifierOp`), `arg2` Gruppe, `value` Operand, `value2` Frames, `other` optionale Quelle | Fügt einen Modifikator hinzu und gibt ihn zurück, wie in `modify` | keine | v1 |
-| 100023 | `RemoveModifiers` | Objekt oder `House` | `arg2` Gruppe, beschränkt auf Eigenschaft `id`, sofern nicht −1 | Entfernt die Modifikatoren dieses Modulursprungs in der Gruppe | keine | v1 |
-| 100024 | `SetVar` | Objekt, `House` oder – | `id` Variable, `value` neuer Wert | Schreibt wie in `var_set`. Der Objektbereich verwendet das Zielobjekt. Der Hausbereich verwendet das Ziel `House` (0 wird wie bei `ActionParams.house` aufgelöst). Der globale Bereich ignoriert das Ziel | keine | v1 |
-| 100025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Detoniert die Waffe in der Zellenmitte, ohne ein Projektil zu erzeugen | nativ | v1 |
-| 100026 | `DetonateWarhead` | Zelle | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Verursacht Flächenschaden durch Sprengköpfe | nativ | v1 |
-| 100027 | `CreateProjectile` | Objekt oder Zelle (Ursprung) | `extra` eine `ProjectileSpec`, `other` Quelle für Tötungs- und Erfahrungspunkte (kann 0 sein) | Erstellt ein Projektil und gibt es an der durch `origin` angegebenen Position zurück, oder 0 bei Fehler. Nur Code | nativ | später |
-| 100028 | `DetonateProjectile` | `Projectile` | — | Detoniert sofort | nativ | später |
-| 100029 | `RemoveProjectile` | `Projectile` | — | Entfernt ohne zu explodieren | keine | später |
-| 100030 | `EndFor` | `House` | `arg` Ergebnis (`Outcome`) | Lässt dieses Haus gewinnen oder verlieren | keine | v1 |
-| 100031 | `SetScore` | `House` | `value` Partitur | Legt die Punktzahl fest | keine | v1 |
-| 100032 | `AddScore` | `House` | `value` Partitur | Fügt der Partitur hinzu | keine | v1 |
-| 100033 | `Log` | — | `text` | Schreibt eine Zeile in das In-Game-Protokoll | keine | v1 |
-| 100034 | `Convert` | Objekt | `id` Typ, `value2` Frames (0 für dauerhaft, positiv, um bei Ablauf wiederherzustellen) | Ändert den Typ mithilfe der Ares-Konvertierungsregeln. Gegenseitig ausschließend mit Teleportation und Zwangsbewegung | nativ | v1 |
-| 100035 | `Push` | Objekt | `cell` Richtungsziel, `value` Kraft | Schiebt oder schleudert das Objekt zusätzlich zu seiner Bewegung. Sich gegenseitig ausschließend mit Konvertierung und Teleportation | nativ | später |
-| 100036 | `Module` | Irgendein | `id` Versandschlüssel | Stellt eine Modulaktion für die Modulphase in die Warteschlange. INI-Schreibweise ist `Action=Wasm:name` in benannten Abschnitten, Aktion 100036 in Karten | keine | v1 |
-| 100037 | `CreateTeamUnlimited` | `House` | `id` Teamtyp | Startet ein Team und gibt es zurück, ohne Max zu überprüfen, wie Skriptaktion 18 | nativ | später |
-| 100038 | `DisbandTeam` | — | `other` Team | Zerstört das Team, zeichnet das Ergebnis des KI-Auslösers auf und gibt seine Mitglieder frei | keine | später |
-| 100039 | `AddTeamMember` | Objekt | `other` Team | Tritt einem Team bei, das einer Zulassungskontrolle unterliegt | keine | später |
-| 100040 | `RemoveTeamMember` | Objekt | — | Verlässt das aktuelle Team | keine | später |
+| 1000 | `FireWeapon` | Objekt (Schütze) | `id` weapon, or −1 to use slot `value` (default 0, primary). Aim at `cell`, then `other`, then the current target in that order. No target gives `Gone` | Wird ausgelöst oder gibt `Refused` zurück, wenn es jetzt nicht ausgelöst werden kann | nativ | v1 |
+| 1001 | `LaunchSuperWeapon` | `House` | `id` Superwaffentyp, `cell` (erforderlich, Auslassung ist ein ungültiges Argument) | Startet die Superwaffe dieses Hauses | nativ | v1 |
+| 1002 | `SpawnAnim` | Zelle | `id` Animation | Erstellt eine Animation | nativ | v1 |
+| 1003 | `AttachAnim` | Objekt | `id` Animation, `value2` Frames (0 ein Durchlauf; positiv hält sie so viele Frames in Schleife; negativ bis `DetachAnim`) | Hängt die Animation an das Objekt (wie Teamskriptaktion 51). Eine gehaltene Animation läuft in Schleife wie die eines Phobos-AttachEffect, folgt dem Objekt, wird abgenommen, solange das Objekt in einem Transporter oder vollständig getarnt ist, und danach wieder angelegt, und sie geht, wenn das Objekt das Spiel verlässt. Bei 65.536 gehaltenen Animationen im Match geben weitere Holds `Refused` zurück | nativ | Vorschau |
+| 1004 | `Remove` | Objekt | — | Entfernt ohne Todes-, Überlebens- oder Tötungsgutschrift | keine | v1 |
+| 1005 | `Kill` | Objekt | `other` optionale Quelle | Tötet über den Schadenspfad mit Schaden in Höhe der aktuellen Gesundheit und ignoriert die Verteidigung. Führt Todesanimationen und Überlebenslogik aus und nennt dabei die Quelle | nativ | v1 |
+| 1006 | `Damage` | Objekt | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Wendet Sprengkopf- und Panzerungsregeln mit Tötungs- und Erfahrungspunkte an | nativ | v1 |
+| 1007 | `Heal` | Objekt | `value` Gesundheitspunkte | Stellt Gesundheit wieder her, ohne Tötungsguthaben | keine | v1 |
+| 1008 | `CreateObject` | Zellen- oder Fabrikgebäude | `id` Typ, `house` Besitzer, `arg` erste Mission (`Mission`, 255 für Standard). Kopiert das Tag von `other`, wenn es ungleich Null ist | Gibt bei Erfolg das neue Objekt zurück. In einer Fabrik öffnet sich die Tür und die Einheit geht zum Sammelpunkt hinaus und wartet, falls sie blockiert wird. Eine inkompatible Fabrik oder eine besetzte Zielzelle ergibt (0, abgelehnt) | nativ | v1 |
+| 1009 | `SetMission` | Objekt | `arg` Mission, `cell` oder `other` Missionsziel | Stellt eine Mission wie einen Spielerbefehl in die Warteschlange. `Move` mit einer Zelle bewegt sich dorthin | keine | v1 |
+| 1010 | `Teleport` | Objekt | `cell` Ziel, `arg` Richtlinie für besetzte Zellen (`Blocked`) | Chronoshift-Uhrwerk. `Nearby` wählt eine nahe gelegene Zelle, `Fail` lehnt ab | nativ | v1 |
+| 1011 | `ClearTarget` | Objekt | — | Löscht das aktuelle Ziel | keine | v1 |
+| 1012 | `ClearDisguise` | Objekt | — | Entfernt die Verkleidung eines Spions oder eines Mirage-Panzers | keine | v1 |
+| 1013 | `ClearMindControl` | Objekt | — | Gibt die Gedankenkontrolle frei und stellt den ursprünglichen Besitzer wieder her | keine | v1 |
+| 1014 | `AddExperience` | Objekt | `value` Erfahrungspunkte | Fügt Erfahrung hinzu | keine | v1 |
+| 1015 | `AddMoney` | `House` | `value` Betrag (kann negativ sein) | Passt Geld an | keine | v1 |
+| 1016 | `AllowType` | `House` | `id` Typ, `value` 1 zum Erlauben oder 0 zum Verbieten | Aktualisiert die erstellbare Liste | keine | v1 |
+| 1017 | `SetOwner` | Objekt | `house` neuer Besitzer | Überträgt das Eigentum, wie beim Schreiben von `Owner` | keine | v1 |
+| 1018 | `AddAmmo` | Objekt | `value` Munition | Fügt Munition hinzu | keine | v1 |
+| 1019 | `AddPassenger` | Objekt (Transport) | `other` Passagier | Steigt in den Passagier ein | nativ | v1 |
+| 1020 | `RemovePassenger` | Objekt (Transport) | `other` Passagier | Entlädt den Passagier | nativ | später |
+| 1021 | `SetProperty` | Objekt, `House` oder Zelle | `id` Eigenschaft, `value` neuer Wert | Schreibt eine beschreibbare Eigenschaft, wie in `set` | keine | v1 |
+| 1022 | `Modify` | Objekt oder `House` | `id` Eigenschaft, `arg` Operation (`ModifierOp`), `arg2` Gruppe, `value` Operand, `value2` Frames, `other` optionale Quelle | Fügt einen Modifikator hinzu und gibt ihn zurück, wie in `modify` | keine | v1 |
+| 1023 | `RemoveModifiers` | Objekt oder `House` | `arg2` Gruppe, beschränkt auf Eigenschaft `id`, sofern nicht −1 | Entfernt die Modifikatoren dieses Modulursprungs in der Gruppe | keine | v1 |
+| 1024 | `SetVar` | Objekt, `House` oder – | `id` Variable, `value` neuer Wert | Schreibt wie in `var_set`. Der Objektbereich verwendet das Zielobjekt. Der Hausbereich verwendet das Ziel `House` (0 wird wie bei `ActionParams.house` aufgelöst). Der globale Bereich ignoriert das Ziel | keine | v1 |
+| 1025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Detoniert die Waffe in der Zellenmitte, ohne ein Projektil zu erzeugen | nativ | v1 |
+| 1026 | `DetonateWarhead` | Zelle | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Verursacht Flächenschaden durch Sprengköpfe | nativ | v1 |
+| 1027 | `CreateProjectile` | Objekt oder Zelle (Ursprung) | `extra` eine `ProjectileSpec`, `other` Quelle für Tötungs- und Erfahrungspunkte (kann 0 sein) | Erstellt ein Projektil und gibt es an der durch `origin` angegebenen Position zurück, oder 0 bei Fehler. Nur Code | nativ | später |
+| 1028 | `DetonateProjectile` | `Projectile` | — | Detoniert sofort | nativ | später |
+| 1029 | `RemoveProjectile` | `Projectile` | — | Entfernt ohne zu explodieren | keine | später |
+| 1030 | `EndFor` | `House` | `arg` Ergebnis (`Outcome`) | Lässt dieses Haus gewinnen oder verlieren | keine | v1 |
+| 1031 | `SetScore` | `House` | `value` Partitur | Legt die Punktzahl fest | keine | v1 |
+| 1032 | `AddScore` | `House` | `value` Partitur | Fügt der Partitur hinzu | keine | v1 |
+| 1033 | `Log` | — | `text` | Schreibt eine Zeile in das In-Game-Protokoll | keine | v1 |
+| 1034 | `Convert` | Objekt | `id` Typ, `value2` Frames (0 für dauerhaft, positiv, um bei Ablauf wiederherzustellen) | Ändert den Typ mithilfe der Ares-Konvertierungsregeln. Gegenseitig ausschließend mit Teleportation und Zwangsbewegung | nativ | v1 |
+| 1035 | `Push` | Objekt | `cell` Richtungsziel, `value` Abstand in Leptonen (negativ stößt weg; höchstens 2.048; 0 beendet den Stoß), `value2` Frames (1..255; 0 oder weniger für einen pro 64 Leptonen) | Schiebt ein Fahrzeug oder einen Infanteristen auf einem Drive-, Ship-, Walk-, Mech- oder Hover-Locomotor zusätzlich zu seiner Bewegung über den Boden: Jeden Frame bewegt ihn bei der Locomotor-Verarbeitung ohne laufenden Schritt ein Anteil des Abstands wie ein `MoveFrame`-Schritt; ein verweigerter Schritt beendet den Stoß. Ein neuer Stoß ersetzt den alten; Teleportieren, Konvertieren oder Verlassen beendet ihn. Während er läuft, gespeichert und gehasht. `Refused` für andere Objekte und während des Warpens. Nicht in die Luft gestoßen | nativ | Vorschau |
+| 1036 | `Module` | Beliebig | `id` Dispatch-Schlüssel, `text` Argumenttext (optional) | Reiht eine Modulaktion für die Modulphase ein. `target` des Datensatzes ist die Zielwahl des Triggers und `args` die String-ID des Argumenttexts. INI-Schreibweise ist `Action=Wasm:name` oder `Action=Wasm:name(target,text)` in benannten Abschnitten, Aktion 1036 in Karten (ohne Argumente) | keine | v1 |
+| 1037 | `CreateTeamUnlimited` | `House` | `id` Teamtyp | Startet ein Team und gibt es zurück, ohne Max zu überprüfen, wie Skriptaktion 18 | nativ | später |
+| 1038 | `DisbandTeam` | — | `other` Team | Zerstört das Team, zeichnet das Ergebnis des KI-Auslösers auf und gibt seine Mitglieder frei | keine | später |
+| 1039 | `AddTeamMember` | Objekt | `other` Team | Tritt einem Team bei, das einer Zulassungskontrolle unterliegt | keine | später |
+| 1040 | `RemoveTeamMember` | Objekt | — | Verlässt das aktuelle Team | keine | später |
+| 1042 | `RaiseEvent` | Objekt (Objektereignis) oder beliebig (globales Ereignis) | `id` Ereignis-ID. `other`, `value`, `value2`, `house` werden in den Datensatz geschrieben | Löst das Modulereignis `ModuleEvent` aus ([RFC 6h](0001-wasm-extension-modules.md#6h-ini-registration)). `Gone`, wenn das Ziel eines Objektereignisses kein existierendes Objekt ist. Eine nicht registrierte Ereignis-ID ist ein ungültiges Argument. INI-Schreibweise ist `RaiseEvent(target,event name,value,value2)` | keine | v1 |
+| 1046 | `DetachAnim` | Objekt | `id` Animation, oder −1 für alle (nur Code: INI nennt eine Animation) | Entfernt die Animationen, die `AttachAnim` dieses Modulursprungs am Objekt hält | keine | Vorschau |
+| 1045 | `SetFacing` | Objekt | `value` Körperausrichtung 0..255 | Dreht den Körper über den aktiven Locomotor (mit dessen Rate drehend, wo der Locomotor dreht, schnappend, wo er schnappt). `Refused` ohne Locomotor | keine | Vorschau |
 
 ### 5.4 Arten von Client-Aktionen
 
-Mit `client_action(kind, target, params, len)` ausführen. Betrifft nur den lokalen Computer und verwendet `ActionParams`. Alle sind `v1` (Phase 2), außer `HomeCamera`, das `later` ist.
+Mit `client_action(kind, target, params, len)` ausführen. Betrifft nur den lokalen Computer und verwendet `ActionParams`. Der Client sendet Befehle, die lokal auf die vorhergesagte, nur auf dem Client vorhandene Sicht zutreffen; die Simulation nimmt einen Befehl nur an, wenn ihr `house` das lokale Haus und die Einheit in Reichweite ist. Eine solche Einheit ist eine Ansichtseinheit, die Simulation muss sie nie kennen. Die Aktionsergebnisse sind die der Simulation. `BeginPlacement` stammt aus der `PlacementBegan`-Meldung dieser Sitzung, nicht aus einem Clientbefehl. Alle sind `v1` (Phase 2), außer `HomeCamera`, das `later` ist.
 
 | Name | Ziel | Parameter | Wirkung |
 | --- | --- | --- | --- |
@@ -931,6 +983,7 @@ Mit `client_action(kind, target, params, len)` ausführen. Betrifft nur den loka
 | `FlashObject` | Objekt | `value` Frame | Flasht das Objekt lokal |
 | `ShowMessage` | — | `text` Name oder Literal des CSF-Eintrags, `value` Farbe | an |
 | `RegisterHotkey` | — | `text` hotkey name, `extra` default key chord as text, e.g. `Ctrl+Alt+K`, with modifiers and key name separated by `+` | Registriert den Hotkey. Holt sich seine ID mit `client_lookup(Hotkey, name)`. Wenn ein Spiel-Hotkey bereits den Standardakkord verwendet, ist die Registrierung ohne Bindung des Akkords erfolgreich und gibt `Refused` zurück. Spiel-Hotkeys haben Priorität |
+| `BeginPlacement` | Typ | — | Beginnt das Platzieren eines fertigen Gebäudes aus der Seitenleiste, wie ein Klick auf `Ready` dort. `Refused` bei falschem Haus, falschem Typ, Typ außerhalb des Radars oder solange eine Platzierung läuft |
 
 ## 6. KI-Teams <a id="6-ai-teams"></a>
 
@@ -1077,6 +1130,15 @@ Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 | `CanFireAtTarget` | bool | R (abgeleitet, hoch) | besitzen | später | Kann jetzt auf das aktuelle Ziel schießen |
 | `DoorOpen` | bool | W | gesehen | später | Ob die Werksausgangstür geöffnet ist. `Unsupported` für Gebäude ohne Ausgangstür und für andere Objekte. Durch Schreiben wird der angezeigte Zustand geändert, ohne dass die Produktion gestartet oder eine Einheit versendet werden muss |
 | `Animating` | bool | W | gesehen | später | Ob die Arbeitsanimation des Gebäudes aktiv ist. `Unsupported` für andere Objekte. Durch Schreiben wird der angezeigte Zustand geändert, ohne dass die Produktion gestartet oder eine Einheit versendet werden muss |
+| `Destination` | ref | R | own | v1 | Bewegungsziel (Zelle oder Objekt), oder 0 |
+| `WeaponReady` | bool | R | own | v1 | Nachladen der Primärwaffe beendet |
+| `Deployed` | bool | R | own | v1 | Entfaltet |
+| `UnderConstruction` | bool | R | seen | v1 | Gebäude in seiner Bauanimation |
+| `Parasite` | ref | R | own | v1 | Anhaftender Parasit, oder 0 |
+| `ControlGroup` | int | R | Nur Client | v1 (Phase 2) | Lokale Kontrollgruppennummer, oder −1. `Unsupported` in der Simulation |
+| `Visible` | bool | R (Standpunkt) | own | v1 | Das Aussichtspunkthaus kann es in diesem Moment sehen: Nebel, Tarnung und Aufdeckung im Einklang mit dem Client dieses Spielers ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)) |
+| `Engage` | Aufzählung `EngageResult` | R (Standpunktobjekt, abgeleitet, hoch) | own | v1 | Ob das Aussichtspunktobjekt als Schütze es treffen kann. Der Standpunkt muss ein Objekt sein, sonst `Unsupported`. Nutzt die Feuererlaubnis und Schadensprüfungen der Engine |
+| `ImageOverride` | ref (Typ) | W | seen | Vorschau | Der TechnoType, als der das Objekt gezeichnet wird, 0 für seinen eigenen: Modell oder Infanteriebild, Palette und Hausfarbe wie die dieses Typs; was das Objekt ist und tut, bleibt sein eigenes. Nur ein Typ der Kategorie des Objekts, kein Gebäude; ein anderer gibt `Refused` zurück. Bleibt durch eine Konvertierung erhalten, fällt weg, wenn das Objekt das Spiel verlässt. Gespeichert und gehasht. Ein Infanteriebild zeichnet mit den `Sequence=`-Frames der eigenen Grafik des Objekts, daher kann eine andere Sequenz in manchen Posen einen falschen Frame oder keinen zeigen |
 | Veränderbare Eigenschaften | Siehe 7.2 |  |  |  | Modifizierbar |
 
 <a id="72-modifiable-properties"></a>
@@ -1090,6 +1152,7 @@ Basiswerte stammen vom Typ oder einem Standardwert. Modifikatoren bestimmen den 
 | `TargetArmor` | ID (`Armor`) | Rüstung des Typs | Überschreiben | Rüstung, die zur Zielauswahl, Bedrohungsbewertung, Waffenauswahl und Feuererlaubnis verwendet wird. Hat keinen Einfluss auf die Schadensregulierung. | — | Vorschau |
 | `FirepowerMultiplier` | behoben | 1,0 | Addieren, multiplizieren, überschreiben | Feuerkraftmultiplikator | `FirepowerMultiplier` | v1 |
 | `SpeedMultiplier` | behoben | 1,0 | Addieren, multiplizieren, überschreiben | Geschwindigkeitsmultiplikator | `SpeedMultiplier` | v1 |
+| `ROTMultiplier` | behoben | 1,0 | Addieren, multiplizieren, überschreiben | Körperdrehrate (`ROT=` der PrimaryFacing) von Fahrzeugen, Schiffen und Gebäuden. Wird angewandt, wenn sich die Modifikatoren des Objekts ändern, eine laufende Drehung behält also ihren Endframe. Nicht für Türme, Flugzeuge oder Jumpjets | — | Vorschau |
 | `ROFMultiplier` | behoben | 1,0 | Addieren, multiplizieren, überschreiben | Feuerratenmultiplikator | `ROFMultiplier`, `ROFMultiplier.ApplyOnCurrentTimer` | v1 |
 | `WeaponRangeMultiplier` | behoben | 1,0 | Addieren, multiplizieren, überschreiben | Reichweite | `WeaponRange.Multiplier` | v1 |
 | `WeaponRangeExtra` | Lepton | 0 | Addieren, multiplizieren, überschreiben | Reichweite | `WeaponRange.ExtraRange` | v1 |
@@ -1114,6 +1177,7 @@ Basiswerte stammen vom Typ oder einem Standardwert. Modifikatoren bestimmen den 
 | `TintIntensity` | behoben | 0 | Hinzufügen | Tint, Clientzugriff `seen` | `Tint.Intensity`, `Tint.Cumulative` | später |
 | `LaserTrailType` | id | −1 | Überschreiben | Laserspur, Clientszugang `seen` | `LaserTrail.Type` | später |
 | `PowerOutage` | bool | 0 | Überschreiben | Stromausfall im Haus (Hauseigentum, 7,5) | — | später |
+| `BuildTimeMultiplier` | behoben | 1,0 | Addieren, multiplizieren, überschreiben | Bauzeiten eines Hauses (Hauseigenschaft, 7.5): skaliert `Time_To_Build` mit Abschneiden; eine Änderung gibt den laufenden Bauten des Hauses sofort ihre neue Rate. Ein Schritt pro Frame (54 Frames ein Bau) bleibt das Schnellste; für sofortige Bauten `InstantProduction` nutzen | — | Vorschau |
 
 Angehängte Animationen, zeitgesteuerte Konvertierungen, Stöße und Teleportation stehen unter `AttachAnim`, `Convert`, `Push` und `Teleport` in [5.3](#53-atomic-actions).
 
@@ -1179,6 +1243,14 @@ Alle sind `later`.
 | `IsDefeated`, `IsHuman`, `IsCivilian` | bool | R | all | v1 |  |
 | `Kills`, `Losses` | int | R | besitzen | später | Statistik |
 | `AiTriggersActive` | bool | W | sim | später | Wie die Originalaktionen 74 und 75 |
+| `IgnorePrerequisites` | bool | W | own | Vorschau | 0.3.0: CanBuild überspringt Techlevel-, Länder- und Voraussetzungsschranken für das Haus, wie Tech All des Entwicklertrainers; Raumbanne, Modulverweigerungen und das Baulimit gelten weiter. Eine Änderung fordert die Techtree-Prüfung des Hauses an. Ein Wert pro Haus, je nachdem, welche Quelle zuletzt schrieb. Gespeichert und gehasht |
+| `InstantProduction` | Maske (`Factory.<Kind>`-Reihenfolge: Bit 0 `Building` … Bit 5 `Aircraft`) | W | own | Vorschau | 0.3.0: Die laufenden Bauten dieser Arten beendet das Haus im Factory-Durchlauf, jeden Schritt bezahlt; eine zu kleine Kasse hält sie wie ein Schritt, angehaltene oder ausgesetzte Bauten warten. Gespeichert und gehasht |
+| `BuildTimeMultiplier` | behoben | R | own | Vorschau | 0.3.0: der zusammengesetzte Hausmodifikator (7.2), 1,0 ohne einen |
+| `ControlDomains` | Maske (`Domain`) | W | sim | v1 | Beanspruchte Domänen ([RFC 6i](0001-wasm-extension-modules.md#6i-driving-a-house)). `Refused` für ein menschliches Haus, ein besiegtes Haus oder ein von einem anderen Modul beanspruchtes Bit. Gespeichert und gehasht |
+| `Factory.<Kind>.Type` | ref | R | own | v1 | `<Kind>` ist `Building`, `Defense`, `Infantry`, `Vehicle`, `Naval` oder `Aircraft`. Typ in Produktion, oder 0 |
+| `Factory.<Kind>.Progress` | int 0..100 | R | own | v1 |  |
+| `Factory.<Kind>.Ready` | bool | R | own | v1 | Fertig, wartet auf Platzieren oder Ausgang |
+| `Factory.<Kind>.Queued` | int | R | own | v1 | Zahl der eingereihten Einträge |
 | `Relation` | Aufzählung `Relation` | R (Standpunkt) | alle | v1 | Beziehung zum Betrachterhaus |
 | `PowerOutage` | bool | R | besitzen | später | Modifizierbar (7.2) |
 
@@ -1195,6 +1267,8 @@ Alle sind `later`.
 | `Placeable` | bool | R (Standpunkt) | besitzen | v1 | Ob das Betrachterhaus den `type` der Abfrage hier platzieren kann. Gültig in `find` und `client_find`. Andernorts wird `Unsupported` zurückgegeben |
 | `CellTag` | ref (Tag) | R | sim | v1 | 0 wenn nicht vorhanden |
 | `Waypoint` | int | R | alle | v1 | Wegpunktnummer in dieser Zelle oder −1, falls nicht vorhanden |
+| `Zone.<MovementZone>` | int | R | all | v1 | Nummer des zusammenhängenden Bereichs für diese Bewegungszone: zwei Zellen mit gleicher Nummer sind wechselseitig erreichbar. Eine pro `MovementZone` |
+| `Obstructed` | bool | R | seen | v1 | Von einem Gebäude, einer Mauer oder einer unpassierbaren Überlagerung belegt |
 
 <a id="77-types-and-rules"></a>
 ### 7.7 Typen und Regeln
