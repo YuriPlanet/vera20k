@@ -884,6 +884,15 @@ impl AssetManager {
         manager
     }
 
+    /// [`Self::from_loose_root_for_test`] with a selected mod's loose folder
+    /// read on top, as [`Self::with_mod`] reads one ([`Self::mod_selected`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_loose_roots_with_mod_for_test(ra2_dir: &Path, mod_dir: &Path) -> Self {
+        let mut manager = Self::from_roots(ra2_dir, Some(mod_dir)).expect("open loose test roots");
+        manager.select_audio_pair();
+        manager
+    }
+
     /// [`Self::from_loose_root_for_test`], opened with the player's Ares
     /// setting On, so it is an Ares game ([`Self::ships_ares`]).
     #[cfg(any(test, feature = "test-support"))]

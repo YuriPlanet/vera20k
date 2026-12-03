@@ -206,8 +206,8 @@ and any other names its archive, such as `expandmd01.mix`, as holding other rule
 (`VERA:QuickMatchEditedFiles`). Neither is looked for with a mod, RA2 Mode, other INI
 roots or the Ares reader, whose hashes are not the original game's anyway. Terrain files
 in the game folder do not count: Quick Match's matches read the original terrain (above). Personal
-rules, Terrain Deformation, the Superweapon Limit and the Building Production Queue
-need nothing: Quick Match's room has no
+rules, Terrain Deformation, the Superweapon Limit, the Building Production Queue and
+Original AI need nothing: Quick Match's room has no
 [room rules](#room-rules), so its match plays without them. A difference none of
 these catches still meets the guest's admission: after `WOL:MatchErrorJoiningGame` its
 status page says the games differ (`VERA:MatchStartMismatch`), the log records both
@@ -1102,7 +1102,10 @@ are (`MatchSession::network_personal_rules`). A launcher's network game
 (`tools/spawn`) has no host to share them, so each player plays their own, which its
 `ExpectedRulesDigest` compares, and the start barrier compares again; it plays
 without the Building Production Queue, which its probe leaves out too, so a player's
-Options page cannot keep a launch from starting. The probe also reports the digest in
+Options page cannot keep a launch from starting. The Options page's Original AI is
+no room rule: `HostRules` has none, so every network room and launcher match plays
+[VERA AI](vera-ai.md), and nothing new travels between games, lobby and relay. The
+probe also reports the digest in
 [parts](spawn.md#rules-parts), which only explain a difference; a launch the digest
 refuses names this game's parts in its result. The parts include the effective VERA.INI
 settings, including `WasmBudget`, so a launcher can identify and sync differences. Older

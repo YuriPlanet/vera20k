@@ -530,13 +530,18 @@ fn initialize_house_base_from_build_const(
         let Some(country) = house.country().map(|id| interner.resolve(id).to_owned()) else {
             return false;
         };
-        let (side, difficulty, tech_level) =
-            (house.side_index(), house.difficulty(), house.tech_level());
+        let (side, difficulty, profile, tech_level) = (
+            house.side_index(),
+            house.difficulty(),
+            house.ai_profile(),
+            house.tech_level(),
+        );
         if crate::sim::base_plan_generation::preflight_recalc(
             rules,
             &country,
             side,
             difficulty,
+            profile,
             session.game_options().super_weapons,
         )
         .is_err()
@@ -553,6 +558,7 @@ fn initialize_house_base_from_build_const(
                 &country,
                 side,
                 difficulty,
+                profile,
                 tech_level,
                 session.game_options().super_weapons,
                 &mut *rng,

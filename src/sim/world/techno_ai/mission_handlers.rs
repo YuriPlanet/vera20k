@@ -1553,7 +1553,8 @@ fn infantry_automatic_guard_delay(
     //521570..521574: ADD wraps before the signed CMP/JGE. A subtraction
     // of unsigned elapsed frames changes admission across the sign boundary.
     let deadline = (actor.mission.mission_start_frame() as i32)
-        .wrapping_add(house.difficulty_value(&rules.general.ai_auto_deploy_frame_delay));
+        // VERA improvement: VERA AI's own delay (docs/vera-ai.md).
+        .wrapping_add(house.difficulty_value(house.ai_rules(rules).ai_auto_deploy_frame_delay()));
     if deadline >= session.binary_frame() as i32 {
         return -1;
     }

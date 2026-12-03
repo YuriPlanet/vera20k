@@ -1934,6 +1934,7 @@ impl RuleSet {
             side_ids: country_side_registry.side_ids,
             personalities,
             commander_feedback: crate::rules::personality::parse_commander_feedback(ini),
+            vera_ai: crate::rules::vera_ai::VeraAiRules::built_in(),
             end_game_screens: crate::rules::end_game::parse_end_game_screens(
                 ini,
                 &parse_registry(ini, "EndGameScreens"),
