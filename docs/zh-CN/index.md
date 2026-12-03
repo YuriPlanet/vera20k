@@ -53,9 +53,9 @@ lang: zh-CN
 - [回放导出视频](../en/replay-video.md)：用真实渲染器与 ffmpeg 把录像渲染成 MP4。
 - [战役清单](campaign-manifest.md)：关卡、角色、结转、本地检查与房间设置。
 - [自动修复](auto-repair.md)：在选项中开启后，受损建筑会自行修复。
-- [战役游戏速度](../en/campaign-game-speed.md)：游戏控制栏在每场战役任务中显示游戏速度，重新开始与下一关沿用你玩过的速度。
-- [自动存档](../en/autosave.md)：`[VERA] AutosaveMinutes=` 每隔几分钟保存一场离线对局。
-- [存档压缩](../en/save-compression.md)：`[VERA] SaveCompression=` 压缩新存档，而读取页仍能读出其文件头。
+- [战役游戏速度](campaign-game-speed.md)：游戏控制栏在每场战役任务中显示游戏速度，重新开始与下一关沿用你玩过的速度。
+- [自动存档](autosave.md)：`[VERA] AutosaveMinutes=` 每隔几分钟保存一场离线对局。
+- [存档压缩](save-compression.md)：`[VERA] SaveCompression=` 压缩新存档，而读取页仍能读出其文件头。
 - [影片字幕](../en/movie-subtitles.md)：修复后的 CJK 字形裁切、`[VERA] MovieSubtitleOutline=` 选项，以及离线 `subtitle-preview` 渲染器。
 - [色觉滤镜](color-vision-config.md)：`[VERA] ColorVisionMode=` 全视口色盲校正选项。
 - [宽屏图片](../en/widescreen.md)：mod 或玩家自备的图片，用于 `[VERA] WideMainMenu=` 菜单、计分页与载入画面。
