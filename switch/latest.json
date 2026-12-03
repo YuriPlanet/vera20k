@@ -1,16 +1,12 @@
 {
-  "version": "0.0.26",
-  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.26/vera20k-client.nro",
-  "sha256": "54daf653ae04fea3dc4f725a6af4304ee0f85fd27ab30514eb5bdb6ad13bec96",
-  "size": 90092474,
+  "version": "0.0.27",
+  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.27/vera20k-client.nro",
+  "sha256": "f0889bd64cf1427bdf4a4e2172f51dcc5f9d9cdb56ec9dc64a7b551401567831",
+  "size": 90104762,
   "notes": [
-    "修复 0.0.25 存档在新版里「转换为兼容格式」按钮置灰的问题：九个稀疏化性能提交挪动了存档布局号，转换器不再认旧布局；现已接上 0.0.25 → 0.0.26 的迁移链，0.0.25 存档可正常转换（转换只改头部 4 字节布局号，其余逐字节不动）。",
-    "转换完成后现在会弹出确认提示（转换后的存档已加入列表，原存档保留），确认后自动选中列表里的新存档；此前转换成功但界面毫无反馈，新存档与原存档同名，看起来像没有反应。",
-    "帧提交移出主线程：finish → submit → present 在独立交接线程执行，主线程不再在 vkQueuePresentKHR 里等合成器和驱动 fence。若帧率仍低，看性能面板「提交驱动」占比对比 0.0.25。",
-    "性能面板的 FPS 报告改在交接线程上报，内部加锁，与后台连接线程不再竞态。",
-    "Fixed the greyed-out save-conversion button for 0.0.25 saves: the nine sparse-store performance commits moved the save layout id, and the migration chain now accepts the old layout again. Conversion rewrites only the 4-byte layout id in the header; every other byte is untouched.",
-    "A finished conversion now raises a confirmation box (the converted save is in the list; the original was kept) and selects the new save on return. Conversions previously completed silently with no on-screen feedback.",
-    "Frame submission (finish → submit → present) now runs on a dedicated hand-off thread instead of the main thread, which no longer waits inside vkQueuePresentKHR on the compositor and driver fences. Compare the CPU driver-handoff share in the performance overlay against 0.0.25.",
-    "The FPS overlay now reports from the hand-off thread through an internal lock, so it no longer races the background connector thread."
+    "转换完成后询问是否删除原存档：选「是」删除原件，选「否」保留；两种回答都会刷新列表并自动选中转换后的新存档。此前转换成功但界面毫无反馈，新存档与原存档同名，看起来像没有反应。",
+    "0.0.26 全部内容随包保留：0.0.25 及更早（v0.0.14 起）所有历史版本存档均可转换（迁移链覆盖 Switch 全部两代布局），帧提交在独立交接线程执行。",
+    "After a finished conversion the shell now asks whether to delete the original save; either answer refreshes the list and selects the converted save. Conversions previously completed silently with no on-screen feedback.",
+    "Carries all of 0.0.26: every historical save layout (back to v0.0.14) converts, and frame submission runs on the dedicated hand-off thread."
   ]
 }
