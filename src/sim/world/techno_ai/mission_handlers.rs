@@ -1320,20 +1320,14 @@ pub(crate) fn dispatch_foot_mission(
             id,
             &mut ctx.effects,
         )),
-        // SKIP/PROVE (GSI-07.09) — Mission 4 Retreat is a dead slot for foot
-        // objects, and pass 1's reason was wrong. `FootClass::Mission_Retreat @
-        // 0x004DA2C0` (slot `+0x230`, proven from the dispatch jump table at
-        // `0x005B34E8` entry 4) is a two-state destination oscillator returning
-        // `ftol(.1 * 900) + RandomRanged(0, 2)` unconditionally — but a bounded
-        // assigner sweep (every `Queue_Mission` two-push site, all 29
-        // `Assign_Mission` sites, and every direct `mov [this+0xAC], 4`) finds
-        // mission 4 queued at exactly four addresses, ALL of them
-        // `AircraftClass` (ParaDropApproach, Open, Rescue, Receive_Radio) — and
-        // aircraft dispatch through `0x00415A50`, not this body. So the
-        // frequency is zero because no foot assigner exists, not because this
-        // project lacks an AI. Keep the enum slot; the only cost of the missing
-        // arm is that a Retreat-committed foot object would leave its timer
-        // untouched, which nothing can produce today.
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Retreat)) => {
+            MissionHandlerEvaluation::cadence(crate::sim::mission::retreat::mission_retreat(
+                sim,
+                id,
+                rules,
+                &mut ctx.effects,
+            ))
+        }
         // Everything else: the object still reaches a handler and still re-arms
         // its timer. Where that handler is the un-overridden base one, the
         // return value is a verified constant and no RNG is drawn; where the
