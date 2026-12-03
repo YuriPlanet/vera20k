@@ -217,7 +217,19 @@ impl App {
                 &description.display_text(),
                 path.as_deref(),
             ) {
-                Ok(output) => Self::return_to_saved_game_list(state, output),
+                Ok(output) => {
+                    // A conversion's output can sit next to its source with the
+                    // same description, and the naming screen gives no other
+                    // signal: the box tells the player the list moved on.
+                    Self::show_saved_game_prompt(
+                        &mut state.frontend,
+                        &mut state.match_state.match_presentation,
+                        &state.process_assets,
+                        SavedSeedPromptPurpose::Converted { file_name: output },
+                        crate::i18n::tr("VERA:SaveConverted"),
+                        false,
+                    );
+                }
                 Err(error) => {
                     log::warn!("Convert save {}: {error}", source.display());
                     Self::show_saved_game_prompt(
@@ -295,6 +307,11 @@ impl App {
                 }
             }
             SavedSeedPromptPurpose::Saved => Self::close_saved_game_browser(state),
+            SavedSeedPromptPurpose::Converted { file_name } => {
+                // The load list rebuilds from the repository, so the converted
+                // save appears there; selecting it shows what the box named.
+                Self::return_to_saved_game_list(state, file_name);
+            }
             SavedSeedPromptPurpose::Overwrite {
                 file_name,
                 description,
