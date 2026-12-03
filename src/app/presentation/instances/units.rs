@@ -1044,13 +1044,14 @@ pub(crate) fn unit_visitor<'a>(
                         let turret_offset = art_reg
                             .and_then(|art| art.get(type_str))
                             .map_or(0, |entry| entry.turret_offset);
+                        let body_frames = body_frame_count(type_str, &atlas.frame_counts);
                         let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
                         ModelFacts {
-                            body_frames: body_frame_count(type_str, &atlas.frame_counts),
+                            body_frames,
                             turret_offset,
-                            body_pictures: hd_voxels
-                                .zip(voxel)
-                                .and_then(|(hd, voxel)| super::hd_units::body_pictures(hd, voxel)),
+                            body_pictures: hd_voxels.zip(rules).and_then(|(hd, rules)| {
+                                super::hd_units::body_pictures_for(hd, rules, type_str, body_frames)
+                            }),
                             gun_pictures: hd_voxels.zip(voxel).and_then(|(hd, voxel)| {
                                 let guns = object_draws_turret_parts(model_object, turret_index);
                                 let indexed = object_indexed_turret_count(model_object) > 0;
