@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百五十六轮：`de/terrain-deformation.md`（1 句，77 词）与 `de/sim-thread.md`（1 句，79 词）。terrain 的 VERA 宽／深坑段拆三句：先总述「beide Schritte laufen gleichzeitig」，再分半径与深度两档并补回被漏译的「so weit reicht die Zellenverteilungstabelle der weitesten Explosion」，最后单列 `Ebene *k*` 公式。sim-thread 的 `ObjectRecord` 段拆三句，并按英文源重写被译乱的从句；同修把 drawer 误译为柜子抽屉的「Schublader」改为「Zeichner」。复核两页 >60 词句 2→0。
 - 第一百五十五轮：`de/ts-webs.md`（1 句，61 词）与 `de/ts-limpets.md`（1 句，92 词）。两页都是 Firestorm 2.0 的地址清单长句，按「读键／伤害与免疫／武器选择／粒子与名字表」分成四句与五句，工厂函数、分支区间与 vt+0x38C 读者各自归组，地址一个未删，行尾 `Code:` 段原样保留。复核两页 >60 词句 2→0。
 - 第一百五十四轮：`de/ares-combat-sim-hooks.md`（2 句）与 `de/wasm.md`（1 句）。Airburst／Splits 段拆两句，把「oder mit `Splits=` `Cluster=` Kinder」改为独立句并补「gehen stattdessen … an」；`.WithConst` 段拆三句，明确「Hof wird konstruiert, ForceMission(Guard)」与 BaseSpawnCell 左移一格的关系；wasm 分片导入段拆三句，`import_begin`／`import_part` 分开说明。复核两页 >60 词句 3→0。
 - 第一百五十三轮：`de/ts-ice.md`（2 句）与 `de/ares-transports.md`（2 句）。ts-ice 的 Firestorm 证据链按 Read_Theater／Ice 函数／LogicClass 与 UnitClass 钩子拆成三句，地址与表地址逐个保留；「Wie bei Firestorm」段拆四句，理清「Riss bleibt auf der Einfrierliste」「Edge_Ice 重画水面」与 `Break_Ice` 的 `Cell+0x70`／`Cell+0x74` 区别。transports 页 garrison 段拆三句，补 `HELLO`／`CargoClass` 代码标记；Carryall 段拆四句，把「läuft an und schaltet sich aus」改为「spielt ihre Ankunft ab」加「Ist sie deaktiviert, schaltet sie ab」。复核两页 >60 词句 4→0。
@@ -2728,7 +2729,7 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
   - 第 6 个代码块内容与源文不同
   - 第 7 个代码块内容与源文不同
   - 第 8 个代码块内容与源文不同
-  - 译文缺少行内代码：`MyTakenDamageAmount + 114`、`vera_behaviors() == false`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
+  - 译文缺少行内代码：`vera_behaviors() == false`、`MyTakenDamageAmount + 114`、`AttachEffectClass::AI()`、`EntityRecorderSlot`、`AllOf(latch_mask)`
   - 译文缺少源文链接目标：../.github/workflows/wasm.yml、../AGENTS.md、../src/Cargo.toml、../src/architecture_guards.rs、../src/bin/sim-bench.rs
   - 1 段疑似残留英文正文：| `AffectTypes`、`IgnoreTypes`、`AffectsTarget`、`Groups`、`AllowTransfer*` | `attach_condition` + `grou
 - 人工阅读发现：
