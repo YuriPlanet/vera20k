@@ -296,13 +296,28 @@ pub(crate) fn sidebar_frame(
         .map_or(100, |pass| pass.geometry().percent);
     let capture = platform.capture.choices();
     let (width, height) = renderer.render_size(screen);
+    // Touch HUD computes `sidebar_percent` continuously from screen geometry
+    // (often 150% or another non-100-multiple). Drawing at a whole scale
+    // prevents 1 px minimap borders from rasterizing at alternating 1/2 px
+    // thicknesses (2 px vs 4 px after 2x copy) and keeps minimap cells crisp.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let touch_hud = crate::app::mobile_hud::active();
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let touch_hud = false;
     let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
         zoom,
-        settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
+        touch_hud || settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
     );
     // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
     // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
-    if hd_art_on(settings).0 {
+    // Touch HUD also keeps a whole draw scale on unzoomed non-integer screens.
+    if touch_hud || hd_art_on(settings).0 {
         frame.with_whole_draw_scale()
     } else {
         frame
