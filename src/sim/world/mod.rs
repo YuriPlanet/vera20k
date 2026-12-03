@@ -404,6 +404,7 @@ pub(crate) struct MasterFrameOutput {
     network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     network_waiting: bool,
     outcome_waiting: bool,
+    trigger_movie_waiting: bool,
 }
 
 impl MasterFrameOutput {
@@ -430,6 +431,30 @@ enum FrameContinuation {
     Interrupted(NetworkInterruptionContinuation),
     Waiting(NetworkWaitContinuation),
     Outcome(HouseOutcomeContinuation),
+    // The movie owns the in-progress frame. The device-loss recovery save
+    // finishes it before writing, as the tactical save paths do at rest.
+    #[serde(skip)]
+    TriggerMovie(TriggerMovieContinuation),
+}
+
+#[derive(Clone)]
+struct TriggerMovieContinuation {
+    resume: TriggerMovieResume,
+    tick_ms: u32,
+    tube_turns: std::collections::BTreeSet<u64>,
+    frame: FrameCompletion,
+}
+
+#[derive(Clone)]
+enum TriggerMovieResume {
+    Logic {
+        step: usize,
+        finish_trigger_modules: bool,
+    },
+    HouseOutcome(house_defeat::HouseOutcomeCursor),
+    BeforeQueue,
+    BeforeCommit,
+    PendingDelete(usize),
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -470,6 +495,7 @@ enum FrameTailResult {
     Interrupted(NetworkInterruption),
     Waiting(NetworkQueueContext),
     OutcomeWait(house_defeat::HouseOutcomeCursor),
+    TriggerMovie(TriggerMovieResume),
 }
 
 /// One authoritative frame plus the transient facts emitted while producing it.
@@ -484,6 +510,7 @@ pub struct SimFrameOutput {
     /// House4F860F/4F8736 is waiting for the process-owned Vox drain.
     /// No frame commit, later House visit or presentation frame ran yet.
     pub outcome_waiting: bool,
+    pub trigger_movie_waiting: bool,
     /// Post-Logic suspension at Execute_DoList64CC61. Earlier effects stand;
     /// acknowledge the client modal, then resume the remaining frame tail once.
     pub network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
