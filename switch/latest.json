@@ -1,16 +1,14 @@
 {
-  "version": "0.0.24",
-  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.24/vera20k-client.nro",
-  "sha256": "007213c2904c38928d6cb950e3f5fa9c2f2534de3aeb6bbf3cf4e752ea1cbe36",
-  "size": 88003514,
+  "version": "0.0.26",
+  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.26/vera20k-client.nro",
+  "sha256": "f83a3f97c03259ca7e65611611ed8dbee415ca22a5c1745a460e7fb4b076862b",
+  "size": 90088378,
   "notes": [
-    "手柄方案 A 全部接好：ZL/ZR 作前缀键（出售、修理、散开、守卫），面键配合建队/选队 1–4，十字键微调光标；方案 B 预留。",
-    "对局开始时关闭电影包（MOVIES01/MOVIES02，约 631 MB），播到第一部电影前再打开，这是本移植在 3.28 GB 上限下第一次拿到余量。",
-    "进图时的精灵图集改为分块绘制：工作线程一次画 1200 帧，主线程同时打包上传，22000 帧的任务不再一次性建满整张 RGBA；线程开不出来时改为就地分块，照样出图集。",
-    "图集增长申请不到线程时改为主线程就地栅格化，不再丢帧——内存贴顶时单位和建筑不再时隐时现。",
-    "Gamepad: the whole chord set is in. ZL/ZR are prefixes for sell, repair, scatter and guard, the face buttons build and select teams 1-4, and the d-pad nudges the cursor. Scheme B stays reserved.",
-    "The shell's movie archives (about 631 MB) close when a match starts and reopen at the first movie, which is the first real headroom this port has had under the console's 3.28 GB app limit.",
-    "The map-load sprite atlas is drawn in 1200-frame chunks on a worker thread while the loading thread packs and uploads, so a 22,000-frame mission no longer builds its whole RGBA set at once.",
-    "Sprite atlas growth that cannot get a thread rasterizes on the main thread instead of dropping frames, so units and buildings stop vanishing near the memory ceiling."
+    "修复 0.0.25 存档在新版里「转换为兼容格式」按钮置灰的问题：九个稀疏化性能提交挪动了存档布局号，转换器不再认旧布局；现已接上 0.0.25 → 0.0.26 的迁移链，0.0.25 存档可正常转换（转换只改头部 4 字节布局号，其余逐字节不动）。",
+    "帧提交移出主线程：finish → submit → present 在独立交接线程执行，主线程不再在 vkQueuePresentKHR 里等合成器和驱动 fence。若帧率仍低，看性能面板「提交驱动」占比对比 0.0.25。",
+    "性能面板的 FPS 报告改在交接线程上报，内部加锁，与后台连接线程不再竞态。",
+    "Fixed the greyed-out save-conversion button for 0.0.25 saves: the nine sparse-store performance commits moved the save layout id, and the migration chain now accepts the old layout again. Conversion rewrites only the 4-byte layout id in the header; every other byte is untouched.",
+    "Frame submission (finish → submit → present) now runs on a dedicated hand-off thread instead of the main thread, which no longer waits inside vkQueuePresentKHR on the compositor and driver fences. Compare the CPU driver-handoff share in the performance overlay against 0.0.25.",
+    "The FPS overlay now reports from the hand-off thread through an internal lock, so it no longer races the background connector thread."
   ]
 }
