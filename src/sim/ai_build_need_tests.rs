@@ -809,3 +809,52 @@ fn ra2_needs_a_rebuild_only_below_both_listed_prices() {
         assert!(need(&sim), "ra2 {ra2}: a refinery, 999");
     }
 }
+
+/// Original RA2's Manage_Build_Queue (game.exe `0x004E90F0`) sells every
+/// node building without CanSell (`0x004E91D5..0x004E9309`), so the
+/// `Unsellable=` bunker goes first and its refund counts, and drops every
+/// later node of the refinery's type once it plans the refinery
+/// (`0x004E9584..0x004E9622`), here the lost refinery's.
+#[test]
+fn ra2_rebuild_sells_any_node_building_and_drops_later_refinery_nodes() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let (mut sim, rules, owner) = fixture_with(rules, 1000);
+    let ids = plan(
+        &mut sim,
+        &rules,
+        owner,
+        &[
+            ("YARD", (10, 10)),
+            ("PLAIN", (14, 10)),
+            ("BUNKER", (18, 10)),
+        ],
+    );
+    let lost = BasePlanNode {
+        filled: false,
+        ..node(&rules, "REFN", (30, 10))
+    };
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .nodes_mut_for_test()
+        .insert(1, lost);
+
+    manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+
+    // 1000 + 900 is not above 2000; 1000 + 1500 is.
+    let sold: Vec<bool> = ids.iter().map(|&id| selling(&sim, id)).collect();
+    assert_eq!(sold, [false, true, true]);
+    assert_eq!(
+        plan_types(&sim, &rules, owner),
+        [
+            ("YARD".into(), (10, 10)),
+            ("REFN".into(), (0, 0)),
+            ("PLAIN".into(), (14, 10)),
+            ("BUNKER".into(), (18, 10)),
+        ]
+    );
+    assert_eq!(sim.houses[&owner].ai_production().mode(), 1);
+    assert!(!hunting(&sim, owner));
+}
