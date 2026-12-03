@@ -44,6 +44,10 @@ pub struct VeraAiRules {
     ai_super_defense_probability: Option<Vec<i32>>,
     disabled_disguise_detection_percent: Option<Vec<i32>>,
     ai_auto_deploy_frame_delay: Option<Vec<i32>>,
+    /// The money it holds before it plans another war factory.
+    extra_factory_credits: Option<Vec<i32>>,
+    /// The most war factories it plans, the first included.
+    war_factory_counts: Option<Vec<i32>>,
 }
 
 impl VeraAiRules {
@@ -75,6 +79,8 @@ impl VeraAiRules {
             ai_super_defense_probability: list("AISuperDefenseProbability"),
             disabled_disguise_detection_percent: list("DisabledDisguiseDetectionPercent"),
             ai_auto_deploy_frame_delay: list("AIAutoDeployFrameDelay"),
+            extra_factory_credits: list("ExtraFactoryCredits"),
+            war_factory_counts: list("WarFactoryCounts"),
         }
     }
 }
@@ -183,6 +189,18 @@ impl<'a> AiRules<'a> {
     pub fn vera_repair_delay(&self) -> Option<&'a [f64]> {
         self.vera?.repair_delay.as_deref()
     }
+
+    /// VERA AI's `ExtraFactoryCredits=`: the money it holds before it plans
+    /// another war factory; `None` for Original AI, which plans one.
+    pub fn vera_extra_factory_credits(&self) -> Option<&'a [i32]> {
+        self.vera?.extra_factory_credits.as_deref()
+    }
+
+    /// VERA AI's `WarFactoryCounts=`: the most war factories it plans, the
+    /// first included.
+    pub fn vera_war_factory_counts(&self) -> Option<&'a [i32]> {
+        self.vera?.war_factory_counts.as_deref()
+    }
 }
 
 #[cfg(all(test, tests_rules_o_z))]
@@ -203,6 +221,8 @@ mod tests {
             &rules.ai_super_defense_probability,
             &rules.disabled_disguise_detection_percent,
             &rules.ai_auto_deploy_frame_delay,
+            &rules.extra_factory_credits,
+            &rules.war_factory_counts,
         ];
         for list in lists {
             assert_eq!(list.as_ref().map(Vec::len), Some(3), "{list:?}");
