@@ -856,7 +856,7 @@ fn harvest_looking(
                 let range = super::ore_scan::scan_cells(super::ore_scan::harvester_value(
                     interner.object_type(snap.type_id, rules),
                     super::ore_scan::HarvesterKey::LongScan,
-                    rules.general.tiberium_long_scan,
+                    rules.tiberium_long_scan(),
                 ));
                 match search_for_tiberium(
                     playfield_bounds,
@@ -1143,7 +1143,7 @@ fn harvest_cutting(
                 let range = super::ore_scan::scan_cells(super::ore_scan::harvester_value(
                     interner.object_type(snap.type_id, rules),
                     super::ore_scan::HarvesterKey::ShortScan,
-                    rules.general.tiberium_short_scan,
+                    rules.tiberium_short_scan(),
                 ));
                 if snap.miner.cargo.len() == usize::from(snap.miner.capacity_bales) {
                     snap.state = MinerState::ReturnToRefinery;
