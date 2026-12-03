@@ -979,6 +979,12 @@ pub struct RuleSet {
     /// constructor 60), the cap of the base defense values game.exe derives
     /// (`0x0045EAA0`). Read in RA2 Mode only; otherwise 60.
     pub maximum_base_defense_value: i32,
+    /// Original-RA2 `[General] HarvestersPerRefinery=` (game.exe
+    /// RulesClass+0x1414, constructor 2), one number for every difficulty;
+    /// gamemd reads a difficulty list instead
+    /// ([`GeneralRules::harvesters_per_refinery`]). Read in RA2 Mode only;
+    /// otherwise 2.
+    pub ra2_harvesters_per_refinery: i32,
     /// Signed `[General] AINavalYardAdjacency=` in cells. Native constructor
     /// default is 20 and the consumer shifts it left by eight without clamping.
     pub ai_naval_yard_adjacency: i32,

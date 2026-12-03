@@ -1504,6 +1504,16 @@ impl RuleSet {
         } else {
             60
         };
+        // Original-RA2 `[General] HarvestersPerRefinery=`: game.exe's
+        // ReadGeneral reads one int (`0x0064B08D..0x0064B0A6`) into
+        // RulesClass+0x1414 (constructor 2), where gamemd reads a difficulty
+        // list. Read in RA2 Mode only.
+        let ra2_harvesters_per_refinery = if crate::util::ra2_launch::enabled() {
+            ini.section_or_empty("General")
+                .read_int("HarvestersPerRefinery", 2)
+        } else {
+            2
+        };
         // `DifficultyClass::ReadINI_IntVector @ 0x00475D70`, reached by
         // `RulesClass::ReadGeneral` for AISlaveMinerNumber
         // `0x00670585..0x006705B7`, AIExtraRefineries `0x006705F9..0x0067062A`
@@ -2087,6 +2097,7 @@ impl RuleSet {
             tiberium_near_scan,
             tiberium_far_scan,
             maximum_base_defense_value,
+            ra2_harvesters_per_refinery,
             ai_naval_yard_adjacency,
             initial_veteran,
             infantry_ids,
