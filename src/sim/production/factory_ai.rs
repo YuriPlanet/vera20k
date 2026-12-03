@@ -68,6 +68,7 @@ use super::factory_lifecycle::{
 use super::production_queue::exit_produced_object;
 use super::production_tech::production_category_for_object;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -215,7 +216,7 @@ fn exit_finished_object(
             );
             // Wasm module `Birth` (RFC 0001 appendix 4.3), the factory as
             // producer.
-            sim.raise_module_birth(rules, effects, product, Some(building));
+            sim.raise_module_event(rules, effects, ModuleEvent::birth(product, Some(building)));
             // CompletedProduction lets the placed object go; the delete
             // finds none to abandon.
             sim.production
@@ -321,28 +322,7 @@ fn start_factory(
     ) else {
         return;
     };
-    // Both NP generations gate at the fetched type before naval admission:
-    // #359 C335A0 reads AIBuildLimit; legacy ext173 C2D15A/C2CF67 uses
-    // BuildLimit when EnableAIBuildLimitation is set. Both constraints apply
-    // when a ruleset explicitly combines the compatibility keys.
-    if rules.npatch()
-        && (ai_build_limit_blocks(
-            &sim.interner,
-            &sim.houses,
-            rules,
-            owner,
-            object,
-            object.aibuild_limit,
-        ) || rules.general.enable_ai_build_limitation
-            && ai_build_limit_blocks(
-                &sim.interner,
-                &sim.houses,
-                rules,
-                owner,
-                object,
-                object.build_limit,
-            ))
-    {
+    if npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object) {
         clear_aibuild_limit_choice(&mut sim.houses, owner, object, rules.npatch());
         return;
     }
@@ -364,7 +344,15 @@ fn start_factory(
     // VERA: a Wasm module `ProductionQueued` decision may refuse the start
     // before the FactoryClass constructor (RFC 0001 6f,
     // `sim::ext_modules::decide`).
-    if !sim.module_allows_production(rules, owner, object) {
+    if crate::sim::ext_modules::production_queued_ask(
+        &sim.trigger_runtime,
+        &sim.houses,
+        rules,
+        owner,
+        object,
+    )
+    .is_some_and(|ask| sim.decide(rules, ask).refuses())
+    {
         return;
     }
     let type_id = sim.interner.intern(&object.id);
@@ -483,6 +471,30 @@ fn placement_wait_over(entities: &EntityStore, binary_frame: u32, building: u64)
     entities
         .get(building)
         .is_some_and(|entity| entity.building.ai_placement_timer.expired(frame))
+}
+
+/// Both NP generations gate the computer's fetched type before naval
+/// admission: #359 C335A0 reads AIBuildLimit; legacy ext173 C2D15A/C2CF67
+/// uses BuildLimit when EnableAIBuildLimitation is set. Both constraints
+/// apply when a ruleset explicitly combines the compatibility keys.
+pub(crate) fn npatch_ai_limit_reached(
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    object: &ObjectType,
+) -> bool {
+    rules.npatch()
+        && (ai_build_limit_blocks(interner, houses, rules, owner, object, object.aibuild_limit)
+            || rules.general.enable_ai_build_limitation
+                && ai_build_limit_blocks(
+                    interner,
+                    houses,
+                    rules,
+                    owner,
+                    object,
+                    object.build_limit,
+                ))
 }
 
 /// NP `BuildingClass::Factory_AI` count comparison: NPSE #359

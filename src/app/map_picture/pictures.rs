@@ -11,9 +11,9 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 
 use super::MapPictureRequest;
+use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::map::preview::DecodedPreview;
 use crate::map::skirmish_scenarios::SkirmishScenarioSource;
-use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
 
 /// A run longer than this is stopped; the run itself gives up sooner.
@@ -65,100 +65,239 @@ struct Running {
     started: Instant,
 }
 
-/// The kept picture of the catalog's map `map_index`, or None while it has
-/// none. A local map without one gets a run that draws it; a library map
-/// without a file shows a picture only when one is kept.
-pub(crate) fn picture_for_map(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    map_index: usize,
-) -> Option<DecodedPreview> {
-    let folder = match &frontend.map_pictures.folder {
-        Some(folder) => folder.clone(),
-        None => {
-            let paths = &platform.game_config.as_ref()?.paths;
-            let mods = &frontend.mods;
-            let mod_folder = mods
-                .active
-                .as_ref()
-                .map(|active| paths.mods_dir().join(&active.folder));
-            let folder = super::generation_folder(
-                &paths.map_pictures_dir(),
-                &paths.ra2_dir,
-                mod_folder.as_deref(),
-            );
-            frontend.map_pictures.mod_args = mods.child_args();
-            frontend.map_pictures.folder = Some(folder.clone());
-            folder
-        }
-    };
-    let record = frontend.scenario_catalog.records().get(map_index)?;
-    let (sha256, map) = match &record.source {
-        SkirmishScenarioSource::Online(sha256) => (sha256.clone(), None),
-        // A seed draws a new map each time; it has no fixed picture.
-        _ if crate::map::rmg::is_seed_selection(&record.file_name) => return None,
-        _ => {
-            let map = record.file_name.clone();
-            (
-                map_sha256(platform, frontend, process_assets, &map)?,
-                Some(map),
-            )
-        }
-    };
-    let output = super::picture_path(&folder, &sha256);
-    if let Some(picture) = super::read_png(&output) {
-        return Some(picture);
-    }
-    if let Some(map) = map {
-        let mut request = MapPictureRequest::for_menus(map, sha256, output);
-        request.prepared_mod = frontend.mods.active.as_ref().and_then(|active| {
-            active
-                .dir
-                .is_prepared()
-                .then(|| active.dir.path().to_path_buf())
-        });
-        want(&mut frontend.map_pictures, request);
-    }
-    None
-}
-
-/// The SHA-256 of the file a game of `map` would load, read once per file.
-fn map_sha256(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    map: &str,
-) -> Option<String> {
-    let key = map.to_ascii_lowercase();
-    if let Some(identity) = frontend.map_pictures.identities.get(&key)
-        && identity
-            .file
-            .as_ref()
-            .is_none_or(|(path, length, modified)| {
-                file_stamp(path).is_some_and(|stamp| stamp == (*length, *modified))
-            })
-    {
-        return Some(identity.sha256.clone());
-    }
-    let ra2_dir = &platform.game_config.as_ref()?.paths.ra2_dir;
-    let source = crate::map::source::map_source_identity(ra2_dir, map, process_assets.manager()?)
-        .inspect_err(|error| log::debug!("No map file for {map}'s picture: {error:#}"))
-        .ok()?;
-    let (_, sha256) = source.physical_identity()?;
-    let identity = Identity {
-        file: match &source {
-            crate::map::source::LoadedMapSource::Loose { path, .. } => {
-                let (length, modified) = file_stamp(path)?;
-                Some((path.clone(), length, modified))
+impl MapPictures {
+    /// The kept picture of `catalog`'s map `map_index`, or None while it has
+    /// none. A local map without one gets a run that draws it; a library map
+    /// without a file shows a picture only when one is kept.
+    pub(crate) fn picture_for_map(
+        &mut self,
+        config: &crate::app::config::Config,
+        mods: &crate::app::mods::Mods,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        catalog: &ScenarioCatalog,
+        map_index: usize,
+    ) -> Option<DecodedPreview> {
+        let folder = match &self.folder {
+            Some(folder) => folder.clone(),
+            None => {
+                let paths = &config.game_config()?.paths;
+                let mod_folder = mods
+                    .active
+                    .as_ref()
+                    .map(|active| paths.mods_dir().join(&active.folder));
+                let folder = super::generation_folder(
+                    &paths.map_pictures_dir(),
+                    &paths.ra2_dir,
+                    mod_folder.as_deref(),
+                );
+                self.mod_args = mods.child_args();
+                self.folder = Some(folder.clone());
+                folder
             }
-            _ => None,
-        },
-        sha256: sha256.to_owned(),
-    };
-    let sha256 = identity.sha256.clone();
-    frontend.map_pictures.identities.insert(key, identity);
-    Some(sha256)
+        };
+        let record = catalog.records().get(map_index)?;
+        let (sha256, map) = match &record.source {
+            SkirmishScenarioSource::Online(sha256) => (sha256.clone(), None),
+            // A seed draws a new map each time; it has no fixed picture.
+            _ if crate::map::rmg::is_seed_selection(&record.file_name) => return None,
+            _ => {
+                let map = record.file_name.clone();
+                (self.map_sha256(config, process_assets, &map)?, Some(map))
+            }
+        };
+        let output = super::picture_path(&folder, &sha256);
+        if let Some(picture) = super::read_png(&output) {
+            return Some(picture);
+        }
+        if let Some(map) = map {
+            let mut request = MapPictureRequest::for_menus(map, sha256, output);
+            request.prepared_mod = mods.active.as_ref().and_then(|active| {
+                active
+                    .dir
+                    .is_prepared()
+                    .then(|| active.dir.path().to_path_buf())
+            });
+            want(self, request);
+        }
+        None
+    }
+
+    /// The SHA-256 of the file a game of `map` would load, read once per file.
+    fn map_sha256(
+        &mut self,
+        config: &crate::app::config::Config,
+        process_assets: &crate::app::process_assets::ProcessAssets,
+        map: &str,
+    ) -> Option<String> {
+        let key = map.to_ascii_lowercase();
+        if let Some(identity) = self.identities.get(&key)
+            && identity
+                .file
+                .as_ref()
+                .is_none_or(|(path, length, modified)| {
+                    file_stamp(path).is_some_and(|stamp| stamp == (*length, *modified))
+                })
+        {
+            return Some(identity.sha256.clone());
+        }
+        let ra2_dir = &config.game_config()?.paths.ra2_dir;
+        let source =
+            crate::map::source::map_source_identity(ra2_dir, map, process_assets.manager()?)
+                .inspect_err(|error| log::debug!("No map file for {map}'s picture: {error:#}"))
+                .ok()?;
+        let (_, sha256) = source.physical_identity()?;
+        let identity = Identity {
+            file: match &source {
+                crate::map::source::LoadedMapSource::Loose { path, .. } => {
+                    let (length, modified) = file_stamp(path)?;
+                    Some((path.clone(), length, modified))
+                }
+                _ => None,
+            },
+            sha256: sha256.to_owned(),
+        };
+        let sha256 = identity.sha256.clone();
+        self.identities.insert(key, identity);
+        Some(sha256)
+    }
+
+    /// Take a finished run and start the next while the menus show
+    /// (`menus_shown`). The next poll, and whether a run drew a new picture,
+    /// which replaces the map's own preview on the screen showing it.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn poll(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        menus_shown: bool,
+    ) -> (Option<Instant>, bool) {
+        // A match and its loading get the machine to themselves, and unticking
+        // HD Map Previews stops the drawing; a map stopped is drawn when next
+        // shown.
+        if !settings.shows_hd_map_previews(platform.capture.choices()) || !menus_shown {
+            self.wanted = None;
+            if let Some(running) = self.running.take() {
+                end(running.child);
+            }
+            return (None, false);
+        }
+        let Some(running) = self.running.as_mut() else {
+            return (None, false);
+        };
+        let (drawn, overdue) = match running.child.try_wait() {
+            Ok(Some(status)) => (status.success(), false),
+            Ok(None) if running.started.elapsed() < RUN_TIMEOUT => {
+                return (Some(Instant::now() + POLL_INTERVAL), false);
+            }
+            Ok(None) => (false, true),
+            Err(error) => {
+                log::warn!("Lost the map picture run: {error}");
+                (false, false)
+            }
+        };
+        let running = self.running.take().expect("checked above");
+        if overdue {
+            end(running.child);
+        }
+        if !drawn {
+            log::warn!(
+                "Could not draw the map picture {} (logs/map-picture.log has why)",
+                running.sha256
+            );
+            self.failed.insert(running.sha256);
+        }
+        start_wanted(self);
+        let next = self
+            .running
+            .is_some()
+            .then(|| Instant::now() + POLL_INTERVAL);
+        (next, drawn)
+    }
+
+    /// Android: the menus' side of the `:mappic` helper, while the menus show
+    /// (`menus_shown`). The next poll, and whether the helper drew a new
+    /// picture.
+    ///
+    /// A wanted picture is handed to the helper process, which runs the hidden
+    /// map-picture run and writes the PNG the menus read. Each call starts at
+    /// most one helper and otherwise watches for the file, so the menus stay
+    /// responsive. A helper that ends without the file fails its map at the
+    /// next call, and one that hangs is timed out like a desktop run.
+    #[cfg(target_os = "android")]
+    pub(crate) fn poll_helper(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        menus_shown: bool,
+    ) -> (Option<Instant>, bool) {
+        let wanted = settings.shows_hd_map_previews(platform.capture.choices()) && menus_shown;
+        if !wanted {
+            // A helper already started finishes in its own process, within its
+            // time limit, and the next one waits for its end; its map is asked
+            // for again when next shown.
+            self.wanted = None;
+            self.pending = None;
+            return (None, false);
+        }
+        // A helper already drawing: a PNG where it writes means it drew it, and
+        // a helper done with its request and no PNG means it could not.
+        if let Some((request, started)) = &self.pending {
+            // The end first: a helper that has ended wrote its PNG before.
+            let ended = super::helper_done_with_request();
+            let drawn = request.output.exists();
+            if !drawn && !ended && started.elapsed() < RUN_TIMEOUT {
+                return (Some(Instant::now() + POLL_INTERVAL), false);
+            }
+            let Some((request, _)) = self.pending.take() else {
+                return (None, false);
+            };
+            if drawn {
+                log::info!("The helper drew the picture of {}", request.map);
+            } else {
+                log::warn!(
+                    "The helper did not draw the map picture {} (logs/map-picture.log has why)",
+                    request.sha256
+                );
+                self.failed.insert(request.sha256);
+            }
+            return (Some(Instant::now() + POLL_INTERVAL), drawn);
+        }
+        // Let the page's entrance animation finish before spawning a second
+        // process and its GPU: starting mid-slide visibly stutters it.
+        const START_DELAY: Duration = Duration::from_millis(1500);
+        if self
+            .wanted_since
+            .is_some_and(|since| since.elapsed() < START_DELAY)
+        {
+            return (Some(Instant::now() + POLL_INTERVAL), false);
+        }
+        if self.wanted.is_none() {
+            return (None, false);
+        }
+        // The last helper's process must have ended: a start that reached it
+        // while it ended would run there and be lost with it.
+        if !super::helper_ended() {
+            return (Some(Instant::now() + POLL_INTERVAL), false);
+        }
+        let Some(request) = self.wanted.take() else {
+            return (None, false);
+        };
+        if let Some(parent) = request.output.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match super::start_helper(&request, &self.mod_args) {
+            Ok(()) => {
+                log::info!("Started the picture helper for {}", request.map);
+                self.pending = Some((request, Instant::now()));
+                (Some(Instant::now() + POLL_INTERVAL), false)
+            }
+            Err(error) => {
+                log::warn!("Could not start the picture helper: {error:#}");
+                self.failed.insert(request.sha256);
+                (None, false)
+            }
+        }
+    }
 }
 
 fn file_stamp(path: &std::path::Path) -> Option<(u64, Option<SystemTime>)> {
@@ -245,67 +384,6 @@ fn start(
     Ok(command.spawn()?)
 }
 
-/// Take a finished run and start the next. A new picture replaces the map's
-/// own preview on the screen showing it.
-#[cfg(not(target_os = "android"))]
-pub(crate) fn poll(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    persistence: &crate::app::persistence::PersistenceState,
-) -> Option<Instant> {
-    // A match and its loading get the machine to themselves, and unticking
-    // HD Map Previews stops the drawing; a map stopped is drawn when next
-    // shown.
-    if !persistence.hd_map_previews(platform.capture_choices())
-        || frontend.screen != GameScreen::MainMenu
-    {
-        let pictures = &mut frontend.map_pictures;
-        pictures.wanted = None;
-        if let Some(running) = pictures.running.take() {
-            end(running.child);
-        }
-        return None;
-    }
-    let pictures = &mut frontend.map_pictures;
-    let running = pictures.running.as_mut()?;
-    let (drawn, overdue) = match running.child.try_wait() {
-        Ok(Some(status)) => (status.success(), false),
-        Ok(None) if running.started.elapsed() < RUN_TIMEOUT => {
-            return Some(Instant::now() + POLL_INTERVAL);
-        }
-        Ok(None) => (false, true),
-        Err(error) => {
-            log::warn!("Lost the map picture run: {error}");
-            (false, false)
-        }
-    };
-    let running = pictures.running.take().expect("checked above");
-    if overdue {
-        end(running.child);
-    }
-    if !drawn {
-        log::warn!(
-            "Could not draw the map picture {} (logs/map-picture.log has why)",
-            running.sha256
-        );
-        pictures.failed.insert(running.sha256);
-    }
-    start_wanted(pictures);
-    let next = pictures
-        .running
-        .is_some()
-        .then(|| Instant::now() + POLL_INTERVAL);
-    if drawn
-        && frontend
-            .skirmish_preview_texture
-            .as_ref()
-            .is_some_and(|texture| texture.hd_setting && texture.hd_picture.is_none())
-    {
-        frontend.skirmish_preview_texture = None;
-    }
-    next
-}
-
 /// Kill a run and reap it on a thread of its own: a run stuck in a GPU
 /// driver call can be slow to die, and the menus must not wait for it.
 #[cfg(not(target_os = "android"))]
@@ -314,94 +392,6 @@ fn end(mut child: std::process::Child) {
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-}
-
-/// Android: the menus' side of the `:mappic` helper.
-///
-/// A wanted picture is handed to the helper process, which runs the hidden
-/// map-picture run and writes the PNG the menus read. Each call starts at most
-/// one helper and otherwise watches for the file, so the menus stay
-/// responsive. A helper that ends without the file fails its map at the next
-/// call, and one that hangs is timed out like a desktop run.
-#[cfg(target_os = "android")]
-pub(crate) fn poll_helper(
-    platform: &crate::app::PlatformState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    persistence: &crate::app::persistence::PersistenceState,
-) -> Option<Instant> {
-    let wanted = persistence.hd_map_previews(platform.capture_choices())
-        && frontend.screen == GameScreen::MainMenu;
-    if !wanted {
-        // A helper already started finishes in its own process, within its
-        // time limit, and the next one waits for its end; its map is asked
-        // for again when next shown.
-        let pictures = &mut frontend.map_pictures;
-        pictures.wanted = None;
-        pictures.pending = None;
-        return None;
-    }
-    // A helper already drawing: a PNG where it writes means it drew it, and
-    // a helper done with its request and no PNG means it could not.
-    if let Some((request, started)) = &frontend.map_pictures.pending {
-        // The end first: a helper that has ended wrote its PNG before.
-        let ended = super::helper_done_with_request();
-        let drawn = request.output.exists();
-        if !drawn && !ended && started.elapsed() < RUN_TIMEOUT {
-            return Some(Instant::now() + POLL_INTERVAL);
-        }
-        let (request, _) = frontend.map_pictures.pending.take()?;
-        if drawn {
-            log::info!("The helper drew the picture of {}", request.map);
-            if frontend
-                .skirmish_preview_texture
-                .as_ref()
-                .is_some_and(|texture| texture.hd_setting && texture.hd_picture.is_none())
-            {
-                frontend.skirmish_preview_texture = None;
-            }
-        } else {
-            log::warn!(
-                "The helper did not draw the map picture {} (logs/map-picture.log has why)",
-                request.sha256
-            );
-            frontend.map_pictures.failed.insert(request.sha256);
-        }
-        return Some(Instant::now() + POLL_INTERVAL);
-    }
-    // Let the page's entrance animation finish before spawning a second
-    // process and its GPU: starting mid-slide visibly stutters it.
-    const START_DELAY: Duration = Duration::from_millis(1500);
-    if frontend
-        .map_pictures
-        .wanted_since
-        .is_some_and(|since| since.elapsed() < START_DELAY)
-    {
-        return Some(Instant::now() + POLL_INTERVAL);
-    }
-    if frontend.map_pictures.wanted.is_none() {
-        return None;
-    }
-    // The last helper's process must have ended: a start that reached it
-    // while it ended would run there and be lost with it.
-    if !super::helper_ended() {
-        return Some(Instant::now() + POLL_INTERVAL);
-    }
-    let request = frontend.map_pictures.wanted.take()?;
-    if let Some(parent) = request.output.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    match super::start_helper(&request, &frontend.map_pictures.mod_args) {
-        Ok(()) => {
-            log::info!("Started the picture helper for {}", request.map);
-            frontend.map_pictures.pending = Some((request, Instant::now()));
-            Some(Instant::now() + POLL_INTERVAL)
-        }
-        Err(error) => {
-            log::warn!("Could not start the picture helper: {error:#}");
-            frontend.map_pictures.failed.insert(request.sha256);
-            None
-        }
-    }
 }
 
 /// Whether the picture of `file_name` is being drawn right now: the helper

@@ -289,7 +289,7 @@ pub(crate) fn build_tile_atlas(
         return None;
     }
 
-    let atlas: TileAtlas = tile_atlas::build_atlas(&gpu.device, &gpu.queue, batch, &images);
+    let atlas: TileAtlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
     log::info!("Atlas built: {} tiles", atlas.tile_count());
     Some(atlas)
 }
@@ -578,7 +578,7 @@ pub(crate) fn prepare_presentation_manifest(
             asset_manager,
             rules,
             Some(sim.interner()),
-            gpu.device.limits().max_texture_dimension_2d,
+            gpu.device().limits().max_texture_dimension_2d,
         );
     }
     // Mid-match growth collects the same coverage; only the scenario-start
@@ -591,7 +591,7 @@ pub(crate) fn prepare_presentation_manifest(
     }
     let sprite_work = palette.map(|pal| {
         sprite_atlas::prepare_sprite_atlas(
-            gpu.device.limits().max_texture_dimension_2d,
+            gpu.device().limits().max_texture_dimension_2d,
             sim.entities(),
             asset_manager,
             pal,

@@ -303,6 +303,7 @@ pub mod tiberium_type;
 ///
 /// VERA's own model: the role weights the army picker reads come from here.
 pub mod unit_role;
+pub mod vera_ai;
 pub mod voxel_anim_type;
 pub mod voxel_asset_catalog;
 mod voxel_model_plan;

@@ -587,7 +587,7 @@ pub(crate) fn publish_recalculated_cells(
     );
 }
 
-/// [`Self::publish_recalculated_cells`] with structure presence already
+/// [`publish_recalculated_cells`] with structure presence already
 /// scanned. A cache that cannot take one cell (mis-sized during a load
 /// transition) is rebuilt whole rather than left stale.
 fn publish_recalculated_cells_with_presence(
@@ -830,36 +830,6 @@ pub(super) fn finish_terrain_navigation_changes(
             // ScenarioInit==0, independently of the InLimbo prefix.
             dirty_cells.mark_radar([cell]);
         }
-    }
-}
-
-impl Simulation {
-    /// One Recalc'd cell's navigation publication, then
-    /// AssignOrphanedCellZone (`0x0056D460`) and the local graph update
-    /// (`0x00584550`): the per-cell tail `TerrainClass::Limbo` and
-    /// `BuildingClass::AfterDestruction` share. `blocked` is the structure
-    /// presence already scanned for the caller's cells, or calculated here for
-    /// a single native caller such as Anim::Start424EE8/424EF3.
-    pub(crate) fn publish_cell_and_assign_orphaned_zone(
-        &mut self,
-        rules: &RuleSet,
-        cell: (u16, u16),
-        blocked: Option<&BTreeSet<(u16, u16)>>,
-    ) {
-        publish_cell_and_assign_orphaned_zone(
-            self.playfield_bounds(),
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            self.map.resolved_terrain.as_ref(),
-            self.map.bridge_state.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            rules,
-            cell,
-            blocked,
-        )
     }
 }
 

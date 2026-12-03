@@ -70,7 +70,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, Default, Serialize)]
-pub(super) struct PlanningState {
+pub(crate) struct PlanningState {
     next_node: u64,
     nodes: BTreeMap<u64, PlanningNode>,
     // Derived coordinate index; mutations are centralized in insert/remove_node.
@@ -1215,7 +1215,7 @@ impl Simulation {
 /// Only the presentation and input ask this. A target read looks its
 /// cell up, which stamps the fallback CellClass on a miss; the stamp
 /// stays private to the query, so drawing cannot change the simulation.
-/// `hovered_node` is PlanMgr's AC4CCC ([`Self::planning_hover_node`]) and
+/// `hovered_node` is PlanMgr's AC4CCC ([`planning_hover_node`]) and
 /// `retained_highlighted_node` its AC4BF0; both are local input state. A
 /// node that no longer exists draws neither: each node destructor
 /// (0x00637640, 0x006340B0, 0x00633D30, 0x0063D9C0) clears both globals.
@@ -1590,7 +1590,7 @@ impl Simulation {
 }
 
 /// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-/// ([`Self::planning_node_id_at_screen`]'s half-open 16x16 box), kept only
+/// ([`planning_node_id_at_screen`]'s half-open 16x16 box), kept only
 /// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
 /// node goes to AC4C3C, which nothing reads. Residuals: the press-held
 /// node AC4C38 gate is not kept (it only holds between an admitted press
@@ -2056,7 +2056,7 @@ impl Simulation {
 }
 
 /// The members a Select of `actor` pulls in through the planning-node add
-/// (`0x00637840`, [`Self::planning_select_tail_node`]) in Planning Mode
+/// (`0x00637840`, [`Simulation::planning_select_tail_node`]) in Planning Mode
 /// (`0x00AC4CF4`): the members of `actor`'s tail node (token `+0x514` via
 /// `0x00705D20`, node vector `+0x8` at count-1 `+0x14`) in encounter
 /// order (node `+0x4`, `+0x10`), whatever their owner, `actor` included.

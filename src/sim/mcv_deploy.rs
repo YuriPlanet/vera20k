@@ -27,6 +27,8 @@ use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -715,22 +717,26 @@ pub(crate) fn finish_retry(substrate: &mut ObjectSubstrate, id: u64, accepted: b
     }
 }
 
+/// The MCV receiver of `UnitClass::Per_Cell_Process`
+/// (`0x00739EEC..0x00739EF8`): a pending deploy is its last act
+/// ([`CallFollowUp::McvDeploy`]), which its world caller applies right after
+/// the call.
 pub(crate) fn per_cell_process(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
     id: u64,
-    rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
 ) {
     // 0x739EEC..0x739EF8 has no current-mission guard. Stop and Move do not
     // erase pending intent; native Deploy decides whether NavCom allows it.
-    if sim
-        .substrate
-        .entities
+    if entities
         .get(id)
         .is_some_and(|e| !e.death.is_dying() && e.seldom.mcv_deploy_pending.is_pending())
     {
-        sim.deploy_mcv(id, rules, registry, effects);
+        call_follow_ups.push(CallFollowUp::McvDeploy {
+            id,
+            registry: registry.is_some(),
+        });
     }
 }
 

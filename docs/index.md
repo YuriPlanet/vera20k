@@ -60,6 +60,7 @@ simulation, session and network command owners.
 - [Replay to video](replay-video.md): render a recorded match to an MP4 with the real game renderer and ffmpeg.
 - [Campaign manifests](campaign-manifest.md) covers stages, roles, carry-over, local checks and room setup.
 - [Auto Repair](auto-repair.md): tick it in Options and your damaged buildings start repairing by themselves.
+- [Campaign game speed](campaign-game-speed.md): Game Controls shows Game Speed in every campaign mission, and Restart and the next mission keep the speed you played at.
 - [Autosave](autosave.md): `[VERA] AutosaveMinutes=` saves an offline match every few minutes.
 - [Save compression](save-compression.md): `[VERA] SaveCompression=` compresses new saves while the Load page still reads their header.
 - [Movie subtitles](movie-subtitles.md): the fixed CJK glyph clipping, the `[VERA] MovieSubtitleOutline=` option and the offline `subtitle-preview` renderer.
@@ -74,6 +75,7 @@ simulation, session and network command owners.
 - [RA2 Mode](ra2-mode.md): switch between original Red Alert 2 and Yuri’s Revenge.
 - [Lobby player colours](skirmish-colors.md): the thirty colours a lobby lists, and `[SkirmishColors]` for a mod's own.
 - [Interface layout](interface-layout.md): `veraui.ini`, a mod's own places for the sidebar, the command bar and the sidebar's parts.
+- [VERA AI](vera-ai.md): the stronger computer opponent skirmish and online matches play, and the Options box that brings back the original game's AI.
 - [Computer players pick the nearest enemy](ai-nearest-enemy.md): the `[General] AINearestEnemy=` rules key that stops every computer player in a free-for-all from choosing the human as its enemy.
 - [Jumpjets land beside a taken cell](jumpjet-land-nearby.md): the `[JumpjetControls] LandNearby=` rules key that sends a Nighthawk refused its landing cell to the nearest clear one.
 - [Smooth Jumpjet facing](jumpjet-smooth-facing.md): the `[JumpjetControls] SmoothFacing=` rules key that stops a Nighthawk's body snapping at take-off and unload.
@@ -94,6 +96,7 @@ simulation, session and network command owners.
 - [Tiberian Sun ice](ts-ice.md): Ice Lake, the bundled ice tiles for snow maps, and Firestorm's ice mechanics.
 - [Stock rules retail leaves off](dormant-stock-rules.md): `Assaulter=`, `CanDetonateTimeBomb=` and other gamemd keys only a mod or map switches on.
 - [Tiberian Sun Ion Cannon](ts-ion-cannon.md): `Type=IonCannon`, the Tiberian Sun superweapon that fires an ion blast at a cell, which a mod or map switches on by listing it.
+- [Concurrent Lightning Storms](lightning-storm-concurrency.md): `[General] LightningStormMaxConcurrent=`, which lets a mod or map run several storms at once; without it the retail one-storm game plays on.
 - [Tiberian Sun limpets](ts-limpets.md): `LimpetFactor=`, `AV=`, `IsLimpetMine=` and `IsLimpetDrone=`, Firestorm's limpet mines that slow a vehicle and let its attacker see through it.
 - [Tiberian Sun debris sounds](ts-anim-sounds.md): the `BounceSound=` and `ExpireSound=` keys Yuri's Revenge dropped, for bouncing debris and `[VoxelAnims]`.
 - [Tiberian Sun webs](ts-webs.md): Firestorm's `Webby=` warheads, which pin infantry in place, with `IsWebImmune=` and the `Struggle` sequence.

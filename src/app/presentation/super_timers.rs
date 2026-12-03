@@ -14,12 +14,12 @@ use std::collections::HashMap;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::super_timer_groups::{TeamKey, TeamSuperRow, grouped_super_rows};
 use crate::app::presentation::text_hud::{self, TextHud};
-use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::assets::csf_file::type_ui_name;
 use crate::map::houses::is_allied_with;
 use crate::render::batch::SpriteInstance;
@@ -401,7 +401,7 @@ pub(crate) fn cursor_in_view(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> (i32, i32) {
     let (x, y) = match_state.input.cursor_px();
     let [left, top, _, _] = crate::app::presentation::field_parts::rect(
@@ -409,7 +409,7 @@ pub(crate) fn cursor_in_view(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
         crate::ui::field_layout::FieldPart::Timers,
     );
     (x - left, y - top)
@@ -422,10 +422,10 @@ pub(crate) fn wheel(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     delta: f32,
 ) -> bool {
-    let (x, y) = cursor_in_view(platform, renderer, screen, match_state, persistence);
+    let (x, y) = cursor_in_view(platform, renderer, screen, match_state, settings);
     match_state
         .match_presentation
         .super_timer_dock
@@ -469,8 +469,10 @@ pub(crate) fn update_super_timers(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
 ) {
     match_state
         .match_presentation
@@ -490,7 +492,7 @@ pub(crate) fn update_super_timers(
     }
     let (Some(runtime), Some(rules)) = (
         match_state.sim_runtime.presentation(),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
     ) else {
         return;
     };
@@ -524,7 +526,7 @@ pub(crate) fn update_super_timers(
         (house, left)
     });
     let scenario = sim.session().scenario_timer_view();
-    let grouped = persistence.options_profile.grouped_super_timers;
+    let grouped = settings.grouped_super_timers();
     let local = sim.session().current_house();
     // Teams are the match's REAL launch teams, kept for the whole game in the
     // app-owned SkirmishLaunchSession. Do not infer them from
@@ -595,7 +597,7 @@ pub(crate) fn update_super_timers(
         return;
     }
 
-    let csf = process_assets.csf.as_ref();
+    let csf = strings.table();
     let schemes = rules.color_schemes.as_slice();
     let house_rgb = |house: Option<InternedId>| {
         let color = house
@@ -697,13 +699,13 @@ pub(crate) fn update_super_timers(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
         FieldPart::Timers,
     );
     let font = &renderer.bit_font;
     let timer_lines: Vec<_> = lines.iter().map(|(line, _, _)| *line).collect();
     // The grouped lines are few; they replace the compact dock's paging.
-    let compact = persistence.options_profile.compact_super_timers && !grouped;
+    let compact = settings.compact_super_timers() && !grouped;
     let dock = &mut match_state.match_presentation.super_timer_dock;
     let rows = dock.rows(
         &timer_lines,
@@ -779,7 +781,7 @@ pub(crate) fn build_super_timer_instances(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     hud: &mut TextHud,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     use crate::app::presentation::field_parts;
@@ -795,7 +797,7 @@ pub(crate) fn build_super_timer_instances(
             renderer,
             screen,
             match_state,
-            persistence,
+            settings,
             FieldPart::Timers,
         )
     };

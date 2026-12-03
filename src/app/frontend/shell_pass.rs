@@ -2,10 +2,15 @@
 //! lookup, the owner-draw button label clip, the software cursor sprite and
 //! one RGB565-presented composition pass.
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::shell_surface_present::SurfaceEffects;
@@ -26,26 +31,50 @@ pub(crate) fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectP
 
 /// The cursor a page draws. A message box over the page draws it above itself
 /// instead ([`top_software_cursor`]).
-pub(crate) fn software_cursor<'a>(
+pub(crate) fn software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &'a mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &'a crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     depth: f32,
 ) -> Option<(&'a BatchTexture, SpriteInstance)> {
     use crate::app::input::precedence::{ModalPage, modal_page};
-    if modal_page(platform, renderer, frontend, match_state, persistence)
-        == Some(ModalPage::ShellMessageBox)
+    if modal_page(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+        saved_games,
+    ) == Some(ModalPage::ShellMessageBox)
     {
         return None;
     }
     top_software_cursor(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        shell_layout,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
+        saved_games,
         depth,
     )
 }
@@ -54,12 +83,19 @@ pub(crate) fn software_cursor<'a>(
 /// pointer minus the hotspot, sized to the current animation frame and grown
 /// with a fitted menu's art, drawn from the sequence's frame-0 texture. `None`
 /// without a software cursor.
-pub(crate) fn top_software_cursor<'a>(
+pub(crate) fn top_software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    shell_layout: &ShellLayout,
     match_state: &'a mut MatchState,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &'a crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     depth: f32,
 ) -> Option<(&'a BatchTexture, SpriteInstance)> {
     // Outside the client area, or over an inactive window, the system arrow
@@ -90,9 +126,15 @@ pub(crate) fn top_software_cursor<'a>(
     let scale = crate::app::frontend::shell_layout::menu_cursor_scale(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        shell_layout,
         match_state,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+        saved_games,
     );
     Some((
         texture,
@@ -189,8 +231,8 @@ fn encode_composition(
     let batch = &renderer.batch_renderer;
     batch.update_camera(
         gpu,
-        gpu.config.width as f32,
-        gpu.config.height as f32,
+        gpu.config().width as f32,
+        gpu.config().height as f32,
         0.0,
         0.0,
         1.0,
@@ -220,7 +262,7 @@ fn encode_composition(
             },
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: &renderer.depth_view,
+            view: renderer.depth_target.view(),
             depth_ops: Some(wgpu::Operations {
                 load: wgpu::LoadOp::Clear(1.0),
                 store: wgpu::StoreOp::Store,
@@ -242,15 +284,15 @@ fn encode_composition(
         renderer.bit_font.atlas(),
         text,
         &text_buffers,
-        (gpu.config.width, gpu.config.height),
+        (gpu.config().width, gpu.config().height),
     );
     drop(pass);
     let presenter = &renderer.shell_surface_presenter;
     presenter.stage_cursor_free_composition(
         &renderer.retail_screenshot_frame_cache,
-        &gpu.device,
+        gpu.device(),
         encoder,
-        (gpu.config.width, gpu.config.height),
+        (gpu.config().width, gpu.config().height),
     );
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("Shell cursor after retained composition"),
@@ -264,7 +306,7 @@ fn encode_composition(
             },
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: &renderer.depth_view,
+            view: renderer.depth_target.view(),
             depth_ops: Some(wgpu::Operations {
                 load: wgpu::LoadOp::Load,
                 store: wgpu::StoreOp::Store,
@@ -281,7 +323,7 @@ fn encode_composition(
     drop(pass);
     match effects {
         Some(effects) => {
-            presenter.encode_present_with_effects(&gpu.queue, encoder, destination, effects)
+            presenter.encode_present_with_effects(gpu.queue(), encoder, destination, effects)
         }
         None => presenter.encode_present(encoder, destination),
     }
@@ -299,7 +341,7 @@ pub(crate) fn encode_sprite_pass(
     label: &str,
     draws: &[TexturedDraw<'_>],
 ) {
-    let (width, height) = (gpu.config.width as f32, gpu.config.height as f32);
+    let (width, height) = (gpu.config().width as f32, gpu.config().height as f32);
     let flat = crate::render::batch::DepthAxis::NONE;
     batch.update_camera(gpu, width, height, 0.0, 0.0, 1.0, flat);
     let buffers: Vec<_> = draws

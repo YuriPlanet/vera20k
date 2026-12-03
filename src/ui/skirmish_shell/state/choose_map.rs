@@ -284,7 +284,7 @@ pub struct ChooseMapModalState {
     pub message_box: Option<ChooseMapPrompt>,
     /// The map Use Map accepted, kept here while `0x6B` slides out so a
     /// catalog change in the meantime (a kept online map replacing its row,
-    /// `map_library`) can remap its record index.
+    /// `shell_maps::remap_catalog_rows`) can remap its record index.
     pub use_selection: Option<ChooseMapSelection>,
     /// Create Random Map hides the chooser (`0x005E6A0B`) until the
     /// random-map run returns. It then shows again (`0x005E6B51`) unless its

@@ -49,6 +49,7 @@ fn admit_test_wave(sim: &mut Simulation, rules: &RuleSet, event: &SimFireEvent) 
         rules,
         event,
         0,
+        0,
     )
     .expect("wave prepared");
     sim.admit_fired_wave(event.attacker_id, wave, rules);
@@ -169,6 +170,7 @@ fn target_coord_offset_moves_initial_wave_endpoint_but_not_tracking() {
         &sim.map.shared_cell_dummy,
         &rules,
         &event,
+        0,
         0,
     )
     .unwrap();

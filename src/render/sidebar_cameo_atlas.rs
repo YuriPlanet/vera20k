@@ -52,13 +52,22 @@ pub struct SidebarCameoAtlas {
 
 impl SidebarCameoAtlas {
     /// Follow the smooth sidebar's scale; None draws the atlas's own pixels.
+    /// `hd_art` is whether HD art is on (`sidebar_smoothing::follow_scale`).
     pub fn set_smooth_scale(
         &mut self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
         scale: Option<u32>,
+        hd_art: bool,
     ) {
-        sidebar_smoothing::follow_scale(&mut self.smooth, &self.smooth_source, scale, gpu, batch);
+        sidebar_smoothing::follow_scale(
+            &mut self.smooth,
+            &self.smooth_source,
+            scale,
+            hd_art,
+            gpu,
+            batch,
+        );
     }
 
     /// The texture the sidebar draws its cameos from: the smooth copy when
@@ -999,7 +1008,7 @@ fn pack_cameos(
     batch: &BatchRenderer,
     cameos: &[RenderedCameo],
 ) -> Option<SidebarCameoAtlas> {
-    let max_texture_dim = gpu.device.limits().max_texture_dimension_2d;
+    let max_texture_dim = gpu.device().limits().max_texture_dimension_2d;
     let (pictures, picture_of) = distinct_pictures(cameos);
     let widest_cameo = pictures
         .iter()

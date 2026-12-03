@@ -17,7 +17,7 @@
 mod panel;
 mod view;
 
-use crate::util::time::Instant;
+use crate::util::time::{Duration, Instant};
 use std::cell::RefCell;
 
 use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform, InstanceBufferPool};
@@ -190,7 +190,7 @@ pub(crate) fn match_panel<'a>(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &'a crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> Option<MatchPanel<'a>> {
     if *screen != crate::ui::game_screen::GameScreen::InGame {
         return None;
@@ -202,7 +202,7 @@ pub(crate) fn match_panel<'a>(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let (scale, origin) = renderer
         .tactical_zoom(screen)
@@ -240,7 +240,7 @@ pub(crate) fn match_panel<'a>(
 
 impl PerformanceOverlay {
     pub(crate) fn new(gpu: &GpuContext, batch: &BatchRenderer) -> Self {
-        let (camera_buffer, camera_group) = batch.create_ui_camera(&gpu.device);
+        let (camera_buffer, camera_group) = batch.create_ui_camera(gpu.device());
         Self {
             visible: false,
             startup_probe: false,
@@ -252,7 +252,7 @@ impl PerformanceOverlay {
                 timer: FrameTimer::new(),
                 pool: InstanceBufferPool::new(),
                 view: PanelView::new(),
-                size: [gpu.config.width, gpu.config.height],
+                size: [gpu.config().width, gpu.config().height],
                 depth: None,
                 logged_first_frame: false,
                 simulation_rate: SimulationRate::default(),
@@ -331,8 +331,10 @@ impl PerformanceOverlay {
     /// Call exactly once after all content has reached the acquired window
     /// surface, including synchronous loading repaints, before submission.
     /// `font` is the process font; `in_match` places the panel over a
-    /// match's battlefield. The dedicated camera avoids rewriting uniforms
-    /// used by earlier passes.
+    /// match's battlefield; `simulation_cpu` is the simulation thread's CPU
+    /// time as its host last heard it (`SimHost::simulation_thread_cpu`),
+    /// zero before the host exists. The dedicated camera avoids rewriting
+    /// uniforms used by earlier passes.
     pub(crate) fn encode(
         &self,
         gpu: &GpuContext,
@@ -341,12 +343,13 @@ impl PerformanceOverlay {
         destination: &wgpu::Texture,
         font: &BitFont,
         in_match: Option<MatchPanel<'_>>,
+        simulation_cpu: Duration,
     ) {
         let mut frame = self.frame.borrow_mut();
         let now = Instant::now();
         // Keep measuring while hidden, so the first shown frame has a rate.
         frame.timer.sample(now);
-        gpu.timer
+        gpu.timer()
             .set_active(self.visible || self.startup_probe || cfg!(feature = "perf"));
         if !self.visible {
             frame.stats = PanelStats::default();
@@ -377,10 +380,15 @@ impl PerformanceOverlay {
         if frame.stats.due(now) {
             let frame_ms = frame.timer.frame_ms_mean();
             let tps = frame.simulation_rate.tps;
-            let gpu_ms = gpu.timer.take_frame_ms();
-            frame
-                .stats
-                .close_window(now, frame_ms, tps, source.and_then(match_sample), gpu_ms);
+            let gpu_ms = gpu.timer().take_frame_ms();
+            frame.stats.close_window(
+                now,
+                frame_ms,
+                tps,
+                source.and_then(match_sample),
+                simulation_cpu,
+                gpu_ms,
+            );
         }
         let frame = &mut *frame;
         let mut rows = panel::rows(&frame.stats.shown, self.thread_rows);
@@ -434,7 +442,7 @@ impl PerformanceOverlay {
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
         };
-        gpu.queue
+        gpu.queue()
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
         frame.pool.upload(gpu, POOL_KEY, frame.view.painted().instances());
         let view = destination.create_view(&wgpu::TextureViewDescriptor::default());

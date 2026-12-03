@@ -800,8 +800,8 @@ impl MouseArt {
                 let rgba =
                     bleed_into_holes(picture.frames.get(frame)?, picture.width, picture.height);
                 let (_, texture) = batch.create_updatable_texture(
-                    &gpu.device,
-                    &gpu.queue,
+                    gpu.device(),
+                    gpu.queue(),
                     &rgba,
                     picture.width,
                     picture.height,

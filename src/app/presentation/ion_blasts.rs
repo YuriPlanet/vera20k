@@ -11,7 +11,7 @@
 //! renderer owns the pixels (`render::terrain_draw`'s IonBlast pass).
 
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::terrain_draw::IonBlastDraw;
@@ -76,7 +76,7 @@ pub(super) fn draws(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> Vec<IonBlastDraw> {
     let Some(runtime) = match_state.sim_runtime.presentation() else {
         return Vec::new();
@@ -87,14 +87,14 @@ pub(super) fn draws(
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let origin = crate::app::input::camera::tactical_origin_world(
         platform,
         renderer,
         screen,
         match_state,
-        persistence,
+        settings,
     );
     ion_blast_draws(
         runtime.view().simulation().ion_blasts(),

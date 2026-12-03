@@ -66,14 +66,16 @@ use std::collections::BTreeMap;
 use vera20k_wasm_ext::decide::{EVENT_LAUNCH, EVENT_PROJECTILE_FRAME, PathSpec, ProjectileStep};
 use vera20k_wasm_ext::{NAME_PROJECTILE, Status};
 
+use super::decide::{DecideAsk, Decided};
 use super::{ExtModules, Host, ModuleEvent, Reader, Ref, cell_ref, decode_ref, type_ref};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::projectile::{
-    ModuleMotion, Projectile, ProjectileCoord, ProjectileTarget, ProjectileVelocity,
+    ModuleMotion, Projectile, ProjectileCoord, ProjectileStore, ProjectileTarget,
+    ProjectileVelocity,
 };
 use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::world::Simulation;
 use crate::util::native_x87::NativeF64Bits;
 
 /// The largest per-axis velocity, path speed and frame displacement, in
@@ -447,73 +449,92 @@ fn projectile_type_index(
         .map_or(-1, |index| index as i32)
 }
 
-impl Simulation {
-    /// `Launch` for bullet `id`, just launched (module docs), and the start
-    /// of its `ProjectileFrame` count when its type is bound to a decider.
-    pub(crate) fn module_projectile_launched(&mut self, rules: &RuleSet, id: u64) {
-        let launch = self.trigger_runtime.module_decides(EVENT_LAUNCH);
-        let frame = self.trigger_runtime.module_decides(EVENT_PROJECTILE_FRAME);
-        if !launch && !frame {
-            return;
-        }
-        let Some(projectile) = self.projectiles.get(id) else {
-            return;
-        };
-        let now = self.session.binary_frame();
-        let projectile_type = projectile_type_index(&self.interner, rules, projectile);
-        let (source, payload, at, target) = (
-            projectile.source_id(),
-            projectile.payload(),
-            projectile.launch_target(),
-            projectile.target(),
-        );
-        let (start, speed) = (
-            projectile.position(),
-            i64::from(projectile.speed_leptons_per_frame()),
-        );
-        if frame && binds_projectile_frame(&self.trigger_runtime, projectile_type) {
-            self.ext_modules.projectiles.entry(id, now);
-        }
-        if !launch {
-            return;
-        }
-        let weapon = payload
-            .installed_weapon()
-            .and_then(|weapon| rules.weapon_index(self.interner.resolve(weapon)))
-            .map_or(-1, |index| index as i32);
-        let warhead = rules
-            .warhead_index(self.interner.resolve(payload.warhead))
-            .map_or(-1, |index| index as i32);
-        let event = ModuleEvent {
-            other: match target {
-                ProjectileTarget::Entity(target) => target,
-                _ => 0,
+/// `Launch` for bullet `id`, just launched (module docs): starts its
+/// `ProjectileFrame` count when its type is bound to a decider, and returns
+/// the `Launch` request, `None` without a decider
+/// ([`projectile_launched`]).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn projectile_launch_ask(
+    trigger_runtime: &TriggerRuntime,
+    ext_modules: &mut ExtModules,
+    projectiles: &ProjectileStore,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    binary_frame: u32,
+    rules: &RuleSet,
+    id: u64,
+) -> Option<DecideAsk<'static>> {
+    let launch = trigger_runtime.module_decides(EVENT_LAUNCH);
+    let frame = trigger_runtime.module_decides(EVENT_PROJECTILE_FRAME);
+    if !launch && !frame {
+        return None;
+    }
+    let projectile = projectiles.get(id)?;
+    let now = binary_frame;
+    let projectile_type = projectile_type_index(interner, rules, projectile);
+    let (source, payload, at, target) = (
+        projectile.source_id(),
+        projectile.payload(),
+        projectile.launch_target(),
+        projectile.target(),
+    );
+    if frame && binds_projectile_frame(trigger_runtime, projectile_type) {
+        ext_modules.projectiles.entry(id, now);
+    }
+    if !launch {
+        return None;
+    }
+    let weapon = payload
+        .installed_weapon()
+        .and_then(|weapon| rules.weapon_index(interner.resolve(weapon)))
+        .map_or(-1, |index| index as i32);
+    let warhead = rules
+        .warhead_index(interner.resolve(payload.warhead))
+        .map_or(-1, |index| index as i32);
+    let event = ModuleEvent {
+        other: match target {
+            ProjectileTarget::Entity(target) => target,
+            _ => 0,
+        },
+        projectile: id,
+        cell: Some(((at.x / 256) as u16, (at.y / 256) as u16)),
+        weapon,
+        warhead,
+        projectile_type,
+        ..ModuleEvent::new(
+            EVENT_LAUNCH,
+            if entities.get(source).is_some() {
+                source
+            } else {
+                0
             },
-            projectile: id,
-            cell: Some(((at.x / 256) as u16, (at.y / 256) as u16)),
-            weapon,
-            warhead,
-            projectile_type,
-            ..ModuleEvent::new(
-                EVENT_LAUNCH,
-                if self.entities().get(source).is_some() {
-                    source
-                } else {
-                    0
-                },
-            )
-        };
-        let mut area = Vec::new();
-        let Some(len) = self.decide_module_area(rules, &event, 0, &mut area) else {
-            return;
-        };
-        let path = usize::try_from(len)
-            .ok()
-            .and_then(|len| PathSpec::from_bytes(&area, len))
-            .and_then(|spec| Path::new(&spec, start, speed));
-        if let Some(path) = path {
-            self.ext_modules.projectiles.entry(id, now).path = Some(path);
-        }
+        )
+    };
+    Some(DecideAsk::new(event, 0, Some).with_area(Vec::new()))
+}
+
+/// Bullet `id`'s path from `Launch`'s answer `decided` (module docs), from
+/// where it stands at its own speed: a decision moves nothing.
+pub(crate) fn projectile_launched(
+    ext_modules: &mut ExtModules,
+    projectiles: &ProjectileStore,
+    binary_frame: u32,
+    id: u64,
+    decided: Decided,
+) {
+    let (Some(len), Some(projectile)) = (decided.answer, projectiles.get(id)) else {
+        return;
+    };
+    let (start, speed) = (
+        projectile.position(),
+        i64::from(projectile.speed_leptons_per_frame()),
+    );
+    let path = usize::try_from(len)
+        .ok()
+        .and_then(|len| PathSpec::from_bytes(&decided.area, len))
+        .and_then(|spec| Path::new(&spec, start, speed));
+    if let Some(path) = path {
+        ext_modules.projectiles.entry(id, binary_frame).path = Some(path);
     }
 }
 
@@ -548,7 +569,7 @@ fn binds_projectile_frame(triggers: &TriggerRuntime, projectile_type: i32) -> bo
     })
 }
 
-/// Whether a bullet's flight visit asks [`Self::module_projectile_motion`]:
+/// Whether a bullet's flight visit asks [`projectile_motion`]:
 /// a `ProjectileFrame` decider exists or some bullet has a path.
 pub(crate) fn module_flight_active(
     triggers: &TriggerRuntime,
@@ -557,63 +578,71 @@ pub(crate) fn module_flight_active(
     !ext_modules.projectiles.is_empty() || triggers.module_decides(EVENT_PROJECTILE_FRAME)
 }
 
-impl Simulation {
-    /// The module step for bullet `id`'s flight visit (module docs), which
-    /// reaches its candidate step: `ProjectileFrame`'s answer, else its
-    /// path's next point, else `None` (native flight).
-    pub(crate) fn module_projectile_motion(
-        &mut self,
-        rules: &RuleSet,
-        id: u64,
-    ) -> Option<ModuleMotion> {
-        let now = self.session.binary_frame();
-        let projectile = self.projectiles.get(id)?;
-        let position = projectile.position();
-        let projectile_type = projectile_type_index(&self.interner, rules, projectile);
-        if self.trigger_runtime.module_decides(EVENT_PROJECTILE_FRAME)
-            && binds_projectile_frame(&self.trigger_runtime, projectile_type)
-        {
-            let started = self.ext_modules.projectiles.entry(id, now).started;
-            let event = ModuleEvent {
-                projectile: id,
-                value: i64::from(now.wrapping_sub(started)),
-                projectile_type,
-                ..ModuleEvent::new(EVENT_PROJECTILE_FRAME, id)
-            };
-            let mut area = Vec::new();
-            if self
-                .decide_module_area(rules, &event, 0, &mut area)
-                .is_some()
-                && let Some(step) = ProjectileStep::from_bytes(&area)
-            {
-                return Some(apply_projectile_step(
-                    &mut self.ext_modules,
-                    id,
-                    now,
-                    position,
-                    &step,
-                ));
-            }
-        }
-        let path = self
-            .ext_modules
-            .projectiles
-            .entries
-            .get_mut(&id)?
-            .path
-            .as_mut()?;
-        let (at, done) = path.advance();
-        let candidate = clamp_step(position, at.map(i64::from));
-        Some(ModuleMotion {
-            velocity: Some(ProjectileVelocity::new(
-                candidate.x.wrapping_sub(position.x),
-                candidate.y.wrapping_sub(position.y),
-                candidate.z.wrapping_sub(position.z),
-            )),
-            position: Some(candidate),
-            detonate: done,
-        })
+/// `ProjectileFrame` for bullet `id`'s flight visit, which reaches its
+/// candidate step (module docs): the request when a decider is bound to its
+/// projectile type, `None` otherwise ([`projectile_motion`]).
+pub(crate) fn projectile_frame_ask(
+    trigger_runtime: &TriggerRuntime,
+    ext_modules: &mut ExtModules,
+    projectiles: &ProjectileStore,
+    interner: &StringInterner,
+    binary_frame: u32,
+    rules: &RuleSet,
+    id: u64,
+) -> Option<DecideAsk<'static>> {
+    let now = binary_frame;
+    let projectile = projectiles.get(id)?;
+    let projectile_type = projectile_type_index(interner, rules, projectile);
+    if !trigger_runtime.module_decides(EVENT_PROJECTILE_FRAME)
+        || !binds_projectile_frame(trigger_runtime, projectile_type)
+    {
+        return None;
     }
+    let started = ext_modules.projectiles.entry(id, now).started;
+    let event = ModuleEvent {
+        projectile: id,
+        value: i64::from(now.wrapping_sub(started)),
+        projectile_type,
+        ..ModuleEvent::new(EVENT_PROJECTILE_FRAME, id)
+    };
+    Some(DecideAsk::new(event, 0, Some).with_area(Vec::new()))
+}
+
+/// The module step for bullet `id`'s flight visit, which reaches its
+/// candidate step (module docs): `ProjectileFrame`'s answer `decided`, else
+/// its path's next point, else `None` (native flight).
+pub(crate) fn projectile_motion(
+    ext_modules: &mut ExtModules,
+    projectiles: &ProjectileStore,
+    binary_frame: u32,
+    id: u64,
+    decided: Option<Decided>,
+) -> Option<ModuleMotion> {
+    let now = binary_frame;
+    let position = projectiles.get(id)?.position();
+    if let Some(decided) = decided
+        && decided.answer.is_some()
+        && let Some(step) = ProjectileStep::from_bytes(&decided.area)
+    {
+        return Some(apply_projectile_step(ext_modules, id, now, position, &step));
+    }
+    let path = ext_modules
+        .projectiles
+        .entries
+        .get_mut(&id)?
+        .path
+        .as_mut()?;
+    let (at, done) = path.advance();
+    let candidate = clamp_step(position, at.map(i64::from));
+    Some(ModuleMotion {
+        velocity: Some(ProjectileVelocity::new(
+            candidate.x.wrapping_sub(position.x),
+            candidate.y.wrapping_sub(position.y),
+            candidate.z.wrapping_sub(position.z),
+        )),
+        position: Some(candidate),
+        detonate: done,
+    })
 }
 
 /// A `ProjectileStep` as the flight's motion; its module data is kept.
@@ -790,6 +819,7 @@ pub(crate) mod tests_support {
 mod tests {
     use super::*;
     use crate::sim::snapshot::{GameSnapshot, SnapshotError};
+    use crate::sim::world::Simulation;
 
     #[test]
     fn a_save_with_a_zero_length_module_path_is_refused_on_load() {

@@ -43,7 +43,7 @@ content as work lands; do not append a diary.
 | Modder guide | `docs/wasm-modules/guide.md` (`.zh-CN.md` beside each English page) |
 | Tutorials | `docs/wasm-modules/rust-tutorial.md` (Rust simulation module), `docs/wasm-modules/rust-ui-tutorial.md` (Rust client module); `docs/wasm-modules/ts-tutorial.zh-CN.md` (TypeScript) |
 | Rust SDK reference | `docs/wasm-modules/rust-sdk.md` |
-| The `action` import and trigger actions: `run_action` (atomic actions through their owners, stock actions mapped onto the map trigger executor) | `src/sim/ext_modules/actions.rs`; executor without a live trigger `src/sim/trigger_runtime/untriggered.rs` |
+| The `action` import and trigger actions: `run_action` (atomic actions through their owners, stock actions mapped onto the map trigger executor) | `src/sim/ext_modules/actions.rs`; a stock action's executor input without a live trigger `src/sim/trigger_runtime/untriggered.rs` |
 | House orders: `order` checks and queues per module slot; `take_due_orders` turns them into player commands | `src/sim/ext_modules/orders.rs`; executed by `Simulation::run_ext_module_orders` (`src/sim/world/command_schedule.rs`) from `run_network_command_tail` in `master_frame.rs` |
 | Cell and global properties, `find` over cells | `src/sim/ext_modules/cells.rs` |
 | House domain claims (RFC 6i): `ControlDomains`, the claim store, "mod AI" seats, `Simulation::module_claims` that the native AI asks | `src/sim/ext_modules/claims.rs` (gates listed in its module doc); seats from `SkirmishLaunchSession::mod_ai_slots` in `initialize_skirmish_launch_houses`; tests `ext_modules_claim_tests.rs` |
@@ -617,7 +617,7 @@ modules, external modders, freeze), and the later items (peer calls,
   SDK `MoveFrameDecision`, `PathFoundDecision`, `Action::push`,
   `Action::set_facing`. Tests `ext_modules_movement_tests.rs`.
 - `ApproachPoint` (MOV-S18, preview, a cell reference): in
-  `src/sim/ext_modules/paths.rs` (`module_approach_point`), asked in
+  `src/sim/ext_modules/paths.rs` (`approach_point_ask`), asked in
   `movement/foot_approach.rs` `approach_foot_target` (FootClass::Approach_Target
   `0x004D5690`) once the ring search, a CloseRange= spot or a Jumpjet's first
   candidate chose the cell (`0x004D689A`), before the destination is set. The

@@ -27,7 +27,7 @@ impl PreparedManifest {
         batch: &BatchRenderer,
     ) -> anyhow::Result<PresentationManifest> {
         let sprite_atlas = match self.sprite_work {
-            Some(work) => work.finish(&gpu.device, &gpu.queue, batch)?,
+            Some(work) => work.finish(gpu.device(), gpu.queue(), batch)?,
             None => None,
         };
         Ok(PresentationManifest {
@@ -44,7 +44,7 @@ impl PreparedManifest {
     ) -> anyhow::Result<(PresentationManifest, PresentationAtlasJob)> {
         let sprite = self
             .sprite_work
-            .map(|work| work.start_loading(&gpu.device, &gpu.queue, batch))
+            .map(|work| work.start_loading(gpu.device(), gpu.queue(), batch))
             .transpose()?;
         Ok((
             PresentationManifest {
@@ -65,7 +65,7 @@ impl PresentationAtlasJob {
         presentation: &mut crate::app::loading::init::PresentationLoadAssets,
     ) -> anyhow::Result<bool> {
         if let Some(sprite) = &mut self.sprite
-            && let Poll::Ready(atlas) = sprite.poll(&gpu.device, &gpu.queue, batch)?
+            && let Poll::Ready(atlas) = sprite.poll(gpu.device(), gpu.queue(), batch)?
         {
             presentation.sprite_atlas = atlas;
             self.sprite = None;

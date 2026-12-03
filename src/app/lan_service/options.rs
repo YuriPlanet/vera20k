@@ -37,19 +37,13 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
     {
         return Ok(false);
     }
-    let campaign = campaign_room::publication(
-        state.platform.game_config.as_ref(),
-        &state.match_state.session,
-    )?;
+    let campaign =
+        campaign_room::publication(state.config.game_config(), &state.match_state.session)?;
     if let Some(room) = &campaign {
-        campaign_room::verify_current(
-            state.platform.game_config.as_ref(),
-            &state.process_assets,
-            room,
-        )?;
+        campaign_room::verify_current(state.config.game_config(), &state.process_assets, room)?;
     }
     let agreement = crate::app::shell_network_setup::agreement::local(
-        state.platform.game_config.as_ref(),
+        state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
     )?;
@@ -78,7 +72,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         },
         None => TaggedOptionsBody::Stock {
             random_map: crate::app::shell_network_setup::maps::host_generated_manifest(
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.frontend.multiplayer_shell_runtime,
                 &state.match_state.session,
             )?,
@@ -148,11 +142,21 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
                     .session
                     .accept_campaign_room(Some(room), game_speed)?;
                 super::maps::clear_campaign_transfer(&mut state.frontend, &mut state.match_state);
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 campaign_room::report_local_files(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
+                    &state.strings,
                     true,
                 )?;
             }
@@ -332,7 +336,7 @@ pub(super) fn reapply_received_options(state: &mut AppState) -> Result<()> {
         TaggedOptionsBody::Stock { room, .. } => {
             let setup = host_options(
                 &state.match_state.session,
-                &state.frontend.skirmish_modes,
+                state.maps.modes(),
                 room,
                 envelope.game_speed,
             )?;
@@ -418,18 +422,28 @@ fn apply_host_room(
                 .accept_campaign_room(Some(room.clone()), envelope.game_speed)?;
             state.match_state.session.set_network_start_seed(*seed)?;
             let verified = campaign_room::verify_current(
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.process_assets,
                 room,
             );
             if let Err(error) = &verified {
                 log::info!("Campaign room files refused: {error:#}");
             }
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             campaign_room::report_local_files(
                 &state.renderer,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
+                &state.strings,
                 verified.is_ok(),
             )?;
         }
@@ -526,11 +540,24 @@ pub(super) fn receive_extended(
                 .map_err(anyhow::Error::from)
                 .and_then(|options| receive_host_options(state, scope, options, host));
             if result.is_err() {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let step = super::reject_setup_compatibility(
                     &state.renderer,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &crate::i18n::tr("VERA:LanOptionsInvalid"),
                 );
                 super::App::apply_step(state, step);
@@ -567,7 +594,7 @@ fn receive_host_options(
             .as_mut()
             .ok_or_else(super::closed_visit)?,
         &state.match_state.session,
-        &state.frontend.skirmish_modes,
+        state.maps.modes(),
         scope,
         &options,
         &host,

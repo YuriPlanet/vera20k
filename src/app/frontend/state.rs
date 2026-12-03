@@ -5,43 +5,10 @@
 //! Match-lifetime state lives in the match owners; process-lifetime GPU and
 //! audio objects live in `RendererState` / `AppAudioRuntime`.
 
-use crate::util::time::Instant;
-
-use super::startup_splash;
 use crate::app::shell_random_map::{RandomMapGenerationJob, RandomMapGenerationRetention};
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::ui::game_screen::GameScreen;
 
 pub(crate) struct FrontendState {
-    /// Immutable process flag from Parse_Command_Line52F94B (0xA8EDDC).
-    pub(crate) campaign_speed_control: bool,
-    /// External offline launch: returning from the session closes the process for its client.
-    pub(crate) external_launch: bool,
-    pub(crate) external_launch_error: Option<String>,
-    /// The external launch's `ExpectedRulesDigest` refused it: this game's
-    /// rules parts, which the launch report names.
-    pub(crate) external_rules_mismatch: Option<crate::app::rules_parts::RulesParts>,
-    /// The external launch's or online lobby match's local result, first
-    /// decided wins (docs/spawn.md); see `App::record_match_result`.
-    pub(crate) match_result: Option<crate::app::cncnet::ExternalMatchResult>,
-    /// The decided network match's winners still in it, for the online
-    /// lobby's `finish` (docs/lobby-protocol.md).
-    pub(crate) match_winners: Option<Vec<String>>,
-    /// VERA: when `match_result` was decided, for the online lobby's
-    /// `finish` (`ended_ago`), which the score screen holds back.
-    pub(crate) match_result_at: Option<Instant>,
-    /// Frames, duration and opponent departure for the launch report.
-    pub(crate) external_progress: crate::app::cncnet::ExternalLaunchProgress,
-    /// The game is closing and waits until this for its network goodbyes
-    /// (`App::poll_network_goodbye`).
-    pub(crate) network_goodbye_deadline: Option<crate::util::time::Instant>,
-    /// A lost graphics device closed the game; the player hears it as the
-    /// game exits (`App::close_after_graphics_loss`).
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) graphics_lost: Option<crate::app::system_dialog::GraphicsLost>,
-    /// Browser launch is closing its network owners before engine exit.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) browser_exit_pending: bool,
     /// The Skirmish setup dialog's state.
     pub(crate) skirmish_shell_state: crate::ui::skirmish_shell::SkirmishShellState,
     /// Choose Map's last clicked game-type row `[0x008316FC]`: starts at -1,
@@ -52,42 +19,16 @@ pub(crate) struct FrontendState {
     /// Cooperative progress authority.
     pub(crate) multiplayer_shell_runtime:
         crate::app::frontend::skirmish_session::MultiplayerShellRuntime,
-    pub(crate) skirmish_shell_chrome:
-        Option<crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas>,
-    /// The `DialogBackground.Image/.Palette` pair the shell chrome atlas was
-    /// built with. A game load that resolves a different pair drops the atlas
-    /// so it rebuilds with the side's three dialog slots.
-    pub(crate) shell_dialog_background: Option<(String, String)>,
     pub(crate) main_menu_shell_state: crate::ui::main_menu_shell::MainMenuShellState,
     pub(crate) single_player_shell_state: crate::ui::single_player_shell::SinglePlayerShellState,
-    /// Shared descriptor-driven input authority for the front-end shell dialogs
-    /// (0xE2 main menu, 0x100 single player). Owns hit-test + press-must-match;
-    /// its press/hover state is mirrored back into the per-shell structs above for
-    /// the render path (substrate Slice 2).
-    pub(crate) shell_controller: crate::ui::shell::controller::DialogController,
-    /// Built at startup, dropped while a match runs and built again for the
-    /// first shell screen after it (`App::ensure_main_menu_shell_chrome`).
-    pub(crate) main_menu_shell_chrome:
-        Option<crate::render::main_menu_shell_chrome::MainMenuShellChromeAtlas>,
+
     pub(crate) main_menu_movie: Option<crate::render::bink_movie::BinkMovieSurface>,
     pub(crate) main_menu_movie_identity:
         Option<crate::app::frontend::main_menu_shell_render::Ra2tsMovieSessionIdentity>,
     pub(crate) main_menu_movie_clock: super::main_menu_shell_render::MenuMovieClock,
     /// Terminal menu failure; retained for the error screen and input gate.
     pub(crate) main_menu_shell_error: Option<String>,
-    /// The config and settings files the error screen names (`initialize`).
-    pub(crate) startup_files: crate::app::initialize::StartupFiles,
-    /// Set by each status-screen draw and taken by the frame's cursor owner:
-    /// the card has no retail art, so the window's own cursor shows over it.
-    pub(crate) status_screen_drawn: bool,
-    /// `[VERA] WideMainMenu=` as this frame and the input up to the next one
-    /// have it, which the pages that take no profile paint and hit-test
-    /// with (Campaign, Load Saved Game, Keyboard, Mods, the LAN lobby).
-    pub(crate) wide_menus: bool,
-    /// VERA: the pictures behind a match's menus, read as the match starts
-    /// and released as it retires
-    /// (`skirmish_shell_render::prepare_in_game_pictures`).
-    pub(crate) in_game_pictures: crate::render::movie_backdrop::PlayerPictures,
+
     /// Active shell first-paint controls-reveal slide (presentation only). gamemd
     /// plays this on the first paint of every shell dialog (menu / single-player /
     /// skirmish); the wave swaps each owner-draw button's SDBTNANM frame index.
@@ -116,10 +57,6 @@ pub(crate) struct FrontendState {
     /// ([`crate::app::frontend::menu_page_render::paint_panel_statics`]).
     pub(crate) panel_statics:
         std::cell::RefCell<crate::app::frontend::menu_page_render::PanelStatics>,
-    /// The saved-game loading box `0xF0`'s widgets: it takes no input, so
-    /// no other controller holds it
-    /// ([`crate::app::frontend::skirmish_shell_render::render_saved_game_loading`]).
-    pub(crate) loading_box: crate::ui::shell::controller::DialogController,
     /// The showing family dialog's teardown slide-out while it runs; its
     /// continuation commits the route change when the slide ends.
     pub(crate) shell_exit: Option<crate::app::frontend::shell_transition::ShellExit>,
@@ -127,11 +64,6 @@ pub(crate) struct FrontendState {
     /// → exit). Some only between Exit-confirm OK and window close; freezes shell
     /// input while it runs.
     pub(crate) quit_cascade: Option<crate::app::frontend::quit_cascade::QuitCascade>,
-    /// Retail process-start splash, held until its post-present deadline.
-    pub(crate) startup_splash: Option<startup_splash::StartupSplashPresentation>,
-    /// WinMain's `[Intro] Play=` bit (`[0xA8E960] & 4`), consumed at launch:
-    /// the first-run intro starts once the splash hold ends (`0x0052CA65`).
-    pub(crate) startup_intro_pending: bool,
     /// The two-button shell message box `0x120` over the empty backdrop:
     /// main-menu Exit Game (the app only exits on its OK, never on the first
     /// Exit click) or campaign defeat's retry prompt.
@@ -143,21 +75,6 @@ pub(crate) struct FrontendState {
     pub(crate) options_reopen_at: Option<crate::ui::main_menu_dialogs::options::Category>,
     /// Shared A3 child, reached from launcher Options or paused Game Controls.
     pub(crate) keyboard_dialog: Option<crate::ui::shell::keyboard::KeyboardState>,
-    /// Movie list `0x129` instance while `ShellRoute::MovieList` is shown.
-    pub(crate) movie_list: Option<crate::ui::movies_credits_shell::MovieListState>,
-    /// `DAT_00825C80`: the list row last played, retained for the process
-    /// (initially -1) and reapplied when `0x129` is recreated.
-    pub(crate) movie_list_selection: i32,
-    /// Full-screen Play_Movie session (Sneak Peeks or a movie-list entry).
-    pub(crate) fullscreen_movie: Option<crate::app::frontend::fullscreen_movie::FullscreenMovie>,
-    /// The "import game files" dialog on the startup-failure card: what step it
-    /// is on, and therefore which buttons the card shows.
-    pub(crate) asset_import: crate::ui::asset_import::AssetImport,
-    /// The utility card's buttons as gui nodes: hover, press and the
-    /// Enter/Escape keys run there (`status_screen::CardUi`).
-    pub(crate) status_card: crate::app::frontend::status_screen::CardUi,
-    /// Show_Credits session.
-    pub(crate) credits_roll: Option<crate::app::frontend::credits_roll::CreditsRollSession>,
     /// Campaign selection `0x94` instance while its route shows.
     pub(crate) campaign: Option<crate::ui::campaign_shell::CampaignShellState>,
     /// Its emblem and background art (`0x0072D9A0`), loaded with the dialog
@@ -174,10 +91,6 @@ pub(crate) struct FrontendState {
     /// The offline WOL test service's credential store, standing in for the
     /// WOLAPI one for the process.
     pub(crate) wol_test_credentials: Vec<crate::ui::wol_login::WolCredential>,
-    /// Explicit native diagnostics only: WOL visits keep the retail welcome
-    /// `0x10E` and full controls instead of opening at the online sign-in,
-    /// and a LAN guest's BD keeps Accept (`SetupDialog::modern`).
-    pub(crate) native_shell_ui: bool,
     /// A shell capture's WOL provider, which its Internet visit opens with.
     /// Outside captures it is `None` and every visit opens online.
     pub(crate) wol_capture_provider: Option<crate::app::shell_wol::WolProvider>,
@@ -217,9 +130,6 @@ pub(crate) struct FrontendState {
     /// entry copies the profile's (`0x0077DED0`); the chat filter words and
     /// WOL Options' OK change them.
     pub(crate) wol_preferences: crate::ui::wol_options::WolPreferences,
-    /// Single Player's Load Saved Game `0xB7` while its route shows.
-    pub(crate) load_saved_game:
-        Option<crate::ui::skirmish_shell::SavedSeedBrowserState<std::path::PathBuf>>,
     /// The score dialog `0x108` after a finished match, decorated from the
     /// sim-owned terminal snapshot and held until Continue's teardown. `None`
     /// for result screens with no native score analogue (a load failure, a
@@ -235,62 +145,20 @@ pub(crate) struct FrontendState {
     pub(crate) score_art: Option<crate::render::main_menu_shell_chrome::ScoreArt>,
     /// Campaign `0x103` side background, released when its page closes.
     pub(crate) campaign_score_art: Option<crate::render::main_menu_shell_chrome::CampaignScoreArt>,
-    /// Number of matches finished this session — the score screen's `Game: n`.
-    /// gamemd increments the same counter as it tears the scenario down.
-    pub(crate) finished_game_count: u32,
     /// Which shell surface owns the MainMenu screen.
     pub(crate) shell_route: crate::app::shell_route::ShellRoute,
     /// Which screen is currently active (MainMenu, Loading, InGame).
     pub(crate) screen: GameScreen,
-    /// Scenario records + their projected shell map entries (F11): one owner,
-    /// projection re-derived on every mutation so indices cannot drift.
-    pub(crate) scenario_catalog: crate::app::scenario_catalog::ScenarioCatalog,
-    /// MPModes rows used by the native Choose Map modal.
-    pub(crate) skirmish_modes: Vec<crate::skirmish_modes::SkirmishGameMode>,
-    pub(crate) loading_session: Option<crate::app::loading::pump::LoadingSession>,
-    /// Retained process Main cell. A successful fresh install moves its
-    /// loading-advanced cursor here and binds the simulation to the same cell.
-    /// Audio, Theme and RMG continue that cursor behind the shell; the setup
-    /// seed before the first scenario comes from shell Scenario.
-    pub(crate) frontend_main_rng: crate::sim::rng::MainRng,
-    /// The process start `g_RngSeed` (`0xA8ED94`) before any match reseeds
-    /// it; WOL hosts publish the resident seed (C2 draws none).
-    pub(crate) startup_rng_seed: u32,
-    /// UI-thread CRT state shared by storage dialogs, preserved across routes.
-    /// Native tactical sparkle/network consumption is still an integration gap;
-    /// do not infer exact post-game filenames from this initial state.
-    pub(crate) legacy_crt_rng: crate::util::legacy_crt_rng::LegacyCrtRng,
-    /// Process-lifetime monotonic identity source; zero is permanently reserved.
-    pub(crate) next_match_correlation: u64,
     /// Generation running on a worker, if any. Generating a map takes long
     /// enough to freeze the window if done inline, which also means the
     /// dialog's "Working / Please Wait" never gets a frame to appear in.
     pub(crate) random_map_generation: Option<RandomMapGenerationJob>,
     /// Exact setup-generated map retained through OK until loading owns it.
     pub(crate) random_map_retention: RandomMapGenerationRetention,
-    pub(crate) skirmish_preview_texture:
-        Option<crate::app::frontend::skirmish_shell_render::SkirmishPreviewTexture>,
     /// VERA's enlarged map preview, while it shows.
     pub(crate) preview_zoom: Option<crate::app::frontend::preview_zoom::PreviewZoom>,
-    pub(crate) loading_progress: crate::app::loading::pump::LoadingProgressState,
-    /// Game data from rules.ini — needed by combat system for weapon/warhead lookups.
-    /// Startup-shell rules loaded at boot for menu presentation; match paths
-    /// read the runtime-bound copy via `rules()`.
-    pub(crate) frontend_rules: Option<crate::rules::ruleset::RuleSet>,
-    /// Shell-retained overlay registry for the random-map preview: keeps the
-    /// last-loaded match registry across scenario exit, matching the pre-F07
-    /// persistence of the old app field. Match paths read the runtime-bound
-    /// copy via `overlay_registry()`.
-    pub(crate) shell_preview_overlay_registry: Option<std::sync::Arc<OverlayTypeRegistry>>,
-    /// The online map library's catalog and Choose Map's map download.
-    pub(crate) map_library: crate::app::map_library::MapLibrary,
     /// The online login page's lobby counts.
     pub(crate) login_info: crate::app::shell_wol::login_info::LoginInfo,
-    /// VERA's own map pictures for the setup screens' previews.
-    pub(crate) map_pictures: crate::app::map_picture::MapPictures,
-    /// The language files the String Keys reload last saw
-    /// (`App::poll_language_files`).
-    pub(crate) language_files: crate::i18n::LanguageFileWatch,
     /// The mod this run reads on top of the game folder (`app::mods`).
     pub(crate) mods: crate::app::mods::Mods,
     /// The release check, its main-menu offer and the download (desktop only).

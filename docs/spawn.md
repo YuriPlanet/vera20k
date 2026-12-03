@@ -43,7 +43,8 @@ It reports the multiplayer `version` (`[Settings] ExpectedVersion`) and its part
 (`build_identity`, as [Version](#version) prints it), the default mode's `rules_digest` (`ExpectedRulesDigest`) and every loaded
 mode's digest in `game_modes`, the `map` given (`file`, `byte_length`, `source_sha256` for
 `ExpectedMapDigest`, `effective_digest`) and its `max_start_waypoints`, the `Side=` values
-(`countries`), the `Color=` values (`colors`), the `campaigns` a single-player launch may start,
+(`countries`), the `Color=` values (`colors`), the `campaigns` a single-player launch may start
+(each mission's `scenario`, `name` and the `briefing` text the game shows, empty when it has none),
 and `"generate_map": true` when the build has the random-map command below. A build without it
 lacks the field and would start the game for `--generate-map`, so check it first.
 `max_offline_houses` is the most houses a launch with one human and no `[Relay]` section seats,
@@ -114,9 +115,10 @@ agree.
   computer reads the retail copy instead ([Networking](Networking.md)), so two games that differ
   only in `ai` would play such a match together, though their digests differ: a launcher that
   compares `rules_digest` keeps them apart as before.
-- `settings`: the Options switches the game plays (`terrain_deformation`, `superweapon_limit`, and
-  `building_production_queue`, which is left out while off and is only ever on in a single-player
-  game: a network launch plays it off, as the probe reports it), the Ares setting as the digest
+- `settings`: the Options switches the game plays (`terrain_deformation`, `superweapon_limit`,
+  `building_production_queue` and `original_ai`, the last two left out while off and only ever on
+  in a single-player game: a network launch plays them off, as the probe reports them, and its
+  computers play [VERA AI](vera-ai.md)), the Ares setting as the digest
   counts it (`on` or `off` where the setting decides which game opens; `auto` for Auto and for a
   setting that opens the game Auto opens, such as Off without a mod), whether
   `ares.mix` is mounted, `kratos: true` when the startup rules enable Kratos (omitted while off), whether the INI roots listed under `resources` and the theater suffix are

@@ -283,8 +283,8 @@ impl PackedSpriteGpu {
             voxel: raster(
                 include_str!("sprite_voxel_shader.wgsl"),
                 include_str!("terrain_packed_voxel.wgsl"),
-                &batch.unit_atlas_bind_group_layout,
-                &batch.voxel_palette_bind_group_layout,
+                batch.unit_atlas_bind_group_layout(),
+                batch.voxel_palette_bind_group_layout(),
             ),
             clear: full_screen("fs_clear", &clear_layout, source_targets, None),
             resolve_read: full_screen(

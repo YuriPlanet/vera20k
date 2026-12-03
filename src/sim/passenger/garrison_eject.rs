@@ -18,6 +18,7 @@ use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_garrison::ares_eval_raid_status;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::houses::Houses;
@@ -456,13 +457,9 @@ fn eject_garrison_passengers_at_edges(
                 ejected += 1;
                 left.push((pax_id, index as i32));
             } else {
-                sim.raise_module_garrison_left(
-                    rules,
-                    uninit_context.effects(),
-                    building_id,
-                    pax_id,
-                    index as i32,
-                );
+                for event in ModuleEvent::garrison_left(building_id, pax_id, index as i32) {
+                    sim.raise_module_event(rules, uninit_context.effects(), event);
+                }
                 //458193..458197: failed Unlimbo is followed by UnInit.
                 uninit_garrison_passenger_without_exit(
                     &mut sim.substrate.entities,
@@ -477,13 +474,9 @@ fn eject_garrison_passengers_at_edges(
     // Wasm module `TransportExited` and `PassengerRemoved` (garrison form)
     // for each placed occupant, outside the placement bracket.
     for (pax_id, inside) in left {
-        sim.raise_module_garrison_left(
-            rules,
-            uninit_context.effects(),
-            building_id,
-            pax_id,
-            inside,
-        );
+        for event in ModuleEvent::garrison_left(building_id, pax_id, inside) {
+            sim.raise_module_event(rules, uninit_context.effects(), event);
+        }
     }
 
     Some(ejected)
@@ -577,13 +570,9 @@ pub(crate) fn kill_building_occupants(
         }
         // Wasm module exit events (garrison form) while the occupant is
         // still there to read.
-        sim.raise_module_garrison_left(
-            context.rules(),
-            context.effects(),
-            building_id,
-            id,
-            index as i32,
-        );
+        for event in ModuleEvent::garrison_left(building_id, id, index as i32) {
+            sim.raise_module_event(context.rules(), context.effects(), event);
+        }
         uninit_garrison_passenger_without_exit(
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,

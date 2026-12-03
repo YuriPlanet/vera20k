@@ -313,7 +313,7 @@ impl SidebarDarkenMask {
         let name = built_in_name(SidebarPart::Cameos.name(), "Darken", theme)?;
         let source = assets.load_file_from_mix(name)?;
         log::info!("Sidebar {name} resolved from {}", source.source_archive);
-        Self::from_bytes(&gpu.device, &gpu.queue, batch, &source.bytes, palette)
+        Self::from_bytes(gpu.device(), gpu.queue(), batch, &source.bytes, palette)
     }
 }
 
@@ -374,14 +374,16 @@ impl SidebarChromeAtlas {
     }
 
     /// Follow the smooth sidebar's scale; None draws the atlas's own pixels.
+    /// `hd_art` is whether HD art is on (`sidebar_smoothing::follow_scale`).
     pub fn set_smooth_scale(
         &mut self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
         scale: Option<u32>,
+        hd_art: bool,
     ) {
         let source = self.sidebar_pieces.source();
-        sidebar_smoothing::follow_scale(&mut self.smooth, source, scale, gpu, batch);
+        sidebar_smoothing::follow_scale(&mut self.smooth, source, scale, hd_art, gpu, batch);
     }
 
     /// The smooth copy of the sidebar's pieces, when there is one.
@@ -514,11 +516,12 @@ impl SidebarChromeSet {
         gpu: &GpuContext,
         batch: &BatchRenderer,
         scale: Option<u32>,
+        hd_art: bool,
     ) {
         let current = self.resolve_index(side_index).map(|(_, index)| index);
         for (index, (_, atlas)) in self.atlases.iter_mut().enumerate() {
             let scale = scale.filter(|_| current == Some(index));
-            atlas.set_smooth_scale(gpu, batch, scale);
+            atlas.set_smooth_scale(gpu, batch, scale, hd_art);
         }
     }
 }
@@ -1284,7 +1287,7 @@ fn build_theme_atlas(
         [atlas_width, atlas_height],
         &sidebar_pieces,
         CHROME_PADDING,
-        gpu.device.limits().max_texture_dimension_2d,
+        gpu.device().limits().max_texture_dimension_2d,
     );
     Some(SidebarChromeAtlas {
         source_identity,

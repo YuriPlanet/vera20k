@@ -54,8 +54,8 @@ drops the carrier's planning tokens and sets the bomb off (`BombClass::Detonate 
 silent for a carrier in limbo).
 
 Not represented: an Aircraft or Building carrying the bomb, and a healer Unit, which answers
-Select over itself first. Code: `sim::bomb` (`bomb_detonate_action`, `execute_detonate_event`),
-`app::input::context_order::self_detonates`.
+Select over itself first. Code: `sim::bomb` (`bomb_detonate_action`, `bomb_detonate`),
+`sim::world::world_commands` (`prepare_detonate_event`), `app::input::context_order::self_detonates`.
 
 ## Visceroids
 

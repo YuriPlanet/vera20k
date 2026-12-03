@@ -21,10 +21,14 @@ use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::bounty::flush_bounty_display;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::capture_manager::capture_overload_aftermath;
+use crate::sim::capture_manager::capture_overload_hit;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::ares_surface_conversion;
 use crate::sim::game_entity::update_ares_attach_effects;
 use crate::sim::game_entity::update_ares_emp_operability;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -638,7 +642,11 @@ pub(super) fn techno_common_steps(
             .entities
             .get(id)
             .map(|entity| entity.type_ref());
-        sim.update_ares_surface_conversion(id, rules, effects);
+        if let Some(target) =
+            ares_surface_conversion(&sim.substrate.entities, &sim.interner, &sim.map, id, rules)
+        {
+            sim.convert_techno_type(id, &target, rules, effects);
+        }
         if let Some(object) =
             hook_type.and_then(|type_ref| sim.interner.object_type(type_ref, rules))
             && let Some(entity) = sim.substrate.entities.get_mut(id)
@@ -856,7 +864,7 @@ pub(super) fn techno_common_steps(
             crate::sim::combat::veterancy::Promotion::Veteran => 1,
             crate::sim::combat::veterancy::Promotion::Elite => 2,
         };
-        sim.raise_module_promoted(rules, effects, id, rank);
+        sim.raise_module_event(rules, effects, ModuleEvent::promoted(id, rank));
     }
     if !quiet {
         crate::sim::credit_income::drain_common_step(
@@ -1591,8 +1599,9 @@ fn update_attached_managers<'sim>(
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
 ) -> Option<&'sim GameEntity> {
-    outcome.bridge_state_changed |=
-        sim.bomb_fuse_step(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    if crate::sim::bomb::bomb_fuse_expired(&sim.substrate.entities, &sim.session, id) {
+        sim.bomb_detonate(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    }
     if let Err(error) = sim.slave_manager_ai(id, rules, ctx.overlay_registry, &mut ctx.effects) {
         outcome.frame_error = Some(super::FrameAdvanceError::new(
             sim.session.tick(),
@@ -1602,7 +1611,27 @@ fn update_attached_managers<'sim>(
         ));
         return None;
     }
-    sim.capture_manager_update(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    // CaptureManagerClass::Update (its test composite is
+    // `Simulation::capture_manager_update`).
+    if let Some(hit) = capture_overload_hit(&mut sim.substrate, &mut sim.interner, id, rules) {
+        sim.commit_direct_damage_receiver(rules, ctx.overlay_registry, hit.event, &mut ctx.effects);
+        capture_overload_aftermath(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.map,
+            &mut sim.alpha_shapes,
+            id,
+            hit,
+            rules,
+        );
+    }
     sim.substrate.entities.get(id)
 }
 

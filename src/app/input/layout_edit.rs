@@ -28,13 +28,14 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::text_hud::{self, TextHud};
 use crate::app::presentation::{field_parts, layout_parts, sidebar_render};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::render::batch::SpriteInstance;
 use crate::ui::added_parts::{AddedKind, Holder};
 use crate::ui::field_layout::{Along, FieldPart, Hold};
@@ -129,36 +130,57 @@ pub(crate) fn active(presentation: &MatchPresentationState) -> bool {
 /// exists in a match only.
 pub(crate) fn toggle(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     if active(&match_state.match_presentation) {
         finish(
             platform,
+            config,
             renderer,
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
             false,
         );
     } else {
+        let mut sounds = UiSounds::default();
         start(
             platform,
             renderer,
             diag,
             frontend,
             match_state,
-            process_assets,
+            rules_source,
+            shell_rules,
+            strings,
+            &mut sounds,
+            settings,
+        );
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
             &mut audio.sfx_player,
-            persistence,
+            sounds,
         );
     }
 }
@@ -171,9 +193,11 @@ pub(crate) fn start(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     if frontend.screen != crate::ui::game_screen::GameScreen::InGame
         || active(&match_state.match_presentation)
@@ -199,9 +223,11 @@ pub(crate) fn start(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         crate::app::input::messages::LayoutEditLine::On,
     );
 }
@@ -209,23 +235,31 @@ pub(crate) fn start(
 /// Esc while the mode is on: leave it without saving.
 pub(crate) fn cancel(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     finish(
         platform,
+        config,
         renderer,
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
-        persistence,
+        settings,
         false,
     );
 }
@@ -234,13 +268,17 @@ pub(crate) fn cancel(
 /// the mode started from.
 fn finish(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     save: bool,
 ) {
     let presentation = &mut match_state.match_presentation;
@@ -250,7 +288,11 @@ fn finish(
     presentation.dialog_ui.close(EDIT_DIALOG);
     let changed = presentation.player_layout_text != edit.before;
     if edit.leave(&mut presentation.player_layout_text, save) {
-        crate::app::presentation::player_layout::write(platform, &match_state.match_presentation);
+        crate::app::presentation::player_layout::write(
+            platform,
+            config,
+            &match_state.match_presentation,
+        );
     } else if changed {
         // The parts go back where the mode found them.
         relayout(
@@ -259,25 +301,37 @@ fn finish(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
         );
     }
+    let mut sounds = UiSounds::default();
     crate::app::input::messages::post_layout_edit(
         platform,
         renderer,
         diag,
         frontend,
         match_state,
-        process_assets,
-        &mut audio.sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        &mut sounds,
+        settings,
         if save {
             crate::app::input::messages::LayoutEditLine::Saved
         } else {
             crate::app::input::messages::LayoutEditLine::Cancelled
         },
+    );
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
+        &mut audio.sfx_player,
+        sounds,
     );
 }
 
@@ -289,12 +343,18 @@ fn reset(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
-    let Some(side) = sidebar_render::local_side_name(frontend, match_state).map(str::to_owned)
-    else {
+    let Some(side) = sidebar_render::local_side_name(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .map(str::to_owned) else {
         return;
     };
     let presentation = &mut match_state.match_presentation;
@@ -311,9 +371,12 @@ fn reset(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
-        persistence,
+        settings,
     );
 }
 
@@ -325,15 +388,19 @@ fn relayout(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     crate::app::presentation::player_layout::rebuild(
         platform,
-        frontend,
         match_state,
-        persistence,
+        rules_source,
+        shell_rules,
+        settings,
         false,
     );
     sidebar_render::refresh_sidebar_projection(
@@ -342,9 +409,12 @@ fn relayout(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
-        persistence,
+        settings,
     );
 }
 
@@ -368,14 +438,15 @@ pub(crate) fn targets(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
 ) -> Vec<Target> {
     let presentation = &match_state.match_presentation;
     let spec = presentation.sidebar_layout_spec;
     let frame = crate::app::state::sidebar_frame(
         platform,
-        persistence,
+        settings,
         renderer,
         &frontend.screen,
         &match_state.match_presentation.sidebar_layout_spec,
@@ -393,9 +464,9 @@ pub(crate) fn targets(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
-    let atlas = sidebar_render::current_sidebar_chrome(frontend, match_state);
+    let atlas = sidebar_render::current_sidebar_chrome(match_state, rules);
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
     let size = |part, key| {
         atlas
@@ -448,7 +519,7 @@ pub(crate) fn targets(
             renderer,
             &frontend.screen,
             &match_state.match_presentation,
-            persistence,
+            settings,
             part,
         );
         let rect = match part {
@@ -482,8 +553,9 @@ pub(crate) fn targets(
         renderer,
         frontend,
         match_state,
-        process_assets,
-        persistence,
+        rules,
+        strings,
+        settings,
     );
     let view = sidebar_render::current_sidebar_view(&match_state.match_presentation);
     for (index, part) in presentation.added_parts.iter().enumerate() {
@@ -503,7 +575,7 @@ pub(crate) fn targets(
                     renderer,
                     &frontend.screen,
                     &match_state.match_presentation,
-                    persistence,
+                    settings,
                     placed,
                 )
             }),
@@ -533,7 +605,7 @@ fn buttons(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) -> [(EditButton, String, [i32; 4]); 2] {
     let font = &renderer.bit_font;
     let labels = [
@@ -553,7 +625,7 @@ fn buttons(
         renderer,
         screen,
         presentation,
-        persistence,
+        settings,
     );
     let [x, y, w, h] = [x, y, w, h].map(|v| v as i32);
     let left = x + (w - 2 * width - gap) / 2;
@@ -577,23 +649,26 @@ fn sync_nodes(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
 ) -> Vec<Target> {
     let targets = targets(
         platform,
         renderer,
         frontend,
         match_state,
-        process_assets,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        settings,
     );
     let buttons = buttons(
         platform,
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let ui = &mut match_state.match_presentation.dialog_ui;
     if ui.root_in(EDIT_DIALOG).is_none() {
@@ -647,13 +722,17 @@ fn pressed_button(presentation: &MatchPresentationState) -> Option<EditButton> {
 /// under the cursor. Letting go over the held button runs it.
 pub(crate) fn mouse(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     button: winit::event::MouseButton,
     pressed: bool,
 ) {
@@ -667,8 +746,10 @@ pub(crate) fn mouse(
             renderer,
             frontend,
             match_state,
-            process_assets,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            settings,
         );
         let ui = &mut match_state.match_presentation.dialog_ui;
         ui.on_pointer_move(cursor.0, cursor.1);
@@ -707,13 +788,17 @@ pub(crate) fn mouse(
     match ran {
         Some(EditButton::Save) => finish(
             platform,
+            config,
             renderer,
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
             true,
         ),
         Some(EditButton::Reset) => reset(
@@ -722,9 +807,12 @@ pub(crate) fn mouse(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
         ),
         None => {}
     }
@@ -737,9 +825,12 @@ pub(crate) fn cursor_moved(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
 ) {
     let cursor = match_state.input.cursor_px();
     let Some(edit) = &mut match_state.match_presentation.layout_edit else {
@@ -758,8 +849,11 @@ pub(crate) fn cursor_moved(
     }
     grab.at = at;
     let name = grab.name.clone();
-    let Some(side) = sidebar_render::local_side_name(frontend, match_state).map(str::to_owned)
-    else {
+    let Some(side) = sidebar_render::local_side_name(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .map(str::to_owned) else {
         return;
     };
     let presentation = &mut match_state.match_presentation;
@@ -776,9 +870,12 @@ pub(crate) fn cursor_moved(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
-        persistence,
+        settings,
     );
 }
 
@@ -821,8 +918,9 @@ pub(crate) fn instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
     hud: &mut TextHud,
 ) -> (
     Vec<SpriteInstance>,
@@ -835,8 +933,9 @@ pub(crate) fn instances(
         renderer,
         frontend,
         match_state,
-        process_assets,
-        persistence,
+        rules,
+        strings,
+        settings,
     );
     draw_pieces(&renderer.bit_font, &pieces, camera, hud)
 }
@@ -858,8 +957,9 @@ fn pieces(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
 ) -> Vec<EditPiece> {
     let Some(edit) = &match_state.match_presentation.layout_edit else {
         return Vec::new();
@@ -889,8 +989,9 @@ fn pieces(
         renderer,
         frontend,
         match_state,
-        process_assets,
-        persistence,
+        rules,
+        strings,
+        settings,
     ) {
         let rect = target.rect.map(|v| v as f32);
         let colour = if grabbed == Some(target.name.as_str()) {
@@ -924,7 +1025,7 @@ fn pieces(
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     ) {
         let [x, y, w, h] = rect.map(|v| v as f32);
         let colour = if pressed_button(&match_state.match_presentation) == Some(button) {

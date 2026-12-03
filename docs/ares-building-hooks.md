@@ -53,6 +53,13 @@ SizeLimit=15              ; the largest Size= that may enter
   the placement cursor marks those cells (buildLines `100113D0`,
   IsLinkable `1000D770`; `sim::ares_firestorm`,
   [ares-firestorm.md](ares-firestorm.md)).
+- **Trench frame.** A trench off Construction draws frame 0 at any health
+  and with any occupants, and one sold with a Buildup holds the Buildup's
+  frame 0 instead of running it backwards: the firestorm wall's
+  GetCurrentFrame hook (`100149E0`, hook `0x43EFB3`) takes
+  GetImageFrameIndex (`10011DB0`), which answers 0 for an `IsTrench=`
+  type (`sim::ares_firestorm::ares_static_image_frame`), and DrawBody
+  draws the Buildup at that frame in BState 0.
 - **Trench traversal.** With a trench selected whose occupants could
   fit, the cursor over another building that is `CanBeOccupied=` with
   room, of the same trench kind, and whose Location lies within 256
@@ -148,7 +155,7 @@ SizeLimit=15              ; the largest Size= that may enter
 | `0x43C716` | `100176B0` | BuildingClass_ReceivedRadioCommand_RequestCompleteEnter_Tunnel | ported: `sim::radio::receive` DOCK_NOW |
 | `0x44351A` | `100172F0` | BuildingClass_ActionOnObject_Tunnel | ported: the self-click `UnloadPassengers` (`app::input::context_order::self_click`), an Unload MegaMission on the building |
 | `0x44731C` | `100173A0` | BuildingClass_GetActionOnObject_Tunnel | ported: `app::input::context_order` self click, `Command::UnloadPassengers` admission |
-| `0x44D8A7` | `100174A0` | BuildingClass_Mi_Unload_Tunnel | ported: `transport_unload::ares_tunnel_mission_unload` |
+| `0x44D8A7` | `100174A0` | BuildingClass_Mi_Unload_Tunnel | ported: `transport_unload::ares_tunnel_unload_member` answers the member; the Building's Mission_Unload (`techno_ai::building_missions`) unloads it (`ares_tunnel_unload_one`) and returns the epilogue (`unload_epilogue`) |
 | `0x442DF2` | `10017350` | BuildingClass_Demolish_Tunnel | ported: `crew_survival::spawn_building_survivors` |
 | `0x44A37F` | `100173E0` | BuildingClass_Mi_Selling_Tunnel | ported: `production_sell::sale_survivors` |
 | `0x71A995` | `100177B0` | TemporalClass_Update_Tunnel | ported: `temporal` erase |

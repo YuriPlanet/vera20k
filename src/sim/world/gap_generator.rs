@@ -13,10 +13,14 @@ use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::update_ares_sensor_array;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 use crate::sim::world::building_working_sound::building_working_sound_edge;
 use crate::sim::world::building_working_sound::update_building_working_sound;
 use crate::sim::world::shroud_refresh::fog_viewers;
@@ -168,6 +172,48 @@ pub fn building_operational_state(
     id: u64,
     rules: &RuleSet,
 ) -> Option<bool> {
+    building_operational_state_for_mission(
+        entities,
+        interner,
+        power_states,
+        binary_frame,
+        id,
+        rules,
+        None,
+    )
+}
+
+/// [`building_operational_state`] with an overriding effective mission.
+/// NPATCH (#2972) asks it with a non-Construction mission so a player-built
+/// sensor array stamps at its opening.
+pub(crate) fn building_operational_state_ignoring_construction(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<bool> {
+    building_operational_state_for_mission(
+        entities,
+        interner,
+        power_states,
+        binary_frame,
+        id,
+        rules,
+        Some(0),
+    )
+}
+
+fn building_operational_state_for_mission(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    mission: Option<i32>,
+) -> Option<bool> {
     let entity = entities.get(id)?;
     if entity.category() != EntityCategory::Structure {
         return None;
@@ -193,7 +239,7 @@ pub fn building_operational_state(
         owner_outage: building_power_outage(entities, power_states, binary_frame, id),
         needs_engineer: object.needs_engineer,
         has_engineer: entity.building.building_has_engineer.is_set(),
-        effective_mission: entity.mission.effective().raw(),
+        effective_mission: mission.unwrap_or_else(|| entity.mission.effective().raw()),
     };
     Some(power_system::is_operational_for_output(&facts, || {
         power_states
@@ -249,62 +295,108 @@ pub(super) fn gap_operational_state(
         .and_then(|(state, radius)| state.map(|state| (state, radius)))
 }
 
+/// `0x0043FBEF`: Building43FB20 stores the sample an edge of
+/// [`visit_building_operational`] answered in `+0x6C8`
+/// ([`LastOperational`]) after the dispatcher returns, independently of the
+/// dispatcher's fresh vt350 read. Action36 also calls4549B0 but does not
+/// store6C8.
+pub(super) fn store_last_operational(entities: &mut EntityStore, id: u64, operational: bool) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.building.building_last_operational.operational = operational;
+    }
+}
+
+///43FB20 visits all Buildings, not just gap generators. On an operational
+/// edge it plays the working sound and answers the new sample; its caller
+/// then runs the4549B0 dispatcher ([`Simulation::dispatch_building_operational`]),
+/// which publishes gap changes before slot power changes, and then43FBEF
+/// stores6C8 ([`store_last_operational`]). No edge answers `None`.
+#[must_use = "an edge owes dispatch_building_operational, then store_last_operational"]
+pub(crate) fn visit_building_operational(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    map: &WorldMap,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> Option<bool> {
+    if entities
+        .get(id)
+        .is_none_or(|entity| !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo())
+    {
+        return None;
+    }
+    let operational = building_operational_state(
+        entities,
+        interner,
+        power_states,
+        session.binary_frame(),
+        id,
+        rules,
+    )?;
+    if entities
+        .get(id)
+        .unwrap()
+        .building
+        .building_last_operational
+        .is_operational()
+        == operational
+    {
+        update_building_working_sound(
+            entities,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            map.resolved_terrain.as_ref(),
+            super_weapons,
+            id,
+            rules,
+            frame_effects,
+        );
+        return None;
+    }
+    // `0x0043FB6D..0x0043FBE3`: the working sound precedes the dispatcher.
+    building_working_sound_edge(
+        entities,
+        interner,
+        session,
+        fog,
+        alliances,
+        sounds,
+        houses,
+        map.resolved_terrain.as_ref(),
+        super_weapons,
+        id,
+        operational,
+        rules,
+        frame_effects,
+    );
+    Some(operational)
+}
+
 impl Simulation {
-    ///43FB20 visits all Buildings, not just gap generators. The4549B0 dispatcher
-    /// publishes gap changes before slot power changes, then43FBEF stores6C8.
-    pub(crate) fn visit_building_operational(
+    /// For a test: [`visit_building_operational`] and, on an edge, the
+    /// dispatcher and the `0x0043FBEF` store, as its Logic caller
+    /// (`object_ai_visit_one_with_effects`) runs them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn visit_building_operational_for_test(
         &mut self,
         id: u64,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_none_or(|entity| !entity.lifecycle.object_alive() || entity.lifecycle.in_limbo())
-        {
-            return;
-        }
-        let Some(operational) = building_operational_state(
-            &self.substrate.entities,
-            &self.interner,
-            &self.power_states,
-            self.session.binary_frame(),
-            id,
-            rules,
-        ) else {
-            return;
-        };
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .building
-            .building_last_operational
-            .is_operational()
-            == operational
-        {
-            update_building_working_sound(
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.fog,
-                &self.house_alliances,
-                &self.sound_events,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                &self.super_weapons,
-                id,
-                rules,
-                frame_effects,
-            );
-            return;
-        }
-        // `0x0043FB6D..0x0043FBE3`: the working sound precedes the dispatcher.
-        building_working_sound_edge(
+        if let Some(operational) = visit_building_operational(
             &self.substrate.entities,
             &self.interner,
             &self.session,
@@ -312,18 +404,15 @@ impl Simulation {
             &self.house_alliances,
             &mut self.sound_events,
             &self.houses,
-            self.map.resolved_terrain.as_ref(),
+            &self.map,
+            &self.power_states,
             &self.super_weapons,
             id,
-            operational,
             rules,
             frame_effects,
-        );
-        self.dispatch_building_operational(id, rules, registry, frame_effects);
-        //43FBEF stores the caller's sample, independently of the dispatcher's
-        //fresh vt350 read. Action36 also calls4549B0 but does not store6C8.
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.building.building_last_operational.operational = operational;
+        ) {
+            self.dispatch_building_operational(id, rules, registry, frame_effects);
+            store_last_operational(&mut self.substrate.entities, id, operational);
         }
     }
 
@@ -520,7 +609,7 @@ fn gap_supercharge_deciding_client(session: &ScenarioSession) -> Option<Interned
 /// `GapRadiusInCells=` (`Type+0xCD2`). Its closing add (vt+0x414,
 /// `0x006FB170`) rechecks the operational state the edge just lost, so it
 /// deposits nothing. It runs only inside the removal that
-/// [`Self::gap_supercharge_deciding_client`]'s deposit admits.
+/// [`gap_supercharge_deciding_client`]'s deposit admits.
 fn drop_gap_supercharge(
     entities: &mut EntityStore,
     session: &ScenarioSession,
@@ -566,7 +655,7 @@ impl Simulation {
     /// (`Type+0xEEC`, signed `JLE`); otherwise it answers 0 (`0x004473B9`).
     /// The self click then queues Mission Unload
     /// (`BuildingClass::ClickedAction @ 0x00443410`, `0x004434FF..0x00443514`),
-    /// which runs [`Self::toggle_gap_supercharge`].
+    /// which runs [`toggle_gap_supercharge`].
     pub fn gap_generator_self_action(&self, id: u64, rules: &RuleSet) -> Option<bool> {
         gap_generator_self_action(
             &self.substrate.entities,
@@ -590,7 +679,7 @@ impl Simulation {
 /// (`Type+0xEEC`, signed `JLE`); otherwise it answers 0 (`0x004473B9`).
 /// The self click then queues Mission Unload
 /// (`BuildingClass::ClickedAction @ 0x00443410`, `0x004434FF..0x00443514`),
-/// which runs [`Self::toggle_gap_supercharge`].
+/// which runs [`toggle_gap_supercharge`].
 pub fn gap_generator_self_action(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -905,7 +994,7 @@ pub(super) fn refresh_map_callback_gap(
     );
 }
 
-/// [`Self::refresh_map_callback_gap`] for each of `viewers` in order. A
+/// [`refresh_map_callback_gap`] for each of `viewers` in order. A
 /// callback for an object that is no gap generator changes nothing, so
 /// one read settles the whole run; a gap generator takes each callback
 /// with its own reread, as before.

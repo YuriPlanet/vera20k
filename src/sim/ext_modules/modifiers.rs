@@ -82,7 +82,7 @@
 //!   store keeps that native word while the property holds (`native_rots`,
 //!   saved), and the engine's later type-rate writes on the body
 //!   (conversion, a Carryall's drop) go through
-//!   [`Simulation::set_body_rot`], which updates it. A rate change during a
+//!   [`set_body_rot`], which updates it. A rate change during a
 //!   turn is native `Set_ROT`: the turn keeps its start and its frame count,
 //!   so it still ends when it would have, and the heading in between is
 //!   resampled at the new rate (it jumps; a rate above the remaining arc
@@ -149,7 +149,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::trigger_runtime::TriggerRuntime;
 
 /// `ModifierOp` (appendix 8.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1116,52 +1116,54 @@ pub(super) fn refresh_rates_after_removal(
     }
 }
 
-impl Simulation {
+impl ModuleEvent {
     /// `ModifierExpire` for each modifier in `removed`, in handle order.
-    pub(super) fn raise_modifiers_expired(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-        removed: &[(u64, Modifier)],
-    ) {
-        if !self.trigger_runtime.module_listens(EVENT_MODIFIER_EXPIRE) {
-            return;
-        }
-        for (handle, modifier) in removed {
-            let event = modifier.event(EVENT_MODIFIER_EXPIRE, *handle);
-            self.raise_module_event(rules, frame_effects, event);
-        }
+    /// Whoever took them out of the store raises each
+    /// (`Simulation::raise_module_event`): the module phase's expiry,
+    /// `modify`'s same-group replacement, `unmodify` and `RemoveModifiers`.
+    #[must_use = "raise each (Simulation::raise_module_event)"]
+    pub(super) fn modifiers_expired<'a>(
+        removed: &'a [(u64, Modifier)],
+    ) -> impl Iterator<Item = Self> + use<'a> {
+        removed
+            .iter()
+            .map(|(handle, modifier)| modifier.event(EVENT_MODIFIER_EXPIRE, *handle))
     }
 
-    /// `ModifierStart` for the modifier just added as `handle`, then
-    /// `ModifierStacks` when its group on the target grew from `before`.
-    pub(super) fn raise_modifier_started(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
+    /// `ModifierStart` for the modifier just added as `handle`, with that
+    /// modifier as the store holds it then; `None` once it is gone.
+    /// `modify` raises it after the `ModifierExpire` of the modifiers it
+    /// replaced (`Simulation::raise_module_event`), then
+    /// [`Self::modifier_stacks`] for the same modifier.
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(super) fn modifier_started(
+        modifiers: &ModifierStore,
+        handle: u64,
+    ) -> Option<(Modifier, Self)> {
+        let modifier = modifiers.get(handle).cloned()?;
+        let event = modifier.event(EVENT_MODIFIER_START, handle);
+        Some((modifier, event))
+    }
+
+    /// `ModifierStacks` for `modifier`, added as `handle`, when its group on
+    /// the target grew from `before`, counted after its `ModifierStart`
+    /// raise (whose triggers may change the group); `None` without a
+    /// listener. `modify` raises it (`Simulation::raise_module_event`).
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(super) fn modifier_stacks(
+        trigger_runtime: &TriggerRuntime,
+        modifiers: &ModifierStore,
+        modifier: &Modifier,
         handle: u64,
         before: usize,
-    ) {
-        let Some(modifier) = self.ext_modules.modifiers.get(handle).cloned() else {
-            return;
-        };
-        if self.trigger_runtime.module_listens(EVENT_MODIFIER_START) {
-            let event = modifier.event(EVENT_MODIFIER_START, handle);
-            self.raise_module_event(rules, frame_effects, event);
+    ) -> Option<Self> {
+        if modifier.group == 0 || !trigger_runtime.module_listens(EVENT_MODIFIER_STACKS) {
+            return None;
         }
-        if modifier.group == 0 || !self.trigger_runtime.module_listens(EVENT_MODIFIER_STACKS) {
-            return;
-        }
-        let count = self
-            .ext_modules
-            .modifiers
-            .group_count(modifier.target, modifier.group);
-        if count > before {
-            let event = ModuleEvent {
-                value: count as i64,
-                ..modifier.event(EVENT_MODIFIER_STACKS, handle)
-            };
-            self.raise_module_event(rules, frame_effects, event);
-        }
+        let count = modifiers.group_count(modifier.target, modifier.group);
+        (count > before).then(|| Self {
+            value: count as i64,
+            ..modifier.event(EVENT_MODIFIER_STACKS, handle)
+        })
     }
 }

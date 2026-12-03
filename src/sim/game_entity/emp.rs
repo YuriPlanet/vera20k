@@ -1745,7 +1745,12 @@ mod receiver {
                 &rules,
             )
             .unwrap();
-            sim.visit_building_operational(target, &rules, None, &mut FrameEffects::empty());
+            sim.visit_building_operational_for_test(
+                target,
+                &rules,
+                None,
+                &mut FrameEffects::empty(),
+            );
             sim.substrate
                 .entities
                 .get_mut(target)
@@ -2037,7 +2042,7 @@ mod receiver {
                             ),
                             EmpDelivery::Applied
                         ),
-                        "edge" => sim.visit_building_operational(
+                        "edge" => sim.visit_building_operational_for_test(
                             target,
                             &rules,
                             None,

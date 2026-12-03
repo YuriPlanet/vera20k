@@ -268,12 +268,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         is_ion_cannon: false,
     };
     assert!(
-        !crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            sim,
-            rules,
-            &[event],
-            &mut crate::sim::world::FrameEffects::default(),
-        )
+        !crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(sim, rules, &[event])
     );
     assert_eq!(
         sim.substrate.entities.get(tank).unwrap().health.current(),
@@ -289,12 +284,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         Some(220)
     );
     assert!(
-        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            sim,
-            rules,
-            &[event],
-            &mut crate::sim::world::FrameEffects::default(),
-        )
+        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(sim, rules, &[event])
     );
     assert_eq!(
         sim.map

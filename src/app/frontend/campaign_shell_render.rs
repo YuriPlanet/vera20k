@@ -6,19 +6,25 @@
 
 use anyhow::Result;
 
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render::{self as main_menu, push_list_backing};
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, encode_family_page, family_art_ready, page_panel_state,
 };
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::main_menu_shell_chrome::{CampaignShellArt, MainMenuShellChromeEntry};
@@ -31,6 +37,7 @@ use crate::ui::campaign_shell::{
     CAMPAIGN_LIST, CAMPAIGN_PAGE, CampaignLayout, CampaignMenu, CampaignShellState, DIFFICULTY_MAX,
     EMBLEMS,
 };
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::geom::{RectPx, ShellScale, centred_in_window};
 use vera20k_gui::shell::trackbar::TrackbarRange;
@@ -178,6 +185,7 @@ fn campaign_sprites(
 fn campaign_labels<'a>(
     campaign: &'a Option<CampaignShellState>,
     process_assets: &'a ProcessAssets,
+    strings: &'a Strings,
     layout: &CampaignLayout,
     children: bool,
     ra2_mode: bool,
@@ -186,7 +194,7 @@ fn campaign_labels<'a>(
         return Vec::new();
     };
     let label = |key, rect, align| PaintLabel {
-        text: process_assets.csf_text(key).into(),
+        text: strings.text(key).into(),
         rect,
         align,
         rgb: SHELL_TEXT_RGB_ENABLED,
@@ -279,50 +287,63 @@ fn wide_grounds(
 }
 
 /// Paint dialog `0x94`. Returns `false` when its art is missing.
-pub(crate) fn render_campaign_page(
+pub(crate) fn render_campaign_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if !family_art_ready(
-        renderer,
-        frontend,
-        process_assets,
-        &persistence.options_profile,
-    ) {
+    if !family_art_ready(renderer, shell_art, process_assets, settings) {
         return Ok(false);
     }
     if let Some(rows) = process_assets.client_campaigns() {
         return Ok(render_catalog(
             platform,
             renderer,
+            shell_art,
             frontend,
+            movie_player,
+            movies,
+            dialogs,
+            shell_layout,
             match_state,
-            process_assets,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            settings,
+            saved_games,
             encoder,
             destination,
             rows,
         ));
     }
-    if !crate::app::App::ensure_campaign_art(renderer, frontend, process_assets) {
+    if !crate::app::App::ensure_campaign_art(renderer, frontend, shell_layout, process_assets) {
         return Ok(false);
     }
-    let wide = frontend.wide_menus;
+    let wide = shell_layout.wide();
     let layout = shell_layout::campaign_layout(&renderer.gpu, wide);
     let page = FamilyPage::Campaign;
-    let tree = page.tree(&renderer.gpu, frontend, wide);
+    let tree = page.tree(&renderer.gpu, frontend, dialogs, wide);
     let panel = page_panel_state(
+        shell_art,
         frontend,
-        process_assets,
+        strings,
         ShellSlideKind::Campaign,
         true,
-        |frontend| page.status_key(&frontend.shell_controller),
+        |_| page.status_key(dialogs),
         layout.page.status_help,
     );
     // The teardown slide's repaint leaves every child blank.
@@ -335,7 +356,7 @@ pub(crate) fn render_campaign_page(
     let ra2_picture = if ra2_mode && layout.page.is_wide() {
         let background = layout.page.wide_content(RectPx::new(0, 0, 632, 568));
         let page = WidePage::CampaignRa2;
-        main_menu::wide_aligned_draws(renderer, frontend, &layout.page, background, page)
+        main_menu::wide_aligned_draws(renderer, shell_art, &layout.page, background, page)
     } else {
         None
     };
@@ -344,7 +365,7 @@ pub(crate) fn render_campaign_page(
     let stock = CampaignMenu::Stock;
     let menu = (frontend.campaign.as_ref()).map_or(&stock, CampaignShellState::menu);
     let mut frame = FamilyFrame::new("Campaign Shell", layout.page(menu), panel, title).on(
-        &frontend.shell_controller,
+        dialogs,
         page.dialog(),
         &tree,
     );
@@ -363,11 +384,13 @@ pub(crate) fn render_campaign_page(
         true => WidePage::CampaignRa2,
         false => WidePage::Campaign,
     };
-    frame.wide = ra2_picture
-        .or_else(|| main_menu::wide_still_draws(renderer, frontend, layout.page(menu), picture));
+    frame.wide = ra2_picture.or_else(|| {
+        main_menu::wide_still_draws(renderer, shell_art, frontend, layout.page(menu), picture)
+    });
     frame.labels = campaign_labels(
         &frontend.campaign,
         process_assets,
+        strings,
         &layout,
         children,
         ra2_mode,
@@ -380,7 +403,7 @@ pub(crate) fn render_campaign_page(
         own_background,
     );
     if !grounds.is_empty() {
-        let draw = main_menu::wide_grounds(frontend, &grounds);
+        let draw = main_menu::wide_grounds(shell_art, &grounds);
         frame.under.extend(draw);
     }
     frame.under.push(TexturedDraw {
@@ -410,7 +433,7 @@ pub(crate) fn render_campaign_page(
                 rows.map(|(row, &index)| {
                     let description = (campaigns.and_then(|campaigns| campaigns.get(index)))
                         .filter(|_| shown.contains(&row))
-                        .map(|campaign| campaign.description(|key| process_assets.csf_text(key)));
+                        .map(|campaign| campaign.description(|key| strings.text(key)));
                     (description.unwrap_or_default(), u32::MAX)
                 })
                 .collect()
@@ -424,9 +447,14 @@ pub(crate) fn render_campaign_page(
             &mut frame.over,
             &platform.ime,
             &renderer.bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
             gui,
             root,
             [CAMPAIGN_LIST],
@@ -437,10 +465,18 @@ pub(crate) fn render_campaign_page(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        dialogs,
+        shell_layout,
         match_state,
-        process_assets,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -450,13 +486,21 @@ pub(crate) fn render_campaign_page(
 
 /// Launcher mission catalogs use the same list, trackbar, buttons and panel
 /// art as the other family pages. The chapter and group follow the selected row.
-fn render_catalog(
+fn render_catalog<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
     rows: &[crate::assets::client_install::ClientCampaign],
@@ -469,14 +513,15 @@ fn render_catalog(
     };
     let difficulty = campaign.difficulty();
     let difficulty_key = campaign.difficulty_label_key();
-    let layout = shell_layout::campaign_catalog_layout(&renderer.gpu, frontend.wide_menus);
-    catalog::sync(&mut frontend.shell_controller, &layout, rows, difficulty);
+    let layout = shell_layout::campaign_catalog_layout(&renderer.gpu, shell_layout.wide());
+    catalog::sync(dialogs, &layout, rows, difficulty);
     let panel = page_panel_state(
+        shell_art,
         frontend,
-        process_assets,
+        strings,
         ShellSlideKind::Campaign,
         true,
-        |front| FamilyPage::Campaign.status_key(&front.shell_controller),
+        |_| FamilyPage::Campaign.status_key(dialogs),
         layout.page.status_help,
     );
     let leaving = panel.leaving;
@@ -488,9 +533,14 @@ fn render_catalog(
     );
     let is_wide = layout.page.is_wide();
     frame.backdrop = !is_wide;
-    frame.wide =
-        main_menu::wide_still_draws(renderer, frontend, &layout.page, WidePage::Campaign);
-    let controller = &frontend.shell_controller;
+    frame.wide = main_menu::wide_still_draws(
+        renderer,
+        shell_art,
+        frontend,
+        &layout.page,
+        WidePage::Campaign,
+    );
+    let controller = &*dialogs;
     frame.buttons = controller
         .root_in(CAMPAIGN_DIALOG)
         .map(|root| (controller.gui(), root));
@@ -502,7 +552,7 @@ fn render_catalog(
         if is_wide {
             let difficulty = selected.is_some_and(|row| !row.no_difficulty);
             let grounds = layout.wide_grounds(difficulty);
-            let draw = main_menu::wide_grounds(frontend, &grounds);
+            let draw = main_menu::wide_grounds(shell_art, &grounds);
             frame.under.extend(draw);
         } else {
             frame.list_boxes.push((layout.list, geometry.scrollbar));
@@ -519,7 +569,7 @@ fn render_catalog(
                             .join(" / ")
                     })
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| process_assets.csf_text("GUI:SelectMission"));
+                    .unwrap_or_else(|| strings.text("GUI:SelectMission"));
                 Some(
                     renderer
                         .bit_font
@@ -532,8 +582,8 @@ fn render_catalog(
             }
             id if id == i32::from(catalog::DIFFICULTY_LABEL) => Some(format!(
                 "{}  {}",
-                process_assets.csf_text("GUI:Difficulty"),
-                process_assets.csf_text(difficulty_key)
+                strings.text("GUI:Difficulty"),
+                strings.text(difficulty_key)
             )),
             _ => None,
         };
@@ -553,9 +603,8 @@ fn render_catalog(
                         } else {
                             &row.description
                         };
-                        let title = process_assets
-                            .csf
-                            .as_ref()
+                        let title = strings
+                            .table()
                             .and_then(|csf| csf.get(name))
                             .unwrap_or(name);
                         let color = if row.enabled { u32::MAX } else { 0x808080 };
@@ -579,9 +628,14 @@ fn render_catalog(
             &mut frame.over,
             &platform.ime,
             &renderer.bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
             gui,
             root,
             [
@@ -597,10 +651,18 @@ fn render_catalog(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
+        dialogs,
+        shell_layout,
         match_state,
-        process_assets,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
+        saved_games,
         encoder,
         destination,
         frame,
@@ -632,10 +694,11 @@ mod tests {
         let menu = crate::ui::campaign_shell::CampaignMenu::Stock;
         let campaign = Some(CampaignShellState::open(1, menu));
         let assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        let strings = Strings::new(None);
 
         let layout = crate::ui::campaign_shell::compute_layout(800, 600);
-        let ra2_labels = campaign_labels(&campaign, &assets, &layout, true, true);
-        let yr_labels = campaign_labels(&campaign, &assets, &layout, true, false);
+        let ra2_labels = campaign_labels(&campaign, &assets, &strings, &layout, true, true);
+        let yr_labels = campaign_labels(&campaign, &assets, &strings, &layout, true, false);
 
         assert_eq!(
             ra2_labels

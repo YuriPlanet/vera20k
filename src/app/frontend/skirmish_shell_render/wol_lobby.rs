@@ -9,16 +9,17 @@
 
 use super::gui_paint::{ButtonArt, CellRow, ComboArt, GuiStyle, HostRows, Picture};
 use super::{SHELL_CONTROL_DEPTH, SHELL_LABEL_TEXT_RGB};
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::main_menu_shell_chrome::WolPageArt;
 use crate::render::shell_paint::{self, ModalDepths};
 use crate::render::shell_text::ShellTextDraw;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::{RectPx, ShellAlign, ShellScale};
 use crate::ui::wol_lobby::*;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
@@ -97,16 +98,17 @@ pub(super) fn push_icon(
 pub(crate) fn paint_wol_lobby_children(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     ui: &WolLobbyState,
     layout: &WolLobbyLayout,
     art: Option<&WolPageArt>,
     base_names: &[String; 8],
 ) -> WolLobbyPaint {
     let mut paint = WolLobbyPaint::default();
-    if frontend.skirmish_shell_chrome.is_none() {
+    if shell_art.skirmish_chrome().is_none() {
         return paint;
     }
     let font = bit_font;
@@ -212,9 +214,10 @@ pub(crate) fn paint_wol_lobby_children(
         let widget = super::gui_paint::paint_gui_styled(
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
             ui.gui(),
             node,
             scale,
@@ -377,9 +380,10 @@ fn player_cells(ui: &WolLobbyState) -> Vec<CellRow> {
 pub(crate) fn paint_wol_lobby_popup(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    shell_art: &ShellArt,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     ui: &WolLobbyState,
     width: i32,
     height: i32,
@@ -387,8 +391,7 @@ pub(crate) fn paint_wol_lobby_popup(
     status: &str,
 ) -> WolLobbyPaint {
     let mut paint = WolLobbyPaint::default();
-    let (Some(atlas), Some(popup)) = (frontend.skirmish_shell_chrome.as_ref(), ui.popup.as_ref())
-    else {
+    let (Some(atlas), Some(popup)) = (shell_art.skirmish_chrome(), ui.popup.as_ref()) else {
         return paint;
     };
     let modern = ui.is_modern();
@@ -418,7 +421,7 @@ pub(crate) fn paint_wol_lobby_popup(
         STATUS => Some(status.to_owned()),
         CREATE_WATCHING if modern => {
             let key = popup.watching()?.label_key();
-            Some(process_assets.csf_label(key, key))
+            Some(strings.label(key, key))
         }
         id if modern && titled(id.into()).is_some_and(|((control, _), _)| *control == id) => {
             let key = if ui.popup_checked(id) {
@@ -426,7 +429,7 @@ pub(crate) fn paint_wol_lobby_popup(
             } else {
                 "GUI:No"
             };
-            Some(process_assets.csf_label(key, key))
+            Some(strings.label(key, key))
         }
         _ => None,
     };
@@ -472,9 +475,10 @@ pub(crate) fn paint_wol_lobby_popup(
         super::gui_paint::paint_gui_ids(
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
             ui.gui(),
             popup.root,
             ids,
@@ -496,14 +500,16 @@ pub(crate) fn paint_wol_lobby_popup(
 pub(crate) fn paint_wol_player_card(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     view: &crate::app::shell_wol::player_card::PlayerCardView,
     scale: ShellScale,
 ) -> WolLobbyPaint {
     let mut paint = WolLobbyPaint::default();
-    let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() else {
+    let Some(atlas) = shell_art.skirmish_chrome() else {
         return paint;
     };
     let layout = &view.layout;
@@ -530,9 +536,10 @@ pub(crate) fn paint_wol_player_card(
                     &mut statics,
                     ime,
                     bit_font,
-                    frontend,
-                    match_state,
-                    process_assets,
+                    shell_art,
+                    dialogs,
+                    rules,
+                    strings,
                     Some(atlas),
                     gui,
                     node,
@@ -563,9 +570,10 @@ pub(crate) fn paint_wol_player_card(
         let button = super::gui_paint::paint_gui_styled(
             ime,
             bit_font,
-            frontend,
-            match_state,
-            process_assets,
+            shell_art,
+            dialogs,
+            rules,
+            strings,
             lobby.ui.gui(),
             node,
             scale,
@@ -585,9 +593,11 @@ pub(crate) fn paint_wol_player_card(
 pub(crate) fn paint_wol_card_countries(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    dialogs: &DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
     scale: ShellScale,
 ) -> WolLobbyPaint {
     let lobby = frontend.wol.as_ref().and_then(|visit| visit.lobby());
@@ -603,9 +613,10 @@ pub(crate) fn paint_wol_card_countries(
     let mut list = super::gui_paint::paint_gui_styled(
         ime,
         bit_font,
-        frontend,
-        match_state,
-        process_assets,
+        shell_art,
+        dialogs,
+        rules,
+        strings,
         ui.gui(),
         node,
         scale,

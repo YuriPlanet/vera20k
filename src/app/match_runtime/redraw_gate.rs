@@ -41,12 +41,16 @@
 
 use super::frame_pacer::{FRAME_BUCKET, SERVICE_WAKE};
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::ScreenPage;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::state::PlatformState;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::InGameMenuState;
@@ -65,7 +69,7 @@ fn screen_picture_interval(
     draw_work: Duration,
     monitor_rate: impl FnOnce() -> Option<u32>,
 ) -> Duration {
-    if !profile.high_refresh_rate_in_battle && !(profile.vsync && scrolling) {
+    if !profile.high_refresh_rate_in_battle() && !(profile.vsync() && scrolling) {
         return PICTURE_INTERVAL;
     }
     let Some(millihertz) = monitor_rate().filter(|rate| (30_000..=1_000_000).contains(rate)) else {
@@ -75,7 +79,7 @@ fn screen_picture_interval(
     if draw_work > refresh / 2 {
         // FIFO already limits slow displays. A software-paced fallback must
         // also stay within the monitor's refresh rate.
-        return if profile.vsync {
+        return if profile.vsync() {
             PICTURE_INTERVAL
         } else {
             PICTURE_INTERVAL.max(refresh)
@@ -83,7 +87,7 @@ fn screen_picture_interval(
     }
     // FIFO waits for the screen. Admit the draw slightly early to avoid
     // missing a refresh. Without VSync the software deadline sets the pace.
-    if profile.vsync {
+    if profile.vsync() {
         refresh - refresh / 16
     } else {
         refresh
@@ -128,13 +132,19 @@ impl PictureClock {
 /// a replay's terminal picture, a network match's moving composite, recovery line or
 /// in-game menu, exits and loads, a held mouse button (gadgets repeat on it)
 /// and a shake still decaying.
-pub(crate) fn still_frame(
+pub(crate) fn still_frame<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     capture: bool,
     shake_px: Option<[i32; 2]>,
     clock: PictureClock,
@@ -142,9 +152,14 @@ pub(crate) fn still_frame(
     let (modal, page) = crate::app::input::precedence::presented(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
         match_state,
-        persistence,
+        rules,
+        settings,
+        saved_games,
     );
     let presentation = &match_state.match_presentation;
     let input = &match_state.input;
@@ -216,8 +231,8 @@ pub(crate) fn still_frame(
                 || detail.threshold_wraps()
                 // Ares' FPS counter line shows each new sample's average.
                 || (presentation.ares_fps_counter
-                    && crate::app::state::active_rules(frontend, match_state).is_some_and(crate::rules::ruleset::RuleSet::ares))
-                || (crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, persistence) && input.software_cursor_step_due())
+                    && rules.is_some_and(crate::rules::ruleset::RuleSet::ares))
+                || (crate::app::state::use_software_cursor(platform, renderer, shell_art, frontend, match_state, rules, settings) && input.software_cursor_step_due())
                 || crate::app::presentation::super_timers::blink_due(diag, match_state);
             (!moving).then(|| StillFrame::Battlefield {
                 revision,
@@ -253,32 +268,41 @@ pub(crate) struct DrawLimits {
 
 /// The limits the picture just presented sets. `status_step` says it showed a
 /// new step of a status-line reveal.
-pub(crate) fn draw_limits(
+pub(crate) fn draw_limits<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     status_step: bool,
 ) -> DrawLimits {
     let (_, page) = crate::app::input::precedence::presented(
         platform,
         renderer,
+        shell_art,
         frontend,
+        movie_player,
+        movies,
         match_state,
-        persistence,
+        rules,
+        settings,
+        saved_games,
     );
-    let picture_interval =
-        if page == ScreenPage::Battlefield && platform.capture_client_size.is_none() {
-            screen_picture_interval(
-                &persistence.options_profile,
-                crate::app::input::camera::scrolling(&match_state.input),
-                platform.frame_pacer.draw_work(),
-                || platform.window.current_monitor()?.refresh_rate_millihertz(),
-            )
-        } else {
-            PICTURE_INTERVAL
-        };
+    let picture_interval = if page == ScreenPage::Battlefield && !platform.capture.running() {
+        screen_picture_interval(
+            settings,
+            crate::app::input::camera::scrolling(&match_state.input),
+            platform.frame_pacer.draw_work(),
+            || platform.window.current_monitor()?.refresh_rate_millihertz(),
+        )
+    } else {
+        PICTURE_INTERVAL
+    };
     page_limits(
         page,
         status_step,
@@ -680,6 +704,7 @@ impl RedrawGate {
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
+    use crate::ui::main_menu_dialogs::options::LauncherCheckboxId;
 
     const LIMITS: DrawLimits = DrawLimits {
         picture: Duration::from_millis(16),
@@ -910,16 +935,14 @@ mod tests {
 
     #[test]
     fn high_refresh_paces_a_parked_battlefield_with_either_vsync_setting() {
-        let mut profile = RetailOptionsProfile {
-            high_refresh_rate_in_battle: true,
-            ..Default::default()
-        };
+        let mut profile = RetailOptionsProfile::default();
+        profile.tick_box(LauncherCheckboxId::HighRefreshRateInBattle, true);
         let refresh = Duration::from_millis(10);
         let parked = |profile: &RetailOptionsProfile, draw| {
             screen_picture_interval(profile, false, draw, || Some(100_000))
         };
         assert_eq!(parked(&profile, refresh / 2), refresh - refresh / 16);
-        profile.vsync = false;
+        profile.tick_box(LauncherCheckboxId::VSync, false);
         assert_eq!(parked(&profile, refresh / 2), refresh);
         assert_eq!(
             parked(&profile, refresh / 2 + Duration::from_nanos(1)),

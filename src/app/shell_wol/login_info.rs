@@ -1,5 +1,5 @@
 //! Public lobby activity for the VERA Online welcome dialog and account form.
-//! Refresh on entry and once a minute while the chooser is open. A failed
+//! Refresh on entry and once a minute while sign-in is open. A failed
 //! read clears the count, so an unavailable lobby never appears empty.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -61,19 +61,19 @@ pub(super) fn refresh(login_info: &mut LoginInfo) {
 
 /// Starts the read the page asked for and takes its answer.
 pub(crate) fn poll(frontend: &mut FrontendState) -> Option<Instant> {
-    let choosing = frontend
+    let online_login = frontend
         .wol
         .as_ref()
         .and_then(|visit| visit.login())
-        .is_some_and(|login| login.choosing_entry());
+        .is_some_and(|login| login.policy == crate::ui::wol_login::LoginPolicy::Account);
     let info = &mut frontend.login_info;
     let now = Instant::now();
-    let due = choosing && info.refresh_at.is_some_and(|deadline| now >= deadline);
+    let due = online_login && info.refresh_at.is_some_and(|deadline| now >= deadline);
     if (std::mem::take(&mut info.wanted) || due) && info.read.is_none() {
         info.read = start_read();
         info.refresh_at = info.read.as_ref().map(|_| now + REFRESH_INTERVAL);
     }
-    let next = info.refresh_at.filter(|_| choosing);
+    let next = info.refresh_at.filter(|_| online_login);
     let Some(read) = &info.read else {
         return next;
     };
@@ -129,7 +129,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chooser_shows_zero_only_when_the_lobby_reports_zero() {
+    fn online_count_distinguishes_empty_and_unavailable() {
         let mut info = LoginInfo::default();
         assert_eq!(info.players_online(), None);
         info.set(Some(LobbyStats {

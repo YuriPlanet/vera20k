@@ -11,7 +11,8 @@
 //!   (HELLO, WANT_RIDE 0x24, HOLD_STILL 7), whose answers stop it, put it to
 //!   Sleep and tether it (Unit `0x0073745C`, `0x0073750A`); states 1 and 2
 //!   fly over it; state 3 lands, takes the Unit below aboard
-//!   ([`Simulation::carryall_pick_up`]) or, loaded, sets its cargo down.
+//!   ([`carryall_board_unit`], between the world host's Limbo calls) or,
+//!   loaded, sets its cargo down.
 //! - While carried, the cargo follows the Carryall's turret facing and its
 //!   Location every AI frame ([`carryall_carry_cargo`]).
 //! - The drop, `Carryall_Unload @ 0x00416AF0` ([`Simulation::carryall_unload`]),
@@ -50,7 +51,9 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
+use crate::sim::passenger::{
+    DepartureFailure, DepartureRoute, depart_cargo_head, release_unloading_passenger,
+};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
@@ -296,7 +299,7 @@ pub(crate) fn is_carryall(
 ///
 /// Ares 3.0 AircraftClass_GetActionOnObject_CanTote (10048A60, hook
 /// 0x417D75) keeps the base action when CarryallCanLift refuses
-/// ([`Self::ares_carryall_can_lift`]), past the base action's cell rung
+/// ([`ares_carryall_can_lift`]), past the base action's cell rung
 /// (0x417DF6, [`CarryallTote::Kept`]).
 pub fn carryall_tote_action(
     occupancy: &OccupancyGrid,
@@ -442,33 +445,30 @@ pub(crate) fn carryall_tote_target(
     Some(target)
 }
 
-impl Simulation {
-    /// State 3's pickup (`0x00417275..0x004172A6`): the Unit's Limbo
-    /// (vt+0xD4, which BREAKs its contacts), OnBridge (`+0x8C`) cleared,
-    /// IsOnCarryall (`+0x424`) set and `CargoClass::AddPassenger @
-    /// 0x004733A0` into the Carryall's hold, which writes neither Transporter
-    /// (`+0x11C`) nor `+0x82`.
-    pub(crate) fn carryall_pick_up(
-        &mut self,
-        aircraft: u64,
-        unit: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let mut context = UninitContext::new(rules).with_effects(effects);
-        let _ = self.techno_limbo_with_context(unit, context.reborrow());
-        let Some(type_ref) = self.substrate.entities.get_mut(unit).map(|cargo| {
-            cargo.on_bridge.store(false);
-            cargo.seldom.on_carryall.set(true);
-            cargo.type_ref()
-        }) else {
-            return;
-        };
-        let size = self
-            .object_type(type_ref, rules)
-            .map_or(1.0, |object| object.size);
-        let _ = self.add_cargo_members(aircraft, &[(unit, size)], context);
-    }
+/// State 3's pickup (`0x00417275..0x004172A6`) between the Unit's Limbo
+/// (vt+0xD4, which BREAKs its contacts) and `CargoClass::AddPassenger @
+/// 0x004733A0` into the Carryall's hold: OnBridge (`+0x8C`) cleared and
+/// IsOnCarryall (`+0x424`) set. Answers the Unit's Size for AddPassenger;
+/// `None`, writing nothing, for a Unit no longer in the store. The world
+/// caller (the Mission_Move host's `pick_up`) makes the Limbo before this,
+/// then AddPassenger's own Limbo of the Unit and [`add_cargo_members`], which
+/// writes neither Transporter (`+0x11C`) nor `+0x82`.
+///
+/// [`add_cargo_members`]: crate::sim::passenger::add_cargo_members
+#[must_use = "techno_limbo_with_context the Unit again, then add_cargo_members it"]
+pub(crate) fn carryall_board_unit(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    unit: u64,
+    rules: &RuleSet,
+) -> Option<f64> {
+    let cargo = entities.get_mut(unit)?;
+    cargo.on_bridge.store(false);
+    cargo.seldom.on_carryall.set(true);
+    let size = interner
+        .object_type(cargo.type_ref(), rules)
+        .map_or(1.0, |object| object.size);
+    Some(size)
 }
 
 /// `AircraftClass::AI`'s Carryall block (`0x00415136..0x00415184`), after
@@ -664,16 +664,22 @@ impl Simulation {
                 ) else {
                     return Err(DepartureFailure::Placement);
                 };
-                crate::sim::passenger::reveal_unloaded_passenger(
-                    sim,
-                    rules,
+                // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+                let request = release_unloading_passenger(
+                    &mut sim.substrate.entities,
                     aircraft,
                     cargo,
                     position,
                     placement,
-                    Some(facing),
-                    effects,
-                )?;
+                );
+                let outcome = sim.try_reveal_entity_with_context(
+                    cargo,
+                    request,
+                    UninitContext::new(rules)
+                        .with_effects(effects)
+                        .with_unlimbo_facing(Some(facing)),
+                );
+                DepartureFailure::from_ground_reveal(outcome)?;
                 // 10048920's success arm: the rates the AI copy brought from
                 // the Carryall go back to the cargo type's `ROT=` and
                 // `TurretROT=` (else `ROT=`), the body's through a module

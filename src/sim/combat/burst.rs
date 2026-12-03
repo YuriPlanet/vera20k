@@ -83,6 +83,23 @@ impl WeaponBurst {
     }
 }
 
+/// NPatch bug-fix item 43 (#2949): a Unit's `Burst=1` direct shot consumes a
+/// two-slot parity, so the FLH lateral mirror alternates launch sides. Native
+/// wrapped the single-slot burst to 0 and the Aegis fired from one side
+/// forever. Other classes keep the native remainder — the DESO and SHK are
+/// infantry — and a multi-slot burst is unchanged.
+pub(crate) fn npatch_burst_slots(
+    burst: i32,
+    category: crate::map::entities::EntityCategory,
+    npatch_fixes: bool,
+) -> i32 {
+    if npatch_fixes && category == crate::map::entities::EntityCategory::Unit && burst == 1 {
+        2
+    } else {
+        burst.max(1)
+    }
+}
+
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod tests {
     use super::*;
@@ -233,6 +250,37 @@ mod tests {
                 entity.attack_target.target(),
                 target(&row["target"]),
                 "{row}"
+            );
+        }
+    }
+}
+
+/// NPatch item 43 (#2949): a Unit's Burst=1 shot uses two parity slots, so
+/// the FLH side alternates and the stored index stays 0/1. Infantry (DESO,
+/// SHK), other classes, multi-slot bursts and stock keep the native slot.
+#[cfg(all(test, tests_sim_combat_a_c))]
+mod npatch_burst_tests {
+    use super::*;
+
+    #[test]
+    fn npatch_a_unit_burst_one_shot_alternates_and_stays_bounded() {
+        use crate::map::entities::EntityCategory;
+        assert_eq!(npatch_burst_slots(1, EntityCategory::Unit, true), 2);
+        let mut state = WeaponBurst::default();
+        for expected in [1, 0, 1, 0] {
+            state.complete_shot(npatch_burst_slots(1, EntityCategory::Unit, true));
+            assert_eq!(state.index(), expected);
+        }
+        for (burst, category, fixes, expected) in [
+            (1, EntityCategory::Infantry, true, 1),
+            (1, EntityCategory::Unit, false, 1),
+            (2, EntityCategory::Unit, true, 2),
+            (1, EntityCategory::Structure, true, 1),
+        ] {
+            assert_eq!(
+                npatch_burst_slots(burst, category, fixes),
+                expected,
+                "{category:?} burst {burst} fixes {fixes}"
             );
         }
     }

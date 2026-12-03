@@ -274,7 +274,7 @@ const URGENT_LIMIT_FROM: usize = 8;
 /// What a pass's code-2 re-paths may expand, by re-path turn: urgency 2's,
 /// then urgency 1's.
 #[derive(Clone, Copy, Debug)]
-struct RepathBounds {
+pub(crate) struct RepathBounds {
     /// The expansions one urgency-2 re-path makes before the pass stops it
     /// with no answer, in a turn of at least `limit_from` of them.
     limit: u64,
@@ -286,7 +286,7 @@ struct RepathBounds {
 
 impl RepathBounds {
     /// The bounds of every pass.
-    const PASS: Self = Self {
+    pub(crate) const PASS: Self = Self {
         limit: URGENT_SEARCH_STEPS,
         limit_from: URGENT_LIMIT_FROM,
         pass: REPATH_STEPS_PER_PASS,
@@ -908,9 +908,12 @@ pub(super) fn take_batched_search(
 impl Simulation {
     /// The start of the live object pass: search for the Foots registered
     /// last frame, at most [`SEARCHES_PER_PASS`] of them besides their code-2
-    /// re-paths, which take a turn per urgency within its
-    /// [`REPATH_STEPS_PER_PASS`], an urgency-2 one in a turn of
+    /// re-paths, which take a turn per urgency within `bounds`, each at
+    /// least 1. The pass's are [`RepathBounds::PASS`]: each turn within its
+    /// [`REPATH_STEPS_PER_PASS`], an urgency-2 re-path in a turn of
     /// [`URGENT_LIMIT_FROM`] or more stopping at [`URGENT_SEARCH_STEPS`].
+    /// The pass ([`Self::answer_batched_work`]) holds the PATHFINDING profile
+    /// area around this call alone.
     ///
     /// `beside` is other work of the pass, a count of indices and the answer
     /// for one of them in the world the searches read: the pass answers it
@@ -918,18 +921,7 @@ impl Simulation {
     /// ([`crate::sim::parallel::map_in_order_then_filter_map_indices`]), so
     /// it does not wait for the slowest search. Returns its answers in index
     /// order, or `None` when the pass had no search to run and asked none.
-    pub(crate) fn answer_batched_path_searches<B: Send>(
-        &mut self,
-        rules: &RuleSet,
-        beside: (usize, impl Fn(&Simulation, usize) -> Option<B> + Sync),
-    ) -> Option<Vec<B>> {
-        let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
-        self.answer_path_searches_within(rules, RepathBounds::PASS, beside)
-    }
-
-    /// [`Self::answer_batched_path_searches`] within `bounds`, each at
-    /// least 1.
-    fn answer_path_searches_within<B: Send>(
+    pub(crate) fn answer_path_searches_within<B: Send>(
         &mut self,
         rules: &RuleSet,
         bounds: RepathBounds,
@@ -1142,7 +1134,7 @@ impl Simulation {
     /// order, `repaths` registrations each, within `bounds`. Returns its
     /// turns, the cells every search expanded, each re-path turn's share of
     /// them, the most one search expanded, and `beside`'s answers
-    /// ([`Self::answer_batched_path_searches`]).
+    /// ([`Self::answer_path_searches_within`]).
     fn search_batch<B: Send>(
         &mut self,
         turn: &[(u64, WaitingRequest)],

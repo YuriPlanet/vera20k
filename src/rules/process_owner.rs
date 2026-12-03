@@ -131,6 +131,10 @@ struct NativeRulesSourceSnapshot {
     /// games
     /// ([`NativeRulesProcessOwner::use_personal_rules`]).
     personal_rules: PersonalRules,
+    /// VERA: the selected mod supplies the rules root
+    /// (`AssetManager::mod_supplies`), whose computers play Original AI
+    /// unless it sets `[General] VeraAI=` (`rules::vera_ai::mod_scenario_root`).
+    mod_rules: bool,
     /// The game is an Ares game (`AssetManager::ships_ares`: it mounted
     /// `ares.mix`, or the player's Ares setting is On): Ares plays in every
     /// game this process loads (`rules::ares_switch`).
@@ -384,6 +388,7 @@ impl NativeRulesProcessOwner {
             false,
             crate::util::kratos_launch::KratosSetting::Auto,
             crate::util::npatch_launch::NpatchSetting::Auto,
+            false,
         )
     }
 
@@ -392,7 +397,8 @@ impl NativeRulesProcessOwner {
     /// `ships_ares`: the game is an Ares game (`AssetManager::ships_ares`),
     /// so Ares plays and the registry reads every Rules pass the Ares way
     /// (`rules::ares_switch`); `ares_keys_off`: the player's Ares setting is
-    /// Off, so no Ares key turns Ares on.
+    /// Off, so no Ares key turns Ares on; `mod_rules`: the selected mod
+    /// supplies the rules root (`AssetManager::mod_supplies`).
     pub(crate) fn from_named_cold_start_sources(
         selected_rules_root: IniFile,
         langrule: Option<NativeLangRuleSource>,
@@ -405,6 +411,7 @@ impl NativeRulesProcessOwner {
         ares_keys_off: bool,
         kratos_setting: crate::util::kratos_launch::KratosSetting,
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
+        mod_rules: bool,
     ) -> Result<Self, RulesError> {
         let movies = crate::rules::movies::MovieRegistry::from_art(&fixed_art);
         if let Some(NativeLangRuleSource::SelectionFailed(error)) = langrule.as_ref() {
@@ -423,6 +430,7 @@ impl NativeRulesProcessOwner {
             ares_keys_off,
             kratos_setting,
             npatch_setting,
+            mod_rules,
         };
         let cold_trace = sources.cold_registry()?;
         Ok(Self {
@@ -465,6 +473,7 @@ impl NativeRulesProcessOwner {
             sources.ares_keys_off,
             sources.kratos_setting,
             sources.npatch_setting,
+            sources.mod_rules,
         )
         .expect("the same sources cold-started once already")
     }
@@ -792,12 +801,24 @@ impl NativeRulesProcessOwner {
             .set_building_production_queue(on);
     }
 
+    /// The Options page's Original AI, read by the next scenario.
+    pub fn set_original_ai(&mut self, on: bool) {
+        self.sources.personal_rules.set_original_ai(on);
+    }
+
     /// The root every scenario's Rules start from: the selected root with the
-    /// Options switches applied.
+    /// Options switches applied, and for a root the selected mod supplies
+    /// VERA AI's default (`rules::vera_ai::mod_scenario_root`).
     pub(crate) fn scenario_root(&self) -> Cow<'_, IniFile> {
-        self.sources
+        let root = self
+            .sources
             .personal_rules
-            .scenario_root(&self.sources.selected_rules_root)
+            .scenario_root(&self.sources.selected_rules_root);
+        if self.sources.mod_rules {
+            crate::rules::vera_ai::mod_scenario_root(root)
+        } else {
+            root
+        }
     }
 
     /// Fixed ART snapshot, unaffected by mode/map Rules passes.
@@ -1302,12 +1323,22 @@ impl NativeRulesProcessOwner {
             ),
             NativeScenarioRulesPrefix::Campaign(named) => {
                 let state = self.take_pre_reset_state(true);
+                let mut campaign_sources =
+                    vec![&self.sources.selected_rules_root, map_rules_overrides];
+                if let Some(named) = named {
+                    campaign_sources.push(named);
+                }
+                let npatch_fixes = crate::rules::npatch_switch::NPatchInputs::fixes_from_layers(
+                    self.sources.npatch_setting,
+                    campaign_sources,
+                );
                 let trace = match process_native_campaign_rules_prepass(
                     state,
                     named,
                     &self.sources.fixed_art,
                     &self.sources.fixed_eva,
                     &self.sources.fixed_sounds,
+                    npatch_fixes,
                 ) {
                     Ok(trace) => trace,
                     Err(failure) => {

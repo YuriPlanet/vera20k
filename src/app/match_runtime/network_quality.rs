@@ -349,7 +349,7 @@ pub(crate) fn observe_pass(
         });
     let pacing = platform.frame_pacer.online_pacing_status();
     let deferrals = platform.frame_pacer.total_render_deferrals();
-    let focused = platform.window_active;
+    let focused = platform.focus.window_active();
     let stats = &mut match_state.network_quality;
     let Some((backlog, slowed, delivery, reconnecting)) = sample else {
         stats.last_pass = None;

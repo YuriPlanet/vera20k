@@ -50,7 +50,7 @@ fn retail_jumpjet_unit_demand_includes_native_shadow_stencils() {
             "ground mask must not occupy the flight stencil"
         );
         let (_, bounds) = model
-            .render(&key, None, None, &mut None)
+            .render(&key, None, None, &mut None, false)
             .expect("native Kirov shadow");
         let rect = &case["rect"];
         assert_eq!(
@@ -101,7 +101,7 @@ fn retail_lifted_vehicles_keep_native_shadow_stencils_on_their_cell_slope() {
             .unwrap()
             .key(type_id);
             assert!(keys.contains(&key), "{key:?} resident");
-            let (_, bounds) = model.render(&key, None, None, &mut None).unwrap();
+            let (_, bounds) = model.render(&key, None, None, &mut None, false).unwrap();
             assert!(bounds.is_some(), "{key:?} native stencil");
         }
     }
@@ -151,7 +151,7 @@ fn retail_fly_aircraft_demand_includes_ground_shadow() {
         slope_type: 0,
         barrel_pitch: 0,
     };
-    let (sprite, bounds) = model.render(&key, None, None, &mut None).unwrap();
+    let (sprite, bounds) = model.render(&key, None, None, &mut None, false).unwrap();
     let rect: Vec<i32> = native["rect"]
         .as_array()
         .unwrap()
@@ -334,7 +334,9 @@ fn retail_building_gun_atlas_covers_frames_and_elevation_without_voxel_hulls() {
         slope_type: 0,
         barrel_pitch: 0,
     };
-    let (level, _) = model.render(&key, Some(&vpl), None, &mut pose).unwrap();
+    let (level, _) = model
+        .render(&key, Some(&vpl), None, &mut pose, false)
+        .unwrap();
     let (raised, _) = model
         .render(
             &UnitSpriteKey {
@@ -344,6 +346,7 @@ fn retail_building_gun_atlas_covers_frames_and_elevation_without_voxel_hulls() {
             Some(&vpl),
             None,
             &mut pose,
+            false,
         )
         .unwrap();
     assert_ne!(
@@ -469,32 +472,46 @@ fn retail_ifv_models_draw_four_distinct_guns_and_share_body_and_shadow() {
         slope_type: 0,
         barrel_pitch: 0,
     };
-    let (body, body_bounds) = model.render(&key, Some(&vpl), None, &mut pose).unwrap();
+    let (body, body_bounds) = model
+        .render(&key, Some(&vpl), None, &mut pose, false)
+        .unwrap();
     let mut guns = BTreeSet::new();
     for index in 0..4 {
         key.layer = VxlLayer::Turret;
         key.turret_index = index;
-        let (sprite, bounds) = model.render(&key, Some(&vpl), None, &mut pose).unwrap();
+        let (sprite, bounds) = model
+            .render(&key, Some(&vpl), None, &mut pose, false)
+            .unwrap();
         assert!(bounds.is_some(), "FV turret {index}");
         guns.insert((sprite.width, sprite.height, sprite.palette_indices));
     }
     assert_eq!(guns.len(), 4, "all four retail IFV turrets must differ");
     for index in [-1, 4, i32::MAX] {
         key.turret_index = index;
-        assert!(model.render(&key, Some(&vpl), None, &mut pose).is_none());
+        assert!(
+            model
+                .render(&key, Some(&vpl), None, &mut pose, false)
+                .is_none()
+        );
     }
     key.turret_index = 0;
     key.layer = VxlLayer::Body;
-    let (body_after, bounds_after) = model.render(&key, Some(&vpl), None, &mut pose).unwrap();
+    let (body_after, bounds_after) = model
+        .render(&key, Some(&vpl), None, &mut pose, false)
+        .unwrap();
     assert_eq!(body.palette_indices, body_after.palette_indices);
     assert_eq!(body_bounds, bounds_after);
     key.layer = VxlLayer::Shadow;
-    let (shadow, shadow_bounds) = model.render(&key, Some(&vpl), None, &mut pose).unwrap();
+    let (shadow, shadow_bounds) = model
+        .render(&key, Some(&vpl), None, &mut pose, false)
+        .unwrap();
     for index in 1..4 {
         // Production keys canonicalize Shadow to zero. The raster itself
         // also remains independent of the selected turret's geometry.
         key.turret_index = index;
-        let (other, bounds) = model.render(&key, Some(&vpl), None, &mut pose).unwrap();
+        let (other, bounds) = model
+            .render(&key, Some(&vpl), None, &mut pose, false)
+            .unwrap();
         assert_eq!(shadow.palette_indices, other.palette_indices);
         assert_eq!(shadow_bounds, bounds);
     }
@@ -601,6 +618,7 @@ fn tumble_selects_one_physical_section_for_body_and_shadow() {
         Some(&vpl),
         false,
         None,
+        false,
     )
     .unwrap();
     let shadow = shadow.unwrap();
@@ -611,6 +629,7 @@ fn tumble_selects_one_physical_section_for_body_and_shadow() {
         Some(&vpl),
         false,
         None,
+        false,
     )
     .unwrap();
     let other_shadow = other_shadow.unwrap();
@@ -620,9 +639,15 @@ fn tumble_selects_one_physical_section_for_body_and_shadow() {
         (other_shadow.offset_x, other_shadow.offset_y)
     );
 
-    let (paint, stencil) =
-        UnitModel::tumble_images(model.body.as_ref().unwrap(), 2, matrix, Some(&vpl), false)
-            .unwrap();
+    let (paint, stencil) = UnitModel::tumble_images(
+        model.body.as_ref().unwrap(),
+        2,
+        matrix,
+        Some(&vpl),
+        false,
+        false,
+    )
+    .unwrap();
     let vxl_raster::VoxelImage::Paint {
         raster: paint_raster,
         hva,
@@ -659,13 +684,21 @@ fn tumble_selects_one_physical_section_for_body_and_shadow() {
             matrix,
             Some(&vpl),
             false,
-            None
+            None,
+            false
         )
         .is_none()
     );
     assert!(
-        UnitModel::tumble_images(model.body.as_ref().unwrap(), 4, matrix, Some(&vpl), false)
-            .is_none()
+        UnitModel::tumble_images(
+            model.body.as_ref().unwrap(),
+            4,
+            matrix,
+            Some(&vpl),
+            false,
+            false
+        )
+        .is_none()
     );
 
     // Unselected geometry cannot enlarge the crop. The selected tailer's
@@ -691,11 +724,18 @@ fn tumble_selects_one_physical_section_for_body_and_shadow() {
         Some(&vpl),
         false,
         None,
+        false,
     )
     .unwrap();
-    let (changed_image, _) =
-        UnitModel::tumble_images(changed.body.as_ref().unwrap(), 2, matrix, Some(&vpl), false)
-            .unwrap();
+    let (changed_image, _) = UnitModel::tumble_images(
+        changed.body.as_ref().unwrap(),
+        2,
+        matrix,
+        Some(&vpl),
+        false,
+        false,
+    )
+    .unwrap();
     let vxl_raster::VoxelImage::Paint {
         raster: changed_raster,
         ..

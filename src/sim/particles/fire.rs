@@ -247,16 +247,8 @@ impl FireWorld for LiveFire<'_> {
 }
 
 /// `ParticleSystemClass::AI_Fire @ 0x0062F9A0`. The system stays in the
-/// store: a particle's damage reaches other objects synchronously.
-pub(super) fn tick_system(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    system: u64,
-    context: UninitContext<'_>,
-) {
-    tick_system_with(sim, rules, system, &mut LiveFire(context));
-}
-
+/// store: a particle's damage reaches other objects synchronously. The live
+/// game's `world` is [`LiveFire`].
 pub(super) fn tick_system_with(
     sim: &mut Simulation,
     rules: &RuleSet,

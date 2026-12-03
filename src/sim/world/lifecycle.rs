@@ -29,6 +29,7 @@ use super::{
     FrameAdvanceError, SimSoundEvent, display_layers, techno_ai_cloak, techno_unlimbo_idle_mode,
 };
 use super::{FrameEffects, Simulation};
+pub(crate) use discovery::discover_techno;
 pub(crate) use discovery::install_watcher;
 pub(crate) use discovery::leave_player_discovery;
 pub(crate) use discovery::leave_techno_discovery;
@@ -65,12 +66,16 @@ pub(crate) use placement::base_reservation_house_index;
 pub(crate) use placement::drop_as_bomb;
 pub(crate) use placement::mark_entity_put_leaving_discovery;
 pub(crate) use placement::unmark_entity_remove;
+pub(in crate::sim::world) use pointer_expiry::announce_detach_all;
 pub(crate) use pointer_expiry::lose_projectile_targets;
 pub(crate) use pointer_expiry::notify_anim_pointer_expired;
+pub(crate) use pointer_expiry::shorten_passive_scan_timer;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reveal::clear_lifecycle_test_events_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reveal::trace_lifecycle_for_test;
+pub(crate) use uninit::begin_particle_system_retirement;
+pub(crate) use uninit::finish_particle_system_retirement;
 
 mod detach;
 mod discovery;
@@ -507,6 +512,12 @@ impl<'a> UninitContext<'a> {
             requested_facing: self.requested_facing,
             effects: self.effects.reborrow(),
         }
+    }
+
+    /// The reveal direction this context carries
+    /// ([`Self::with_unlimbo_facing`]).
+    pub(crate) const fn requested_facing(&self) -> Option<u8> {
+        self.requested_facing
     }
 
     /// Techno Unlimbo's direction for this synchronous reveal. The caller's

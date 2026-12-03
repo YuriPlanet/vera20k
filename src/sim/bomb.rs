@@ -40,7 +40,7 @@
 //!   CanDetonateTimeBomb=`/`CanDetonateDeathBomb=` allow its kind, both no in
 //!   retail ([`Simulation::bomb_detonate_action`]); the click sends DETONATE
 //!   with the bomb's house, whose Execute sets it off
-//!   ([`Simulation::execute_detonate_event`]).
+//!   ([`Simulation::bomb_detonate`]).
 //! - Who sees it (`BombListClass::UpdateAll @ 0x00438BF0`, every frame before
 //!   the object AI): every 46th call, and the second call after an attach, the
 //!   carrier's `+0x68` becomes "the local player owns the planter's house or a
@@ -99,6 +99,7 @@ use crate::sim::combat::world_receiver::{
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+#[cfg(debug_assertions)]
 use crate::sim::game_entity::GameEntity;
 use crate::sim::game_entity::ares_cell_spread_technos;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -319,6 +320,7 @@ impl Bomb {
     /// and its second frame in the blink half of `2 * rate`. A rate below 1
     /// counts `elapsed / (delay / frames)` over single frames, capped at the
     /// last stage's index. `None` where native divides by zero.
+    #[cfg(all(test, tests_sim_a_b))]
     fn ares_clock_frame(&self, frame: i32, frames: i32, delay: i32, rate: i32) -> Option<i32> {
         ares_clock_frame(
             self.start_frame,
@@ -941,35 +943,23 @@ pub fn bomb_images<'r>(
         .map_or(&[], |bomb| &bomb.ares_settings(interner, rules).image)
 }
 
-impl Simulation {
-    /// Ares `WeaponTypeExt::OnSell` (10055A80) from the sale hooks
-    /// BuildingClass_Sell_DetonateNoBuildup (10056AD0, hook 0x4471D5),
-    /// BuildingClass_Mi_Selling_DetonatePostBuildup (10056AB0, hook 0x44A1FF)
-    /// and FootClass_Sell_Detonate (10056AD0, hook 0x4D9F7B): the sold
-    /// carrier's bomb goes off ([`Self::bomb_detonate`]) when its weapon has
-    /// `IvanBomb.DetonateOnSell` (the default). Returns whether the carrier
-    /// is still alive afterwards.
-    pub(crate) fn bomb_detonate_on_sell(
-        &mut self,
-        carrier: u64,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let sells = self
-            .substrate
-            .entities
-            .get(carrier)
-            .and_then(|entity| entity.bomb())
-            .is_some_and(|bomb| bomb.ares_settings(&self.interner, rules).detonate_on_sell);
-        if sells {
-            self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
-        }
-        self.substrate
-            .entities
-            .get(carrier)
-            .is_some_and(|entity| entity.lifecycle.object_alive())
-    }
+/// Ares `WeaponTypeExt::OnSell` (10055A80) from the sale hooks
+/// BuildingClass_Sell_DetonateNoBuildup (10056AD0, hook 0x4471D5),
+/// BuildingClass_Mi_Selling_DetonatePostBuildup (10056AB0, hook 0x44A1FF)
+/// and FootClass_Sell_Detonate (10056AD0, hook 0x4D9F7B): whether the sold
+/// carrier's bomb goes off, as its weapon's `IvanBomb.DetonateOnSell` (the
+/// default) says. The sale sets it off ([`Simulation::bomb_detonate`]), then
+/// goes on only while the carrier is still alive.
+pub(crate) fn bomb_detonates_on_sell(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    carrier: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities
+        .get(carrier)
+        .and_then(|entity| entity.bomb())
+        .is_some_and(|bomb| bomb.ares_settings(interner, rules).detonate_on_sell)
 }
 
 /// Ares TransferIvanBomb, inlined in 10045A80 (UnitClass_Deploy_Transfer,
@@ -1117,26 +1107,19 @@ impl Simulation {
         })
     }
 
-    /// The fuse check in `TechnoClass::AI_Update` (`0x006FA6F5..0x006FA717`),
-    /// in the carrier's own object visit. The blast runs outside any damage
-    /// transaction ([`apply_area_damage`]). Returns whether a bridge changed.
+    /// For a test: the fuse check and its blast as the carrier's object visit
+    /// makes them ([`bomb_fuse_expired`], then [`Self::bomb_detonate`]).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn bomb_fuse_step(
         &mut self,
         carrier: u64,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(entity) = self.substrate.entities.get(carrier) else {
-            return false;
-        };
-        let expired = entity
-            .bomb()
-            .is_some_and(|bomb| bomb.expired(self.session.binary_frame() as i32));
-        if !expired || entity.lifecycle.in_limbo() {
-            return false;
+    ) {
+        if bomb_fuse_expired(&self.substrate.entities, &self.session, carrier) {
+            self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
         }
-        self.bomb_detonate(carrier, rules, overlay_registry, frame_effects)
     }
 
     /// The Detonate rung of `TechnoClass::What_Action_OnObject`
@@ -1163,6 +1146,24 @@ impl Simulation {
             rules,
         )
     }
+}
+
+/// The fuse check in `TechnoClass::AI_Update` (`0x006FA6F5..0x006FA717`),
+/// in the carrier's own object visit: whether its bomb's fuse has run out
+/// while it is out of limbo. The visit then sets the bomb off
+/// ([`Simulation::bomb_detonate`]), outside any damage transaction
+/// ([`apply_area_damage`]).
+pub(crate) fn bomb_fuse_expired(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    carrier: u64,
+) -> bool {
+    entities.get(carrier).is_some_and(|entity| {
+        !entity.lifecycle.in_limbo()
+            && entity
+                .bomb()
+                .is_some_and(|bomb| bomb.expired(session.binary_frame() as i32))
+    })
 }
 
 /// The Detonate rung of `TechnoClass::What_Action_OnObject`
@@ -1209,44 +1210,19 @@ pub fn bomb_detonate_action(
 }
 
 impl Simulation {
-    /// The DETONATE arm of `EventClass::Execute @ 0x004C6CB0`
-    /// (`0x004C7823..0x004C7850`): the event's object as a Techno
-    /// (`TargetClass::As_Techno`) drops its planning tokens
-    /// (`TechnoClass::ClearPlanningTokens`, [`Self::planning_detach_actor`]),
-    /// then its bomb, if any, goes off ([`Self::bomb_detonate`]). The event's
-    /// house and the carrier's owner are not asked here; online, the VERA
-    /// network gate (`network_command_actor_foreign`) has already refused
-    /// another House's bomb. Answers whether a bomb went off.
-    pub(crate) fn execute_detonate_event(
-        &mut self,
-        carrier: u64,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        // Every entity in the store is a Techno.
-        let Some(entity) = self.substrate.entities.get(carrier) else {
-            return false;
-        };
-        let armed = entity.bomb().is_some();
-        self.planning_detach_actor(carrier);
-        if !armed {
-            return false;
-        }
-        self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
-        true
-    }
-
     /// `BombClass::Detonate @ 0x00438720` outside any damage transaction
-    /// ([`apply_area_damage`]): the fuse, a player's DETONATE event and
-    /// Ares's sale detonation. Returns whether a bridge changed.
+    /// ([`apply_area_damage`]): the fuse ([`bomb_fuse_expired`]), a player's
+    /// DETONATE event and Ares's sale detonation ([`bomb_detonates_on_sell`]),
+    /// each set off by its world caller. A bridge the blast changes tells the
+    /// frame's end itself: the area damage's commit and the hut's collapse
+    /// ([`Self::bomb_blast_tail`]) each report it.
     pub(crate) fn bomb_detonate(
         &mut self,
         carrier: u64,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let Some(blast) = Self::take_bomb_blast(
             &self.interner,
             &self.session,
@@ -1257,13 +1233,13 @@ impl Simulation {
             carrier,
             rules,
         ) else {
-            return false;
+            return;
         };
         let Some(warhead) = blast.warhead(rules) else {
             self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
                 owner: ticking_sound_owner(carrier),
             });
-            return false;
+            return;
         };
         let origin = blast.origin(&mut self.interner, warhead);
         let receipt = apply_area_damage(
@@ -1277,15 +1253,14 @@ impl Simulation {
             origin,
             frame_effects,
         );
-        receipt.bridge_state_changed
-            | self.bomb_blast_tail(
-                &blast,
-                carrier,
-                warhead,
-                rules,
-                receipt.crit_active,
-                frame_effects,
-            )
+        self.bomb_blast_tail(
+            &blast,
+            carrier,
+            warhead,
+            rules,
+            receipt.crit_active,
+            frame_effects,
+        );
     }
 
     /// A dying carrier's bomb (`TechnoClass::ReceiveDamage` `0x0070267F`,
@@ -1317,7 +1292,7 @@ impl Simulation {
             return None;
         };
         let origin = blast.origin(&mut self.interner, warhead);
-        let (mut effects, crit_active, _area_result) = apply_area_damage_in_run(
+        let (effects, crit_active, _area_result) = apply_area_damage_in_run(
             self,
             run,
             rules,
@@ -1329,8 +1304,7 @@ impl Simulation {
             origin,
             pings,
         );
-        effects.bridge_state_changed |=
-            self.bomb_blast_tail(&blast, carrier, warhead, rules, crit_active, run.effects());
+        self.bomb_blast_tail(&blast, carrier, warhead, rules, crit_active, run.effects());
         Some(effects)
     }
 
@@ -1338,8 +1312,9 @@ impl Simulation {
     /// IvanWarhead's explosion anim at the carrier's Location, chosen by that
     /// cell's current land (`0x0043880A..0x00438852`), then a
     /// `BridgeRepairHut=` carrier's bridge (`0x0043896A`/`0x00438982`), then
-    /// detach the cue (`0x00438995`, VocHandle405FD0).
-    /// Returns whether a bridge changed.
+    /// detach the cue (`0x00438995`, VocHandle405FD0). Detonate reads nothing
+    /// back from the bridge: the hut's collapse tells the frame's end itself
+    /// (`bridge_orchestrator`).
     fn bomb_blast_tail(
         &mut self,
         blast: &BombBlast,
@@ -1348,7 +1323,7 @@ impl Simulation {
         rules: &RuleSet,
         crit_active: bool,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let land = crate::sim::combat::detonation_anim::land_at(
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
@@ -1394,21 +1369,18 @@ impl Simulation {
                 effect,
             );
         }
-        let bridge_changed = if blast.bridge_hut {
+        if blast.bridge_hut {
             let (rx, ry, ..) = crate::sim::combat::projectile_impact_cell(blast.location);
             crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
                 self,
                 rules,
                 (rx, ry),
                 frame_effects,
-            )
-        } else {
-            false
-        };
+            );
+        }
         self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
             owner: ticking_sound_owner(carrier),
         });
-        bridge_changed
     }
 }
 
@@ -1447,7 +1419,7 @@ impl BombBlast {
 #[path = "bomb_tests.rs"]
 mod tests;
 
-/// [`Bomb::ares_clock_frame`] of a bomb started at `start_frame`.
+/// Ares BombClass_GetCurrentFrame for a bomb started at `start_frame`.
 fn ares_clock_frame(
     start_frame: i32,
     death_bomb: bool,

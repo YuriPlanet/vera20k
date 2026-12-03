@@ -460,3 +460,70 @@ fn parallel_reservation_survives_product_expiry_and_state_roundtrip() {
         "restored reservation still blocks"
     );
 }
+
+/// A rules set whose WEAP is a real war factory, for the exit-owner hold.
+const UNFINISHED_FACTORY_RULES: &str = "[General]\nPlacementDelay=.05\nAIAlternateProductionCreditCutoff=10\n\
+    [AI]\nBuildConst=YARD\n\
+    [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n0=TANK\n\
+    [BuildingTypes]\n0=YARD\n1=PLAIN\n2=WEAP\n\
+    [YARD]\nStrength=1000\nConstructionYard=yes\nFactory=BuildingType\n\
+    [PLAIN]\nStrength=1000\nCost=100\n\
+    [WEAP]\nStrength=1000\nFactory=UnitType\nWeaponsFactory=yes\nCost=200\n\
+    [TANK]\nStrength=300\nSpeed=5\nCost=100\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+    [Clear]\nBuildable=yes\n";
+
+/// NPatch bug-fix item 49 (#2954): the exit owner holds a war factory that is
+/// still constructing (`Building+534` is 0) with the placement-wait outcome,
+/// so the finished vehicle stays in limbo until the factory completes.
+#[test]
+fn npatch_exit_holds_a_constructing_war_factory() {
+    let mut f = fixture_with(UNFINISHED_FACTORY_RULES);
+    f.rules.set_npatch_fixes_for_test(true);
+    let weap = f
+        .sim
+        .spawn_object("WEAP", "AIHouse", 8, 8, 0, &f.rules)
+        .unwrap();
+    f.sim
+        .substrate
+        .entities
+        .get_mut(weap)
+        .unwrap()
+        .building_body_mut_for_test()
+        .unwrap()
+        .set_state_for_test(0);
+    let tank = f
+        .sim
+        .spawn_object("TANK", "AIHouse", 15, 12, 0, &f.rules)
+        .unwrap();
+    f.sim
+        .substrate
+        .entities
+        .get_mut(tank)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(true);
+    let exit = crate::sim::production::production_queue::exit_produced_object(
+        &mut f.sim,
+        &f.rules,
+        weap,
+        tank,
+        (0, 0),
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        exit,
+        crate::sim::ai_base_building::BuildingExit::TryLater,
+        "an unfinished war factory holds its finished vehicle"
+    );
+    assert!(
+        f.sim
+            .substrate
+            .entities
+            .get(tank)
+            .unwrap()
+            .lifecycle
+            .in_limbo(),
+        "the vehicle stays held for a later exit"
+    );
+}

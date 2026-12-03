@@ -19,7 +19,7 @@ impl WolCapture {
 
     pub(super) fn buddy_my_info(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         use crate::ui::wol_my_info::PLAY_BUDDY;
-        let page = my_info_shown(&state.frontend)?;
+        let page = my_info_shown(&state.frontend, &state.dialogs)?;
         if self.rejoined {
             ensure!(
                 state.frontend.wol.as_ref().and_then(|visit| visit.mode())
@@ -70,10 +70,9 @@ impl WolCapture {
             .iter()
             .position(|row| row.name == name)
             .context("no buddy row")?;
-        let gui = state.frontend.shell_controller.gui();
+        let gui = state.dialogs.gui();
         let top = state
-            .frontend
-            .shell_controller
+            .dialogs
             .root_in(crate::ui::wol_buddy::DIALOG)
             .and_then(|root| gui.find_id(root, crate::ui::wol_buddy::LIST.into()))
             .and_then(|list| gui.list_view(list))
@@ -150,17 +149,13 @@ impl WolCapture {
                     .context("0x116")?;
                 dialog.ui.add.as_ref().context("Add did not open 0x115")?;
                 let text = crate::app::shell_wol::leaf::text(
-                    &state.frontend.shell_controller,
+                    &state.dialogs,
                     ADD_DIALOG,
                     crate::ui::wol_buddy::NAME,
                 );
                 ensure!(
                     text == "Natasha"
-                        && crate::app::shell_wol::leaf::enabled(
-                            &state.frontend.shell_controller,
-                            ADD_DIALOG,
-                            ADD
-                        ),
+                        && crate::app::shell_wol::leaf::enabled(&state.dialogs, ADD_DIALOG, ADD),
                     "0x115 did not take the name: {text:?}"
                 );
                 self.event(frame, "0x115 opened, Natasha typed");

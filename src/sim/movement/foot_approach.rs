@@ -1447,7 +1447,20 @@ impl Simulation {
         if let Some(cell) = chosen {
             // A Wasm module's `ApproachPoint` (`ext_modules::paths`), after
             // the search and its draws, before the destination is set.
-            let cell = self.module_approach_point(rules, id, target, cell);
+            let answer = crate::sim::ext_modules::approach_point_ask(
+                &self.trigger_runtime,
+                &self.substrate.entities,
+                id,
+                target,
+                cell,
+            )
+            .and_then(|ask| self.decide(rules, ask).answer);
+            let cell = crate::sim::ext_modules::approach_point_answer(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                cell,
+                answer,
+            );
             self.assign_destination_represented(
                 id,
                 Some(NavTargetRef::cell(cell.0 as u16, cell.1 as u16)),

@@ -1,21 +1,25 @@
 //! The setup room's liveness and requests: setup leases, presence announcements,
 //! queued setup requests, host timing and the player-row projection.
 
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
 use crate::net::global::GlobalDestination;
 use crate::net::lan_messages::LanMessage;
 use crate::net::lan_messages::LanNamedMessage;
 use crate::net::lan_messages::LanPayload;
+use crate::ui::shell::controller::DialogController;
 use std::net::SocketAddrV4;
 
 use super::{
     AppState, DueBroadcasts, SessionMode, active_game_name, chat_packet, direct, endpoint_id,
     local_control_proof, local_name, options, send, verify_setup_agreement,
 };
+use crate::app::ui_sound::UiSounds;
 
 pub(super) fn setup_liveness_active(
     frontend: &crate::app::frontend::state::FrontendState,
@@ -556,9 +560,15 @@ pub(crate) fn prepare_host_timing(
 pub(super) fn observe_participant(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
     endpoint: SocketAddrV4,
     message: LanMessage,
     now: u32,
@@ -573,15 +583,33 @@ pub(super) fn observe_participant(
         return;
     };
     service.record_observed_participant(endpoint, message, now);
-    project_players(renderer, frontend, match_state, process_assets, sfx_player);
+    project_players(
+        renderer,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules_source,
+        shell_rules,
+        process_assets,
+        strings,
+        sounds,
+    );
 }
 
 pub(super) fn project_players(
     renderer: &RendererState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
 ) {
     let Some(service) = match_state.lan_service.as_ref() else {
         return;
@@ -618,9 +646,15 @@ pub(super) fn project_players(
     super::shell_lan::service_event(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
-        sfx_player,
+        strings,
+        sounds,
         super::shell_lan::LanServiceEvent::Players {
             game_id: selected,
             players,

@@ -23,6 +23,7 @@
 //! [`Runner::QuickMatch`]) likewise keeps its lobby, game channel and users
 //! here, with the native mode 1-3 branches of the shared sinks.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 
@@ -31,6 +32,7 @@ use super::service::{self, WolServiceEvent, WolServiceRequest};
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_network_setup as setup;
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::app::{App, AppState, PlatformState};
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::shell::modal::ShellBox;
@@ -54,12 +56,15 @@ use super::{
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::state::FrontendState;
+use crate::ui::shell::controller::DialogController;
+use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
 use crate::render::gpu::GpuContext;
 use crate::ui::wol_login::WolAccountGlobals;
 #[cfg(test)]
@@ -333,8 +338,13 @@ pub(super) fn switching_room(wol: Option<&WolVisit>) -> bool {
 #[must_use]
 pub(super) fn online_request_failed(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     id: u64,
     code: u32,
@@ -347,7 +357,17 @@ pub(super) fn online_request_failed(
         Step::Creating { .. } => WolServiceEvent::Created(Err(code)),
         Step::Watching { .. } => WolServiceEvent::WatchRefused(code),
         Step::Visiting { .. } => {
-            visit_failed(frontend, match_state, process_assets, renderer);
+            visit_failed(
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules,
+                process_assets,
+                strings,
+                renderer,
+            );
             return None;
         }
         _ => WolServiceEvent::Joined(Err(code)),
@@ -712,8 +732,13 @@ fn lobby_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolLobby> {
 /// transcript owns its notice even while the room covers it.
 pub(super) fn watch_list_refresh(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     refresh: WatchListRefresh,
 ) {
@@ -723,8 +748,13 @@ pub(super) fn watch_list_refresh(
         crate::app::shell_lan::append_wol_lobby_chat(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             LanChatLine {
                 text: crate::i18n::tr(key).encode_utf16().collect(),
                 color: u32::MAX,
@@ -738,23 +768,33 @@ fn request(wol: Option<&mut WolVisit>, request: WolServiceRequest) {
     service::request(wol, request);
 }
 
-fn units(process_assets: &ProcessAssets, key: &str) -> Vec<u16> {
-    process_assets.csf_text(key).encode_utf16().collect()
+fn units(strings: &Strings, key: &str) -> Vec<u16> {
+    strings.text(key).encode_utf16().collect()
 }
 
 /// `0x005E2700` with color -1 into the lobby's transcript.
 fn message_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     text: String,
 ) {
     crate::app::shell_lan::append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -764,8 +804,13 @@ fn message_line(
 
 fn echo(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     text: Vec<u16>,
     color: u32,
@@ -773,8 +818,13 @@ fn echo(
     crate::app::shell_lan::append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         LanChatLine { text, color },
     );
 }
@@ -783,16 +833,26 @@ fn echo(
 /// the lobby ([`crate::app::shell_lan::append_room_chat`]).
 fn room_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     text: String,
 ) {
     crate::app::shell_lan::append_room_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color: u32::MAX,
@@ -1140,9 +1200,9 @@ pub(super) fn options_screen(
     gpu: &GpuContext,
     options_profile: &RetailOptionsProfile,
 ) -> (i32, i32) {
-    let profile = options_profile;
-    if profile.screen_width > 0 && profile.screen_height > 0 {
-        (profile.screen_width, profile.screen_height)
+    let (width, height) = options_profile.screen_size();
+    if width > 0 && height > 0 {
+        (width, height)
     } else {
         let (w, h) = shell_layout::shell_screen_size(gpu);
         (w as i32, h as i32)
@@ -1150,9 +1210,9 @@ pub(super) fn options_screen(
 }
 
 /// The `Lob_41_<n>` base names `TXT_LOB_1..8` as this visit shows them.
-pub(crate) fn base_names(wol: Option<&WolVisit>, process_assets: &ProcessAssets) -> [String; 8] {
+pub(crate) fn base_names(wol: Option<&WolVisit>, strings: &Strings) -> [String; 8] {
     let modern = wol.is_some_and(|visit| visit.modern_ui());
-    lobby_base_names(modern, |key| process_assets.csf_text(key))
+    lobby_base_names(modern, |key| strings.text(key))
 }
 
 fn lobby_base_names(modern: bool, text: impl Fn(&str) -> String) -> [String; 8] {
@@ -1164,8 +1224,13 @@ fn lobby_base_names(modern: bool, text: impl Fn(&str) -> String) -> [String; 8] 
 
 /// `0x00780110`'s view of the runner's wait box `0x792BE0(0)`; an open one
 /// only takes the new text.
-fn show_wait(frontend: &mut FrontendState, process_assets: &ProcessAssets, key: &str) {
-    let fresh = service::wait_box(process_assets, key);
+fn show_wait(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    strings: &Strings,
+    key: &str,
+) {
+    let fresh = service::wait_box(strings, key);
     let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
         return;
     };
@@ -1174,36 +1239,35 @@ fn show_wait(frontend: &mut FrontendState, process_assets: &ProcessAssets, key: 
         None => lobby.wait = Some(fresh),
     }
     lobby.ui.release_buttons();
-    frontend
-        .shell_controller
-        .reset_to(crate::ui::wol_shell::WAIT_DIALOG);
+    dialogs.reset_to(crate::ui::wol_shell::WAIT_DIALOG);
 }
 
 /// `0x00792BE0(0)`: only an open box takes the text.
-fn retext_wait(wol: Option<&mut WolVisit>, process_assets: &ProcessAssets, key: &str) {
-    let text = process_assets.csf_text(key);
+fn retext_wait(wol: Option<&mut WolVisit>, strings: &Strings, key: &str) {
+    let text = strings.text(key);
     if let Some(wait) = lobby_mut(wol).and_then(|lobby| lobby.wait.as_mut()) {
         wait.shell_box.body = text;
     }
 }
 
-fn close_wait(frontend: &mut FrontendState) {
+fn close_wait(frontend: &mut FrontendState, dialogs: &mut DialogController) {
     if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
         lobby.wait = None;
     }
     let dialog = runner_dialog(frontend.wol.as_ref());
-    frontend.shell_controller.reset_to(dialog);
+    dialogs.reset_to(dialog);
 }
 
 fn show_box(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    dialogs: &mut DialogController,
+    strings: &Strings,
     key: &str,
     yes_no: bool,
     then: BoxThen,
 ) {
-    let message = service::message_box(process_assets, process_assets.csf_text(key), yes_no);
-    put_box(frontend, message, then);
+    let message = service::message_box(strings, strings.text(key), yes_no);
+    put_box(frontend, dialogs, message, then);
 }
 
 /// Replace the open lobby box's text, for a VERA-specific reason.
@@ -1215,14 +1279,19 @@ pub(super) fn replace_box_body(wol: Option<&mut WolVisit>, body: &str) -> bool {
     true
 }
 
-fn put_box(frontend: &mut FrontendState, message: ShellBox, then: BoxThen) {
+fn put_box(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    message: ShellBox,
+    then: BoxThen,
+) {
     let dialog = message.dialog;
     let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
         return;
     };
     lobby.message = Some((message, then));
     lobby.ui.release_buttons();
-    frontend.shell_controller.reset_to(dialog);
+    dialogs.reset_to(dialog);
 }
 
 /// The runner `0x00787770` entered after the login (`postmatch` false) or
@@ -1266,10 +1335,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     let login = crate::ui::wol_login::DIALOG;
     state.frontend.wol_art.retain(|(id, _)| *id != login);
     state.frontend.shell_route = ShellRoute::WolLobby;
-    state
-        .frontend
-        .shell_controller
-        .reset_to(super::WOL_LOBBY_DIALOG);
+    state.dialogs.reset_to(super::WOL_LOBBY_DIALOG);
     let now = Instant::now();
     let returning = postmatch && state.match_state.session.awaiting_wol_room_return();
     if !returning {
@@ -1307,12 +1373,13 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     ));
     let _ = App::ensure_skirmish_shell_chrome(
         &state.renderer,
-        &mut state.frontend,
+        &mut state.shell_art,
         &state.process_assets,
-        &state.persistence.options_profile,
+        &state.settings,
     );
     super::leaf::open_art(
         &mut state.frontend,
+        &state.shell_layout,
         &state.process_assets,
         &state.renderer,
         DIALOG,
@@ -1325,10 +1392,23 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
             .as_ref()
             .is_some_and(|visit| visit.modern_ui());
         for row in motd_rows(&motd, modern) {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             message_line(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 row,
             );
@@ -1341,11 +1421,24 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         .then(|| setup::agreement::original_files_notice(&state.process_assets))
         .flatten()
     {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             LanChatLine {
                 text: notice.encode_utf16().collect(),
                 color: wol_chat::WARNING_COLOR,
@@ -1354,7 +1447,8 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     }
     show_wait(
         &mut state.frontend,
-        &state.process_assets,
+        &mut state.dialogs,
+        &state.strings,
         "GUI:LoginComplete",
     );
     // 0x00787BC8: the buddy mirror restarts (API+0xDC, 0x0079CE70 outside
@@ -1363,9 +1457,9 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
     request_squad(state.frontend.wol.as_mut(), 0);
     super::buddies::restart(&mut state.frontend);
     if returning {
-        await_room(&mut state.frontend, &state.process_assets);
+        await_room(&mut state.frontend, &mut state.dialogs, &state.strings);
     } else {
-        list_lobbies(&mut state.frontend, &state.process_assets);
+        list_lobbies(&mut state.frontend, &mut state.dialogs, &state.strings);
     }
 }
 
@@ -1383,8 +1477,8 @@ fn motd_rows(motd: &str, modern: bool) -> Vec<String> {
 }
 
 /// The runner's first list (`ListChannels(0, 0)`) behind `TXT_REQ_CHANLIST`.
-fn list_lobbies(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
-    show_wait(frontend, process_assets, "TXT_REQ_CHANLIST");
+fn list_lobbies(frontend: &mut FrontendState, dialogs: &mut DialogController, strings: &Strings) {
+    show_wait(frontend, dialogs, strings, "TXT_REQ_CHANLIST");
     request(
         frontend.wol.as_mut(),
         WolServiceRequest::ListChannels { kind: 0, flags: 0 },
@@ -1394,7 +1488,7 @@ fn list_lobbies(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
 /// VERA: the match came from VERA's own room, which stayed joined. The
 /// lobby gives it back once every player has finished; until then a wait
 /// box shows, whose button gives up the room for the chat lobby.
-fn await_room(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
+fn await_room(frontend: &mut FrontendState, dialogs: &mut DialogController, strings: &Strings) {
     if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
         // MatchSession owns the room return. This list only fills the rows.
         lobby.step = Step::Ready;
@@ -1404,8 +1498,8 @@ fn await_room(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
         frontend.wol.as_mut(),
         WolServiceRequest::ListChannels { kind: 0, flags: 0 },
     );
-    show_wait(frontend, process_assets, "TXT_REQ_CHANLIST");
-    let cancel = process_assets.csf_text("GUI:Cancel");
+    show_wait(frontend, dialogs, strings, "TXT_REQ_CHANLIST");
+    let cancel = strings.text("GUI:Cancel");
     if let Some(wait) = lobby_mut(frontend.wol.as_mut()).and_then(|lobby| lobby.wait.as_mut()) {
         wait.shell_box.body = crate::i18n::tr("VERA:ReturningToRoom");
         wait.shell_box
@@ -1417,12 +1511,30 @@ fn await_room(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
 /// back), so a runner waiting for it goes on to the chat lobby.
 pub(super) fn room_refused(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) {
     if awaiting_room(&match_state.session) {
-        room_not_returned(frontend, match_state, process_assets, renderer, false);
+        room_not_returned(
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            renderer,
+            false,
+        );
     }
 }
 
@@ -1435,8 +1547,14 @@ pub(super) fn awaiting_room(session: &MatchSession) -> bool {
 /// The join itself leaves the room on the lobby if it is still there.
 fn room_not_returned(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     closed: bool,
 ) {
@@ -1454,13 +1572,22 @@ fn room_not_returned(
     if closed {
         message_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             renderer,
             crate::i18n::tr("VERA:GameRoomClosed"),
         );
     }
-    list_lobbies(frontend, process_assets);
+    list_lobbies(frontend, dialogs, strings);
 }
 
 /// VERA: the lobby gave back the room this player stayed in, owner first.
@@ -1489,28 +1616,56 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
         lobby.users_listed(channel, joined.members, sort, rank);
     });
     request_listed(&mut state.frontend, &listed);
-    close_wait(&mut state.frontend);
+    close_wait(&mut state.frontend, &mut state.dialogs);
     let observe = state
         .frontend
         .multiplayer_shell_runtime
         .lan_create_observer();
-    if open_game_room(state, &listed, observe, resume)
-        && let Some(campaign) = campaign
-        && let Err(error) = setup::campaign_room::resume_after_wol_result(
-            state.platform.game_config.as_ref(),
-            &state.renderer,
-            &mut state.frontend,
-            &mut state.match_state,
-            &state.process_assets,
-            *campaign,
-            listed.iter().map(|member| member.name.as_str()),
-        )
-    {
+    if !open_game_room(state, &listed, observe, resume) {
+        return;
+    }
+    let Some(campaign) = campaign else {
+        return;
+    };
+    // After the room's page opened: it decides which rules answer.
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    if let Err(error) = setup::campaign_room::resume_after_wol_result(
+        state.config.game_config(),
+        &state.renderer,
+        &mut state.shell_art,
+        &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
+        &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
+        &state.process_assets,
+        &state.strings,
+        *campaign,
+        listed.iter().map(|member| member.name.as_str()),
+    ) {
         log::warn!("WOL campaign continuation refused: {error:#}");
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         message_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             crate::i18n::tr("VERA:CampaignRoomUnavailable"),
         );
@@ -1568,8 +1723,9 @@ fn open_game_room(
         // its two players.
         if let Some(resume) = resume.filter(|_| !observe)
             && let Err(error) = crate::app::shell_network_setup::resume_cooperative(
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &mut state.frontend,
+                &state.maps,
                 &mut state.match_state.session,
                 &state.process_assets,
                 resume,
@@ -1656,19 +1812,37 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
     // with any box or page open over it.
     let page = visiting(state.frontend.wol.as_ref()).then(|| {
         let shown = lobby(state.frontend.wol.as_ref()).map(|lobby| (lobby.shown, lobby.covered));
-        (std::mem::take(&mut state.frontend.shell_controller), shown)
+        (std::mem::take(&mut state.dialogs), shown)
     });
     let host = open_game_room(state, &listed, observe, None);
     if let (Some(chat), Some(ui)) = (chat, state.frontend.multiplayer_setup.as_mut()) {
         ui.chat = chat;
     }
     if let Some((controller, shown)) = page {
-        crate::app::shell_network_setup::hide_room(&mut state.frontend, &state.match_state);
-        state.frontend.shell_controller = controller;
+        crate::app::shell_network_setup::hide_room(
+            &mut state.frontend,
+            &state.dialogs,
+            &state.shell_layout,
+            &state.match_state,
+        );
+        state.dialogs = controller;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let join = selected_admits(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
         );
         if let (Some(lobby), Some((shown, covered))) =
@@ -1680,18 +1854,44 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
         }
     }
     if let Some(old) = old {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         room_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             crate::i18n::tr_fill("VERA:PlayerLeftRoom", &[("name", &old)]),
         );
     }
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     room_line(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
         if host {
             crate::i18n::tr("VERA:NowHost")
@@ -1701,7 +1901,7 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
     );
 }
 
-fn refill_games(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
+fn refill_games(frontend: &mut FrontendState, maps: &Maps, strings: &Strings) {
     let sort = frontend.wol_lobby_globals.game_sort;
     let Some(lobby) = lobby(frontend.wol.as_ref()) else {
         return;
@@ -1714,11 +1914,11 @@ fn refill_games(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
     );
     // VERA: the modern list tags a room whose exInfo names a co-op
     // campaign's map with the Cooperative mode's name (MPModesMD.ini).
-    let tag = frontend
-        .skirmish_modes
+    let tag = maps
+        .modes()
         .iter()
         .find(|mode| mode.class == crate::skirmish_modes::MpModeClass::Cooperative)
-        .map(|mode| process_assets.csf_text(&mode.ui_name_key));
+        .map(|mode| strings.text(&mode.ui_name_key));
     for row in &mut rows {
         let channel = &lobby.games[row.record];
         if lobby.ui.is_modern() {
@@ -1728,11 +1928,7 @@ fn refill_games(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
                 .and_then(|s| s.map.as_ref())
                 .is_none()
             {
-                scenario_description(
-                    &frontend.scenario_catalog,
-                    process_assets,
-                    &channel.ex_info().scenario,
-                )
+                scenario_description(maps.catalog(), strings, &channel.ex_info().scenario)
             } else {
                 String::new()
             };
@@ -1926,8 +2122,13 @@ pub(super) fn refill_players(frontend: &mut FrontendState) {
 /// the player may not watch says so.
 fn admit_row(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     row: usize,
     observer: bool,
@@ -1951,7 +2152,18 @@ fn admit_row(
         let waitable = !visiting && watch.is_some_and(service::WolMatch::waitable);
         if !watchable && !waitable && show {
             let text = crate::i18n::tr(RUNNING_NOT_WATCHABLE);
-            message_line(frontend, match_state, process_assets, renderer, text);
+            message_line(
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules,
+                process_assets,
+                strings,
+                renderer,
+                text,
+            );
         }
         return (watchable || waitable) && !visiting;
     }
@@ -1974,7 +2186,18 @@ fn admit_row(
         Ok(()) => true,
         Err(key) => {
             if let (true, Some(key)) = (show, key) {
-                admission_refused(frontend, match_state, process_assets, renderer, key);
+                admission_refused(
+                    frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
+                    match_state,
+                    rules,
+                    process_assets,
+                    strings,
+                    renderer,
+                    key,
+                );
             }
             false
         }
@@ -1984,8 +2207,13 @@ fn admit_row(
 /// What a game's refused admission says in the lobby's chat.
 fn admission_refused(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     key: &str,
 ) {
@@ -1995,9 +2223,20 @@ fn admission_refused(
             process_assets,
         )
     } else {
-        process_assets.csf_text(key)
+        strings.text(key)
     };
-    message_line(frontend, match_state, process_assets, renderer, text);
+    message_line(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        renderer,
+        text,
+    );
 }
 
 fn selected_channel(lobby: &WolLobby) -> Option<WolChannel> {
@@ -2035,13 +2274,24 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
     };
     let channel = lobby.lobbies[record].clone();
     state.frontend.wol_lobby_globals.lobby_number = number;
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     let step = join_channel(
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
         &state.platform.window,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
         channel,
         LOBBY_KEY,
         false,
@@ -2051,7 +2301,7 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
         App::apply_step(state, step);
     }
     // 0x00788A30 refills the game list after its join.
-    refill_games(&mut state.frontend, &state.process_assets);
+    refill_games(&mut state.frontend, &state.maps, &state.strings);
     true
 }
 
@@ -2064,10 +2314,17 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
 /// The dialog's slide a game join begins is the returned step.
 #[must_use]
 fn join_channel(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     channel: WolChannel,
@@ -2090,10 +2347,17 @@ fn join_channel(
         );
         if game {
             join_failed_locally(
+                shell_art,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 window,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 renderer,
                 options_profile,
                 true,
@@ -2112,12 +2376,13 @@ fn join_channel(
             },
         };
         request(frontend.wol.as_mut(), WolServiceRequest::LeaveChannel);
-        show_wait(frontend, process_assets, "WOL:LeavingChannel");
+        show_wait(frontend, dialogs, strings, "WOL:LeavingChannel");
         return None;
     }
     send_join(
         frontend,
-        process_assets,
+        dialogs,
+        strings,
         channel,
         key.to_owned(),
         game,
@@ -2130,7 +2395,8 @@ fn join_channel(
 #[must_use]
 fn send_join(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    dialogs: &mut DialogController,
+    strings: &Strings,
     channel: WolChannel,
     key: String,
     game: bool,
@@ -2153,7 +2419,7 @@ fn send_join(
             request: None,
         }
     };
-    show_wait(frontend, process_assets, "TXT_JOINLOB");
+    show_wait(frontend, dialogs, strings, "TXT_JOINLOB");
     request(
         frontend.wol.as_mut(),
         WolServiceRequest::JoinChannel { channel, key },
@@ -2177,10 +2443,15 @@ fn send_join(
 /// the dialog stack). The modern lobby never names its one chat lobby.
 fn left_channel(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     let Some(current) = lobby_mut(frontend.wol.as_mut()).and_then(|lobby| {
         lobby.members.clear();
@@ -2190,7 +2461,7 @@ fn left_channel(
     };
     // 0x785764..0x785788: PlayerLeft in a channel of a nonzero type.
     if current.kind != 0 {
-        setup::play_player_left(frontend, match_state, process_assets, sfx_player);
+        sounds.push(UiSound::PlayerLeft);
     }
     if super::quick_match::mode_active(frontend.wol.as_ref()) {
         return;
@@ -2198,15 +2469,26 @@ fn left_channel(
     let room = match current.lobby_number() {
         Some(_) if modern_lobby(frontend.wol.as_ref()) => return,
         Some(number) => {
-            WolLobbyRow::joined_name(number, &base_names(frontend.wol.as_ref(), process_assets))
+            WolLobbyRow::joined_name(number, &base_names(frontend.wol.as_ref(), strings))
         }
         None => current.name,
     };
     let text = crate::assets::csf_file::format_csf(
-        &process_assets.csf_text("TXT_YOULEFT"),
+        &strings.text("TXT_YOULEFT"),
         &[crate::assets::csf_file::CsfArg::Str(&room)],
     );
-    message_line(frontend, match_state, process_assets, renderer, text);
+    message_line(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        renderer,
+        text,
+    );
 }
 
 /// The Room name VERA's online Create Game starts with; OK with it unchanged
@@ -2255,12 +2537,39 @@ fn setup_channel_left(state: &mut AppState) {
 /// The leave finished (the sink cleared `[0xB77DD0]`) or its 15 s ran out.
 fn leave_finished(state: &mut AppState, left: bool) {
     if left {
+        let mut sounds = UiSounds::default();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         left_channel(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
+            &mut sounds,
+        );
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
+            sounds,
         );
     }
     let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) else {
@@ -2285,7 +2594,8 @@ fn leave_finished(state: &mut AppState, left: bool) {
             if left {
                 let step = send_join(
                     &mut state.frontend,
-                    &state.process_assets,
+                    &mut state.dialogs,
+                    &state.strings,
                     channel,
                     key,
                     game,
@@ -2297,13 +2607,24 @@ fn leave_finished(state: &mut AppState, left: bool) {
             } else {
                 // Still in the channel: 0x00788800 returns 1. The box keeps
                 // flag 1 ([0xB77DC8] only loses 0x40), so it stays open.
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 join_failed_locally(
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     game,
                 );
             }
@@ -2316,11 +2637,12 @@ fn leave_finished(state: &mut AppState, left: bool) {
             observe,
             ranked,
         } => {
-            close_wait(&mut state.frontend);
+            close_wait(&mut state.frontend, &mut state.dialogs);
             send_create(
                 &mut state.frontend,
-                state.platform.game_config.as_ref(),
-                &state.process_assets,
+                &mut state.dialogs,
+                state.config.game_config(),
+                &state.strings,
                 channel,
                 key,
                 observe,
@@ -2328,7 +2650,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
             );
         }
         AfterLeave::Return => {
-            close_wait(&mut state.frontend);
+            close_wait(&mut state.frontend, &mut state.dialogs);
             close_runner(state);
         }
     }
@@ -2337,20 +2659,32 @@ fn leave_finished(state: &mut AppState, left: bool) {
 /// `0x00789960` returned false: every command back, Join as admitted.
 /// The Buddy List runner goes back to its dialog loop.
 fn join_failed_locally(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     game: bool,
 ) {
     if buddy_runner(frontend.wol.as_ref()) {
         super::buddy::stopped(
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             window,
             match_state,
             process_assets,
+            strings,
             renderer,
             options_profile,
         );
@@ -2361,9 +2695,24 @@ fn join_failed_locally(
             lobby.step = Step::Ready;
         }
         if game {
-            super::quick_match::game_joined(frontend, match_state, process_assets, renderer, false);
+            super::quick_match::game_joined(
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets,
+                strings,
+                renderer,
+                false,
+            );
         } else {
-            super::quick_match::lobby_join_failed(frontend, process_assets);
+            super::quick_match::lobby_join_failed(frontend, dialogs, strings);
         }
         return;
     }
@@ -2383,7 +2732,13 @@ fn join_failed_locally(
 /// slide and `WOL_Main` shows the welcome (mode 0), or the online lobby
 /// again for a Quick Match runner that lobby started.
 fn close_runner(state: &mut AppState) {
-    take_visit(&mut state.frontend, &mut state.match_state);
+    take_visit(
+        &mut state.shell_art,
+        &mut state.frontend,
+        &state.shell_layout,
+        &state.maps,
+        &mut state.match_state,
+    );
     let quick_match = quick_match_runner(state.frontend.wol.as_ref());
     if quick_match {
         super::quick_match::runner_closed(state.frontend.wol.as_mut());
@@ -2471,10 +2826,17 @@ pub(crate) fn commit_hide(state: &mut AppState) {
 /// is the returned step.
 #[must_use]
 fn begin_join(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     row: usize,
@@ -2483,8 +2845,13 @@ fn begin_join(
     let observer = frontend.multiplayer_shell_runtime.lan_observer();
     let admitted = admit_row(
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
+        strings,
         renderer,
         row,
         observer,
@@ -2497,20 +2864,43 @@ fn begin_join(
         return None;
     }
     if let Some(match_id) = selected_match(lobby) {
-        begin_watch(frontend, process_assets, match_id);
+        begin_watch(frontend, dialogs, strings, match_id);
         return None;
     }
     if let Some((id, name)) = selected_running_room(lobby) {
-        wait_for_room(frontend, match_state, process_assets, renderer, id, name);
+        wait_for_room(
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+            strings,
+            renderer,
+            id,
+            name,
+        );
         return None;
     }
     let channel = selected_channel(lobby)?;
     lobby.ui.set_commands(false, false, false);
     continue_join(
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         window,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         renderer,
         options_profile,
         channel,
@@ -2546,8 +2936,13 @@ fn selected_running_room(lobby: &WolLobby) -> Option<(String, String)> {
 /// room open again.
 fn wait_for_room(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     id: String,
     name: String,
@@ -2566,9 +2961,20 @@ fn wait_for_room(
         });
         "VERA:NextRoomQueued"
     };
-    refill_games(frontend, process_assets);
+    refill_games(frontend, maps, strings);
     let text = crate::i18n::tr_fill(key, &[("room", &name)]);
-    message_line(frontend, match_state, process_assets, renderer, text);
+    message_line(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        renderer,
+        text,
+    );
 }
 
 /// VERA: the game list shows the room this player waits for open again.
@@ -2576,7 +2982,12 @@ fn wait_for_room(
 /// and the room is joined as Join on its row would; a refusal names the
 /// room, then says why.
 fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
-    let takes_input = input::takes_input(&state.frontend);
+    let takes_input = input::takes_input(
+        &state.frontend,
+        &state.movies,
+        &state.exit,
+        &state.saved_games,
+    );
     let lobby = lobby_mut(state.frontend.wol.as_mut())?;
     let channel = lobby.next_room.as_ref()?.listed(&lobby.games)?.clone();
     if !(takes_input
@@ -2587,23 +2998,49 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
         return None;
     }
     lobby.next_room = None;
-    refill_games(&mut state.frontend, &state.process_assets);
+    refill_games(&mut state.frontend, &state.maps, &state.strings);
     let observer = state.frontend.multiplayer_shell_runtime.lan_observer();
     let context = admission_context(state.frontend.wol.as_ref(), &state.process_assets);
     if let Err(key) = admit(&channel, observer, context) {
         let text = crate::i18n::tr_fill("VERA:NextRoomRefused", &[("room", &channel.name)]);
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         message_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             text,
         );
         if let Some(key) = key {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             admission_refused(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 key,
             );
@@ -2613,13 +3050,24 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
     lobby_mut(state.frontend.wol.as_mut())?
         .ui
         .set_commands(false, false, false);
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     continue_join(
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
         &state.platform.window,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
         channel,
     )
 }
@@ -2628,8 +3076,13 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
 /// [`NEXT_ROOM_GONE`] ends: it closed, or its match ended without it.
 fn check_next_room(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
 ) {
     let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
@@ -2643,13 +3096,29 @@ fn check_next_room(
     }
     let name = lobby.next_room.take().map(|next| next.name);
     let text = crate::i18n::tr_fill("VERA:NextRoomGone", &[("room", &name.unwrap_or_default())]);
-    message_line(frontend, match_state, process_assets, renderer, text);
+    message_line(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        renderer,
+        text,
+    );
 }
 
 /// VERA: Join on a watch row sends the lobby's `watch` for its match
 /// behind the wait box (docs/lobby-protocol.md "Watching"). The player
 /// stays in the chat lobby meanwhile.
-fn begin_watch(frontend: &mut FrontendState, process_assets: &ProcessAssets, match_id: String) {
+fn begin_watch(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    strings: &Strings,
+    match_id: String,
+) {
     let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
         return;
     };
@@ -2660,7 +3129,7 @@ fn begin_watch(frontend: &mut FrontendState, process_assets: &ProcessAssets, mat
         match_id: match_id.clone(),
         request: None,
     };
-    show_wait(frontend, process_assets, "VERA:ContactingOnline");
+    show_wait(frontend, dialogs, strings, "VERA:ContactingOnline");
     request(frontend.wol.as_mut(), WolServiceRequest::Watch { match_id });
 }
 
@@ -2673,7 +3142,11 @@ pub(crate) fn awaits_watch(wol: Option<&WolVisit>, match_id: &str) -> bool {
 /// the wait closes as a joined game's does, and the match loads. A watch
 /// keeps no room, so the lobby comes back after it as after any match.
 /// False when no watch was waiting.
-pub(crate) fn watch_admitted(frontend: &mut FrontendState, session: &mut MatchSession) -> bool {
+pub(crate) fn watch_admitted(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    session: &mut MatchSession,
+) -> bool {
     let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
         return false;
     };
@@ -2681,7 +3154,7 @@ pub(crate) fn watch_admitted(frontend: &mut FrontendState, session: &mut MatchSe
         return false;
     }
     lobby.step = Step::Ready;
-    close_wait(frontend);
+    close_wait(frontend, dialogs);
     session.take_network_room_return();
     true
 }
@@ -2690,7 +3163,8 @@ pub(crate) fn watch_admitted(frontend: &mut FrontendState, session: &mut MatchSe
 /// wait closes, when it is still up, and a box says why.
 pub(crate) fn watch_failed(
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    dialogs: &mut DialogController,
+    strings: &Strings,
     key: &str,
 ) {
     let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
@@ -2698,14 +3172,19 @@ pub(crate) fn watch_failed(
     };
     if matches!(lobby.step, Step::Watching { .. }) {
         lobby.step = Step::Ready;
-        close_wait(frontend);
+        close_wait(frontend, dialogs);
     }
-    show_box(frontend, process_assets, key, false, BoxThen::WatchFailed);
+    show_box(frontend, dialogs, strings, key, false, BoxThen::WatchFailed);
 }
 
 /// VERA: the lobby refused the watch, or it went unanswered: the wait
 /// closes and a box says why.
-fn watch_refused(frontend: &mut FrontendState, process_assets: &ProcessAssets, code: u32) {
+fn watch_refused(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    strings: &Strings,
+    code: u32,
+) {
     let Some(lobby) = lobby_mut(frontend.wol.as_mut()) else {
         return;
     };
@@ -2714,10 +3193,11 @@ fn watch_refused(frontend: &mut FrontendState, process_assets: &ProcessAssets, c
         return;
     }
     lobby.step = Step::Ready;
-    close_wait(frontend);
+    close_wait(frontend, dialogs);
     show_box(
         frontend,
-        process_assets,
+        dialogs,
+        strings,
         watch_refusal_key(code),
         false,
         BoxThen::WatchFailed,
@@ -2739,10 +3219,17 @@ pub(super) fn watch_refusal_key(code: u32) -> &'static str {
 /// the join's slide is the returned step.
 #[must_use]
 fn continue_join(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     channel: WolChannel,
@@ -2756,7 +3243,8 @@ fn continue_join(
         };
         show_box(
             frontend,
-            process_assets,
+            dialogs,
+            strings,
             key,
             true,
             BoxThen::Resolution { channel },
@@ -2770,15 +3258,22 @@ fn continue_join(
             lobby.ui.open_password();
             lobby.joining = Some(channel);
         }
-        frontend.shell_controller.reset_to(PASSWORD_DIALOG);
-        sync(frontend, process_assets, renderer);
+        dialogs.reset_to(PASSWORD_DIALOG);
+        sync(shell_art, frontend, strings, renderer);
         return None;
     }
     join_channel(
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         window,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         renderer,
         options_profile,
         channel,
@@ -2792,12 +3287,20 @@ fn continue_join(
 /// step.
 #[must_use]
 fn answer_resolution(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
-    options_profile: &mut RetailOptionsProfile,
+    settings: &mut RetailOptionsProfile,
     channel: WolChannel,
     yes: bool,
 ) -> Option<ClientStep> {
@@ -2805,41 +3308,61 @@ fn answer_resolution(
     if yes {
         // OptionsClass::WriteToINI 0x5FAD10 with the limited size.
         let (width, height) = limited_screen(limit);
-        options_profile.screen_width = width;
-        options_profile.screen_height = height;
-        crate::app::persistence::options::persist_options_profile(platform, options_profile);
+        settings.accept_resolution_limit(width, height);
+        crate::app::persistence::options::persist_options_profile(config, settings);
     }
     let window = &platform.window;
-    if limit < options_screen(&renderer.gpu, options_profile).0 {
+    if limit < options_screen(&renderer.gpu, settings).0 {
         join_failed_locally(
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             renderer,
-            options_profile,
+            settings,
             true,
         );
         return None;
     }
     if channel.keyed() {
         continue_join(
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             renderer,
-            options_profile,
+            settings,
             channel,
         )
     } else {
         join_channel(
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             renderer,
-            options_profile,
+            settings,
             channel,
             "",
             true,
@@ -2850,6 +3373,7 @@ fn answer_resolution(
 
 /// Android: BACK on a lobby popup, which is its Cancel: the Create Game box
 /// returns to the lobby and a password prompt abandons the join.
+#[cfg(target_os = "android")]
 pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
     let Some((covered, joining)) = lobby(state.frontend.wol.as_ref())
         .map(|lobby| (lobby.covered, lobby.joining.is_some()))
@@ -2864,13 +3388,25 @@ pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
     } else {
         WolPopupAction::CreateCancelled
     };
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     let step = popup_action(
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
         &state.platform,
+        &state.config,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
         action,
     );
     if let Some(step) = step {
@@ -2882,10 +3418,18 @@ pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
 /// A popup's result; a password join's slide is the returned step.
 #[must_use]
 fn popup_action(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     action: WolPopupAction,
@@ -2922,9 +3466,12 @@ fn popup_action(
             let ranked = ranked.unwrap_or(true);
             create_confirmed(
                 frontend,
-                platform.game_config.as_ref(),
+                dialogs,
+                maps,
+                config.game_config(),
                 &match_state.session,
                 process_assets,
+                strings,
                 &renderer.gpu,
                 options_profile,
                 password,
@@ -2941,10 +3488,15 @@ fn popup_action(
                 lobby.ui.close_popup();
             }
             create_ended(
+                shell_art,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 &platform.window,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 options_profile,
             );
@@ -2955,14 +3507,21 @@ fn popup_action(
                 lobby.ui.close_popup();
                 lobby.joining.take()
             });
-            frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
+            dialogs.reset_to(super::WOL_LOBBY_DIALOG);
             match channel {
                 // Spaces become '_' (0x00789AB6).
                 Some(channel) => join_channel(
+                    shell_art,
                     frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
                     &platform.window,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
+                    strings,
                     renderer,
                     options_profile,
                     channel,
@@ -2972,10 +3531,17 @@ fn popup_action(
                 ),
                 None => {
                     join_failed_locally(
+                        shell_art,
                         frontend,
+                        dialogs,
+                        shell_layout,
+                        maps,
                         &platform.window,
                         match_state,
+                        rules_source,
+                        shell_rules,
                         process_assets,
+                        strings,
                         renderer,
                         options_profile,
                         true,
@@ -2989,12 +3555,19 @@ fn popup_action(
                 lobby.ui.close_popup();
                 lobby.joining = None;
             }
-            frontend.shell_controller.reset_to(super::WOL_LOBBY_DIALOG);
+            dialogs.reset_to(super::WOL_LOBBY_DIALOG);
             join_failed_locally(
+                shell_art,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 &platform.window,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 renderer,
                 options_profile,
                 true,
@@ -3007,20 +3580,25 @@ fn popup_action(
 /// `0x0078AC10`'s 0x540 Enter after `0x005EDD00`.
 fn send_chat(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     text: Vec<u16>,
 ) {
     let commands = wol_chat::WolChatCommands {
-        page: units(process_assets, "TXT_PAGE_COMMAND"),
-        reply: units(process_assets, "TXT_REPLY_COMMAND"),
-        reply_short: units(process_assets, "TXT_REPLY_COMMAND_SHORT"),
-        online: units(process_assets, "TXT_ONLINE_COMMAND"),
+        page: units(strings, "TXT_PAGE_COMMAND"),
+        reply: units(strings, "TXT_REPLY_COMMAND"),
+        reply_short: units(strings, "TXT_REPLY_COMMAND_SHORT"),
+        online: units(strings, "TXT_ONLINE_COMMAND"),
     };
     let filters = wol_chat::WolChatFilterCommands {
-        buddy: units(process_assets, "TXT_BUDDY_FILTER"),
-        clan: units(process_assets, "TXT_CLAN_FILTER"),
+        buddy: units(strings, "TXT_BUDDY_FILTER"),
+        clan: units(strings, "TXT_CLAN_FILTER"),
     };
     let last_pager = super::last_pager(frontend.wol.as_ref()).map(str::to_owned);
     let nickname = nickname(&frontend.wol_account);
@@ -3039,11 +3617,16 @@ fn send_chat(
                     live.display_clan
                 }
             };
-            let notice = units(process_assets, filter.notice(on));
+            let notice = units(strings, filter.notice(on));
             echo(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 notice,
                 wol_chat::EMOTE_COLOR,
@@ -3058,8 +3641,19 @@ fn send_chat(
     let in_channel = lobby(frontend.wol.as_ref()).is_some_and(|lobby| lobby.current.is_some());
     let echo_line = match &line {
         WolChatLine::Notice(key) => {
-            let text = process_assets.csf_text(key);
-            message_line(frontend, match_state, process_assets, renderer, text);
+            let text = strings.text(key);
+            message_line(
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules,
+                process_assets,
+                strings,
+                renderer,
+                text,
+            );
             return;
         }
         WolChatLine::Locate { .. } => None,
@@ -3076,8 +3670,19 @@ fn send_chat(
         }
         WolChatLine::Say(text) => {
             if !in_channel {
-                let text = process_assets.csf_text("TXT_NOT_IN_CHAN");
-                message_line(frontend, match_state, process_assets, renderer, text);
+                let text = strings.text("TXT_NOT_IN_CHAN");
+                message_line(
+                    frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
+                    match_state,
+                    rules,
+                    process_assets,
+                    strings,
+                    renderer,
+                    text,
+                );
                 return;
             }
             // 0x0077E1D0 sends privately to the selected users.
@@ -3105,7 +3710,19 @@ fn send_chat(
     };
     request(frontend.wol.as_mut(), chat);
     if let Some((text, color)) = echo_line {
-        echo(frontend, match_state, process_assets, renderer, text, color);
+        echo(
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules,
+            process_assets,
+            strings,
+            renderer,
+            text,
+            color,
+        );
     }
 }
 
@@ -3113,8 +3730,13 @@ fn send_chat(
 /// `TXT_ENTER_MESSAGE`, else `0x0077E300` (private to the selected users).
 fn send_emote(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     text: Vec<u16>,
 ) {
@@ -3123,13 +3745,35 @@ fn send_emote(
     };
     let to = lobby.ui.private_targets();
     if lobby.current.is_none() {
-        let text = process_assets.csf_text("TXT_NOT_IN_CHAN");
-        message_line(frontend, match_state, process_assets, renderer, text);
+        let text = strings.text("TXT_NOT_IN_CHAN");
+        message_line(
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules,
+            process_assets,
+            strings,
+            renderer,
+            text,
+        );
         return;
     }
     if text.is_empty() {
-        let text = process_assets.csf_text("TXT_ENTER_MESSAGE");
-        message_line(frontend, match_state, process_assets, renderer, text);
+        let text = strings.text("TXT_ENTER_MESSAGE");
+        message_line(
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            match_state,
+            rules,
+            process_assets,
+            strings,
+            renderer,
+            text,
+        );
         return;
     }
     let nickname = nickname(&frontend.wol_account);
@@ -3140,8 +3784,13 @@ fn send_emote(
     };
     echo(
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         renderer,
         wol_chat::emote_echo(&nickname, &text),
         color,
@@ -3158,8 +3807,10 @@ fn send_emote(
 /// wide screen, the commands go off and `0xC3` shows over the empty
 /// backdrop.
 pub(super) fn begin_create(
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
-    process_assets: &ProcessAssets,
+    dialogs: &mut DialogController,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -3191,9 +3842,9 @@ pub(super) fn begin_create(
         .is_modern()
         .then_some((room, name.as_str(), ranked, watching));
     lobby.ui.open_create(width, limit, squad, observer, room);
-    frontend.shell_controller.reset_to(CREATE_DIALOG);
+    dialogs.reset_to(CREATE_DIALOG);
     // Its widgets on their layout before it paints.
-    sync(frontend, process_assets, renderer);
+    sync(shell_art, frontend, strings, renderer);
 }
 
 /// A lobby action; a leave or a join's slide is the returned step.
@@ -3201,32 +3852,51 @@ pub(super) fn begin_create(
 pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<ClientStep> {
     match action {
         WolLobbyAction::Create => begin_create(
+            &state.shell_art,
             &mut state.frontend,
-            &state.process_assets,
+            &mut state.dialogs,
+            &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
         ),
         WolLobbyAction::Join => {
             let lobby = lobby(state.frontend.wol.as_ref())?;
             let row = lobby.ui.selected_row(GAMES)?;
             let show = lobby.ui.join_row != Some(row);
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             return begin_join(
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
                 row,
                 show,
             );
         }
         // A visitor's Back goes back to their room.
         WolLobbyAction::Back if visiting(state.frontend.wol.as_ref()) => back_to_room(
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
+            &state.shell_rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
         ),
         WolLobbyAction::Back => {
@@ -3246,7 +3916,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             let globals = &mut state.frontend.wol_lobby_globals;
             if let Some(sort) = toggle_game_sort(control, globals.game_sort) {
                 globals.game_sort = sort;
-                refill_games(&mut state.frontend, &state.process_assets);
+                refill_games(&mut state.frontend, &state.maps, &state.strings);
             }
         }
         WolLobbyAction::PlayerSort(control) => {
@@ -3274,10 +3944,23 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             let lobby = lobby(state.frontend.wol.as_ref())?;
             let name = lobby.ui.game_rows.get(row).map(|row| row.name.clone());
             let show = double || name != lobby.ui.admitted_name;
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             let admitted = admit_row(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 row,
                 observer,
@@ -3286,13 +3969,24 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             let lobby = lobby_mut(state.frontend.wol.as_mut())?;
             lobby.ui.admitted_name = name;
             if double && admitted {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 return begin_join(
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform.window,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
-                    &state.persistence.options_profile,
+                    &state.settings,
                     row,
                     false,
                 );
@@ -3313,20 +4007,50 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             state.frontend.wol_lobby_globals.lobby_number = record.number;
             switch_lobby(state);
         }
-        WolLobbyAction::Chat(text) => send_chat(
-            &mut state.frontend,
-            &state.match_state,
-            &state.process_assets,
-            &state.renderer,
-            text,
-        ),
-        WolLobbyAction::Emote(text) => send_emote(
-            &mut state.frontend,
-            &state.match_state,
-            &state.process_assets,
-            &state.renderer,
-            text,
-        ),
+        WolLobbyAction::Chat(text) => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            send_chat(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                text,
+            )
+        }
+        WolLobbyAction::Emote(text) => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            send_emote(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.match_state,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                text,
+            )
+        }
         WolLobbyAction::ObserverChanged(observer) => state
             .frontend
             .multiplayer_shell_runtime
@@ -3338,9 +4062,12 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                 Box::new(|state: &mut AppState| {
                     crate::app::shell_wol::options::commit_open(
                         &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
                         &state.process_assets,
+                        &state.strings,
                         &state.renderer,
-                        &state.persistence.options_profile,
+                        &state.settings,
                         &state.audio,
                     )
                 }),
@@ -3348,9 +4075,10 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
         }
         WolLobbyAction::Page => super::page::open_page_dialog(
             &mut state.frontend,
+            &mut state.dialogs,
             &mut state.platform,
             &mut state.match_state,
-            &state.process_assets,
+            &state.strings,
             &state.renderer,
             None,
         ),
@@ -3360,26 +4088,47 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             return Some(runner_switch(crate::ui::wol_shell::WolMode::PlayBuddy));
         }
         WolLobbyAction::BackToRoom => back_to_room(
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.platform.window,
             &state.match_state,
+            &state.shell_rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
         ),
         // VERA: the other view's lists and edit take the pointer's place.
         WolLobbyAction::View => {
-            sync(&mut state.frontend, &state.process_assets, &state.renderer);
+            sync(
+                &state.shell_art,
+                &mut state.frontend,
+                &state.strings,
+                &state.renderer,
+            );
             cursor_moved(state);
         }
         // VERA: a shorter list keeps its top row within the rows it shows.
         WolLobbyAction::FilterToggled(control) => {
             state.frontend.wol_lobby_globals.room_filter.toggle(control);
-            refill_games(&mut state.frontend, &state.process_assets);
-            sync(&mut state.frontend, &state.process_assets, &state.renderer);
+            refill_games(&mut state.frontend, &state.maps, &state.strings);
+            sync(
+                &state.shell_art,
+                &mut state.frontend,
+                &state.strings,
+                &state.renderer,
+            );
         }
         WolLobbyAction::SearchChanged => {
-            refill_games(&mut state.frontend, &state.process_assets);
-            sync(&mut state.frontend, &state.process_assets, &state.renderer);
+            refill_games(&mut state.frontend, &state.maps, &state.strings);
+            sync(
+                &state.shell_art,
+                &mut state.frontend,
+                &state.strings,
+                &state.renderer,
+            );
         }
         // VERA: the online page's Quick Match ends the runner as Buddy List
         // does, with return mode 4, and the Quick Match runner follows.
@@ -3392,13 +4141,25 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
             log::warn!("WOL lobby control {control:#x} is not implemented; 0x113 stays");
         }
         WolLobbyAction::Popup(action) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             return popup_action(
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.platform,
+                &state.config,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
                 action,
             );
         }
@@ -3430,17 +4191,22 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
     let lobby = lobby_mut(state.frontend.wol.as_mut())?;
     if let Some((_, then)) = lobby.message.take() {
         let dialog = runner_dialog(state.frontend.wol.as_ref());
-        state.frontend.shell_controller.reset_to(dialog);
+        state.dialogs.reset_to(dialog);
         match then {
             BoxThen::QuickMatch(then) => super::quick_match::box_closed(state, then),
             BoxThen::JoinFailed { close } => join_failed_tail(state, close),
             BoxThen::CreateFailed => create_ended(
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
             ),
             BoxThen::WatchFailed => {
                 if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
@@ -3450,13 +4216,25 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                 }
             }
             BoxThen::Resolution { channel } => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 return answer_resolution(
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.platform,
+                    &state.config,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
-                    &mut state.persistence.options_profile,
+                    &mut state.settings,
                     channel,
                     answer == 0,
                 );
@@ -3465,19 +4243,46 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
             BoxThen::Kicked => {
                 // The next lobby pick moves on, then 0x00785740.
                 state.frontend.wol_lobby_globals.lobby_number += 1;
+                let mut sounds = UiSounds::default();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 left_channel(
                     &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
+                    &state.strings,
                     &state.renderer,
+                    &mut sounds,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
+                    sounds,
                 );
                 if let Some(lobby) = lobby_mut(state.frontend.wol.as_mut()) {
                     lobby.step = Step::Ready;
                 }
                 refill_players(&mut state.frontend);
                 refill_lobbies(state.frontend.wol.as_mut());
-                refill_games(&mut state.frontend, &state.process_assets);
+                refill_games(&mut state.frontend, &state.maps, &state.strings);
             }
         }
         return None;
@@ -3496,21 +4301,38 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
         Step::FindingGame { .. } => {
             request(state.frontend.wol.as_mut(), WolServiceRequest::CancelWait);
             super::buddy::stopped(
+                &mut state.shell_art,
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.platform.window,
                 &mut state.match_state,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
-                &state.persistence.options_profile,
+                &state.settings,
             );
         }
-        _ if returning_to_room => room_not_returned(
-            &mut state.frontend,
-            &mut state.match_state,
-            &state.process_assets,
-            &state.renderer,
-            false,
-        ),
+        _ if returning_to_room => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            room_not_returned(
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                false,
+            )
+        }
         // Event 0: the Quick Match runner's exit.
         _ if lobby.runner == Runner::QuickMatch => {
             request(state.frontend.wol.as_mut(), WolServiceRequest::CancelWait);
@@ -3530,10 +4352,17 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
 /// step.
 #[must_use]
 pub(super) fn poll(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) -> (Option<Instant>, Option<ClientStep>) {
@@ -3564,8 +4393,17 @@ pub(super) fn poll(
         }
         let step = online_request_failed(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             renderer,
             request_id,
             0x8000_4005,
@@ -3580,13 +4418,14 @@ pub(super) fn poll(
             // The Quick Match runner clears its away text and returns 0
             // without a box too (0x0079FD5C..0x0079FD75).
             let buddy = matches!(lobby.runner, Runner::Buddy | Runner::QuickMatch);
-            close_wait(frontend);
+            close_wait(frontend, dialogs);
             if buddy {
                 return (None, Some(ClientStep::Now(Box::new(close_runner))));
             }
             show_box(
                 frontend,
-                process_assets,
+                dialogs,
+                strings,
                 "TXT_CANT_CONNECT",
                 false,
                 BoxThen::Close,
@@ -3595,12 +4434,17 @@ pub(super) fn poll(
         }
         Step::FindingGame { deadline, .. } if now >= deadline => {
             lobby.step = Step::Ready;
-            close_wait(frontend);
+            close_wait(frontend, dialogs);
             super::buddy::stopped(
+                shell_art,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 window,
                 match_state,
                 process_assets,
+                strings,
                 renderer,
                 options_profile,
             );

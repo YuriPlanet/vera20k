@@ -460,8 +460,9 @@ impl Transfers {
         let asset = key.assets[self.resource].clone();
         let host = key.host;
         let local = shared::local_transfer_source(
-            state.platform.game_config.as_ref(),
+            state.config.game_config(),
             &mut state.frontend,
+            &state.maps,
             &state.match_state.session,
             &state.process_assets,
             asset.resource,
@@ -494,9 +495,8 @@ impl Transfers {
             self.queue_job(asset, JobAction::Read(source))?;
         } else {
             let directory = state
-                .platform
-                .game_config
-                .as_ref()
+                .config
+                .game_config()
                 .ok_or_else(|| anyhow!("settings directory missing"))?
                 .paths
                 .settings_dir()
@@ -531,11 +531,21 @@ impl Transfers {
         // A downloaded seed can change selected-mode/RMG rules. Recompute
         // through ProcessAssets before K1/Ready acknowledges the host identity.
         super::verify_setup_agreement(state)?;
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         setup::accept_network_map_source(
             &state.renderer,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
+            &state.strings,
             source,
             key.effective.clone(),
         )?;
@@ -561,8 +571,9 @@ impl Transfers {
                 let key = self.key.as_ref().expect("selected LAN asset");
                 if resource == TransferResource::Preview {
                     let source = shared::local_transfer_source(
-                        state.platform.game_config.as_ref(),
+                        state.config.game_config(),
                         &mut state.frontend,
+                        &state.maps,
                         &state.match_state.session,
                         &state.process_assets,
                         resource,
@@ -586,8 +597,11 @@ impl Transfers {
             {
                 shared::accept_transfer_asset(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.maps,
                     &mut state.match_state.session,
                     &state.process_assets,
                     loaded,
@@ -609,8 +623,11 @@ impl Transfers {
             (Flow::AwaitInstall(expected), IoValue::Installed(loaded)) if *expected == resource => {
                 shared::accept_transfer_asset(
                     &state.platform,
+                    &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &mut state.maps,
                     &mut state.match_state.session,
                     &state.process_assets,
                     loaded,
@@ -988,7 +1005,7 @@ pub(super) fn poll(state: &mut AppState) {
             && maps.key.as_ref().is_none_or(|key| key.scope != scope)
         {
             let generated = shared::host_generated_manifest(
-                state.platform.game_config.as_ref(),
+                state.config.game_config(),
                 &state.frontend.multiplayer_shell_runtime,
                 &state.match_state.session,
             )?;

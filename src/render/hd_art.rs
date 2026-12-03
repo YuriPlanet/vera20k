@@ -109,18 +109,6 @@ pub(crate) fn pack_subdir(name: &str) -> Option<PathBuf> {
     Some(pack_dir()?.join(name))
 }
 
-static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// HD art's state (`render::hd_switch`), set at the start of each frame.
-pub(crate) fn set_active(on: bool) {
-    ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether HD art is on this frame: the sidebar then draws its HD pictures.
-pub(crate) fn sidebar_active() -> bool {
-    ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 fn load_reference_palette(dir: &Path) -> Option<Vec<u8>> {
     let bytes = std::fs::read(dir.join("reference.pal")).ok()?;
     if bytes.len() < 768 {

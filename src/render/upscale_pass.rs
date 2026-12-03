@@ -48,16 +48,21 @@ impl UpscalePass {
     /// for.
     pub fn new(gpu: &GpuContext, geometry: ZoomGeometry) -> Self {
         let surface = ScaledSurface::new(
-            &gpu.device,
+            gpu.device(),
             "Zoom",
-            gpu.surface_format,
+            gpu.surface_format(),
             (geometry.src_width, geometry.src_height),
             None,
         );
-        let shrink =
-            ScaledSurface::new(&gpu.device, "Zoom shrink", gpu.surface_format, (1, 1), None);
+        let shrink = ScaledSurface::new(
+            gpu.device(),
+            "Zoom shrink",
+            gpu.surface_format(),
+            (1, 1),
+            None,
+        );
         let (_composition_depth_texture, composition_depth) =
-            create_depth_target(&gpu.device, "Match composition", geometry.frame_size());
+            create_depth_target(gpu.device(), "Match composition", geometry.frame_size());
         let pass = Self {
             surface,
             shrink,
@@ -79,10 +84,10 @@ impl UpscalePass {
             return;
         }
         self.surface
-            .resize(&gpu.device, (geometry.src_width, geometry.src_height));
+            .resize(gpu.device(), (geometry.src_width, geometry.src_height));
         if geometry.frame_size() != self.geometry.frame_size() {
             (self._composition_depth_texture, self.composition_depth) =
-                create_depth_target(&gpu.device, "Match composition", geometry.frame_size());
+                create_depth_target(gpu.device(), "Match composition", geometry.frame_size());
         }
         self.geometry = geometry;
         self.place(gpu);
@@ -213,14 +218,14 @@ impl UpscalePass {
     fn place(&self, gpu: &GpuContext) {
         let geometry = self.geometry;
         self.surface.place(
-            &gpu.queue,
+            gpu.queue(),
             (geometry.origin.0 as f32, geometry.origin.1 as f32),
             geometry.scale(),
             geometry.is_sharp(),
         );
         // At 100% (the 4:3 bars only) the shrink is a whole-pixel copy.
         self.shrink.place(
-            &gpu.queue,
+            gpu.queue(),
             (0.0, 0.0),
             1.0 / geometry.scale(),
             geometry.percent == 100,

@@ -128,9 +128,25 @@ impl Simulation {
         }
         self.idle_sleep.steady += 1;
         if self.idle_sleep.check {
-            let check = self.steady_check(id);
+            let (expected, hash) = steady_check(
+                &self.substrate.entities,
+                &mut self.idle_sleep,
+                self.session.binary_frame(),
+                id,
+            );
+            let check = self.sleep_check("steady AI", id, expected, hash);
             let outcome = self.object_ai_visit_one_with_effects(id, rules, ctx);
-            self.finish_sleep_check(id, check);
+            let hash_after = check.hashes().then(|| self.state_hash_owners());
+            super::idle_sleep::finish_sleep_check(
+                &self.substrate,
+                &self.interner,
+                &self.session,
+                &self.scenario_rng,
+                &self.main_rng,
+                id,
+                check,
+                hash_after,
+            );
             return outcome;
         }
         // The `+0xC4` step (`0x006FA646`) and the stage clock, the visit's
@@ -225,30 +241,28 @@ fn steady_visit_acts(
                 .is_none_or(|object| house_heals(houses, entity, object, frame, rules)))
 }
 
-impl Simulation {
-    /// Check mode: what steady `id`'s visit must leave. Once a frame, on a
-    /// visit that leaves the stage clock as it is, the state hash too.
-    fn steady_check(&mut self, id: u64) -> super::idle_sleep::SleepCheck {
-        let frame = self.session.binary_frame();
-        let quiet = self.quiet(id);
-        let mut expected = self
-            .substrate
-            .entities
-            .get(id)
-            .expect("a steady object is stored")
-            .clone();
-        expected.settle_sleep(1);
-        let now = frame as i32;
-        let stage = !quiet && expected.native_stage().advances(now);
-        if stage {
-            expected.tick_native_stage(now);
-        }
-        let hash = !stage && self.idle_sleep.steady_hashed != frame.wrapping_add(1);
-        if hash {
-            self.idle_sleep.steady_hashed = frame.wrapping_add(1);
-        }
-        self.sleep_check("steady AI", id, expected, hash)
+/// Check mode: what steady `id`'s visit must leave, and whether its check
+/// compares the state hash too: once a frame, on a visit that leaves the
+/// stage clock as it is.
+fn steady_check(
+    entities: &EntityStore,
+    idle_sleep: &mut IdleSleep,
+    binary_frame: u32,
+    id: u64,
+) -> (GameEntity, bool) {
+    let quiet = entities.is_quiet(id);
+    let mut expected = entities.get(id).expect("a steady object is stored").clone();
+    expected.settle_sleep(1);
+    let now = binary_frame as i32;
+    let stage = !quiet && expected.native_stage().advances(now);
+    if stage {
+        expected.tick_native_stage(now);
     }
+    let hash = !stage && idle_sleep.steady_hashed != binary_frame.wrapping_add(1);
+    if hash {
+        idle_sleep.steady_hashed = binary_frame.wrapping_add(1);
+    }
+    (expected, hash)
 }
 
 /// Whether `id` goes steady: the steady gates and [`ai_rests`] hold for

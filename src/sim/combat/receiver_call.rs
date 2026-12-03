@@ -183,12 +183,22 @@ pub(crate) struct EntityDamageEvent {
     /// Such records are filtered by an armed transaction but cannot arm it.
     /// Airborne and primary-cell records leave this false.
     pub(crate) adjacent_ground_cell_record: bool,
+    /// NPATCH (#2947): this packet is a `Suicide=` weapon firing's self
+    /// destruct. The death arm treats the fired slot as the current numbered
+    /// weapon, so a non-primary suicide weapon still runs the type's
+    /// `DeathWeapon`. False keeps native `CurrentWeaponNumber`.
+    pub(crate) suicide_self: bool,
     pub(crate) damage_writeback: Option<DamageWriteback>,
 }
 
 impl EntityDamageEvent {
     pub(crate) fn with_damage_writeback(mut self, writeback: Option<DamageWriteback>) -> Self {
         self.damage_writeback = writeback;
+        self
+    }
+
+    pub(crate) fn with_suicide_self(mut self, suicide_self: bool) -> Self {
+        self.suicide_self = suicide_self;
         self
     }
 
@@ -213,6 +223,7 @@ impl EntityDamageEvent {
             },
             near_center_ic_isolation_eligible: false,
             adjacent_ground_cell_record: false,
+            suicide_self: false,
             damage_writeback: None,
         }
     }
@@ -236,6 +247,7 @@ impl EntityDamageEvent {
             receiver_flags,
             near_center_ic_isolation_eligible: false,
             adjacent_ground_cell_record: false,
+            suicide_self: false,
             damage_writeback: None,
         }
     }
@@ -613,6 +625,11 @@ pub(super) fn resolve_receive_damage_with_input(
             current_tick as u32,
         )
     });
+    let type_immunity = warhead
+        .zip(target_type)
+        .map_or_else(damage::TypeImmunity::default, |(warhead, target)| {
+            damage::warhead_type_immunity(warhead, target)
+        });
     let gates = damage::ImmunityInputs {
         ignore_defenses: receiver_flags.ignore_defenses,
         attacker_present: event.attacker_id != RAD_NO_ATTACKER,
@@ -628,20 +645,11 @@ pub(super) fn resolve_receive_damage_with_input(
         bunker_blocked,
         // A module's `ImmunityFlags` replaces each gate's native immunity.
         radiation_immune: warhead.is_some_and(|warhead| warhead.radiation)
-            && target.module_immune(
-                Immunity::Radiation,
-                rank_rad || target_type.is_some_and(|object| object.immune_to_radiation),
-            ),
+            && target.module_immune(Immunity::Radiation, rank_rad || type_immunity.radiation),
         psychic_immune: warhead.is_some_and(|warhead| warhead.psychic_damage)
-            && target.module_immune(
-                Immunity::Psychic,
-                rank_psychic || target_type.is_some_and(|object| object.immune_to_psionic_weapons),
-            ),
+            && target.module_immune(Immunity::Psychic, rank_psychic || type_immunity.psychic),
         poison_immune: warhead.is_some_and(|warhead| warhead.poison)
-            && target.module_immune(
-                Immunity::Poison,
-                rank_poison || target_type.is_some_and(|object| object.immune_to_poison),
-            ),
+            && target.module_immune(Immunity::Poison, rank_poison || type_immunity.poison),
         affects_allies: warhead.is_none_or(|warhead| warhead.affects_allies),
         attacker_is_allied,
         ares_house_damage_allowed,

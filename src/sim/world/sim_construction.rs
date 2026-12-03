@@ -372,6 +372,7 @@ impl Simulation {
     // and spread (queue, direction, variant, TIBTRE); the building damage-fire
     // type and start frame; a Smoke system's children's AI
     // (`ParticleSystemStore::system_and_rng_mut`).
+    #[cfg(all(test, tests_sim_world_p_s))]
     pub(crate) fn bridge_rng(&mut self) -> &mut SimRng {
         &mut self.scenario_rng
     } // bridge collapse/debris/explosion

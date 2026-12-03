@@ -78,7 +78,7 @@ pub(crate) enum WidePage {
     LanLobby,
     /// A game room's Create Random Map, and the saved maps over that.
     RoomRandomMap,
-    /// VERA Online's entry chooser and sign-in.
+    /// VERA Online's sign-in.
     OnlineLogin,
     /// Its lobby, both views.
     OnlineLobby,
@@ -207,6 +207,17 @@ impl PlayerPictures {
         first_picture(&self.pages[page as usize], &self.shared, page, load)
     }
 
+    /// Drop every picture cached for the lost device. The folder stays,
+    /// and the next draw reads each page again onto the new device.
+    #[cfg(any(
+        test,
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn forget_device_art(&mut self) {
+        self.pages = Default::default();
+        self.shared = Default::default();
+    }
+
     /// `page`'s own picture alone, read as [`Self::get`] reads it.
     pub(crate) fn own(
         &self,
@@ -291,14 +302,14 @@ impl MovieBackdrop {
         let started = crate::util::time::Instant::now();
         let image = player_picture(folder, name)?;
         let (width, height) = image.dimensions();
-        let limit = gpu.device.limits().max_texture_dimension_2d;
+        let limit = gpu.device().limits().max_texture_dimension_2d;
         if width.max(height) > limit {
             log::warn!("{name} is {width}x{height}; this GPU takes up to {limit}");
             return None;
         }
         let (texture, batch_texture) = batch.create_updatable_texture(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             image.as_raw(),
             width,
             height,
@@ -329,8 +340,8 @@ impl MovieBackdrop {
         let source = (width as usize, height as usize);
         let pixels = blurred(rgba, source, size, brightness);
         let (texture, batch_texture) = batch.create_updatable_texture(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             &pixels,
             size.0 as u32,
             size.1 as u32,
@@ -350,7 +361,7 @@ impl MovieBackdrop {
         let source = (self.source.0 as usize, self.source.1 as usize);
         let pixels = blurred(rgba, source, self.size, self.brightness);
         let (width, height) = (self.size.0 as u32, self.size.1 as u32);
-        gpu.queue.write_texture(
+        gpu.queue().write_texture(
             self.texture.as_image_copy(),
             &pixels,
             wgpu::TexelCopyBufferLayout {
@@ -674,6 +685,22 @@ fn box_blur(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuilt_graphics_drop_the_loaded_pictures_and_keep_the_folder() {
+        let mut pictures = PlayerPictures::new(Some(PathBuf::from("pictures")));
+        // A page already read (here: found missing) and the shared picture.
+        assert!(
+            pictures.pages[WidePage::InGameAllied as usize]
+                .set(None)
+                .is_ok()
+        );
+        assert!(pictures.shared.set(None).is_ok());
+        pictures.forget_device_art();
+        assert!(pictures.pages.iter().all(|page| page.get().is_none()));
+        assert!(pictures.shared.get().is_none());
+        assert_eq!(pictures.folder.as_deref(), Some(Path::new("pictures")));
+    }
 
     #[test]
     fn the_backdrop_covers_its_area_without_changing_the_pictures_shape() {

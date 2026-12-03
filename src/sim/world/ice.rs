@@ -35,6 +35,9 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_content::cell_has_bridge_head;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::sim_map_services::map_size_diamond;
@@ -130,6 +133,14 @@ fn sides(coord: (i16, i16)) -> [(i16, i16); 4] {
 /// 0x520962..0x52096f, UnitClass::AI 0x64e0a0..0x64e0ad).
 pub(super) fn facing_eighth(facing: u16) -> usize {
     ((usize::from(facing >> 12) + 1) >> 1) & 7
+}
+
+/// What an explosion's ice chain ([`explosion_ice`]) leaves
+/// for [`Simulation::finish_explosion_ice`]: its run, and whether the ice
+/// broke.
+pub(crate) struct ExplosionIce {
+    run: IceRun,
+    broke: bool,
 }
 
 /// One ice chain's records, from its caller's clear of the dirty list to
@@ -383,127 +394,130 @@ fn recalc_ice(resolved_terrain: &mut Option<ResolvedTerrainGrid>, run: &mut IceR
     run.zones = true;
 }
 
-impl Simulation {
-    /// Crack_Ice 0x520670: cracked ice breaks (Break_Ice); ice up to the
-    /// last smoothed piece cracks to a random family's 0x10, waits
-    /// `IceSolidifyFrameTime=` frames in the solidify list and plays one of
-    /// `IceCrackSounds=` (a raw Scenario draw modulo their count) at full
-    /// volume, not placed on the map. Returns Break_Ice's result; a crack
-    /// alone returns false.
-    fn crack_ice(
-        &mut self,
-        run: &mut IceRun,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-        cell: (u16, u16),
-        breaker: Option<u64>,
-    ) -> bool {
-        if breaker.is_some_and(|id| {
-            self.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.on_bridge())
-        }) {
-            return false;
-        }
-        let tiles = run.tiles;
-        let coord = (cell.0 as i16, cell.1 as i16);
-        let tile = ice_tile(self.map.resolved_terrain.as_ref(), coord);
-        if tiles.is_cracked(tile) {
-            return self.break_ice(run, rules, effects, cell, breaker);
-        }
-        if !tiles.is_crackable(tile) {
-            return false;
-        }
-        let draw = random_ice_set(&mut self.scenario_rng, tiles);
-        stamp_ice(&mut self.map.resolved_terrain, run, coord, draw + 0x10);
-        update_ice(
-            &mut self.scenario_rng,
-            &mut self.map.resolved_terrain,
+/// Crack_Ice 0x520670: cracked ice breaks (Break_Ice); ice up to the
+/// last smoothed piece cracks to a random family's 0x10, waits
+/// `IceSolidifyFrameTime=` frames in the solidify list and plays one of
+/// `IceCrackSounds=` (a raw Scenario draw modulo their count) at full
+/// volume, not placed on the map. Returns Break_Ice's result; a crack
+/// alone returns false.
+fn crack_ice(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    rng: &mut SimRng,
+    sound_events: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    map: &mut WorldMap,
+    binary_frame: u32,
+    run: &mut IceRun,
+    rules: &RuleSet,
+    cell: (u16, u16),
+    breaker: Option<u64>,
+) -> bool {
+    if breaker.is_some_and(|id| entities.get(id).is_some_and(|entity| entity.on_bridge())) {
+        return false;
+    }
+    let tiles = run.tiles;
+    let coord = (cell.0 as i16, cell.1 as i16);
+    let tile = ice_tile(map.resolved_terrain.as_ref(), coord);
+    if tiles.is_cracked(tile) {
+        return break_ice(
+            entities,
+            call_follow_ups,
+            rng,
+            map,
+            binary_frame,
             run,
-            coord,
+            cell,
+            breaker,
         );
-        recalc_ice_at(&mut self.map.resolved_terrain, run, coord);
-        let frame = (self.session.binary_frame() as i32)
-            .wrapping_add(rules.general.ice.solidify_frame_time);
-        self.map.ice_cracks.push(CrackedIce { cell: coord, frame });
-        let sounds = &rules.general.ice.crack_sounds;
-        if !sounds.is_empty() {
-            let pick = self.scenario_rng.next_u32() % sounds.len() as u32;
-            self.sound_events.emit(SimSoundEvent::VocCentered {
-                sound_id: rules.sound_name(&sounds[pick as usize]),
-            });
-        }
-        false
     }
+    if !tiles.is_crackable(tile) {
+        return false;
+    }
+    let draw = random_ice_set(&mut *rng, tiles);
+    stamp_ice(&mut map.resolved_terrain, run, coord, draw + 0x10);
+    update_ice(&mut *rng, &mut map.resolved_terrain, run, coord);
+    recalc_ice_at(&mut map.resolved_terrain, run, coord);
+    let frame = (binary_frame as i32).wrapping_add(rules.general.ice.solidify_frame_time);
+    map.ice_cracks.push(CrackedIce { cell: coord, frame });
+    let sounds = &rules.general.ice.crack_sounds;
+    if !sounds.is_empty() {
+        let pick = rng.next_u32() % sounds.len() as u32;
+        sound_events.emit(SimSoundEvent::VocCentered {
+            sound_id: rules.sound_name(&sounds[pick as usize]),
+        });
+    }
+    false
+}
 
-    /// Break_Ice 0x520870: the 2x2 footprint from the hit cell, stepping
-    /// along the breaker's facing eighth (table 0x8058e0; an explosion's
-    /// footprint is the hit cell four times), breaks when all four cells
-    /// hold water or ice. Each cell is stamped with a random family's broken
-    /// piece 0x12, then each one's occupants go under. A breaker on a
-    /// bridge breaks nothing.
-    fn break_ice(
-        &mut self,
-        run: &mut IceRun,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-        cell: (u16, u16),
-        breaker: Option<u64>,
-    ) -> bool {
-        let row = match breaker {
-            Some(id) => {
-                let Some(entity) = self.substrate.entities.get(id) else {
-                    return false;
-                };
-                // RESIDUAL: Techno vt+0xBC (0x5870a0) also refuses a unit
-                // off a bridge whose centre stands over three levels above
-                // its coordinate's ground on a bridge cell; OnBridge stands
-                // in for it.
-                if entity.on_bridge() {
-                    return false;
-                }
-                facing_eighth(entity.body_facing_current(self.session.binary_frame()))
+/// Break_Ice 0x520870: the 2x2 footprint from the hit cell, stepping
+/// along the breaker's facing eighth (table 0x8058e0; an explosion's
+/// footprint is the hit cell four times), breaks when all four cells
+/// hold water or ice. Each cell is stamped with a random family's broken
+/// piece 0x12, then each one's occupants go under: the occupant passes
+/// are its last act, so they wait for the caller as
+/// [`CallFollowUp::SinkIce`] notes. A breaker on a bridge breaks
+/// nothing.
+///
+/// [`CallFollowUp::SinkIce`]: crate::sim::world::CallFollowUp::SinkIce
+fn break_ice(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    rng: &mut SimRng,
+    map: &mut WorldMap,
+    binary_frame: u32,
+    run: &mut IceRun,
+    cell: (u16, u16),
+    breaker: Option<u64>,
+) -> bool {
+    let row = match breaker {
+        Some(id) => {
+            let Some(entity) = entities.get(id) else {
+                return false;
+            };
+            // RESIDUAL: Techno vt+0xBC (0x5870a0) also refuses a unit
+            // off a bridge whose centre stands over three levels above
+            // its coordinate's ground on a bridge cell; OnBridge stands
+            // in for it.
+            if entity.on_bridge() {
+                return false;
             }
-            None => 8,
-        };
-        let (dx, dy) = BREAK_STEP[row];
-        let origin = (cell.0 as i16, cell.1 as i16);
-        let footprint: Vec<(i16, i16)> = (0..2i16)
-            .flat_map(|i| {
-                (0..2i16).map(move |j| offset(origin, (i.wrapping_mul(dx), j.wrapping_mul(dy))))
-            })
-            .collect();
-        if !footprint.iter().all(|&coord| {
-            run.tiles
-                .breakable(ice_tile(self.map.resolved_terrain.as_ref(), coord))
-        }) {
-            return false;
+            facing_eighth(entity.body_facing_current(binary_frame))
         }
-        for &coord in &footprint {
-            let draw = random_ice_set(&mut self.scenario_rng, run.tiles);
-            stamp_ice(&mut self.map.resolved_terrain, run, coord, draw + 0x12);
-            update_ice(
-                &mut self.scenario_rng,
-                &mut self.map.resolved_terrain,
-                run,
-                coord,
-            );
-            recalc_ice_at(&mut self.map.resolved_terrain, run, coord);
-        }
-        for &coord in &footprint {
-            self.sink_ice_occupants(rules, effects, coord);
-        }
-        true
+        None => 8,
+    };
+    let (dx, dy) = BREAK_STEP[row];
+    let origin = (cell.0 as i16, cell.1 as i16);
+    let footprint: Vec<(i16, i16)> = (0..2i16)
+        .flat_map(|i| {
+            (0..2i16).map(move |j| offset(origin, (i.wrapping_mul(dx), j.wrapping_mul(dy))))
+        })
+        .collect();
+    if !footprint.iter().all(|&coord| {
+        run.tiles
+            .breakable(ice_tile(map.resolved_terrain.as_ref(), coord))
+    }) {
+        return false;
     }
+    for &coord in &footprint {
+        let draw = random_ice_set(&mut *rng, run.tiles);
+        stamp_ice(&mut map.resolved_terrain, run, coord, draw + 0x12);
+        update_ice(&mut *rng, &mut map.resolved_terrain, run, coord);
+        recalc_ice_at(&mut map.resolved_terrain, run, coord);
+    }
+    for &coord in &footprint {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::SinkIce { cell: coord });
+    }
+    true
+}
 
+impl Simulation {
     /// Break_Ice's occupant pass (0x520b16..0x520cf3) over one cell's
     /// ground objects: infantry and aircraft spring their Tag's events 48
     /// then 29 while alive and are deleted with no kill; another Foot sinks
     /// (Unit+0x1F4, Stun) unless it is amphibious (MovementZone 3, 4 or 5),
     /// which skips it. Each one not skipped leaves a `Wake` anim at its
     /// centre (delay 0, loop 1, flags 0x600).
-    fn sink_ice_occupants(
+    pub(super) fn sink_ice_occupants(
         &mut self,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
@@ -856,12 +870,34 @@ impl Simulation {
         let ice = &rules.general.ice;
         let mut run = IceRun::new(tiles);
         let broke = if weight >= ice.breaking_weight {
-            self.break_ice(&mut run, rules, effects, cell, Some(id))
+            break_ice(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &mut self.scenario_rng,
+                &mut self.map,
+                self.session.binary_frame(),
+                &mut run,
+                cell,
+                Some(id),
+            )
         } else if weight >= ice.cracking_weight {
-            self.crack_ice(&mut run, rules, effects, cell, Some(id))
+            crack_ice(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &mut self.scenario_rng,
+                &mut self.sound_events,
+                &mut self.map,
+                self.session.binary_frame(),
+                &mut run,
+                rules,
+                cell,
+                Some(id),
+            )
         } else {
             return;
         };
+        // Break_Ice's occupant passes, its last act.
+        self.apply_call_follow_ups(rules, effects);
         if broke {
             begin_ice_sinking(
                 &mut self.substrate.entities,
@@ -889,68 +925,125 @@ impl Simulation {
             registry,
         );
     }
+}
 
-    /// Firestorm 2.0 Explosion_Damage 0x4601b4..0x46024f, after the
-    /// warhead's particle system: a `Wall=` or `Fire=` warhead cracks the
-    /// ice of the cell it hits (an explosion breaks cracked ice), unless it
-    /// went off at or above a bridge deck over that cell; Recalc_Ice runs
-    /// when the ice broke.
-    pub(crate) fn explosion_ice(
+/// Firestorm 2.0 Explosion_Damage 0x4601b4..0x46024f, after the
+/// warhead's particle system: a `Wall=` or `Fire=` warhead cracks the
+/// ice of the cell it hits (an explosion breaks cracked ice), unless it
+/// went off at or above a bridge deck over that cell. Break_Ice's
+/// occupant passes wait as notes; the caller applies them, then
+/// [`Self::finish_explosion_ice`] runs Recalc_Ice when the ice broke and
+/// publishes the run, in Explosion_Damage's order.
+pub(crate) fn explosion_ice(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    rng: &mut SimRng,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    map: &mut WorldMap,
+    binary_frame: u32,
+    rules: &RuleSet,
+    warhead: &WarheadType,
+    impact: ProjectileCoord,
+    cell: (u16, u16),
+) -> Option<ExplosionIce> {
+    let tiles = ice_tiles(map.resolved_terrain.as_ref())?;
+    if !warhead.wall && !warhead.fire {
+        return None;
+    }
+    // RESIDUAL: Firestorm tests its cell flag 0x1000 (0x4601d7); the
+    // bridge head flag stands in for it.
+    if cell_has_bridge_head(map.resolved_terrain.as_ref(), cell) {
+        let ground = map.resolved_terrain.as_ref().and_then(|terrain| {
+            let cell = terrain.cell(cell.0, cell.1)?;
+            crate::util::lepton::ground_height_leptons(
+                cell.level,
+                cell.slope_type,
+                impact.x,
+                impact.y,
+            )
+            .ok()
+        });
+        if ground.is_some_and(|ground| {
+            impact.z >= ground + crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+        }) {
+            return None;
+        }
+    }
+    let mut run = IceRun::new(tiles);
+    let broke = crack_ice(
+        entities,
+        call_follow_ups,
+        rng,
+        sounds,
+        map,
+        binary_frame,
+        &mut run,
+        rules,
+        cell,
+        None,
+    );
+    Some(ExplosionIce { run, broke })
+}
+
+impl Simulation {
+    /// The rest of Explosion_Damage's ice chain ([`explosion_ice`])
+    /// once Break_Ice's occupants went under: Recalc_Ice when the ice
+    /// broke, then the run's publication.
+    pub(crate) fn finish_explosion_ice(
         &mut self,
+        ice: ExplosionIce,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-        warhead: &WarheadType,
-        impact: ProjectileCoord,
-        cell: (u16, u16),
     ) {
-        let Some(tiles) = ice_tiles(self.map.resolved_terrain.as_ref()) else {
-            return;
-        };
-        if !warhead.wall && !warhead.fire {
-            return;
-        }
-        // RESIDUAL: Firestorm tests its cell flag 0x1000 (0x4601d7); the
-        // bridge head flag stands in for it.
-        if cell_has_bridge_head(self.map.resolved_terrain.as_ref(), cell) {
-            let ground = self.map.resolved_terrain.as_ref().and_then(|terrain| {
-                let cell = terrain.cell(cell.0, cell.1)?;
-                crate::util::lepton::ground_height_leptons(
-                    cell.level,
-                    cell.slope_type,
-                    impact.x,
-                    impact.y,
-                )
-                .ok()
-            });
-            if ground.is_some_and(|ground| {
-                impact.z >= ground + crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
-            }) {
-                return;
-            }
-        }
-        let mut run = IceRun::new(tiles);
-        if self.crack_ice(&mut run, rules, effects, cell, None) {
-            recalc_ice(&mut self.map.resolved_terrain, &mut run);
-        }
-        publish_ice_run(
+        finish_explosion_ice(
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
             &mut self.navigation_requests,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &mut self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.dynamic_terrain_cells,
-            self.map.bridge_state.as_ref(),
-            &mut self.map.overlay_grid,
+            &mut self.map,
             &mut self.dirty_cells,
-            run,
+            ice,
             rules,
             registry,
-        );
+        )
     }
+}
+
+/// The rest of Explosion_Damage's ice chain ([`explosion_ice`])
+/// once Break_Ice's occupants went under: Recalc_Ice when the ice
+/// broke, then the run's publication.
+pub(crate) fn finish_explosion_ice(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    navigation_requests: &mut crate::sim::world::NavigationRequests,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    ice: ExplosionIce,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let ExplosionIce { mut run, broke } = ice;
+    if broke {
+        recalc_ice(&mut map.resolved_terrain, &mut run);
+    }
+    publish_ice_run(
+        playfield_bounds,
+        entities,
+        interner,
+        &mut *navigation_requests,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        &mut map.dynamic_terrain_cells,
+        map.bridge_state.as_ref(),
+        &mut map.overlay_grid,
+        &mut *dirty_cells,
+        run,
+        rules,
+        registry,
+    );
 }
 
 /// Publish one run: the overlay land each Recalc reset, the path view

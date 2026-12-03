@@ -149,6 +149,7 @@ pub struct ShieldType {
 }
 
 impl ShieldType {
+    #[cfg(feature = "phobos")]
     fn named(name: &str) -> Self {
         Self {
             name: name.to_owned(),
@@ -172,6 +173,7 @@ impl ShieldType {
     }
 
     /// `InitialStrength.Get(Strength)`: the constructor's nullable default.
+    #[cfg(feature = "phobos")]
     pub(crate) fn initial_strength(&self) -> i32 {
         self.initial_strength.unwrap_or(self.strength)
     }
@@ -192,70 +194,87 @@ impl ShieldType {
         self.tint_color.is_some() || self.tint_intensity != 0.0
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn armor(&self) -> &str {
         &self.armor
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn inherit_armor_from_techno(&self) -> bool {
         self.inherit_armor_from_techno
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn inherit_armor_allowed(&self) -> &[String] {
         &self.inherit_armor_allowed
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn inherit_armor_disallowed(&self) -> &[String] {
         &self.inherit_armor_disallowed
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn apply_armor_mult(&self, global: bool) -> bool {
         self.apply_armor_mult.unwrap_or(global)
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn powered(&self) -> bool {
         self.powered
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn respawn(&self) -> f64 {
         self.respawn
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn respawn_rate(&self) -> i32 {
         self.respawn_rate
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn respawn_restart_in_combat(&self) -> bool {
         self.respawn_restart_in_combat
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn respawn_restart_in_combat_delay(&self) -> i32 {
         self.respawn_restart_in_combat_delay
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn respawn_weapon(&self) -> Option<&str> {
         self.respawn_weapon.as_deref()
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn self_healing(&self) -> f64 {
         self.self_healing
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn self_healing_rate(&self) -> i32 {
         self.self_healing_rate
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn self_healing_restart_in_combat(&self) -> bool {
         self.self_healing_restart_in_combat
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn self_healing_restart_in_combat_delay(&self) -> i32 {
         self.self_healing_restart_in_combat_delay
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn absorb_over_damage(&self) -> bool {
         self.absorb_over_damage
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn immune_to_berserk(&self) -> bool {
         self.immune_to_berserk
     }
@@ -266,18 +285,22 @@ impl ShieldType {
         self.immune_to_crit
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn absorb_percent(&self) -> f64 {
         self.absorb_percent
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn pass_percent(&self) -> f64 {
         self.pass_percent
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn received_damage_minimum(&self) -> i32 {
         self.received_damage_minimum
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn received_damage_maximum(&self) -> i32 {
         self.received_damage_maximum
     }
@@ -572,6 +595,7 @@ impl Default for ShieldWarheadRules {
     }
 }
 
+#[cfg(feature = "phobos")]
 impl ShieldWarheadRules {
     /// `WarheadTypeClass::ReadINI`'s shield block, in native order.
     pub(crate) fn from_section(section: &crate::rules::ini_parser::IniSection) -> Self {
@@ -629,12 +653,14 @@ impl ShieldWarheadRules {
     }
 }
 
+#[cfg(feature = "phobos")]
 fn is_none_name(name: &str) -> bool {
     name.is_empty() || name.eq_ignore_ascii_case("none") || name.eq_ignore_ascii_case("<none>")
 }
 
 /// `Vector3D<int>` read: the first three tokens replace the defaults; an
 /// absent key or short list keeps them.
+#[cfg(feature = "phobos")]
 fn read_pip_triplet(
     section: &crate::rules::ini_parser::IniSection,
     key: &str,
@@ -679,6 +705,7 @@ impl Default for ShieldGlobals {
 }
 
 impl ShieldGlobals {
+    #[cfg(feature = "phobos")]
     pub(crate) fn from_ini(ini: &crate::rules::ini_parser::IniFile) -> Self {
         let defaults = Self::default();
         let combat = ini.section_or_empty("CombatDamage");

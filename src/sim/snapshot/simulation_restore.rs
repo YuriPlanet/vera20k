@@ -198,6 +198,13 @@ impl Simulation {
         }
         self.validate_frame_continuation_for_restore()
             .map_err(|reason| SnapshotRestoreError::InvalidFrameContinuation { reason })?;
+        // The save holds the match's speed. Animation delays, building
+        // construction and EVA timing read it as a SpeedNormalize column
+        // (`GameOptions::speed_normalize`), which panics on any other value.
+        let speed = self.session.game_options().game_speed;
+        if !crate::sim::game_options::is_stored_game_speed(speed) {
+            return Err(SnapshotRestoreError::InvalidGameSpeed { speed });
+        }
         if self
             .session
             .observer_houses()

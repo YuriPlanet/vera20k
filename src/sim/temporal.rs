@@ -133,12 +133,14 @@ use crate::sim::combat::gattling::gattling_update;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::movement::teleport_movement::process_teleport;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -419,7 +421,14 @@ impl Simulation {
                             assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
                         }
                         // Wasm module `TargetChanged` (`ext_modules::control`).
-                        self.raise_module_target_changed(rules, effects, firer, before);
+                        if let Some(event) = ModuleEvent::target_changed(
+                            &self.trigger_runtime,
+                            &self.substrate.entities,
+                            firer,
+                            before,
+                        ) {
+                            self.raise_module_event(rules, effects, event);
+                        }
                         Some(bunker)
                     }
                     _ => Some(id),
@@ -656,7 +665,7 @@ impl Simulation {
 /// `0x00465D40`, as on the damage path) notifies its house it is under
 /// attack (`0x0071B0CA`), whose call ends by raising event 6 on that
 /// House's Tags, left for the caller
-/// ([`Self::notify_house_under_attack`]).
+/// ([`notify_house_under_attack`]).
 fn temporal_warp_start_notice(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -749,7 +758,7 @@ fn temporal_warp_start_notice(
 /// `TemporalClass::CanWarpTarget @ 0x0071AE50`: a `Warpable=` type, not
 /// under the Iron Curtain or a Force Shield (vtable `+0x160`), and not a
 /// Unit still standing in its war factory
-/// ([`Self::unit_in_contact_war_factory`]).
+/// ([`unit_in_contact_war_factory`]).
 ///
 /// Installed Ares replaces the body (hook `0x71AE50`,
 /// TechnoExt::CanWarpTarget `1004F300`): the target must also lack the
@@ -1907,7 +1916,14 @@ impl Simulation {
                 // Process even in Limbo. Its71930C..719322 early arm calls the
                 // existing TimerCheck owner; FootAI's later Limbo gate remains.
                 // Native execution: infantry_teleport_prologue.json (Steam gamemd).
-                self.process_teleport(id, rules, ctx);
+                if process_teleport(
+                    &mut self.substrate.entities,
+                    &self.map,
+                    self.session.binary_frame(),
+                    id,
+                ) {
+                    self.teleport_timer_check(id, rules, ctx);
+                }
             }
             if self
                 .substrate

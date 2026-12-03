@@ -10,7 +10,7 @@
 use crate::util::time::Instant;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::app::process_assets::ProcessAssets;
+use crate::app::strings::Strings;
 use crate::map::houses::{HouseColorMap, HouseRoster};
 use crate::map::overlay::TerrainObject;
 use crate::map::terrain::TerrainGrid;
@@ -706,12 +706,12 @@ pub(crate) struct StatusTexts {
 }
 
 impl StatusTexts {
-    pub(crate) fn resolve(process_assets: &ProcessAssets) -> Self {
+    pub(crate) fn resolve(strings: &Strings) -> Self {
         Self {
-            ready: process_assets.csf_label("TXT_READY", "Ready"),
-            hold: process_assets.csf_label("TXT_HOLD", "On Hold"),
-            charging: process_assets.csf_label("TXT_CHARGING", "Charging"),
-            active: process_assets.csf_label("TXT_FIRESTORM_ON", "Firestorm On"),
+            ready: strings.label("TXT_READY", "Ready"),
+            hold: strings.label("TXT_HOLD", "On Hold"),
+            charging: strings.label("TXT_CHARGING", "Charging"),
+            active: strings.label("TXT_FIRESTORM_ON", "Firestorm On"),
         }
     }
 }

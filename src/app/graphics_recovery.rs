@@ -41,8 +41,9 @@ struct PendingArt {
     started: f64,
 }
 
+/// The rebuild's progress on this page (`DeviceLoss`).
 #[derive(Default)]
-struct Recovery {
+pub(super) struct Recovery {
     /// The new device, while the browser makes it.
     device: Option<PendingDevice>,
     /// The match's art, while its sprite atlas is drawn.
@@ -50,10 +51,6 @@ struct Recovery {
     rebuilds: u32,
     /// The launcher has the match: nothing more is tried on this page.
     handed_over: bool,
-}
-
-thread_local! {
-    static RECOVERY: RefCell<Recovery> = RefCell::new(Recovery::default());
 }
 
 enum Step {
@@ -64,6 +61,45 @@ enum Step {
     GiveUp(String),
 }
 
+impl Recovery {
+    /// This pass's step, the context lost for `lost_for` ms.
+    fn next_step(&mut self, lost_for: f64) -> Step {
+        if self.handed_over {
+            return Step::Wait;
+        }
+        if let Some(art) = self.art.take() {
+            return Step::DrawAtlas(art);
+        }
+        if let Some(device) = &self.device {
+            let made = device.borrow_mut().take();
+            return match made {
+                Some(made) => {
+                    self.device = None;
+                    Step::Build(made)
+                }
+                None => Step::Wait,
+            };
+        }
+        if crate::web::graphics_loss::restored() {
+            if self.rebuilds >= MAX_REBUILDS {
+                return Step::GiveUp(format!(
+                    "the WebGL context was lost {} times",
+                    self.rebuilds + 1
+                ));
+            }
+            return Step::RequestDevice;
+        }
+        if lost_for > RESTORE_WAIT_MS {
+            Step::GiveUp(format!(
+                "the browser did not restore the WebGL context in {} s",
+                RESTORE_WAIT_MS / 1000.0
+            ))
+        } else {
+            Step::Wait
+        }
+    }
+}
+
 impl App {
     /// Each event-loop pass: nothing while the graphics work; while they are
     /// lost, wait for the browser to restore the context, make the new
@@ -71,47 +107,13 @@ impl App {
     /// launcher.
     pub(super) fn recover_graphics(state: &mut AppState, event_loop: &ActiveEventLoop) {
         if let Some(fault) = crate::web::graphics_loss::take_fault() {
-            Self::hand_graphics_to_launcher(&fault);
+            Self::hand_graphics_to_launcher(state.device_loss.recovery_mut(), &fault);
             return;
         }
         let Some(lost_for) = crate::web::graphics_loss::lost_for_ms() else {
             return;
         };
-        let step = RECOVERY.with_borrow_mut(|recovery| {
-            if recovery.handed_over {
-                return Step::Wait;
-            }
-            if let Some(art) = recovery.art.take() {
-                return Step::DrawAtlas(art);
-            }
-            if let Some(device) = &recovery.device {
-                let made = device.borrow_mut().take();
-                return match made {
-                    Some(made) => {
-                        recovery.device = None;
-                        Step::Build(made)
-                    }
-                    None => Step::Wait,
-                };
-            }
-            if crate::web::graphics_loss::restored() {
-                if recovery.rebuilds >= MAX_REBUILDS {
-                    return Step::GiveUp(format!(
-                        "the WebGL context was lost {} times",
-                        recovery.rebuilds + 1
-                    ));
-                }
-                return Step::RequestDevice;
-            }
-            if lost_for > RESTORE_WAIT_MS {
-                Step::GiveUp(format!(
-                    "the browser did not restore the WebGL context in {} s",
-                    RESTORE_WAIT_MS / 1000.0
-                ))
-            } else {
-                Step::Wait
-            }
-        });
+        let step = state.device_loss.recovery_mut().next_step(lost_for);
         match step {
             Step::Wait => {}
             Step::RequestDevice => {
@@ -124,10 +126,13 @@ impl App {
                     *slot.borrow_mut() = Some(made);
                     window.request_redraw();
                 });
-                RECOVERY.with_borrow_mut(|recovery| recovery.device = Some(pending));
+                state.device_loss.recovery_mut().device = Some(pending);
             }
             Step::Build(Err(error)) => {
-                Self::hand_graphics_to_launcher(&format!("no new graphics device: {error:#}"));
+                Self::hand_graphics_to_launcher(
+                    state.device_loss.recovery_mut(),
+                    &format!("no new graphics device: {error:#}"),
+                );
             }
             Step::Build(Ok(gpu)) => {
                 // Lost again while the device was made: wait for the next restore.
@@ -136,11 +141,12 @@ impl App {
                     return;
                 }
                 match Self::start_rebuild(state, gpu) {
-                    Ok(Some(art)) => RECOVERY.with_borrow_mut(|recovery| recovery.art = Some(art)),
+                    Ok(Some(art)) => state.device_loss.recovery_mut().art = Some(art),
                     Ok(None) => Self::finish_rebuild(state, js_sys::Date::now()),
-                    Err(error) => Self::hand_graphics_to_launcher(&format!(
-                        "the graphics could not be built again: {error:#}"
-                    )),
+                    Err(error) => Self::hand_graphics_to_launcher(
+                        state.device_loss.recovery_mut(),
+                        &format!("the graphics could not be built again: {error:#}"),
+                    ),
                 }
             }
             Step::DrawAtlas(mut art) => {
@@ -155,33 +161,35 @@ impl App {
                 {
                     Ok(false) => {
                         state.renderer.gpu.window().request_redraw();
-                        RECOVERY.with_borrow_mut(|recovery| recovery.art = Some(art));
+                        state.device_loss.recovery_mut().art = Some(art);
                     }
                     Ok(true) => {
                         let started = art.started;
                         match Self::install_match_art(state, art) {
                             Ok(()) => Self::finish_rebuild(state, started),
-                            Err(error) => Self::hand_graphics_to_launcher(&format!(
-                                "the match's art could not be built again: {error:#}"
-                            )),
+                            Err(error) => Self::hand_graphics_to_launcher(
+                                state.device_loss.recovery_mut(),
+                                &format!("the match's art could not be built again: {error:#}"),
+                            ),
                         }
                     }
-                    Err(error) => Self::hand_graphics_to_launcher(&format!(
-                        "the sprite atlas could not be drawn again: {error:#}"
-                    )),
+                    Err(error) => Self::hand_graphics_to_launcher(
+                        state.device_loss.recovery_mut(),
+                        &format!("the sprite atlas could not be drawn again: {error:#}"),
+                    ),
                 }
             }
-            Step::GiveUp(reason) => Self::hand_graphics_to_launcher(&reason),
+            Step::GiveUp(reason) => {
+                Self::hand_graphics_to_launcher(state.device_loss.recovery_mut(), &reason)
+            }
         }
     }
 
     /// The launcher reloads the page and returns to the match; until then
     /// the match runs on undrawn, still in its network game.
-    fn hand_graphics_to_launcher(reason: &str) {
-        let first = RECOVERY.with_borrow_mut(|recovery| {
-            recovery.art = None;
-            !std::mem::replace(&mut recovery.handed_over, true)
-        });
+    fn hand_graphics_to_launcher(recovery: &mut Recovery, reason: &str) {
+        recovery.art = None;
+        let first = !std::mem::replace(&mut recovery.handed_over, true);
         if first {
             log::error!("Graphics lost for good ({reason}); the launcher reloads the page");
             crate::web::graphics_lost(reason);
@@ -194,10 +202,9 @@ impl App {
             return;
         }
         crate::web::graphics_loss::rebuilt();
-        let rebuilds = RECOVERY.with_borrow_mut(|recovery| {
-            recovery.rebuilds += 1;
-            recovery.rebuilds
-        });
+        let recovery = state.device_loss.recovery_mut();
+        recovery.rebuilds += 1;
+        let rebuilds = recovery.rebuilds;
         log::info!(
             "Graphics built again on a new device in {:.0} ms (rebuild {rebuilds} of this page)",
             js_sys::Date::now() - started
@@ -210,10 +217,10 @@ impl App {
     /// atlas, which the next passes draw. `None` when no match is shown.
     fn start_rebuild(state: &mut AppState, gpu: GpuContext) -> anyhow::Result<Option<PendingArt>> {
         let started = js_sys::Date::now();
-        if state.frontend.loading_session.is_some() {
+        if state.loading.is_loading() {
             anyhow::bail!("lost while a match was loading");
         }
-        if state.frontend.fullscreen_movie.is_some() || state.frontend.startup_splash.is_some() {
+        if state.movie_player.is_playing() || state.startup.shows_splash() {
             anyhow::bail!("lost while a movie played");
         }
         // What outlives the old device: the radar's alerts and its housing.
@@ -235,14 +242,14 @@ impl App {
             .and_then(crate::render::shell_ui_style_assets::load_game_font);
         let bit_font = match fnt.as_ref() {
             Some(fnt) => crate::render::bit_font::BitFont::from_fnt(
-                &gpu.device,
-                &gpu.queue,
+                gpu.device(),
+                gpu.queue(),
                 &parts.batch_renderer,
                 fnt,
             ),
             None => crate::render::bit_font::BitFont::without_fnt(
-                &gpu.device,
-                &gpu.queue,
+                gpu.device(),
+                gpu.queue(),
                 &parts.batch_renderer,
             ),
         };
@@ -259,16 +266,8 @@ impl App {
             bit_font,
             outcome_banner_art,
         );
-        Self::sync_present_mode(
-            &state.platform,
-            &mut state.renderer.gpu,
-            &state.persistence.options_profile,
-        );
-        Self::sync_zoom_pass(
-            &state.platform,
-            &mut state.renderer,
-            &state.persistence.options_profile,
-        );
+        Self::sync_present_mode(&state.platform, &mut state.renderer.gpu, &state.settings);
+        Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);
 
         if state.match_state.sim_runtime.runtime().is_none()
             || state.match_state.match_presentation.terrain_grid.is_none()
@@ -299,24 +298,28 @@ impl App {
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
-            &state.persistence,
+            &state.settings,
         );
     }
 
     /// Drop what holds the old device's resources outside the renderer
     /// owner. The shells' art is built again by the screen that shows it.
     fn drop_device_art(state: &mut AppState) {
+        state.shell_art.drop_device_art();
         let frontend = &mut state.frontend;
-        frontend.skirmish_shell_chrome = None;
-        frontend.main_menu_shell_chrome = None;
         crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(frontend);
         frontend.campaign_art = None;
         frontend.wol_art.clear();
         frontend.score_art = None;
         frontend.campaign_score_art = None;
-        frontend.skirmish_preview_texture = None;
         let presentation = &mut state.match_state.match_presentation;
         presentation.atlas_growth.cancel();
         presentation.atlas_check = Default::default();
@@ -377,15 +380,8 @@ impl App {
             presentation.sw_sidebar_art = built.sw_sidebar_art;
         }
         // The scenario's own GAME.FNT, as the world's install chose it.
-        if let Some(fnt) = &built.fnt_file
-            && !state.renderer.bit_font.is_built_from(fnt)
-        {
-            state.renderer.bit_font = crate::render::bit_font::BitFont::from_fnt(
-                &state.renderer.gpu.device,
-                &state.renderer.gpu.queue,
-                &state.renderer.batch_renderer,
-                fnt,
-            );
+        if let Some(fnt) = &built.fnt_file {
+            state.renderer.use_game_font(fnt);
         }
         // The radar housing comes back as a load restores it, silent.
         presentation.loaded_radar_housing = radar_housing;
@@ -405,12 +401,19 @@ impl App {
             ));
         state.match_state.match_presentation.beacon_art = built_with::build_beacon_art(
             &state.renderer,
-            &state.frontend,
             &state.match_state,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
             &state.process_assets,
         );
         state.match_state.match_presentation.shroud_buffer = built_with::build_shroud_buffer(
-            &state.platform,
+            &state.config,
             &state.renderer,
             &state.frontend,
             &state.match_state,

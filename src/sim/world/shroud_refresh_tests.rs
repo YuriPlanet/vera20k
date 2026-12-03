@@ -276,7 +276,10 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
         }
         assert_eq!(rng_hashes(&sim), row["rng_before"], "{}", input["name"]);
         let ((returned, trace), draws) = crate::sim::rng::trace_draws(|| {
-            trace_reveal_calls(|| sim.trigger_conceal_at_waypoint(7, UninitContext::new(&rules)))
+            // Action 101 at waypoint 7, through the production action.
+            trace_reveal_calls(|| {
+                sim.run_trigger_action_for_test(101, "7", &rules, &mut FrameEffects::default())
+            })
         });
         assert_eq!(returned, row["result"] == 1, "{}", input["name"]);
         let expected_walk: Vec<_> = row["conceal_probes"]

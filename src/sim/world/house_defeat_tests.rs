@@ -19,6 +19,8 @@ use crate::sim::world::house_defeat::request_player_outcome;
 use crate::sim::world::lifecycle::install_watcher;
 use crate::sim::world::shroud_refresh::reveal_entire_map;
 use crate::sim::world::sim_state_access::install_session_admission;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 use crate::sim::world::{PlayerOutcomeRequest, Simulation};
 use crate::util::save_codec;
 
@@ -575,9 +577,24 @@ fn ares_normal_defeat_gate_matches_executed_object_array_controls() {
                 } else {
                     "house1"
                 };
-                let id = sim
-                    .spawn_object_limbo_at_height(kind, owner, 10, 10, 0, 0, &rules)
-                    .unwrap();
+                let id = spawn_object_limbo_at_height(
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.session,
+                    &sim.object_placement_scope,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.houses,
+                    &mut sim.planning,
+                    kind,
+                    owner,
+                    10,
+                    10,
+                    0,
+                    0,
+                    &rules,
+                )
+                .unwrap();
                 let entity = sim.substrate.entities.get_mut(id).unwrap();
                 entity
                     .lifecycle

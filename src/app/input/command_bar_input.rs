@@ -5,12 +5,19 @@ use super::*;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, play_ui_sounds};
+use crate::ui::shell::controller::DialogController;
 
 /// Where the command bar's twelve buttons take the pointer, in frame pixels
 /// (none: no button), and the thumb's id.
@@ -36,14 +43,16 @@ pub(crate) fn places(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    persistence: &PersistenceState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
 ) -> CommandBarPlaces {
     let layout = crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
         platform,
         renderer,
         frontend,
         match_state,
-        persistence,
+        rules,
+        settings,
     );
     let closed = match_state
         .match_presentation
@@ -54,7 +63,7 @@ pub(crate) fn places(
         closed,
         crate::app::state::sidebar_frame(
             platform,
-            persistence,
+            settings,
             renderer,
             &frontend.screen,
             &match_state.match_presentation.sidebar_layout_spec,
@@ -160,13 +169,22 @@ pub(crate) fn tooltips(places: &CommandBarPlaces) -> Vec<(u16, Rect, &'static st
 /// A command-bar button fired: `id` its result id; false when it is none.
 pub(super) fn apply(
     platform: &mut PlatformState,
+    config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
     match_state: &mut MatchState,
-    process_assets: &mut ProcessAssets,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &mut PersistenceState,
+    persistence: &PersistenceState,
+    settings: &mut RetailOptionsProfile,
     id: u16,
     right: bool,
 ) -> bool {
@@ -187,18 +205,20 @@ pub(super) fn apply(
         // 6D0860/6D091A call750920 with Rules+198/+194, even when the
         // existing bar state already matches. Programmatic6D1610/6D1660
         // remain separate soundless paths. Reuse the fixed catalog/player.
-        crate::app::App::play_shell_rules_sound(
-            frontend,
-            match_state,
-            process_assets,
+        let sound = if opening {
+            UiSound::GuiOpen
+        } else {
+            UiSound::GuiClose
+        };
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
             &mut audio.sfx_player,
-            |rules| {
-                if opening {
-                    rules.general.gui_open_sound()
-                } else {
-                    rules.general.gui_close_sound()
-                }
-            },
+            sound.into(),
         );
         match_state
             .match_presentation
@@ -213,13 +233,22 @@ pub(super) fn apply(
     // owners retain gameplay authority.
     crate::app::input::dispatch::dispatch_command_bar(
         platform,
+        config,
         renderer,
         diag,
+        shell_art,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        strings,
         audio,
         persistence,
+        settings,
         (id - 0xD6) as usize,
         right,
     );

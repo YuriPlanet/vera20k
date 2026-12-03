@@ -23,6 +23,7 @@ use crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder;
 use crate::app::presentation::render_pose::RenderPose;
 use crate::map::entities::EntityCategory;
 use crate::render::draw_state::ObserverDrawContext;
+use crate::render::locomotor_visual::HighTerrainLift;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::runtime::SimRuntime;
@@ -48,6 +49,9 @@ pub(crate) struct Capture<'a> {
     /// Whether the match has status templates, which read the amounts
     /// ([`StatusFacts`]).
     pub(crate) status_amounts: bool,
+    /// Where buildings on high terrain are placed
+    /// ([`PresentationFrame::high_terrain_lift`]).
+    pub(crate) high_terrain: HighTerrainLift,
     /// The capture's isolated query of the live map: a miss stamps its own
     /// dummy, not the simulation's.
     pub(crate) cells: Option<crate::map::resolved_terrain::NativeCellQuery<'a>>,
@@ -266,6 +270,7 @@ struct Answers {
     is_fully_deployed: bool,
     unit_deploying: bool,
     current_turret_index: i32,
+    #[cfg(feature = "phobos")]
     current_weapon_number: i32,
     is_falling_down: bool,
     is_warped_out: bool,
@@ -297,6 +302,7 @@ impl Answers {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
             current_turret_index: entity.current_turret_index(),
+            #[cfg(feature = "phobos")]
             current_weapon_number: entity.current_weapon_number(),
             is_falling_down: entity.is_falling_down(),
             is_warped_out: entity.is_warped_out(),
@@ -718,7 +724,7 @@ impl Seen {
 
 impl ObjectRecord {
     fn capture(entity: &GameEntity, at: &Capture<'_>) -> Self {
-        let pose = RenderPose::read(entity, at.binary_frame);
+        let pose = RenderPose::read(entity, at.binary_frame, at.high_terrain);
         let answers = Answers::of(entity);
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.
@@ -894,6 +900,7 @@ impl ObjectRecord {
         self.answers.current_turret_index
     }
 
+    #[cfg(feature = "phobos")]
     pub(crate) fn current_weapon_number(&self) -> i32 {
         self.answers.current_weapon_number
     }
@@ -946,10 +953,6 @@ impl ObjectRecord {
         self.answers.has_airstrike_marker
     }
 
-    pub(crate) fn building_cloak_stage(&self) -> u8 {
-        self.answers.building_cloak_stage
-    }
-
     pub(crate) fn driver_killed(&self) -> bool {
         self.answers.driver_killed
     }
@@ -966,11 +969,6 @@ impl ObjectRecord {
     /// vt+0x37C IsUnderEMP ([`GameEntity::is_under_emp`]).
     pub(crate) fn is_under_emp(&self) -> bool {
         self.answers.is_under_emp
-    }
-
-    /// `GameEntity::voxel_recoil`, which the pose holds.
-    pub(crate) fn voxel_recoil(&self) -> ([f32; 2], bool) {
-        self.pose.recoil
     }
 
     #[cfg(feature = "phobos")]
@@ -1434,7 +1432,7 @@ impl Listed {
 }
 
 /// Every stored object's record, for one world state and local player.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct PresentationFrame {
     /// In ascending stable-id order.
     objects: Vec<ObjectRecord>,
@@ -1477,6 +1475,9 @@ pub(crate) struct PresentationFrame {
     pub(crate) scene: crate::app::presentation::frame_scene::SceneFrame,
     /// Whether the current house has psychic detection sites.
     pub(crate) psychic_detection: bool,
+    /// Where the records' buildings on high terrain were placed
+    /// ([`Self::high_terrain_lift`]).
+    high_terrain: HighTerrainLift,
 }
 
 impl PresentationFrame {
@@ -1488,7 +1489,8 @@ impl PresentationFrame {
 
     /// The records of `runtime`'s objects, as its local player (the
     /// scenario's current house) sees them, with the sidebar's answers for
-    /// `sidebar_types`.
+    /// `sidebar_types`, placing buildings as gamemd draws them.
+    #[cfg(test)]
     pub(crate) fn capture(
         runtime: &SimRuntime,
         sidebar_types: &crate::app::sidebar_projection::SidebarTypes,
@@ -1500,16 +1502,21 @@ impl PresentationFrame {
             status_rows,
             &LocalLooks::new(),
             false,
+            HighTerrainLift::Native,
         )
     }
 
-    /// [`Self::capture`] with the client modules' local looks of objects.
+    /// The records of `runtime`'s objects, as its local player (the
+    /// scenario's current house) sees them, with the sidebar's answers for
+    /// `sidebar_types` and the client modules' local looks of objects. Its
+    /// buildings on high terrain are placed as `high_terrain` says.
     pub(crate) fn capture_with_looks(
         runtime: &SimRuntime,
         sidebar_types: &crate::app::sidebar_projection::SidebarTypes,
         status_rows: bool,
         local_looks: &LocalLooks,
         status_amounts: bool,
+        high_terrain: HighTerrainLift,
     ) -> Self {
         let sim = &runtime.simulation;
         let observer_id = sim.session().current_house();
@@ -1524,6 +1531,7 @@ impl PresentationFrame {
             status_rows,
             local_looks,
             status_amounts,
+            high_terrain,
             cells: sim
                 .resolved_terrain()
                 .map(crate::map::resolved_terrain::NativeCellQuery::isolated),
@@ -1601,6 +1609,7 @@ impl PresentationFrame {
             control_groups,
             scene,
             psychic_detection,
+            high_terrain,
         }
     }
 
@@ -1639,6 +1648,13 @@ impl PresentationFrame {
     /// draw of it.
     pub(crate) fn display_order(&self) -> &NativeDisplayOrder {
         &self.display_order
+    }
+
+    /// Where this frame placed its buildings on high terrain (`[graphics]
+    /// high_terrain_building_lift`, `SimHost`'s from the config): what every
+    /// draw placed against the frame's records places them with.
+    pub(crate) fn high_terrain_lift(&self) -> HighTerrainLift {
+        self.high_terrain
     }
 
     /// `Simulation::anim_absolute_coord` of anim `id`.

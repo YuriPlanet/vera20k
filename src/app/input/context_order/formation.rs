@@ -8,10 +8,10 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner;
 use crate::app::input::dispatch::selected_stable_ids_in_order;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::CommandEnvelope;
@@ -39,13 +39,16 @@ fn formation_units(
 
 /// How many of the selection's units a VERA formation line or block would
 /// order: one dot each.
-pub(crate) fn formation_unit_count(frontend: &FrontendState, match_state: &MatchState) -> usize {
+pub(crate) fn formation_unit_count(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> usize {
     let Some(rt) = match_state.sim_runtime.runtime() else {
         return 0;
     };
     let current_objects = selected_stable_ids_in_order(
         Some(&rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -101,9 +104,11 @@ pub(crate) fn queue_formation_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     path: &crate::app::input::formation_line::FormationPath,
 ) -> bool {
     let order_mode = match_state.input.queued_order_mode;
@@ -112,7 +117,7 @@ pub(crate) fn queue_formation_line(
     };
     let current_objects = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -193,9 +198,11 @@ pub(crate) fn queue_formation_line(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         queued,
         current_objects.first().copied(),
         false,
@@ -222,13 +229,15 @@ pub(crate) fn toggle_formation_lock(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     let current_objects = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -260,9 +269,11 @@ pub(crate) fn toggle_formation_lock(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         locked,
         units.len(),
     );

@@ -57,8 +57,9 @@ pub(crate) fn catching_up(
 /// view ([`next_view`]). False for any other key.
 pub(crate) fn key(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
     code: KeyCode,
     pressed: bool,
@@ -75,7 +76,7 @@ pub(crate) fn key(
         }
         KeyCode::Tab => {
             if pressed && !repeat {
-                follow_next(platform, frontend, match_state, sfx_player);
+                follow_next(platform, match_state, rules_source, shell_rules, sfx_player);
             }
             true
         }
@@ -95,7 +96,9 @@ pub(crate) fn mouse(
     renderer: &mut crate::app::renderer_state::RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     button: MouseButton,
     pressed: bool,
 ) {
@@ -112,7 +115,8 @@ pub(crate) fn mouse(
         renderer,
         frontend,
         match_state,
-        persistence,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
     ) {
         if matches!(button, MouseButton::Left | MouseButton::Right) {
             crate::app::input::radar::centre_view_at_cursor(
@@ -120,7 +124,9 @@ pub(crate) fn mouse(
                 renderer,
                 frontend,
                 match_state,
-                persistence,
+                rules_source,
+                shell_rules,
+                settings,
             );
         }
         return;
@@ -132,7 +138,7 @@ pub(crate) fn mouse(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             ) && match_state.input.tactical_mouse.press_may_arm() =>
         {
             let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
@@ -144,7 +150,7 @@ pub(crate) fn mouse(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
+                settings,
             );
         }
         _ => {}
@@ -165,8 +171,9 @@ enum View {
 /// ([`show_sight`]).
 fn follow_next(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
 ) {
     let Some(next) = match_state
@@ -176,7 +183,14 @@ fn follow_next(
     else {
         return;
     };
-    switch_view(platform, frontend, match_state, sfx_player, next);
+    switch_view(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        sfx_player,
+        next,
+    );
 }
 
 /// A launcher's watcher (docs/spawn.md "Watching") is none of the players: it
@@ -184,11 +198,19 @@ fn follow_next(
 /// the last player, and Tab goes on from there.
 pub(crate) fn begin_on_observers_view(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
 ) {
-    switch_view(platform, frontend, match_state, sfx_player, View::Observer);
+    switch_view(
+        platform,
+        match_state,
+        rules_source,
+        shell_rules,
+        sfx_player,
+        View::Observer,
+    );
     log::info!(
         "Watching from the observer's view: whole map {}",
         whole_map(match_state)
@@ -197,8 +219,9 @@ pub(crate) fn begin_on_observers_view(
 
 fn switch_view(
     platform: &PlatformState,
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<SfxPlayer>,
     next: View,
 ) {
@@ -219,7 +242,10 @@ fn switch_view(
     show_sight(match_state);
     // No House update reports the radar of the House now followed: its
     // housing opens or closes to that House's as a change there would.
-    let available = crate::app::presentation::building_anim::local_has_radar(frontend, match_state);
+    let available = crate::app::presentation::building_anim::local_has_radar(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     crate::app::presentation::building_anim::set_local_tactical_radar(
         match_state,
         sfx_player,

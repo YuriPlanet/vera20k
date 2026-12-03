@@ -115,7 +115,9 @@ fn to_native_rect(rect: TextRect, scale: f32) -> TextRect {
 
 /// How far `text` squeezes to fit `native` (VERA's own; see the module doc).
 fn squeeze(font: &BitFont, text: &str, native: TextRect, flags: ShellAlign) -> Fit {
-    if flags.contains(ShellAlign::SINGLE_LINE) {
+    if flags.contains(ShellAlign::NATURAL_WRAP) {
+        Fit::NONE
+    } else if flags.contains(ShellAlign::SINGLE_LINE) {
         font.fit_line(text, native.w)
     } else if flags.contains(ShellAlign::PANEL_FACE) {
         let face = font.fit_line(text, native.w.min(RIGHT_PANEL_FACE_W));
@@ -179,6 +181,7 @@ fn layout_in_rect(
         };
     }
     let single_line = flags.contains(ShellAlign::SINGLE_LINE);
+    let natural_wrap = flags.contains(ShellAlign::NATURAL_WRAP);
     let text = if single_line {
         text.split('\n').next().unwrap_or_default()
     } else {
@@ -209,9 +212,17 @@ fn layout_in_rect(
             // consumed cell advances reach the nonzero limit. The raster scissor
             // clips overhanging glyph pixels; a short clip must not discard an
             // admitted line. Retail GAME.FNT has16 bitmap rows and17px cell advance.
-            if line_index > 0
-                && native.h != 0
-                && line_index as f32 * line_advance >= native.h as f32
+            let consumed = if natural_wrap {
+                (line_index + 1) as f32 * line_advance
+            } else {
+                line_index as f32 * line_advance
+            };
+            if native.h != 0
+                && if natural_wrap {
+                    consumed > native.h as f32
+                } else {
+                    line_index > 0 && consumed >= native.h as f32
+                }
             {
                 break;
             }
@@ -274,7 +285,7 @@ pub fn draw_in_rect_path_a_scaled(
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
-    use crate::render::bit_font::tests::make_test_font;
+    use crate::render::bit_font::tests::{make_test_font, make_test_font_with_cells};
 
     fn draw_in_rect(
         font: &BitFont,
@@ -302,6 +313,54 @@ mod tests {
 
     fn test_font() -> BitFont {
         make_test_font(&[(b'x' as u16, 6), (b'a' as u16, 6), (b'b' as u16, 6)], 4)
+    }
+
+    #[test]
+    fn keyboard_description_uses_six_full_natural_lines_at_each_scale() {
+        use crate::ui::shell::keyboard::KeyboardLayout;
+        let ferry = include_str!("../i18n/vera20k.zh-CN.ini")
+            .lines()
+            .find_map(|line| line.strip_prefix("VERA:FerryDesc="))
+            .unwrap();
+        let glyphs: Vec<_> = ferry.chars().chain(['字']).map(|ch| (ch as u16, 16)).collect();
+        let font = make_test_font(&glyphs, 4);
+        for layout in [
+            KeyboardLayout::new(800, 600, None),
+            KeyboardLayout::responsive(1600, 1200),
+            KeyboardLayout::wide(1920, 1080).unwrap(),
+        ] {
+            let body = layout.description;
+            let rect = TextRect {
+                x: body.x,
+                y: body.y,
+                w: body.w as u32,
+                h: body.h as u32,
+            };
+            let scale = layout.scale.factor();
+            let draw = |text, flags| {
+                draw_in_rect_scaled(&font, text, rect, [1.0; 3], flags, [0.0; 2], 0.5, scale)
+                    .instances
+            };
+            let short = draw("字", ShellAlign::NONE);
+            let natural = draw("字", ShellAlign::NATURAL_WRAP);
+            assert_eq!(natural[0].position, short[0].position);
+            assert_eq!(natural[0].size, short[0].size);
+
+            let long = draw("字\n字\n字\n字\n字\n字", ShellAlign::NATURAL_WRAP);
+            assert_eq!(long.len(), 6);
+            assert!(long.iter().all(|glyph| glyph.size == natural[0].size));
+            let wrapped = draw(ferry, ShellAlign::NATURAL_WRAP);
+            assert_eq!(wrapped.len(), ferry.chars().count());
+            assert!(wrapped.iter().all(|glyph| glyph.size == natural[0].size));
+            assert!(wrapped.last().unwrap().position[1] - wrapped[0].position[1]
+                >= 4.0 * font.cell_height() * scale);
+            assert!(long[5].position[1] + long[5].size[1] <= (body.y + body.h) as f32);
+            assert!(body.y + body.h < layout.group.y + layout.group.h);
+            assert_eq!(
+                draw("字\n字\n字\n字\n字\n字\n字", ShellAlign::NATURAL_WRAP).len(),
+                6
+            );
+        }
     }
 
     /// A clip at a fractional scale keeps both edges on the whole pixels its
@@ -374,10 +433,7 @@ mod tests {
             "tools/storage_oracle/shell_text_lines.json",
         ))
         .unwrap();
-        let mut font = make_test_font(&[(b'A' as u16, 6)], 3);
-        font.cell_height = 17;
-        font.bitmap_rows = 16;
-        font.char_spacing = 0;
+        let font = make_test_font_with_cells(&[(b'A' as u16, 6)], 3, [17, 16, 0]);
         let cases = golden["cases"].as_array().unwrap();
         assert_eq!(cases.len(), 66);
         for case in cases {

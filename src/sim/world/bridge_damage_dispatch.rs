@@ -7,6 +7,7 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::sim::bridge_state::damage_dispatch::{self, CellFields, CellReader, DamageHost};
 use crate::sim::bridge_state::publication::CellCoord;
 use crate::sim::bridge_state::ramp_repair::{Family, HutCells};
+use crate::sim::combat::TargetKind;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::cell_content::cell_overlay;
@@ -189,15 +190,33 @@ impl<'a> BridgeDamageDrivers<'a> {
         .is_some_and(|path| self.run(input, path));
         //587394 reloads the data and5873D4 reloads the live count after each
         //receiver: nested calls can clear this vector; callbacks can append.
+        // Each collapse's Cell487720 walk sends every victim through the
+        // direct damage receiver before reading on (the tests' composite of
+        // one collapse is `moving_collapse::apply`).
         let mut index = 0;
         while let Some(collapse) = self.sim.map.pending_bridge_collapses.at(index) {
-            moving_collapse::apply(
-                self.sim,
-                self.rules,
-                Some(self.rules.overlay_registry()),
+            if let Some(mut walk) = moving_collapse::CollapseVictimWalk::new(
+                &self.sim.substrate.raw_cell_occupation,
+                self.sim.map.resolved_terrain.as_ref(),
                 collapse,
-                &mut self.frame_effects,
-            );
+            ) {
+                while let Some(victim) = walk.next(
+                    self.sim.playfield_bounds(),
+                    self.sim.playfield_size_height(),
+                    &self.sim.substrate.occupancy,
+                    &self.sim.substrate.entities,
+                    &self.sim.terrain_objects,
+                    self.sim.map.resolved_terrain.as_ref(),
+                ) {
+                    let event = victim.damage_event(&mut self.sim.interner, self.rules);
+                    self.sim.commit_direct_damage_receiver(
+                        self.rules,
+                        Some(self.rules.overlay_registry()),
+                        event,
+                        &mut self.frame_effects,
+                    );
+                }
+            }
             index += 1;
         }
         self.sim.map.pending_bridge_collapses.clear();
@@ -303,9 +322,8 @@ impl DamageHost for LiveDamage<'_> {
         };
         let (rx, ry) = self.cells().terrain().native_cell_coord(cell);
         let rules = self.drivers.rules;
-        self.drivers.sim.stop_all_targeting_cell(
-            rx as u16,
-            ry as u16,
+        self.drivers.sim.stop_all_targeting_target(
+            TargetKind::Cell(rx as u16, ry as u16),
             rules,
             &mut self.drivers.frame_effects,
         );
@@ -321,10 +339,14 @@ impl DamageHost for LiveDamage<'_> {
     }
 }
 
-/// Returns whether a driver collapsed a span.
-pub(super) fn run(
+/// Apply_area_damage's bridge blocks for one event
+/// ([`CallFollowUp::BridgeDamage`] applies it). Returns whether a driver
+/// collapsed a span; the note's applier then tells the frame's end to
+/// rebuild the bridge projection (`NavigationRequests::bridge_changed`).
+#[must_use = "a collapse owes NavigationRequests::bridge_changed"]
+pub(in crate::sim::world) fn dispatch_event(
     sim: &mut Simulation,
-    events: &[BridgeDamageEvent],
+    event: &BridgeDamageEvent,
     strength: i32,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
@@ -332,27 +354,23 @@ pub(super) fn run(
     if sim.map.resolved_terrain.is_none() || sim.map.bridge_state.is_none() {
         return false;
     }
-    let mut collapsed = false;
-    for event in events {
-        let cell = sim
-            .map
-            .resolved_terrain
-            .as_ref()
-            .unwrap()
-            .native_cell_identity((event.rx as i16, event.ry as i16));
-        let mut host = LiveDamage {
-            drivers: BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow()),
-            event,
-            strength,
-        };
-        damage_dispatch::dispatch(
-            &mut host,
-            cell,
-            event.damage,
-            event.impact_z_leptons,
-            event.is_ion_cannon,
-        );
-        collapsed |= host.drivers.collapsed;
-    }
-    collapsed
+    let cell = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .native_cell_identity((event.rx as i16, event.ry as i16));
+    let mut host = LiveDamage {
+        drivers: BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow()),
+        event,
+        strength,
+    };
+    damage_dispatch::dispatch(
+        &mut host,
+        cell,
+        event.damage,
+        event.impact_z_leptons,
+        event.is_ion_cannon,
+    );
+    host.drivers.collapsed
 }

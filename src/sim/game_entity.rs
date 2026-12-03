@@ -70,6 +70,7 @@ pub(crate) use emp::ares_cell_spread_technos;
 pub(crate) use emp::copy_ares_emp_to_undeployed;
 pub(crate) use emp::finish_ares_emp_recovery;
 pub(crate) use emp::update_ares_emp_operability;
+pub(crate) use type_conversion::ares_surface_conversion;
 pub(crate) use type_conversion::store_techno_type;
 
 /// Constructor state captured while a generated-map Techno still owns the
@@ -3386,6 +3387,14 @@ impl GameEntity {
             .building_body
             .as_ref()
             .is_some_and(|body| body.state() == 0)
+    }
+
+    /// The building's construction body for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn building_body_mut_for_test(
+        &mut self,
+    ) -> Option<&mut crate::sim::building_construction::BuildingBody> {
+        self.building.building_body.as_mut()
     }
 
     /// Native Building+534 is Active (2), Begin_Mode's working body mode

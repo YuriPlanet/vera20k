@@ -3,7 +3,8 @@
 //! `world_receiver`.
 
 use super::world_receiver::{
-    ReceiverRun, callbacks_enabled, commit_area, commit_smudges, fog_enabled_in, sound_enabled_in,
+    ReceiverRun, callbacks_enabled, commit_area_with_dispatch, commit_smudges, fog_enabled_in,
+    sound_enabled_in,
 };
 #[cfg(test)]
 use super::world_receiver::{commit_projectile_detonations_inline, radiation_enabled};
@@ -13,9 +14,12 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::gattling::unit_fire_update_tail;
+use crate::sim::combat::parasite::finish_limbo_launch;
+use crate::sim::combat::parasite::prepare_limbo_launch;
 use crate::sim::deploy::packed_map_cell;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -51,6 +55,7 @@ use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::ares_prism_shot_damage_add;
+use crate::sim::world::commit_fired_wave;
 use crate::sim::world::fog_viewers;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::ReceiverFixture;
@@ -440,13 +445,17 @@ fn admit_attacker_fire<'r>(
     // Wasm module `FireAllowed` (veto) on a shot the class would fire: a
     // refusal answers Rearm, as `DisableWeapons` does (`ext_modules::control`).
     let code = if code == fire_error::FireError::Ok
-        && !world.module_allows_fire(
+        && crate::sim::ext_modules::fire_allowed_ask(
+            &world.trigger_runtime,
+            &world.substrate.entities,
             rules,
             snap.stable_id,
             snap.target,
             weapon_index,
             selected.as_ref().map(|weapon| weapon.weapon_id),
-        ) {
+        )
+        .is_some_and(|ask| world.decide(rules, ask).refuses())
+    {
         fire_error::FireError::Rearm
     } else {
         code
@@ -1994,7 +2003,8 @@ pub(super) fn emit_admitted_fire(
                 ignore_defenses: true,
                 arg6: false,
             },
-        );
+        )
+        .with_suicide_self(rules.npatch_fixes());
         world
             .commit_direct_damage_receiver(rules, overlay_registry, event, effects)
             .retain_frame_notifications(&mut out.effects);
@@ -2233,7 +2243,11 @@ pub(super) fn emit_admitted_fire(
             entity
                 .seldom
                 .weapon_burst
-                .complete_shot(weapon.burst.max(1));
+                .complete_shot(burst::npatch_burst_slots(
+                    weapon.burst,
+                    snap.category,
+                    rules.npatch_fixes(),
+                ));
         }
         let weapon_id = world.interner.intern(selected.weapon_id);
         world.fire_disk_laser(
@@ -2632,7 +2646,14 @@ pub(super) fn emit_admitted_fire(
             };
             // Wasm module `Fire` decision (RFC 0001 section 9): a plan
             // launches its bullets in place of this one.
-            match super::fire_plan::decide_fire_plan(world, rules, &shot) {
+            let plan = super::fire_plan::fire_plan_ask(
+                &world.trigger_runtime,
+                &world.interner,
+                rules,
+                &shot,
+            )
+            .and_then(|ask| super::fire_plan::fire_plan(world.decide(rules, ask)));
+            match plan {
                 None => super::admit_techno_fired_bullet(world, rules, weapon, bullet_id, bullet)
                     .then_some(weapon_id),
                 Some(plan) => {
@@ -2924,7 +2945,11 @@ pub(super) fn emit_admitted_fire(
         entity
             .seldom
             .weapon_burst
-            .complete_shot(weapon.burst.max(1));
+            .complete_shot(burst::npatch_burst_slots(
+                weapon.burst,
+                snap.category,
+                rules.npatch_fixes(),
+            ));
         entity.last_fire_frame.record(binary_frame);
     }
     // TechnoClass::FireAt6FF38F calls VocClass::PlayAt7509E0 before the
@@ -2972,7 +2997,27 @@ pub(super) fn emit_admitted_fire(
         );
         // Sonic6FF470 precedes the independent later-effect ladder.
         if weapon.is_sonic && callbacks_enabled(&world.receiver_fixture) {
-            world.commit_fired_wave(rules, event, 0, selected.index);
+            commit_fired_wave(
+                &mut world.substrate,
+                &world.interner,
+                &mut world.terrain_objects,
+                &world.session,
+                &mut world.native_unique_ids,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.lifecycle_test_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                &mut world.active_wave_links,
+                &world.houses,
+                &world.map,
+                &world.power_states,
+                rules,
+                event,
+                0,
+                selected.index,
+            );
+            world.apply_call_follow_ups(rules, effects);
         }
     }
     // 6FF4CC..6FF54B: successful FireAt only, after burst advance and before
@@ -3048,7 +3093,27 @@ pub(super) fn emit_admitted_fire(
         && callbacks_enabled(&world.receiver_fixture)
         && let Some(event) = out.fire_events.last()
     {
-        world.commit_fired_wave(rules, event, 3, selected.index);
+        commit_fired_wave(
+            &mut world.substrate,
+            &world.interner,
+            &mut world.terrain_objects,
+            &world.session,
+            &mut world.native_unique_ids,
+            &world.fog,
+            &world.house_alliances,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &mut world.active_wave_links,
+            &world.houses,
+            &world.map,
+            &world.power_states,
+            rules,
+            event,
+            3,
+            selected.index,
+        );
+        world.apply_call_follow_ups(rules, effects);
     }
     // Ares 3.0 TechnoClass_Fire_OtherWaves (10056E60, hook 0x6FF5F5): a
     // weapon past the four earlier effects and without IsMagBeam creates a TS
@@ -3061,7 +3126,27 @@ pub(super) fn emit_admitted_fire(
         && callbacks_enabled(&world.receiver_fixture)
         && let Some(event) = out.fire_events.last()
     {
-        world.commit_fired_wave(rules, event, wave_type, selected.index);
+        commit_fired_wave(
+            &mut world.substrate,
+            &world.interner,
+            &mut world.terrain_objects,
+            &world.session,
+            &mut world.native_unique_ids,
+            &world.fog,
+            &world.house_alliances,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &mut world.active_wave_links,
+            &world.houses,
+            &world.map,
+            &world.power_states,
+            rules,
+            event,
+            wave_type,
+            selected.index,
+        );
+        world.apply_call_follow_ups(rules, effects);
     }
     // FireAt6FF65A: shared DecreaseAmmo70D670 (+390) debits only signed>0.
     // Aircraft's override is RET41B900; release/dock retain their own writes.
@@ -3199,7 +3284,6 @@ pub(super) fn emit_admitted_fire(
         .trigger_runtime
         .module_listens(vera20k_wasm_ext::triggers::EVENT_ATTACKED_BY);
     if fire || attacked {
-        use crate::sim::ext_modules::ModuleEvent;
         let target = match snap.target {
             TargetKind::Entity(id) => id,
             _ => 0,
@@ -3277,8 +3361,38 @@ fn fireat_tail(
     bullet: Option<u64>,
     effects: &mut FrameEffects<'_>,
 ) {
-    if weapon.limbo_launch {
-        world.parasite_limbo_launch(snap.stable_id, snap.target, weapon, bullet, rules, effects);
+    if weapon.limbo_launch
+        && let Some(launch) = prepare_limbo_launch(
+            &mut world.substrate.entities,
+            &world.interner,
+            &world.session,
+            &mut world.team_script_vm,
+            &world.houses,
+            snap.stable_id,
+            snap.target,
+            rules,
+        )
+    {
+        world.techno_limbo_with_context(
+            snap.stable_id,
+            crate::sim::world::UninitContext::new(rules).with_effects(effects),
+        );
+        finish_limbo_launch(
+            &mut world.substrate,
+            &world.interner,
+            &mut world.terrain_objects,
+            &mut world.lifecycle_test_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &world.houses,
+            &world.map,
+            &mut world.alpha_shapes,
+            snap.stable_id,
+            launch,
+            weapon,
+            bullet,
+            rules,
+        );
     }
     // FireAt6FF872..6FF8EB uses its explicit argument, on both successful
     // and failed-launch tails. Unit mission Attack(1) bypasses this arm;
@@ -3530,7 +3644,14 @@ fn commit_fire_bookkeeping(
             world.substrate.clear_spawn_manager_target(drainer_id);
         }
         // Wasm module `TargetChanged` (`ext_modules::control`).
-        world.raise_module_target_changed(rules, effects, drainer_id, before);
+        if let Some(event) = ModuleEvent::target_changed(
+            &world.trigger_runtime,
+            &world.substrate.entities,
+            drainer_id,
+            before,
+        ) {
+            world.raise_module_event(rules, effects, event);
+        }
     }
 }
 
@@ -3586,7 +3707,7 @@ impl FireCommitBoundary {
         } = self;
         let outer_explosion_effects = emit.effects.explosion_effects.split_off(explosion_start);
         let outer_anim_requests = emit.effects.smudge_spawn_requests.split_off(smudge_start);
-        let inline_death = commit_area(
+        let (inline_death, _) = commit_area_with_dispatch(
             world,
             run,
             &emit.damage_events[damage_start..],

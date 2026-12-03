@@ -143,15 +143,12 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
             return damage;
         }
         let event = self.take_damage_event(damage);
-        let decided = self.world.decide_module_event(
-            self.rules,
-            &event,
-            None,
-            None,
-            i64::from(damage),
-            |answer| Some(answer.clamp(0, i64::from(i32::MAX))),
-        );
-        decided
+        let ask = crate::sim::ext_modules::DecideAsk::new(event, i64::from(damage), |answer| {
+            Some(answer.clamp(0, i64::from(i32::MAX)))
+        });
+        self.world
+            .decide(self.rules, ask)
+            .answer
             .and_then(|answer| i32::try_from(answer).ok())
             .unwrap_or(damage)
     }

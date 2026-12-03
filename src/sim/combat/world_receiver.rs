@@ -8,6 +8,7 @@ use super::world_fire::{object_get_coords, retaliation_reaches};
 use super::*;
 use crate::rules::ruleset::SoundName;
 use crate::sim::credit_income;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::modifiers::Immunity::Radiation;
 use crate::sim::movement::{DamageRetaliation, ScatterFlags};
 use crate::sim::world::cell_grid;
@@ -35,6 +36,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::ares_firestorm::ares_firestorm_absorbs_damage;
 use crate::sim::ares_garrison::ares_eval_raid_status;
+use crate::sim::ares_tiberium::ares_area_damage_chain_reaction;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::apply_unkillable_clamp;
 #[cfg(feature = "phobos")]
@@ -49,6 +51,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_damage_event;
 use crate::sim::cloak_disguise::disguise_as;
+use crate::sim::combat::ares_warhead_effects::ares_perma_mc_detonation_target;
 use crate::sim::combat::destruction_effects::aircraft_death_explosion;
 use crate::sim::combat::destruction_effects::emit_debris_anim;
 use crate::sim::combat::destruction_effects::unit_dropped_bomb_water_splash;
@@ -84,6 +87,7 @@ use crate::sim::team_script_vm::team_took_damage;
 use crate::sim::terrain_fire::terrain_catch_fire;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vehicle_theft::ares_driver_kill_aftermath;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
@@ -102,11 +106,13 @@ use crate::sim::world::defer_unit_death;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::emit_debris_voxel;
+use crate::sim::world::explosion_ice;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::gated::WarheadAnimRuntime;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
@@ -335,15 +341,16 @@ pub(crate) fn collect_area(
         // Ares 3.0 DamageArea_ChainReaction (10051000, hook 0x48964F): the
         // cell's CellChainReact precedes its Reduce_Tiberium (the prelude).
         if rules.ares() {
-            world.ares_area_damage_chain_reaction(
+            ares_area_damage_chain_reaction(
+                &mut world.substrate.call_follow_ups,
+                &world.map,
                 cell,
                 (dx, dy),
                 warhead,
                 affects_tiberium,
-                rules,
                 overlay_registry,
-                effects,
             );
+            world.apply_call_follow_ups(rules, effects);
         }
         let (spread_cell, detached_cell) = {
             let mut prelude = crate::sim::world::simulation_area_damage_cell_prelude(
@@ -397,7 +404,8 @@ pub(crate) fn collect_area(
         // BEFORE4896BF captures this cell's residents. Concrete Restore4D8F80
         // runs its destination setter synchronously with all world authorities.
         if let Some((rx, ry)) = detached_cell {
-            let _receipt = world.stop_all_targeting_cell(rx, ry, rules, effects);
+            let _receipt =
+                world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects);
             #[cfg(any(test, feature = "test-support"))]
             collector
                 .result
@@ -800,6 +808,8 @@ impl<'a> ReceiverRun<'a> {
     }
 }
 
+/// For tests: [`commit_area_with_dispatch`]'s death effects.
+#[cfg(test)]
 pub(crate) fn commit_area(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -1582,14 +1592,20 @@ fn commit_entity(
             .map_or(event.damage, |receipt| receipt.remaining);
         #[cfg(not(feature = "phobos"))]
         let incoming = event.damage;
-        let decided_incoming = super::damage_incoming::decide_damage_incoming(
-            world,
+        let decided_incoming = super::damage_incoming::damage_incoming_ask(
+            &world.substrate.entities,
+            &world.interner,
+            &world.house_alliances,
+            &world.houses,
+            &world.trigger_runtime,
             rules,
             event,
             incoming,
             scenario_no_damage,
             current_tick,
-        );
+        )
+        .and_then(|ask| world.decide(rules, ask).answer)
+        .and_then(|answer| i32::try_from(answer).ok());
         if let Some(decided) = decided_incoming {
             caller_damage.write(&mut world.voxel_type_damage, rules, decided);
         }
@@ -1988,15 +2004,23 @@ fn commit_entity(
         // damage field before the aftermath reads it again.
         if rules.ares() {
             let current_damage = caller_damage.read(&world.voxel_type_damage, rules);
-            world.ares_driver_kill_aftermath(
+            ares_driver_kill_aftermath(
+                &mut world.substrate,
+                &world.interner,
+                &world.session,
+                &mut world.scenario_rng,
+                &world.fog,
+                &world.house_alliances,
+                &world.houses,
+                &world.map,
                 event,
                 receive_state,
                 ares_initially_positive,
                 current_damage,
                 rules,
-                overlay_registry,
-                run.effects(),
+                overlay_registry.is_some(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
 
         //1004AB68..1004AB88 returns702823 for result0, skipping Uncloak
@@ -2125,7 +2149,17 @@ fn commit_entity(
                     attacker_id,
                 );
                 // Wasm module `Retaliate` (`ext_modules::control`).
-                world.module_retaliates(rules, target_id, attacker_id, event.warhead_ref, native)
+                crate::sim::ext_modules::retaliate_ask(
+                    &world.trigger_runtime,
+                    &world.interner,
+                    rules,
+                    target_id,
+                    attacker_id,
+                    event.warhead_ref,
+                    native,
+                )
+                .and_then(|ask| world.decide(rules, ask).answer)
+                .map_or(native, |answer| answer == 1)
             };
             if retaliates
                 && retaliation_reaches(
@@ -3185,12 +3219,13 @@ fn continue_area_damage(
             ),
             impact_z_leptons: context.impact.z,
         };
-        death.bridge_state_changed |= crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
-            world,
-            rules,
+        crate::sim::world::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
+            &mut world.substrate.call_follow_ups,
+            &world.map,
             std::slice::from_ref(&event),
-            run.effects(),
         );
+        // The bridge callbacks run before the Explodes overlay is read.
+        world.apply_call_follow_ups(rules, run.effects());
     }
     let coord = crate::sim::anim_class::AnimWorldCoord {
         x: context.impact.x,
@@ -3206,8 +3241,20 @@ fn continue_area_damage(
             .overlay_explodes(context.damage);
     if let (Some(cell), Some(registry)) = (cell, overlay_registry)
         && threshold_met
-        && world.remove_exploding_overlay(cell, rules, registry, run.effects())
+        && let Some((rx, ry)) = remove_exploding_overlay(
+            world.playfield_bounds(),
+            &world.substrate.entities,
+            &world.interner,
+            &mut world.map,
+            &mut world.dirty_cells,
+            cell,
+            rules,
+            registry,
+        )
     {
+        //AreaDamage48A2C4..48A319 ends with the cleared cell's detach sweep
+        //(70D4A0), after remove_exploding_overlay's Recalc and AssignOrphaned.
+        world.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, run.effects());
         //48A34D: loop1/600h/z0/delay0 at the unchanged impact. The shared
         //nullable constructor preserves identity and constructor RNG order.
         if let Err(error) = emit_debris_anim(
@@ -3401,15 +3448,24 @@ fn continue_area_damage(
         );
     }
     // Firestorm ice: TS Explosion_Damage cracked ice after its particle
-    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/ts-ice.md).
-    world.explosion_ice(
+    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/ts-ice.md). Break_Ice's
+    // occupant passes go before Recalc_Ice.
+    let ice = explosion_ice(
+        &world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &mut world.scenario_rng,
+        &mut world.sound_events,
+        &mut world.map,
+        world.session.binary_frame(),
         rules,
-        overlay_registry,
-        run.effects(),
         context.warhead,
         context.impact,
         context.cell,
     );
+    world.apply_call_follow_ups(rules, run.effects());
+    if let Some(ice) = ice {
+        world.finish_explosion_ice(ice, rules, overlay_registry);
+    }
     death
 }
 
@@ -3578,7 +3634,9 @@ fn ares_damage_occupants(
             .map_or(0, |building| {
                 building.passenger_role().occupants().ids().len() as i32
             });
-        world.raise_module_garrison_left(rules, context.effects(), building_id, victim, inside);
+        for event in ModuleEvent::garrison_left(building_id, victim, inside) {
+            world.raise_module_event(rules, context.effects(), event);
+        }
         crate::sim::passenger::garrison_eject::uninit_garrison_passenger_without_exit(
             &mut world.substrate.entities,
             &mut world.substrate.call_follow_ups,
@@ -3823,19 +3881,19 @@ fn emit_detonation_receivers<'r>(
             }
         }
         //10053851 reads the Bullet's live Target (+0x10C) after the effects;
-        // a permanent capture returns 0x469AA4 past every vanilla arm.
+        // a permanent capture (TechnoExt::ApplyPermaMC answering true) returns
+        // 0x469AA4 past every vanilla arm.
         let target = match world.projectiles.current_detonation(*detonation).target {
             ProjectileTarget::Entity(id) => Some(id),
             _ => None,
         };
-        if world.apply_ares_perma_mc_detonation(
+        if let Some((target, house)) = ares_perma_mc_detonation_target(
+            &world.substrate.entities,
             target,
             source_house,
             warhead,
-            rules,
-            overlay_registry,
-            run.effects(),
-        ) {
+        ) && world.ares_apply_perma_mc(target, house, rules, overlay_registry, run.effects())
+        {
             return (None, false);
         }
     }
@@ -4739,8 +4797,11 @@ pub(crate) fn commit_projectile_detonations_inline(
         }
         // Wasm module `Detonated` (RFC 0001 appendix 4.3) once the whole
         // detonation is done, only for a projectile that was fired.
-        if represented_bullet {
-            world.raise_module_detonated(rules, run.effects(), detonation);
+        if represented_bullet
+            && let Some(event) =
+                ModuleEvent::detonated(&world.trigger_runtime, &world.interner, rules, detonation)
+        {
+            world.raise_module_event(rules, run.effects(), event);
         }
     }
 }

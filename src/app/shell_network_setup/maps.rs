@@ -3,8 +3,10 @@
 //! for decoding, effective rules, map identity and retained loading sources.
 
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{MatchSession, NetworkMapMetadata};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -177,6 +179,7 @@ pub(crate) fn staging_digest(runtime: &MultiplayerShellRuntime, session: &MatchS
 pub(crate) fn local_transfer_source(
     game_config: Option<&GameConfig>,
     frontend: &mut FrontendState,
+    maps: &Maps,
     session: &MatchSession,
     process_assets: &ProcessAssets,
     resource: TransferResource,
@@ -204,7 +207,7 @@ pub(crate) fn local_transfer_source(
         .network_map_metadata()
         .ok_or_else(|| anyhow!("map metadata missing"))?;
     let ares = process_assets.reads_ares_way();
-    let loaded = frontend.scenario_catalog.verify_network_map_input(
+    let loaded = maps.catalog().verify_network_map_input(
         file,
         metadata,
         &config.paths.ra2_dir,
@@ -221,8 +224,11 @@ pub(crate) fn local_transfer_source(
 
 pub(crate) fn accept_transfer_asset(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
     loaded: LoadedTransferAsset,
@@ -310,8 +316,11 @@ pub(crate) fn accept_transfer_asset(
             if let Some((file, digest)) = keep {
                 keep_for_choose_map(
                     platform,
+                    config,
                     renderer,
+                    shell_art,
                     frontend,
+                    maps,
                     process_assets,
                     &file,
                     &loaded.source,
@@ -329,8 +338,11 @@ pub(crate) fn accept_transfer_asset(
 /// never waits on it, and a file the player already has is left alone.
 fn keep_for_choose_map(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    maps: &mut Maps,
     process_assets: &ProcessAssets,
     host_file: &str,
     source: &crate::map::source::LoadedMapSource,
@@ -346,10 +358,13 @@ fn keep_for_choose_map(
                 crate::util::sha256::sha256_hex(&bytes) == digest,
                 "received map changed"
             );
-            crate::app::map_library::keep_map(
+            crate::app::shell_maps::keep_map(
                 platform,
+                config,
                 renderer,
+                shell_art,
                 frontend,
+                maps,
                 process_assets,
                 host_file,
                 &bytes,

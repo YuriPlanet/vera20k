@@ -18,15 +18,16 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::{MatchSession, WallBucketTimer};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::net::live_commands::{LiveWaitInfo, LiveWaitKind, MatchSpeedChange, SpeedRefusal};
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::shell::connection::{ConnectionPage, ConnectionRow};
+use crate::ui::shell::controller::DialogController;
 
 /// The network FPS whose 1000/FPS ms interval Main_Tick arms
 /// (`MainTick55D4FB`): the relay's rate in sequenced online play, else the
@@ -246,9 +247,11 @@ pub(crate) fn post_connection_line(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     destroyed: ConnectionDestroyed,
 ) {
     let color = crate::app::input::messages::HouseLineColor::Country;
@@ -259,9 +262,11 @@ pub(crate) fn post_connection_line(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             destroyed.key,
             destroyed.owner,
             &player,
@@ -273,9 +278,11 @@ pub(crate) fn post_connection_line(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             destroyed.key,
             destroyed.owner,
             color,
@@ -292,9 +299,11 @@ pub(crate) fn drain_departures(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     // A tick on the simulation thread stops a network frame at Queue_AI,
     // before the dispatch that executes departures, so it has none; taking
@@ -321,9 +330,11 @@ pub(crate) fn drain_departures(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             source,
             ConnectionError::Left,
         );
@@ -348,9 +359,11 @@ pub(crate) fn drain_departures(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             source,
             ConnectionError::Lost,
         );
@@ -368,9 +381,11 @@ pub(crate) fn post_speed_changes(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     let changes = match_state
         .live_network
@@ -401,9 +416,11 @@ pub(crate) fn post_speed_changes(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &text,
         );
     }
@@ -419,9 +436,11 @@ pub(crate) fn post_pause_changes(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     let changes = match_state
         .live_network
@@ -444,9 +463,11 @@ pub(crate) fn post_pause_changes(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &text,
         );
     }
@@ -464,9 +485,11 @@ pub(crate) fn post_connection_changes(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     let (connections, lags) = match_state
         .live_network
@@ -504,9 +527,11 @@ pub(crate) fn post_connection_changes(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &text,
         );
     }
@@ -563,9 +588,11 @@ pub(crate) fn post_caught_up(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     let reached = match_state.multiplayer_paused();
     let Some((frame, defeated)) = match_state.sim_runtime.runtime().map(|runtime| {
@@ -588,9 +615,11 @@ pub(crate) fn post_caught_up(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &text,
         );
     }
@@ -1004,9 +1033,11 @@ fn kick(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     source_index: usize,
     error: ConnectionError,
 ) {
@@ -1026,9 +1057,11 @@ fn kick(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             destroyed,
         );
     }
@@ -1040,14 +1073,14 @@ fn list_metrics(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> (i32, usize) {
     let (width, height) = crate::app::frontend::skirmish_shell_render::in_game_shell_size(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
-        persistence,
+        settings,
     );
     let rect = crate::ui::shell::connection::list_rect(width, height);
     let page = match_state.network_wait.page();
@@ -1067,10 +1100,10 @@ fn append_line(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     text: &str,
 ) {
-    let (width, visible) = list_metrics(platform, renderer, screen, match_state, persistence);
+    let (width, visible) = list_metrics(platform, renderer, screen, match_state, settings);
     let font = &renderer.bit_font;
     if let Some(page) = match_state.network_wait.page_mut() {
         crate::ui::lan_shell::append_list_message(
@@ -1093,11 +1126,11 @@ fn append_line_and_show_last(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     text: &str,
 ) {
-    append_line(platform, renderer, screen, match_state, persistence, text);
-    let (_, visible) = list_metrics(platform, renderer, screen, match_state, persistence);
+    append_line(platform, renderer, screen, match_state, settings, text);
+    let (_, visible) = list_metrics(platform, renderer, screen, match_state, settings);
     if let Some(page) = match_state.network_wait.page_mut() {
         page.trim_and_show_last(visible);
     }
@@ -1129,8 +1162,8 @@ fn open_dialog(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    strings: &crate::app::strings::Strings,
     elapsed: u64,
 ) {
     let session = &match_state.session;
@@ -1165,26 +1198,26 @@ fn open_dialog(
             renderer,
             screen,
             match_state,
-            persistence,
-            &process_assets.csf_text("TXT_WAITING_FOR_CONNECTIONS"),
+            settings,
+            &strings.text("TXT_WAITING_FOR_CONNECTIONS"),
         );
         return;
     }
     let lines = [
         crate::assets::csf_file::format_csf(
-            &process_assets.csf_text("TXT_RECONNECTING_TO"),
+            &strings.text("TXT_RECONNECTING_TO"),
             &[crate::assets::csf_file::CsfArg::Str(&reconnecting)],
         ),
         format!(
             "{} {}",
-            process_assets.csf_text("TXT_RECONNECT_HELP2"),
-            process_assets.csf_text("TXT_RECONNECT_HELP4")
+            strings.text("TXT_RECONNECT_HELP2"),
+            strings.text("TXT_RECONNECT_HELP4")
         ),
-        process_assets.csf_text("TXT_RECONNECT_HELP5"),
-        process_assets.csf_text("TXT_RECONNECT_HELP1"),
+        strings.text("TXT_RECONNECT_HELP5"),
+        strings.text("TXT_RECONNECT_HELP1"),
     ];
     for line in lines {
-        append_line(platform, renderer, screen, match_state, persistence, &line);
+        append_line(platform, renderer, screen, match_state, settings, &line);
     }
 }
 
@@ -1194,8 +1227,8 @@ fn add_vote(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    strings: &crate::app::strings::Strings,
     voter: usize,
     target: usize,
 ) {
@@ -1209,13 +1242,13 @@ fn add_vote(
     voters.push(voter);
     let session = &match_state.session;
     let line = crate::assets::csf_file::format_csf(
-        &process_assets.csf_text("TXT_RECONNECT_KICK_RECEIVED"),
+        &strings.text("TXT_RECONNECT_KICK_RECEIVED"),
         &[
             crate::assets::csf_file::CsfArg::Str(&participant_name(session, voter)),
             crate::assets::csf_file::CsfArg::Str(&participant_name(session, target)),
         ],
     );
-    append_line_and_show_last(platform, renderer, screen, match_state, persistence, &line);
+    append_line_and_show_last(platform, renderer, screen, match_state, settings, &line);
 }
 
 /// The kick tally (`0x006491A0..0x00649226`): a node with
@@ -1227,9 +1260,11 @@ fn tally_votes(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     let votes = match match_state.network_wait.wait.as_ref() {
         Some(wait) => wait.votes.clone(),
@@ -1242,9 +1277,11 @@ fn tally_votes(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             source,
             error,
         );
@@ -1288,10 +1325,13 @@ pub(crate) fn service_wait(
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
     now_ms: u64,
 ) -> WaitPass {
     let now = super::frame_pacer::frame_bucket(now_ms);
@@ -1356,8 +1396,8 @@ pub(crate) fn service_wait(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
-                process_assets,
+                settings,
+                strings,
                 u64::from(elapsed),
             );
         }
@@ -1381,7 +1421,7 @@ pub(crate) fn service_wait(
                 }
             }
             let text = crate::assets::csf_file::format_csf(
-                &process_assets.csf_text("TXT_TIME_ALLOWED"),
+                &strings.text("TXT_TIME_ALLOWED"),
                 &[crate::assets::csf_file::CsfArg::Int(i64::from(seconds))],
             );
             if let Some(page) = match_state.network_wait.page_mut() {
@@ -1398,8 +1438,8 @@ pub(crate) fn service_wait(
                 renderer,
                 &frontend.screen,
                 match_state,
-                persistence,
-                process_assets,
+                settings,
+                strings,
                 voter,
                 target,
             );
@@ -1410,9 +1450,11 @@ pub(crate) fn service_wait(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
         );
     }
     if let Some(timeout) = match_state.network_wait.timeout_action(now) {
@@ -1427,7 +1469,7 @@ pub(crate) fn service_wait(
                     false
                 };
             if interrupted {
-                super::network_failure::show(platform, &mut frontend.shell_controller, match_state);
+                super::network_failure::show(platform, dialogs, match_state);
             }
             return WaitPass::Running;
         }
@@ -1466,9 +1508,11 @@ pub(crate) fn service_wait(
                 diag,
                 frontend,
                 match_state,
-                process_assets,
-                sfx_player,
-                persistence,
+                rules_source,
+                shell_rules,
+                strings,
+                sounds,
+                settings,
                 source,
                 ConnectionError::Lost,
             );
@@ -1530,8 +1574,8 @@ pub(crate) fn propose_kick(
     renderer: &crate::app::renderer_state::RendererState,
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &crate::app::persistence::PersistenceState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    strings: &crate::app::strings::Strings,
     row: usize,
 ) {
     let Some(target) = match_state
@@ -1545,8 +1589,8 @@ pub(crate) fn propose_kick(
         return;
     };
     if target == local {
-        let line = process_assets.csf_text("TXT_RECONNECT_KICK_SELF");
-        append_line_and_show_last(platform, renderer, screen, match_state, persistence, &line);
+        let line = strings.text("TXT_RECONNECT_KICK_SELF");
+        append_line_and_show_last(platform, renderer, screen, match_state, settings, &line);
         return;
     }
     // The initial names stay fixed while nodes can disappear during a wait.
@@ -1564,8 +1608,8 @@ pub(crate) fn propose_kick(
         renderer,
         screen,
         match_state,
-        persistence,
-        process_assets,
+        settings,
+        strings,
         local,
         target,
     );

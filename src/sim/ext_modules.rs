@@ -107,14 +107,26 @@ mod writes;
 pub use actions::{ActionContext, run_action};
 pub(crate) use client_outbox::CLIENT_FORWARDED_EVENTS;
 pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
-pub(crate) use decide::CommandAdmission;
+pub(crate) use control::{
+    crush_allowed_ask, deploy_allowed_ask, destination_set_answer, destination_set_ask,
+    fire_allowed_ask, harvest_cell_answer, harvest_cell_ask, retaliate_ask,
+};
+pub(crate) use decide::{
+    CommandAdmission, DecideAsk, Decided, command_admission, command_allowed_asks, defeat_ask,
+    production_queued_ask,
+};
+pub(crate) use events::ModuleOffer;
 use modifiers::{Modifier, ModifierOp, ModifierStore, Stat};
 pub(crate) use orders::take_due_orders;
 pub use orders::{CheckedOrder, check_client_order};
+pub(crate) use paths::{
+    approach_point_answer, approach_point_ask, path_found_answer, path_found_ask,
+};
 pub(crate) use props::View;
 use props::type_property;
 use rules::check_notify_collision;
 pub use rules::{MapUi, PreparedExtModules, WasmPolicy};
+pub(crate) use unit_ai::{idle_mission_answer, idle_mission_ask};
 use vars::{FIRST_DECLARED_VAR, VarStore, VarValues};
 
 use crate::map::entities::EntityCategory;
@@ -160,6 +172,9 @@ pub(crate) use claims::seat_mod_ai_houses;
 pub(crate) use control::{module_decides_deploy, module_target_before};
 pub(crate) use decide::module_grants_production;
 pub(crate) use decide::module_refuses_production;
+pub(crate) use events::raise_module_global_stock_event;
+pub(crate) use events::raise_module_line_events;
+pub(crate) use events::raise_module_super_weapon_launched;
 pub(crate) use held::ext_module_forbids;
 pub(crate) use held::ext_module_ignores_prerequisites;
 pub(crate) use messages::receive_module_message;
@@ -1526,8 +1541,25 @@ impl SimHost for Host<'_, '_> {
             self.rules,
             &replaced,
         );
-        sim.raise_modifiers_expired(self.rules, self.frame_effects, &replaced);
-        sim.raise_modifier_started(self.rules, self.frame_effects, handle, before);
+        for event in ModuleEvent::modifiers_expired(&replaced) {
+            sim.raise_module_event(self.rules, self.frame_effects, event);
+        }
+        // `ModifierStart`, then `ModifierStacks` from the group as the
+        // start's triggers left it.
+        if let Some((modifier, start)) =
+            ModuleEvent::modifier_started(&sim.ext_modules.modifiers, handle)
+        {
+            sim.raise_module_event(self.rules, self.frame_effects, start);
+            if let Some(stacks) = ModuleEvent::modifier_stacks(
+                &sim.trigger_runtime,
+                &sim.ext_modules.modifiers,
+                &modifier,
+                handle,
+                before,
+            ) {
+                sim.raise_module_event(self.rules, self.frame_effects, stacks);
+            }
+        }
         Ok((handle as i64, Status::Ok))
     }
 
@@ -1555,7 +1587,9 @@ impl SimHost for Host<'_, '_> {
             self.rules,
             &removed,
         );
-        sim.raise_modifiers_expired(self.rules, self.frame_effects, &removed);
+        for event in ModuleEvent::modifiers_expired(&removed) {
+            sim.raise_module_event(self.rules, self.frame_effects, event);
+        }
         Ok(Status::Ok)
     }
 
@@ -2804,7 +2838,9 @@ impl Simulation {
                 rules,
                 &expired,
             );
-            self.raise_modifiers_expired(rules, frame_effects, &expired);
+            for event in ModuleEvent::modifiers_expired(&expired) {
+                self.raise_module_event(rules, frame_effects, event);
+            }
         }
         // The `ProductionAllowed` step: once per frame, before any module
         // runs (`decide`).

@@ -17,7 +17,7 @@ use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::launch::ReplayVideoRequest;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::render::GameRenderOutput;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -78,7 +78,7 @@ impl ReplayVideoSession {
             state.platform.window.is_visible() == Some(false),
             "replay video window is not observably hidden"
         );
-        let output = &state.renderer.gpu.config;
+        let output = state.renderer.gpu.config();
         ensure!(
             output.width == self.request.width && output.height == self.request.height,
             "video surface is {}x{}, expected {}x{}",
@@ -113,8 +113,10 @@ impl ReplayVideoSession {
         crate::app::loading::pump::begin_loading(state, loading);
         state.match_state.input.zoom_level = 1.0;
         state.match_state.input.zoom_target = 1.0;
-        state.renderer.video_hide_ui = self.request.hide_ui;
-        state.renderer.video_hide_cursor = self.request.hide_cursor;
+        state
+            .renderer
+            .video
+            .hide(self.request.hide_ui, self.request.hide_cursor);
 
         let watermark = ReplayWatermark::new(&self.request.replay_name, self.request.height)?;
         self.encoder = Some(ReplayVideoEncoder::start(
@@ -181,13 +183,13 @@ impl ReplayVideoSession {
             // The playfield authority exists only once the map is installed.
             // Asset loading also queues the HD-art zoom ease, which would
             // otherwise pull the whole-map zoom back to 2.0 on this frame.
-            state.renderer.hd_art_zoom_pending = false;
+            state.renderer.hd_art_zoom.keep_match_zoom();
             crate::app::input::camera::frame_whole_tactical_view(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
                 &mut state.match_state,
-                &state.persistence,
+                &state.settings,
             )
             .context("frame the whole map for the replay video")?;
             self.full_map_framed = true;
@@ -197,7 +199,7 @@ impl ReplayVideoSession {
             // The ordinary audio pump reads a wall clock. A replay video runs
             // on its recorded tick clock instead; publish it before the pump
             // so event admission and PCM capture share one timeline.
-            state.renderer.video_audio_clock_ms = Some(self.clock_ms);
+            state.renderer.video.run_audio_at(self.clock_ms);
             crate::app::match_runtime::sim_tick::advance_in_game_runtime(
                 state,
                 self.clock_ms,
@@ -245,7 +247,7 @@ impl ReplayVideoSession {
         _frontend: &FrontendState,
         _match_state: &mut MatchState,
         _process_assets: &ProcessAssets,
-        _persistence: &PersistenceState,
+        _settings: &RetailOptionsProfile,
         _output: &GameRenderOutput,
     ) -> Result<bool> {
         let due = self.capture_due;
@@ -264,7 +266,7 @@ impl ReplayVideoSession {
         _frontend: &FrontendState,
         match_state: &MatchState,
         _process_assets: &ProcessAssets,
-        _persistence: &PersistenceState,
+        _settings: &RetailOptionsProfile,
         _format: wgpu::TextureFormat,
         pixels: &[u8],
     ) -> Result<()> {

@@ -452,7 +452,8 @@ impl Simulation {
                     owner,
                     rules,
                 )
-                && self.module_allows_defeat(rules, owner)
+                && crate::sim::ext_modules::defeat_ask(&self.trigger_runtime, &self.houses, owner)
+                    .is_none_or(|ask| self.decide(rules, ask).defeats())
             {
                 self.house_blowup(
                     owner,

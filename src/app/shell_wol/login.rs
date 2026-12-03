@@ -7,6 +7,8 @@ use vera20k_gui::{Key, NodeKind, NodeSpec, Prop, Value};
 use super::leaf::{self, Pointer};
 use super::service::{self, WolServiceRequest};
 use super::{WolPage, WolVisit};
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
 use crate::app::input::state::MatchInputState;
@@ -15,8 +17,8 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_main_menu::ClientStep;
+use crate::app::ui_sound::UiSounds;
 use crate::app::{App, AppState};
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::modal::WolAccountFormLayout;
@@ -26,8 +28,6 @@ use crate::util::config::GameConfig;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLoginLayout {
-    // The page's own step: the legacy WOL page, or VERA online's entry
-    // chooser or account page.
     let policy = wol
         .and_then(WolVisit::login)
         .map_or(LoginPolicy::Legacy, |login| login.policy);
@@ -57,19 +57,22 @@ pub(crate) fn account_form_layout(
 /// art, the empty backdrop and `UI__BeginDialog(0x10F)`. The nickname is the
 /// process global the flow prefilled.
 pub(super) fn open(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     game_config: Option<&GameConfig>,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
     let remembered = super::live_service::remembered_name(frontend.wol.as_ref(), game_config);
-    let last = &options_profile.online_name;
+    let last = options_profile.online_name();
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
-    frontend.shell_controller.reset_to(DIALOG);
-    let ui = &mut frontend.shell_controller;
+    dialogs.reset_to(DIALOG);
+    let ui = &mut *dialogs;
     let cx = &mut LoginCx {
         ui,
         globals: &mut frontend.wol_account,
@@ -77,7 +80,7 @@ pub(super) fn open(
     };
     let online = visit.provider == super::WolProvider::Online;
     let login = if online {
-        WolLoginState::open_online(cx, remembered.as_deref(), Some(last.as_str()))
+        WolLoginState::open_online(cx, remembered.as_deref(), Some(last))
     } else {
         WolLoginState::open(cx)
     };
@@ -85,22 +88,23 @@ pub(super) fn open(
     if online {
         super::login_info::refresh(&mut frontend.login_info);
     }
-    super::leaf::open_art(frontend, process_assets, renderer, DIALOG);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-    sync(frontend, renderer);
+    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    sync(frontend, dialogs, renderer);
 }
 
 /// The login page and what it works on; what the tree shows from the model
 /// follows.
 fn with_login<R>(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     f: impl FnOnce(&mut WolLoginState, &mut LoginCx<'_>) -> R,
 ) -> Option<R> {
     let visit: &mut WolVisit = frontend.wol.as_mut()?;
     let WolPage::Login(login) = &mut visit.page else {
         return None;
     };
-    let ui = &mut frontend.shell_controller;
+    let ui = dialogs;
     let cx = &mut LoginCx {
         ui,
         globals: &mut frontend.wol_account,
@@ -112,13 +116,13 @@ fn with_login<R>(
 }
 
 /// Puts the top dialog's widgets, the page's or its popup's, on the layout.
-fn sync(frontend: &mut FrontendState, renderer: &RendererState) {
+fn sync(frontend: &FrontendState, dialogs: &mut DialogController, renderer: &RendererState) {
     let layout = login_layout(frontend.wol.as_ref(), &renderer.gpu);
     let scale = layout.page.scale;
     if let Some(rects) = account_form_layout(frontend.wol.as_ref(), &renderer.gpu) {
         // Its form built the popup's nodes.
         leaf::sync(
-            &mut frontend.shell_controller,
+            dialogs,
             &renderer.bit_font,
             POPUP,
             scale,
@@ -128,7 +132,7 @@ fn sync(frontend: &mut FrontendState, renderer: &RendererState) {
         return;
     }
     if leaf::sync(
-        &mut frontend.shell_controller,
+        dialogs,
         &renderer.bit_font,
         DIALOG,
         scale,
@@ -139,7 +143,7 @@ fn sync(frontend: &mut FrontendState, renderer: &RendererState) {
     {
         return;
     }
-    let ui = &mut frontend.shell_controller;
+    let ui = dialogs;
     ui.set_prop(
         DIALOG,
         NICKNAME,
@@ -159,11 +163,12 @@ fn sync(frontend: &mut FrontendState, renderer: &RendererState) {
 #[must_use]
 fn finish(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     action: Option<WolLoginAction>,
 ) -> Option<ClientStep> {
-    sync(frontend, renderer);
+    sync(frontend, dialogs, renderer);
     dispatch(frontend, game_config, action?)
 }
 
@@ -225,16 +230,17 @@ fn dispatch(
 #[must_use]
 pub(super) fn account_answered(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     answer: Result<AccountSuccess, String>,
 ) -> Option<ClientStep> {
-    let action = with_login(frontend, |login, cx| {
+    let action = with_login(frontend, dialogs, |login, cx| {
         let form = login.account.as_mut().filter(|form| form.busy)?;
         let sign_in = form.answered(cx.ui, answer)?;
         Some(login.signed_up(cx, sign_in))
     });
-    finish(frontend, renderer, game_config, action.flatten())
+    finish(frontend, dialogs, renderer, game_config, action.flatten())
 }
 
 /// `0x10F`'s teardown has run: Back returns 0 to `WOL_Main` (the welcome
@@ -265,6 +271,7 @@ pub(super) fn commit_close(state: &mut AppState, result: u16) {
 #[must_use]
 pub(super) fn key_press(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     game_config: Option<&GameConfig>,
     live_modifiers: ModifiersState,
@@ -274,9 +281,9 @@ pub(super) fn key_press(
     let shift = live_modifiers.shift_key();
     let key = code.and_then(|code| crate::ui::shell::controller::gui_key(code, shift));
     if matches!(key, Some(Key::Enter | Key::Escape)) {
-        sync(frontend, renderer);
+        sync(frontend, dialogs, renderer);
     }
-    let action = with_login(frontend, |login, cx| match key {
+    let action = with_login(frontend, dialogs, |login, cx| match key {
         Some(key @ (Key::Enter | Key::Escape)) => login.dialog_key(cx, key),
         Some(key) => {
             login.edit_key(cx, key);
@@ -287,53 +294,51 @@ pub(super) fn key_press(
             None
         }
     });
-    finish(frontend, renderer, game_config, action.flatten())
+    finish(frontend, dialogs, renderer, game_config, action.flatten())
 }
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
-    sync(frontend, renderer);
+    sync(frontend, dialogs, renderer);
     leaf::pointer(
         frontend,
+        dialogs,
         window,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         Pointer::Move,
     );
-    // VERA online's chooser: the button under the pointer takes the focus.
-    with_login(frontend, |login, cx| login.pointer_moved(cx.ui));
 }
 
 /// A button on `0x10F` or its popup; the page's close is the returned step.
 #[must_use]
 pub(super) fn mouse(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
     pressed: bool,
 ) -> Option<ClientStep> {
-    sync(frontend, renderer);
+    sync(frontend, dialogs, renderer);
     let events = leaf::pointer(
         frontend,
+        dialogs,
         window,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
-    let action = with_login(frontend, |login, cx| login.handle(cx, events));
-    finish(frontend, renderer, game_config, action.flatten())
+    let action = with_login(frontend, dialogs, |login, cx| login.handle(cx, events));
+    finish(frontend, dialogs, renderer, game_config, action.flatten())
 }
 
 /// The status help under the pointer (`0x006040B0`). Over the nickname

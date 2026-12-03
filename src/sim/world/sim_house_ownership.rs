@@ -33,7 +33,9 @@ use crate::sim::building_art::enable_building_after_owner_change;
 use crate::sim::cell_neighbors::foot_neighbors_after_owner_change;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
+use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_after_owner_change;
 use crate::sim::house_threat::spatial_threat_before_owner_change;
@@ -41,6 +43,7 @@ use crate::sim::house_threat::spatial_threat_before_owner_change;
 use crate::sim::house_tracking::phobos_tracking_change_owner;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::assign_null_destination;
+use crate::sim::powered_unit::powered_center_removed;
 use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radar_jammer::clear_registered_jammers;
 use crate::sim::radar_jammer::unjam_all;
@@ -231,7 +234,7 @@ impl Simulation {
     /// owner's house, priced like [`Self::house_added_to_game`]. Between its
     /// sidebar update and its class switch, a counted `PowersUnit=` building
     /// stops counting (`0x0050263B..0x00502776`,
-    /// [`Self::powered_center_removed`]). The prefix counters precede that
+    /// [`crate::sim::powered_unit::powered_center_removed`]). The prefix counters precede that
     /// callback; class/type/capacity reads follow it on the same receiving House.
     /// A Building invalidates its house's power regardless of
     /// DontScore (`0x005027FA`).
@@ -249,7 +252,16 @@ impl Simulation {
         if let Some(house) = self.houses.get_mut(&owner) {
             house.remove_from_game_tracking_prefix(entity);
         }
-        self.powered_center_removed(stable_id, rules, effects);
+        powered_center_removed(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &mut self.houses,
+            stable_id,
+            rules,
+        );
+        // LostPoweredCenter's Deactivates and line, before the rest.
+        self.apply_call_follow_ups(rules, effects);
         //50277B resumes after the callback prelude. Pin the original House
         // receiver, but reborrow the live object/type at this actual phase.
         if let Some(entity) = self.substrate.entities.get(stable_id)
@@ -674,7 +686,20 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
-        if entity.category() != EntityCategory::Unit {
+        let category = entity.category();
+        // NPATCH (#2969, NPExt changelog item 68): an owner change on a
+        // mind-controlled building dissolves the controller's link first.
+        // Native TechnoChangeOwner7017A0 leaves +2C0/+2C8 and CaptureManager's
+        // node alone, so an engineer capture kept the old controller's ring
+        // and count. `mind_control` marks the release's own transfer.
+        if !mind_control
+            && category == EntityCategory::Structure
+            && rules.npatch_fixes()
+            && let Some(controller) = entity.seldom.mind_control.controller()
+        {
+            self.free_unit(controller, stable_id, rules, registry, effects);
+        }
+        if category != EntityCategory::Unit {
             self.change_owner_inherited(
                 stable_id,
                 new_owner,
@@ -1241,7 +1266,11 @@ impl Simulation {
         // garrison transfer both come through here, so a squad that was firing
         // at a building stops the instant the building changes hands instead of
         // shooting at what is now its own structure.
-        self.stop_all_targeting_on_detach(stable_id, rules, mark_context.effects());
+        self.stop_all_targeting_target(
+            TargetKind::Entity(stable_id),
+            rules,
+            mark_context.effects(),
+        );
         if on_map {
             self.mark_entity_put(stable_id, mark_context);
         }
@@ -1405,6 +1434,12 @@ impl Simulation {
                 .seldom
                 .mind_control
                 .clear_house_original_owner_on_owner_change();
+            // NPATCH (#2969): an ordinary capture also drops the +2CC house
+            // controller; a mind-control release (mind_control) keeps the
+            // native write order for its own links.
+            if !mind_control && category == EntityCategory::Structure && rules.npatch_fixes() {
+                entity.seldom.mind_control.clear_house_controller();
+            }
         }
         if build_const_eligible && let Some(house) = self.houses.get_mut(&new_owner) {
             house.append_build_const(stable_id);
@@ -1624,7 +1659,15 @@ impl Simulation {
         }
         // Wasm module `HouseTransferred` (RFC 0001 appendix 4.3), after the
         // transfer completed.
-        self.raise_module_house_transferred(rules, effects, stable_id, old_owner, mind_control);
+        if let Some(event) = ModuleEvent::house_transferred(
+            &self.trigger_runtime,
+            &self.houses,
+            stable_id,
+            old_owner,
+            mind_control,
+        ) {
+            self.raise_module_event(rules, effects, event);
+        }
     }
 
     /// `BuildingClass::ChangeOwner @ 0x00448260`'s docked objects
@@ -1883,7 +1926,7 @@ impl Simulation {
     /// - `FootClass::Check_Destination_Is_UnitRepair_Dock @ 0x004DBA15` →
     ///   `+0x484(0, !depot-contact)` when NavCom == 0 && TarCom == 0
     ///   (virtual slot; miner reachability unestablished; VERA's
-    ///   `track_navigation_gate`).
+    ///   `track_navigation_idles`).
     /// - `FootClass::ReceiveDamage @ 0x004D74C7`, gated on
     ///   `MissionControl[current].NoThreat && !Zombie` (retail `[Harmless]`)
     ///   for a teamless Foot hit by a source; the damage receiver

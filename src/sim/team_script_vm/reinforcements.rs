@@ -17,6 +17,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::houses::Houses;
@@ -31,6 +32,7 @@ use crate::sim::movement::teleport_movement::ChronoWarp;
 use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::movement::tunnel_move_to;
 use crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z;
+use crate::sim::passenger::add_cargo_members;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
@@ -406,7 +408,8 @@ impl Simulation {
                     );
                     // Wasm module `Birth` (RFC 0001 appendix 4.3), the
                     // building it left as producer.
-                    self.raise_module_birth(rules, effects, member, Some(receiver));
+                    let birth = ModuleEvent::birth(member, Some(receiver));
+                    self.raise_module_event(rules, effects, birth);
                     placed_any = true;
                 } else {
                     //65DB07 invokes the scalar destructor, not UnInit or
@@ -767,7 +770,7 @@ impl Simulation {
             let _ = self.substrate.mission_commence_exact(member, frame);
             // Wasm module `Birth` (RFC 0001 appendix 4.3), once the member
             // has commenced its warp in.
-            self.raise_module_birth(rules, effects, member, None);
+            self.raise_module_event(rules, effects, ModuleEvent::birth(member, None));
         }
         let review = team_type_house(
             &self.interner,
@@ -983,11 +986,12 @@ impl Simulation {
         // shared Cargo owner supplies its empty capability when first used.
         // Native +6C9 payload latch is the existing paradrop residual: the
         // unselectable retail PDPLANE's missions26/27 never use its fire gate.
-        let loaded = self.add_cargo_members(
-            plane,
-            &cargo_members,
-            UninitContext::new(rules).with_effects(effects),
-        );
+        // CargoClass::AddPassenger4733A0 Limbos the chain's head first.
+        if let Some(&(head, _)) = cargo_members.first() {
+            let _ = self
+                .techno_limbo_with_context(head, UninitContext::new(rules).with_effects(effects));
+        }
+        let loaded = add_cargo_members(&mut self.substrate.entities, plane, &cargo_members);
         assert!(
             loaded,
             "constructed paradrop carrier retains its CargoClass"
@@ -1240,14 +1244,18 @@ impl Simulation {
                         (member, size)
                     })
                     .collect();
-                // Native4733A0 writes only its +30 chain/+114 count/head,
-                // not a rider's +11C or OpenTopped; the hold's owner keeps
-                // VERA's inverse membership with it.
-                let loaded = self.add_cargo_members(
-                    transport,
-                    &cargo_members,
-                    UninitContext::new(rules).with_effects(effects),
-                );
+                // Native4733A0 Limbos the chain's head, then writes only its
+                // +30 chain/+114 count/head, not a rider's +11C or
+                // OpenTopped; the hold's owner keeps VERA's inverse
+                // membership with it.
+                if let Some(&(head, _)) = cargo_members.first() {
+                    let _ = self.techno_limbo_with_context(
+                        head,
+                        UninitContext::new(rules).with_effects(effects),
+                    );
+                }
+                let loaded =
+                    add_cargo_members(&mut self.substrate.entities, transport, &cargo_members);
                 assert!(
                     loaded,
                     "Full reinforcement cargo must remain constructor-complete"
@@ -1486,7 +1494,7 @@ impl Simulation {
                 if placed {
                     // Wasm module `Birth` (RFC 0001 appendix 4.3), after
                     // 65E010 placed the member (outside the A8E7AC scope).
-                    self.raise_module_birth(rules, effects, member, None);
+                    self.raise_module_event(rules, effects, ModuleEvent::birth(member, None));
                     placed_any = true;
                     break;
                 }

@@ -5,8 +5,9 @@
 //! is applyRipples, the abduction of a snapped bullet, applyIronCurtain
 //! (here), applyEMP and applyAttachedEffect (`game_entity::{emp,
 //! attach_effect}`), the occupant damage of a snapped bullet, then
-//! applyPermaMC (here); a permanent capture skips the vanilla arms and the
-//! area damage (0x469AA4) but not the anim tail.
+//! applyPermaMC (its checks here; the detonation receiver makes the
+//! capture); a permanent capture skips the vanilla arms and the area damage
+//! (0x469AA4) but not the anim tail.
 //!
 //! Ledger: applyIronCurtain draws nothing itself; the receivers it calls
 //! (the pre-curtain ReceiveDamage and the vt+0x154 overrides) keep their own
@@ -25,13 +26,14 @@ use crate::rules::{
 };
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
 use crate::sim::combat::{DeathEffects, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::ares_cell_spread_items;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::superweapon::invulnerability::{
     InvulnKind, ares_curtain_duration, ares_curtain_time_left, ares_write_curtain_timer,
 };
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::Simulation;
 
 impl Simulation {
     /// WarheadTypeExt::applyIronCurtain (installed 10052890) with a nonzero
@@ -179,34 +181,30 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// WarheadTypeExt::applyPermaMC (installed 10052CD0), last in 100536E0:
-    /// with `MindControl.Permanent=yes`, a source house and a Techno bullet
-    /// target, TechnoExt::ApplyPermaMC ([`Self::ares_apply_perma_mc`]).
-    /// True skips the vanilla detonation arms (0x469AA4).
-    pub(crate) fn apply_ares_perma_mc_detonation(
-        &mut self,
-        target: Option<u64>,
-        source_house: Option<InternedId>,
-        warhead: &WarheadType,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        if !warhead
-            .ares_combat()
-            .is_some_and(|combat| combat.mind_control_permanent())
-        {
-            return false;
-        }
-        let (Some(house), Some(target)) = (source_house, target) else {
-            return false;
-        };
-        // generic_cast<TechnoClass*>: every entity is a Techno; a terrain
-        // or cell target never reaches here.
-        if !self.substrate.entities.contains(target) {
-            return false;
-        }
-        self.ares_apply_perma_mc(target, house, rules, overlay_registry, effects)
+/// WarheadTypeExt::applyPermaMC (installed 10052CD0), last in 100536E0:
+/// with `MindControl.Permanent=yes`, a source house and a Techno bullet
+/// target, answers that target and the house for TechnoExt::ApplyPermaMC
+/// ([`Simulation::ares_apply_perma_mc`]), which the detonation receiver calls
+/// next.
+#[must_use = "capture the target for the house (ares_apply_perma_mc)"]
+pub(crate) fn ares_perma_mc_detonation_target(
+    entities: &EntityStore,
+    target: Option<u64>,
+    source_house: Option<InternedId>,
+    warhead: &WarheadType,
+) -> Option<(u64, InternedId)> {
+    if !warhead
+        .ares_combat()
+        .is_some_and(|combat| combat.mind_control_permanent())
+    {
+        return None;
     }
+    let (Some(house), Some(target)) = (source_house, target) else {
+        return None;
+    };
+    // generic_cast<TechnoClass*>: every entity is a Techno; a terrain
+    // or cell target never reaches here.
+    entities.contains(target).then_some((target, house))
 }

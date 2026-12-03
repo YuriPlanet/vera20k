@@ -2,7 +2,10 @@
 //! Existing source, staging, generation and UI owners decide what those bytes mean.
 use super::{LiveService, http};
 use crate::app::PlatformState;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
+use crate::app::maps::Maps;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -10,7 +13,9 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::maps::{self as shared_maps, GeneratedMapManifest};
 use crate::app::shell_network_setup::{accept_network_map_source, set_network_map_progress};
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
 use crate::map::source::{LoadedTransferAsset, TransferResource};
+use crate::ui::shell::controller::DialogController;
 use crate::util::time::{Duration, Instant};
 use anyhow::{Result, anyhow, ensure};
 use std::path::PathBuf;
@@ -171,33 +176,56 @@ pub(super) fn cancel(
 }
 pub(super) fn poll(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,
 ) {
-    let mut maps = std::mem::take(&mut service.maps);
-    if maps
+    let mut transfers = std::mem::take(&mut service.maps);
+    if transfers
         .poll(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             platform,
+            config,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             renderer,
             service,
         )
         .is_err()
     {
-        maps.fail(
+        transfers.fail(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             &platform.window,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             renderer,
         );
     }
-    service.maps = maps;
+    service.maps = transfers;
 }
 impl Transfers {
     pub(super) fn current_verified(&self, session: &MatchSession, wol: Option<&WolVisit>) -> bool {
@@ -230,9 +258,14 @@ impl Transfers {
     fn fail(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
     ) {
         let can_retry = !match_state.session.host()
@@ -253,6 +286,8 @@ impl Transfers {
                 crate::app::shell_network_setup::offer_missing_map(
                     window,
                     frontend,
+                    dialogs,
+                    shell_layout,
                     match_state,
                     name,
                     message,
@@ -266,9 +301,14 @@ impl Transfers {
                 );
                 super::notice(
                     frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
                     window,
                     match_state,
+                    rules,
                     process_assets,
+                    strings,
                     renderer,
                     &crate::i18n::tr(key),
                 );
@@ -310,9 +350,16 @@ impl Transfers {
     fn poll(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &Maps,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         service: &mut LiveService,
     ) -> Result<()> {
@@ -359,9 +406,16 @@ impl Transfers {
         if let Some(resource) = self.next_resource.take() {
             self.begin_resource(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 platform,
+                config,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 renderer,
                 service,
                 resource,
@@ -440,24 +494,31 @@ impl Transfers {
     fn begin_resource(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &Maps,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         service: &mut LiveService,
         resource: TransferResource,
     ) -> Result<()> {
         let key = self.key.as_ref().expect("transfer key");
         let (digest, total) = key.asset(resource);
-        let config = platform
-            .game_config
-            .as_ref()
+        let game_config = config
+            .game_config()
             .ok_or_else(|| anyhow!("no asset directory"))?;
-        let directory = config.paths.settings_dir().join("NetworkMaps");
+        let directory = game_config.paths.settings_dir().join("NetworkMaps");
         let host = match_state.session.host();
         let local = shared_maps::local_transfer_source(
-            platform.game_config.as_ref(),
+            config.game_config(),
             frontend,
+            maps,
             &match_state.session,
             process_assets,
             resource,
@@ -495,9 +556,15 @@ impl Transfers {
             if !host || self.lobby_holds(resource) {
                 return self.finish_resource(
                     frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
                     &platform.window,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
+                    strings,
                     renderer,
                     resource,
                 );
@@ -597,9 +664,15 @@ impl Transfers {
     fn heard_available(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         room: Option<String>,
         digest: &str,
@@ -620,9 +693,15 @@ impl Transfers {
                 );
                 self.finish_resource(
                     frontend,
+                    dialogs,
+                    shell_layout,
+                    maps,
                     window,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
+                    strings,
                     renderer,
                     resource,
                 )
@@ -633,9 +712,15 @@ impl Transfers {
     fn finish_resource(
         &mut self,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &Maps,
         window: &crate::app::state::PlatformWindow,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         resource: TransferResource,
     ) -> Result<()> {
@@ -659,8 +744,14 @@ impl Transfers {
         accept_network_map_source(
             renderer,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             source,
             effective,
         )?;
@@ -674,18 +765,29 @@ impl Transfers {
     }
     fn accept_download(
         &mut self,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &mut Maps,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         loaded: LoadedTransferAsset,
         resource: TransferResource,
     ) -> Result<()> {
         shared_maps::accept_transfer_asset(
             platform,
+            config,
             renderer,
+            shell_art,
             frontend,
+            maps,
             &mut match_state.session,
             process_assets,
             loaded,
@@ -694,9 +796,15 @@ impl Transfers {
         )?;
         self.finish_resource(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             &platform.window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             renderer,
             resource,
         )
@@ -710,10 +818,18 @@ impl Transfers {
     }
     fn response(
         &mut self,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &mut Maps,
         platform: &PlatformState,
+        config: &crate::app::config::Config,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
+        strings: &Strings,
         renderer: &RendererState,
         service: &mut LiveService,
         response: http::Response,
@@ -748,10 +864,18 @@ impl Transfers {
                 ..
             }
             | http::Response::MapInstalled { loaded, .. } => self.accept_download(
+                shell_art,
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 platform,
+                config,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
+                strings,
                 renderer,
                 loaded,
                 resource,
@@ -797,6 +921,8 @@ impl Transfers {
                     crate::app::shell_network_setup::offer_missing_map(
                         &platform.window,
                         frontend,
+                        dialogs,
+                        shell_layout,
                         match_state,
                         name,
                         message,
@@ -818,9 +944,8 @@ impl Transfers {
                 );
                 if completed == total {
                     if resource == TransferResource::Preview {
-                        let config = platform
-                            .game_config
-                            .as_ref()
+                        let config = config
+                            .game_config()
                             .ok_or_else(|| anyhow!("no asset directory"))?;
                         let source = crate::map::source::transfer_file_source(
                             &crate::map::source::random_map_dir(&config.paths.ra2_dir)
@@ -837,9 +962,15 @@ impl Transfers {
                     }
                     self.finish_resource(
                         frontend,
+                        dialogs,
+                        shell_layout,
+                        maps,
                         &platform.window,
                         match_state,
+                        rules_source,
+                        shell_rules,
                         process_assets,
+                        strings,
                         renderer,
                         resource,
                     )?;
@@ -892,42 +1023,73 @@ impl Transfers {
     }
 }
 pub(super) fn response(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,
     response: http::Response,
 ) {
-    let mut maps = std::mem::take(&mut service.maps);
-    if maps
+    let mut transfers = std::mem::take(&mut service.maps);
+    if transfers
         .response(
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             platform,
+            config,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             renderer,
             service,
             response,
         )
         .is_err()
     {
-        maps.fail(
+        transfers.fail(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             &platform.window,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
+            strings,
             renderer,
         );
     }
-    service.maps = maps;
+    service.maps = transfers;
 }
 pub(super) fn available(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,
     digest: &str,
@@ -935,13 +1097,19 @@ pub(super) fn available(
 ) {
     let room = super::super::lobby::current_channel(frontend.wol.as_ref())
         .map(|channel| channel.name.clone());
-    let mut maps = std::mem::take(&mut service.maps);
-    if maps
+    let mut transfers = std::mem::take(&mut service.maps);
+    if transfers
         .heard_available(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             renderer,
             room,
             digest,
@@ -949,9 +1117,24 @@ pub(super) fn available(
         )
         .is_err()
     {
-        maps.fail(frontend, window, match_state, process_assets, renderer);
+        transfers.fail(
+            frontend,
+            dialogs,
+            shell_layout,
+            maps,
+            window,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+            strings,
+            renderer,
+        );
     }
-    service.maps = maps;
+    service.maps = transfers;
     if service.maps.key.as_ref().is_some_and(|key| {
         key.digest == digest && key.total == total
             || key.random.as_ref().is_some_and(|r| {

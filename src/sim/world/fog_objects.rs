@@ -337,18 +337,25 @@ mod tests {
     }
 
     fn place(sim: &mut Simulation, rules: &RuleSet) -> u64 {
-        let id = sim
-            .construct_object_limbo_at_height(
-                "DEPOT",
-                "Other",
-                12,
-                12,
-                0,
-                0,
-                rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
+        let id = crate::sim::world::world_spawn::construct_object_limbo_at_height(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.houses,
+            &mut sim.planning,
+            "DEPOT",
+            "Other",
+            12,
+            12,
+            0,
+            0,
+            rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
         sim.substrate
             .entities
             .get_mut(id)
@@ -664,18 +671,25 @@ mod tests {
     fn regrowth_after_scout_leaves_freezes_building_on_the_native_timer() {
         let (mut sim, rules, viewer) = world();
         let building = place(&mut sim, &rules);
-        let scout = sim
-            .construct_object_limbo_at_height(
-                "SCOUT",
-                "Player",
-                12,
-                12,
-                0,
-                0,
-                &rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
+        let scout = crate::sim::world::world_spawn::construct_object_limbo_at_height(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.houses,
+            &mut sim.planning,
+            "SCOUT",
+            "Player",
+            12,
+            12,
+            0,
+            0,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
         sim.substrate
             .entities
             .get_mut(scout)
@@ -829,18 +843,25 @@ mod tests {
                 ));
             let building = place(&mut sim, &rules);
             for (owner, x, y) in [("Player", 12, 10), ("Remote", 24, 24)] {
-                let scout = sim
-                    .construct_object_limbo_at_height(
-                        "SCOUT",
-                        owner,
-                        x,
-                        y,
-                        0,
-                        0,
-                        &rules,
-                        &mut FrameEffects::default(),
-                    )
-                    .unwrap();
+                let scout = crate::sim::world::world_spawn::construct_object_limbo_at_height(
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.session,
+                    &sim.object_placement_scope,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.houses,
+                    &mut sim.planning,
+                    "SCOUT",
+                    owner,
+                    x,
+                    y,
+                    0,
+                    0,
+                    &rules,
+                    &mut FrameEffects::default(),
+                )
+                .unwrap();
                 sim.substrate
                     .entities
                     .get_mut(scout)

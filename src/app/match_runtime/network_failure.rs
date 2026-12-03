@@ -3,6 +3,7 @@
 //! result. The shared shell controller owns button capture and keyboard routing.
 
 use crate::app::input::dialog_page;
+use crate::app::ui_sound::UiSounds;
 use crate::sim::world::NetworkInterruption;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
@@ -62,12 +63,15 @@ pub(crate) fn labels(
 /// VERA-only: a frame that failed (`frame_stopped`, in any match) is an
 /// error, not a desync, so the box says so and points at the log instead of
 /// the checksum box's own out-of-sync text.
+///
+/// `external_launch`: this process runs an external launch (docs/spawn.md).
 pub(crate) fn vera_body(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    external_launch: bool,
 ) -> Option<String> {
-    let mut body = reason(frontend, match_state, process_assets)?;
+    let mut body = reason(frontend, match_state, process_assets, external_launch)?;
     if match_state.frame_stopped
         && let Some(path) = crate::util::logging::log_file()
     {
@@ -84,6 +88,7 @@ fn reason(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    external_launch: bool,
 ) -> Option<String> {
     if match_state.frame_stopped {
         return Some(crate::i18n::tr("VERA:MatchInternalError"));
@@ -97,9 +102,12 @@ fn reason(
             Some(crate::i18n::tr("VERA:GameServerConnectionFailed"))
         }
         NetworkInterruption::FederationLost => Some(crate::i18n::tr("VERA:FederationLost")),
-        NetworkInterruption::StartMismatch => {
-            Some(start_mismatch_text(frontend, match_state, process_assets))
-        }
+        NetworkInterruption::StartMismatch => Some(start_mismatch_text(
+            frontend,
+            match_state,
+            process_assets,
+            external_launch,
+        )),
         NetworkInterruption::StartCancelled => Some(crate::i18n::tr("VERA:MatchStartCancelled")),
         _ => None,
     }
@@ -117,6 +125,7 @@ fn start_mismatch_text(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    external_launch: bool,
 ) -> String {
     use crate::app::shell_network_setup::agreement::{
         match_keeps_ares_off, match_picture_files, start_changes_text,
@@ -127,7 +136,7 @@ fn start_mismatch_text(
         &start_changes_text(&frontend.mods, &match_state.sim_runtime, process_assets)
             .unwrap_or_else(|| crate::i18n::tr("VERA:RulesDifferOriginal")),
     );
-    if frontend.external_launch
+    if external_launch
         && !process_assets.match_reads_folder_terrain()
         && !match_keeps_ares_off(&match_state.sim_runtime)
         && match_picture_files(&match_state.sim_runtime, process_assets).is_empty()
@@ -148,13 +157,15 @@ fn hold_chat_line(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
+    external_launch: bool,
 ) {
     if !online(match_state) {
         return;
     }
-    let line = reason(frontend, match_state, process_assets).or_else(|| {
+    let line = reason(frontend, match_state, process_assets, external_launch).or_else(|| {
         let ((key, _), _) = labels(&match_state.sim_runtime);
-        let csf = process_assets.csf.as_ref()?;
+        let csf = strings.table()?;
         Some(csf.get(key)?.to_string())
     });
     if let Some(line) = line {
@@ -240,6 +251,7 @@ pub(crate) fn pending(
 
 /// BACK on Android: its single button finishes the box, so the press
 /// acknowledges it as that button does.
+#[cfg(target_os = "android")]
 pub(crate) fn acknowledge(match_state: &mut crate::app::match_runtime::state::MatchState) {
     if let Some(modal) = match_state.network_failure.as_mut() {
         modal.acknowledged = true;
@@ -279,8 +291,11 @@ pub(crate) fn show(
 
 pub(crate) fn take_acknowledged(
     frontend: &mut crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
     process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &crate::app::strings::Strings,
+    external_launch: bool,
 ) -> bool {
     if !match_state
         .network_failure
@@ -289,10 +304,16 @@ pub(crate) fn take_acknowledged(
     {
         return false;
     }
-    hold_chat_line(frontend, match_state, process_assets);
+    hold_chat_line(
+        frontend,
+        match_state,
+        process_assets,
+        strings,
+        external_launch,
+    );
     match_state.network_failure = None;
-    if frontend.shell_controller.top_id() == Some(DIALOG) {
-        frontend.shell_controller.pop();
+    if dialogs.top_id() == Some(DIALOG) {
+        dialogs.pop();
     }
     true
 }
@@ -310,13 +331,13 @@ pub(crate) fn ok_pressed(shell_controller: &DialogController) -> bool {
 pub(crate) fn key(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     event: &KeyEvent,
 ) {
-    show(platform, &mut frontend.shell_controller, match_state);
+    show(platform, dialogs, match_state);
     if let PhysicalKey::Code(code) = event.physical_key {
         if !event.state.is_pressed() {
             match_state.input.keys_held.remove(&code);
@@ -326,9 +347,9 @@ pub(crate) fn key(
             route(
                 renderer,
                 frontend,
+                dialogs,
                 match_state,
-                process_assets,
-                sfx_player,
+                sounds,
                 InputEvent::Key(key),
             );
         }
@@ -338,30 +359,30 @@ pub(crate) fn key(
 fn pointer(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     down: Option<bool>,
 ) {
-    show(platform, &mut frontend.shell_controller, match_state);
+    show(platform, dialogs, match_state);
     let (x, y) = match_state.input.cursor_px();
     route(
         renderer,
         frontend,
+        dialogs,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         dialog_page::event_at(x, y, down),
     );
 }
 
 fn route(
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     event: InputEvent,
 ) {
     let ok = ok_rect(
@@ -372,26 +393,26 @@ fn route(
         .network_failure
         .as_mut()
         .expect("shown modal")
-        .input(&mut frontend.shell_controller, event, ok);
+        .input(dialogs, event, ok);
     // The box's owner-draw OK plays GUIMainButtonSound (0x0061376B).
-    dialog_page::play_cues(frontend, match_state, process_assets, sfx_player, events);
+    dialog_page::take_cues(sounds, events);
 }
 
 pub(crate) fn cursor_moved(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
     pointer(
         platform,
         renderer,
         frontend,
+        dialogs,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         None,
     );
 }
@@ -399,10 +420,10 @@ pub(crate) fn cursor_moved(
 pub(crate) fn mouse(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut crate::app::frontend::state::FrontendState,
+    frontend: &crate::app::frontend::state::FrontendState,
+    dialogs: &mut DialogController,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: &mut UiSounds,
     button: MouseButton,
     pressed: bool,
 ) {
@@ -411,13 +432,13 @@ pub(crate) fn mouse(
             platform,
             renderer,
             frontend,
+            dialogs,
             match_state,
-            process_assets,
-            sfx_player,
+            sounds,
             Some(pressed),
         );
     } else {
-        show(platform, &mut frontend.shell_controller, match_state);
+        show(platform, dialogs, match_state);
     }
 }
 

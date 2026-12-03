@@ -966,7 +966,9 @@ impl PreparedDraw {
         Some(pixels)
     }
 
-    pub(crate) fn render_cpu(&self) -> Option<super::VxlSprite> {
+    /// The draw's picture rasterized on the CPU; `hd` also makes its
+    /// [`super::VxlHd`] picture.
+    pub(crate) fn render_cpu(&self, hd: bool) -> Option<super::VxlSprite> {
         let mut visibility = vec![0u8; 65536];
         let mut depth = vec![f32::NEG_INFINITY; 65536];
         for write in &self.writes {
@@ -985,7 +987,7 @@ impl PreparedDraw {
             let start = (row * 256 + x) as usize;
             cropped_depth.extend_from_slice(&depth[start..start + width as usize]);
         }
-        let hd = super::hd_voxels().then(|| std::sync::Arc::new(self.render_hd()));
+        let hd = hd.then(|| std::sync::Arc::new(self.render_hd()));
         Some(super::VxlSprite {
             palette_indices,
             depth: cropped_depth,
@@ -1169,7 +1171,7 @@ mod tests {
         }
         assert_eq!(
             expected.crop_indices(&pixels).unwrap(),
-            expected.render_cpu().unwrap().palette_indices
+            expected.render_cpu(false).unwrap().palette_indices
         );
     }
 
@@ -1327,7 +1329,7 @@ mod tests {
                 "{label} complete native depth map"
             );
         }
-        let sprite = super::super::render_vxl(vxl, hva, params, Some(vpl));
+        let sprite = super::super::render_vxl(vxl, hva, params, Some(vpl), false);
         assert_eq!(
             sprite.palette_indices,
             draw.crop_indices(&expected).unwrap(),

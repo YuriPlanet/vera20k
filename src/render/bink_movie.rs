@@ -45,8 +45,8 @@ impl BinkMovieSurface {
         let frame = decoder.decode_frame(first_packet)?;
         let rgba = frame_to_rgba(frame);
         let (texture, batch_texture) = batch.create_updatable_texture(
-            &gpu.device,
-            &gpu.queue,
+            gpu.device(),
+            gpu.queue(),
             &rgba,
             file.header.width,
             file.header.height,
@@ -187,7 +187,7 @@ impl BinkMovieSurface {
         // Intervening frames supply prediction data. Only the displayed frame
         // needs RGB pixels, even when several frames were due on this redraw.
         write_frame_rgba(&self.decoder.cur, &mut self.rgba);
-        gpu.queue.write_texture(
+        gpu.queue().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,

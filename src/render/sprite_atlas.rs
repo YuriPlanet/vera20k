@@ -2731,6 +2731,28 @@ fn insert_new_object_keys(
                         body_keys.push(key);
                     }
                 }
+                // Ares BuildingClass_GetStaticImageFrame (100149E0, hook
+                // 0x43EFB3): a Firestorm.Wall body draws its connection frame
+                // (UpdateFirewall 10013280), not frame 0/1. Past the SHP,
+                // nothing draws.
+                if let Some((rules, object)) = rules
+                    .filter(|_| category == EntityCategory::Structure)
+                    .and_then(|rules| Some((rules, rules.object(type_str)?)))
+                {
+                    for frame in crate::sim::building_art::firestorm_body_frames(object, rules)
+                        .filter(|&frame| frame < raw_count)
+                    {
+                        let key = ShpSpriteKey {
+                            palette_context: ShpPaletteContext::Legacy,
+                            type_id: type_str.as_str().into(),
+                            facing: 0,
+                            frame,
+                            house_color: *color_idx,
+                        };
+                        needed.insert(key.clone());
+                        body_keys.push(key);
+                    }
+                }
                 let shadow_start = raw_count / 2;
                 // An Ares water image is drawn with its owner's facing count
                 // and turret block (`UnitClass_DrawSHP_ChangeType1`,
@@ -3494,7 +3516,7 @@ impl ShpAtlasUpload {
 /// SHPStruct::GetFrameBounds69E7E0 reads signed header rectangles; center
 /// only by the main canvas.
 /// Shared ordered union retains the native strict-maximum-edge +1 behavior.
-fn building_type_render_bounds(
+pub(crate) fn building_type_render_bounds(
     main: Option<&[u8]>,
     buildup: Option<&[u8]>,
     bib: Option<&[u8]>,

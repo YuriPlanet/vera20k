@@ -3,6 +3,8 @@
 //! concrete-class and base Tag prefixes before the arithmetic/accounting continuation.
 
 use super::*;
+use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::CallFollowUps;
 
 /// Pay one kill's veterancy award ([`record_kill_and_award`]'s `points`); the
@@ -95,7 +97,15 @@ fn award_kill_experience(
             .and_then(trainable_cost)
     } else {
         // Branch 4: an occupied building pays the occupant at its fire index.
-        combat_weapon::firing_occupant_id(killer, killer_type).and_then(|occupant| {
+        // NPATCH (#2982, NPExt changelog item 66): FireAt already advanced the
+        // index past the shooter, so stock pays the NEXT one in line. The
+        // shooter is the rotation slot one step back.
+        let occupant = if rules.npatch_fixes() {
+            combat_weapon::garrison_shooter_id(killer, killer_type)
+        } else {
+            combat_weapon::firing_occupant_id(killer, killer_type)
+        };
+        occupant.and_then(|occupant| {
             let occupant_type = interner.object_type(entities.get(occupant)?.type_ref(), rules)?;
             Some((occupant, recipient_cost(occupant, occupant_type)))
         })
@@ -407,7 +417,7 @@ impl KillSource {
 /// The Iron Curtain and Genetic Mutator infantry kills, aircraft
 /// self-destruct and a collapsing bridge's members reach it through
 /// ReceiveDamage; passengers dying with their transport through
-/// `Simulation::kill_passengers`.
+/// `Simulation::kill_cargo_passengers`.
 ///
 /// An absorbed passenger that cannot leave its building reaches it in
 /// `Simulation::eject_absorbed_passengers`.
@@ -517,6 +527,36 @@ fn record_kill_and_award(
     promote_now
 }
 
+/// The Wasm module `FatalDamage` of [`Simulation::record_the_kill`], which
+/// raises it: one flag check without a listener; nothing for a victim whose
+/// Strength a damage commit already zeroed (that commit raised it).
+#[must_use = "raise it (Simulation::raise_module_event)"]
+fn module_fatal_without_damage(
+    trigger_runtime: &TriggerRuntime,
+    entities: &EntityStore,
+    victim_id: u64,
+    source: KillSource,
+) -> Option<ModuleEvent> {
+    use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
+    if !trigger_runtime.module_listens(EVENT_FATAL_DAMAGE) {
+        return None;
+    }
+    let health = entities
+        .get(victim_id)
+        .map(|victim| victim.health.current())
+        .filter(|&health| health > 0)?;
+    let killer = match source {
+        KillSource::Techno(Some(killer)) => killer,
+        _ => 0,
+    };
+    Some(ModuleEvent {
+        other: killer,
+        value: i64::from(health),
+        at_subject: true,
+        ..ModuleEvent::new(EVENT_FATAL_DAMAGE, victim_id)
+    })
+}
+
 impl crate::sim::world::Simulation {
     /// Record one loss in the victim house's death log: what died, what killed
     /// it, the mission it was under and the strength it died at.
@@ -609,49 +649,17 @@ impl crate::sim::world::Simulation {
         callback: KillCallback,
         mut context: crate::sim::world::UninitContext<'_>,
     ) {
-        if matches!(callback, KillCallback::Terminal) {
-            self.raise_module_fatal_without_damage(victim_id, source, &mut context);
+        if matches!(callback, KillCallback::Terminal)
+            && let Some(event) = module_fatal_without_damage(
+                &self.trigger_runtime,
+                &self.substrate.entities,
+                victim_id,
+                source,
+            )
+        {
+            self.raise_module_event(context.rules(), context.effects(), event);
         }
         self.record_the_kill_by_warhead(victim_id, source, callback, -1, context);
-    }
-
-    /// The Wasm module `FatalDamage` of [`Self::record_the_kill`]: one flag
-    /// check without a listener; nothing for a victim whose Strength a
-    /// damage commit already zeroed (that commit raised it).
-    fn raise_module_fatal_without_damage(
-        &mut self,
-        victim_id: u64,
-        source: KillSource,
-        context: &mut crate::sim::world::UninitContext<'_>,
-    ) {
-        use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
-        if !self.trigger_runtime.module_listens(EVENT_FATAL_DAMAGE) {
-            return;
-        }
-        let Some(health) = self
-            .substrate
-            .entities
-            .get(victim_id)
-            .map(|victim| victim.health.current())
-            .filter(|&health| health > 0)
-        else {
-            return;
-        };
-        let killer = match source {
-            KillSource::Techno(Some(killer)) => killer,
-            _ => 0,
-        };
-        let rules = context.rules();
-        self.raise_module_event(
-            rules,
-            context.effects(),
-            crate::sim::ext_modules::ModuleEvent {
-                other: killer,
-                value: i64::from(health),
-                at_subject: true,
-                ..crate::sim::ext_modules::ModuleEvent::new(EVENT_FATAL_DAMAGE, victim_id)
-            },
-        );
     }
 
     /// [`Self::record_the_kill`] from a kill path that knows the lethal
@@ -946,6 +954,7 @@ pub(crate) struct KillRecord {
 
 impl KillRecord {
     /// The house credited with the kill.
+    #[cfg(test)]
     pub(crate) const fn killer(self) -> Option<InternedId> {
         self.killed_by
     }

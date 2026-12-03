@@ -84,8 +84,6 @@ pub(crate) enum StatusOrigin {
 }
 
 impl StatusOrigin {
-    const ALL: [Self; 4] = [Self::ModModule, Self::MapModule, Self::ModIni, Self::MapIni];
-
     fn gui(self) -> Origin {
         Origin::External(self as u16)
     }

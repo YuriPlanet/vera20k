@@ -528,7 +528,7 @@ fn search_for_tiberium_matches_the_original_search_and_move() {
         let input = &row["input"];
         let mut s = row_scene(input);
         compare_reach(&s, row, &context);
-        let ok = crate::sim::miner::ore_scan::search_for_tiberium_and_move(
+        let ok = crate::sim::miner::ore_scan::search_for_tiberium_and_move_for_test(
             &mut s.sim,
             &s.rules,
             Some(registry()),

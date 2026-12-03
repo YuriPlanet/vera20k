@@ -141,16 +141,8 @@ fn audio_runtime(with_device: bool) -> AppAudioRuntime {
         player.set_volume(0.0); // Output is muted; request admission/decoding still run.
         player
     });
-    AppAudioRuntime {
-        master_groups: Default::default(),
-        restore_muted: false,
-        theme: Default::default(),
-        service_clock: Default::default(),
-        music_player: None,
-        sfx_player: player,
-        launcher_audio_available: with_device,
-        theme_startup_suppressed: false,
-    }
+    // The device gate opens with the output, as at process start.
+    AppAudioRuntime::new(Default::default(), None, player, true, false)
 }
 
 fn cue_id<'a>(rules: &'a RuleSet, event: &'a SimSoundEvent) -> Option<&'a str> {

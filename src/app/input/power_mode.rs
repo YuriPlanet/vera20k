@@ -9,10 +9,10 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
@@ -29,11 +29,13 @@ pub(crate) fn execute_command(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
-    if !crate::app::state::active_rules(frontend, match_state)
+    if !crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
         .is_some_and(|rules| rules.ares() && rules.ares_toggle_power_allowed())
     {
         return;
@@ -54,9 +56,11 @@ pub(crate) fn execute_command(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
         );
     }
 }
@@ -102,29 +106,19 @@ pub(crate) fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool 
 
 /// The building under the cursor that [`admits`] power mode's switch.
 pub(crate) fn building_under_cursor(
-    platform: &PlatformState,
-    frontend: &FrontendState,
+    config: &crate::app::config::Config,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<u64> {
     let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
-    let id = super::commands::visible_object_under_point(
-        platform,
-        frontend,
-        match_state,
-        world_x,
-        world_y,
-    )?;
+    let id =
+        super::commands::visible_object_under_point(config, match_state, rules, world_x, world_y)?;
     let runtime = match_state.sim_runtime.runtime()?;
-    admits(
-        &runtime.simulation,
-        crate::app::state::active_rules(frontend, match_state)?,
-        id,
-    )
-    .then_some(id)
+    admits(&runtime.simulation, rules?, id).then_some(id)
 }
 
 /// `DisplayClass::BandBox_LeftUp @ 0x004AB9B0`'s TogglePower arm
@@ -134,15 +128,22 @@ pub(crate) fn building_under_cursor(
 /// selection dispatch before it (`0x004AE750`) has no receiver.
 pub(crate) fn click(
     platform: &PlatformState,
+    config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
-    let Some(entity_id) = building_under_cursor(platform, frontend, match_state) else {
+    let Some(entity_id) = building_under_cursor(
+        config,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    ) else {
         return;
     };
     let Some(online) = match_state
@@ -162,9 +163,11 @@ pub(crate) fn click(
         diag,
         frontend,
         match_state,
-        process_assets,
-        sfx_player,
-        persistence,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         &owner,
         Command::SetBuildingOnLine {
             entity_id,

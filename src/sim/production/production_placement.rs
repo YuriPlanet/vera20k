@@ -9,6 +9,7 @@ use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandRefusal;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::FrameEffects;
@@ -474,6 +475,17 @@ pub(crate) fn place_production_with_overlays<'k>(
         let Some(producer) = producer else {
             return Err(CommandRefusal::CannotPlace);
         };
+        // NPatch item 49 (#2954): the same construction hold as the exit
+        // owner, applied before the selector's accept/refund tail so a
+        // manual PLACE keeps the finished object held instead of releasing it.
+        if super::production_queue::npatch_holds_unfinished_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            rules,
+            producer,
+        ) {
+            return Err(CommandRefusal::CannotPlace);
+        }
         let exit = super::production_queue::exit_produced_object(
             sim,
             rules,
@@ -532,11 +544,15 @@ pub(crate) fn place_production_with_overlays<'k>(
         } else {
             // Exit0 or Exit1 with producer+524zero: the original selector
             // decides whether Abandon refunds/disposes the held object.
-            super::factory_lifecycle::refund_failed_delivery(
+            // HousePlace4FB663 forwards it after terminal mobile failure; a
+            // matching finished object refunds its whole Cost_Of and may
+            // start a successor.
+            let _ = super::cancel_production_for_owner(
                 sim,
                 rules,
                 owner_id,
                 cancellation,
+                false,
                 effects,
             );
         }
@@ -815,7 +831,7 @@ pub(crate) fn place_production_with_overlays<'k>(
             );
         }
         // The placed building's Unlimbo queued Construction
-        // (`Simulation::building_enter_idle_mode`); the HELLO above kept its
+        // (`crate::sim::world::world_spawn::building_enter_idle_mode`); the HELLO above kept its
         // cell-put discovery from opening it. A computer house's yard places its
         // own through `sim::ai_base_building::exit_building`.
         // Shared Building Unlimbo requested the owner's native1FC House tail.
@@ -848,12 +864,9 @@ pub(crate) fn place_production_with_overlays<'k>(
         rules,
         effects,
     );
-    held.abandon_after_placement(
-        sim,
-        rules,
-        selection.expect("tactical PLACE has a selector"),
-        effects,
-    );
+    let (abandon_owner, abandon) =
+        held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
+    let _ = super::cancel_production_for_owner(sim, rules, abandon_owner, abandon, false, effects);
     // `0x004FB2CC..0x004FB314`: BuildingSlam follows every successful
     // Unlimbo, before the yard's FirstContact BREAK, whatever the release.
     sim.sound_events
@@ -882,7 +895,7 @@ pub(crate) fn place_production_with_overlays<'k>(
         object,
     );
     // Wasm module `Birth` (RFC 0001 appendix 4.3), the yard as producer.
-    sim.raise_module_birth(rules, effects, new_sid, Some(yard));
+    sim.raise_module_event(rules, effects, ModuleEvent::birth(new_sid, Some(yard)));
     Ok(())
 }
 

@@ -109,6 +109,14 @@ CAPABILITIES: tuple[Capability, ...] = (
         focus=("replay_video",),
     ),
     Capability(
+        "ui-fonts",
+        ("ui-fonts",),
+        "The embedded Noto/Unifont fallback fonts on Android, where the app "
+        "library turns them on (docs/android.md#hd-map-previews); every other "
+        "build has them whatever its features, so desktop compiles it unchanged.",
+        test=False,
+    ),
+    Capability(
         "wasm",
         ("wasm",),
         "Browser host support; desktop feature-isolation compilation. The "

@@ -16,10 +16,10 @@ use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::audio::sfx::SfxPlayer;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::sim::production::{BuildQueueState, ProductionCategory, QueueItemView};
 
 /// Copies of a repeated type kept in its strip: the running build plus one
@@ -126,9 +126,11 @@ pub(crate) fn top_up(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
-    process_assets: &ProcessAssets,
-    sfx_player: &mut Option<SfxPlayer>,
-    persistence: &PersistenceState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
 ) {
     if match_state.input.build_repeat.types.is_empty() {
         return;
@@ -140,7 +142,10 @@ pub(crate) fn top_up(
     else {
         return;
     };
-    let queue = super::dispatch::local_queue_view(frontend, match_state);
+    let queue = super::dispatch::local_queue_view(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     let due = {
         let sim = match_state
             .sim_runtime
@@ -158,9 +163,11 @@ pub(crate) fn top_up(
             diag,
             frontend,
             match_state,
-            process_assets,
-            sfx_player,
-            persistence,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
             &type_id,
             1,
         );

@@ -245,40 +245,7 @@ impl PlacementPreviewArt {
     }
 }
 
-/// `CellClass::Cell2Coord(cell, floor + offset.Z)` projected by
-/// `CoordsToClient`, then the offset's X/Y pixels. `preview.rx/ry` is the
-/// foundation origin: the native hook's `0x88095C` center plus `0x880960`
-/// offset is the marker origin recorded by
-/// `tools/spatial_oracle/placement_render.py` (`placement_render.json`).
-pub(crate) fn preview_screen_point(
-    preview: &BuildingPlacementPreview,
-    offset: [i32; 3],
-) -> Option<(f32, f32)> {
-    let anchor = (preview.rx, preview.ry);
-    let level = preview
-        .cells
-        .iter()
-        .find(|cell| cell.coord == anchor)
-        .or_else(|| preview.cells.first())
-        .map(|cell| cell.level)?;
-    let z = i32::from(level)
-        .wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
-        .wrapping_add(offset[2]);
-    let center = crate::sim::cell_kernel::cell_center(
-        crate::sim::cell_kernel::CellCoordinate {
-            x: i32::from(preview.rx),
-            y: i32::from(preview.ry),
-        },
-        z,
-    );
-    let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen(center.x, center.y, center.z);
-    let correction =
-        crate::render::locomotor_visual::building_terrain_correction(i32::from(level as i8));
-    Some((
-        sx + offset[0] as f32,
-        sy + offset[1] as f32 - correction as f32,
-    ))
-}
+pub(crate) use crate::app::presentation::placement_geometry::preview_screen_point;
 
 /// Phobos `ApplyTheaterSuffixToString` plus the `.shp`/`.pal` extension rule:
 /// the first `~~~` becomes the active theater extension (e.g. `tem`).

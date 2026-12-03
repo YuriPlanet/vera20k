@@ -22,18 +22,19 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::aircraft_may_leave_map;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::ares_tunnel::ares_can_enter_tunnel;
 use crate::sim::ares_tunnel::ares_tunnel_type;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_at_per_cell;
 use crate::sim::houses::Houses;
 use crate::sim::hunter_seeker::ares_hunter_seeker_parting_strike;
 use crate::sim::intern::StringInterner;
-use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
@@ -509,7 +510,13 @@ impl Simulation {
             .get(id)
             .map(|entity| super::foot_path::coord_cell(position_world_coord(&entity.position)));
         // Unit739EC0 invokes the MCV receiver before normal crush/Foot tail.
-        crate::sim::mcv_deploy::per_cell_process(self, id, rules, registry, effects);
+        crate::sim::mcv_deploy::per_cell_process(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            id,
+            registry,
+        );
+        self.apply_call_follow_ups(rules, effects);
         if !track_survives(&self.substrate.entities, id) {
             return;
         }
@@ -561,7 +568,21 @@ impl Simulation {
             // Unit73A5EA..73A7CF attaches at PerCell2, before clearance,
             // sight, Ready and Foot's tail. Drive4B20CD..4B2115 retires its
             // track before this callback.
-            if self.unit_per_cell_transport(id, rules, registry, effects) {
+            if let Some(transport) = unit_per_cell_transport(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                id,
+                rules,
+            ) {
+                self.unit_per_cell_board(
+                    id,
+                    transport,
+                    crate::sim::passenger::BoardingArm::UnitTransport,
+                    rules,
+                    registry,
+                    effects,
+                );
                 return;
             }
             self.unit_per_cell_factory_clearance(id, rules, registry, effects);
@@ -741,7 +762,9 @@ impl Simulation {
             }
             // Wasm module `CrushAllowed` (veto): a refused victim stays, as
             // one `crushes` refuses does (`ext_modules::control`).
-            if !self.module_allows_crush(rules, id, victim) {
+            if crate::sim::ext_modules::crush_allowed_ask(&self.trigger_runtime, id, victim)
+                .is_some_and(|ask| self.decide(rules, ask).refuses())
+            {
                 continue;
             }
             if ares {
@@ -780,7 +803,7 @@ impl Simulation {
             }
             self.free_all_captures(victim, rules, registry, effects);
             // Wasm module `Crushed` on the victim, before its kill.
-            self.raise_module_crushed(rules, effects, victim, id);
+            self.raise_module_event(rules, effects, ModuleEvent::crushed(victim, id));
             // `UnitClass::Crush_Or_Prescatter_Cell @ 0x007416A0`: the
             // victim records its kill by the crusher (vtable `+0xE0`,
             // `0x007418F0`) and is UnInit (vtable `+0xF8`, `0x00741910`),
@@ -791,14 +814,7 @@ impl Simulation {
                 crate::sim::combat::KillCallback::Terminal,
                 UninitContext::new(rules).with_effects(effects),
             );
-            self.apply_lifecycle_request(
-                LifecycleRequest::Uninit {
-                    stable_id: victim,
-                    reason: UninitReason::Crush,
-                },
-                rules,
-                effects,
-            );
+            self.uninit_with_context(victim, UninitContext::new(rules).with_effects(effects));
         }
         // The loop's tail (`0x00741925..0x00741954`): any crush uncloaks the
         // crusher (vtable `+0x45C`, argument 0; no stock crusher cloaks),
@@ -1842,9 +1858,22 @@ impl Simulation {
                     .get(candidate)
                     .map(|building| building.owner());
                 if let Some(house) = house
-                    && self.ares_can_enter_tunnel(
-                        id, candidate, house, tunnel, rules, registry, effects,
+                    && ares_can_enter_tunnel(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &self.houses,
+                        &self.map,
+                        &self.ares_tunnels,
+                        self.session.binary_frame(),
+                        id,
+                        candidate,
+                        rules,
                     )
+                    && self
+                        .ares_enter_tunnel(id, candidate, house, tunnel, rules, registry, effects)
                 {
                     return Ok(Some(false));
                 }
@@ -1984,7 +2013,22 @@ impl Simulation {
             && nav_com_is(unit, building)
         {
             let house = unit.owner();
-            if !self.ares_can_enter_tunnel(id, building, house, tunnel, rules, registry, effects) {
+            let entered = ares_can_enter_tunnel(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                &self.map,
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                id,
+                building,
+                rules,
+            ) && self
+                .ares_enter_tunnel(id, building, house, tunnel, rules, registry, effects);
+            if !entered {
                 self.unit_per_cell_enter_refused(id, rules, registry, effects);
             }
             return true;
@@ -2010,75 +2054,57 @@ impl Simulation {
         );
         true
     }
+}
 
-    /// `UnitClass::Per_Cell_Process`'s transport arm
-    /// (`0x0073A5EA..0x0073A7CF`): what the unit finds in its cell
-    /// ([`Self::enter_candidate`]; the object after itself in its cell list
-    /// when that is itself), on Enter, sharing its GetMapCoords, in radio
-    /// contact with it (`0x0065AD50`) and of a type with `Passengers=` above
-    /// 0, is asked CAN_LOAD. ROGER takes it aboard; any other answer runs
-    /// [`Self::unit_per_cell_enter_refused`]. Either returns before the rest
-    /// of the visit.
-    fn unit_per_cell_transport(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let cell = (unit.position.rx(), unit.position.ry());
-        let layer = if unit.on_bridge() {
-            MovementLayer::Bridge
-        } else {
-            MovementLayer::Ground
-        };
-        let mut candidate = enter_candidate(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            cell,
-            layer,
-            false,
-        );
-        if candidate == Some(id) {
-            // `0x0073A640`: As_Techno of its own next object (`+0x30`).
-            candidate = self
-                .substrate
-                .occupancy
-                .get(cell.0, cell.1)
-                .and_then(|list| list.next_on_layer(layer, id));
-        }
-        if unit.mission.effective() != MissionId::from_known(MissionType::Enter) {
-            return false;
-        }
-        let Some(transport) = candidate
-            .filter(|&candidate| candidate != id)
-            .and_then(|candidate| self.substrate.entities.get(candidate))
-        else {
-            return false;
-        };
-        if (transport.position.rx(), transport.position.ry()) != cell
-            || !unit.seldom.radio_contacts.contains(transport.stable_id())
-            || self
-                .object_type(transport.type_ref(), rules)
-                .is_none_or(|object| object.passengers <= 0)
-        {
-            return false;
-        }
-        let transport = transport.stable_id();
-        self.unit_per_cell_board(
-            id,
-            transport,
-            crate::sim::passenger::BoardingArm::UnitTransport,
-            rules,
-            registry,
-            effects,
-        );
-        true
+/// `UnitClass::Per_Cell_Process`'s transport arm
+/// (`0x0073A5EA..0x0073A7CF`): what the unit finds in its cell
+/// ([`enter_candidate`]; the object after itself in its cell list
+/// when that is itself), on Enter, sharing its GetMapCoords, in radio
+/// contact with it (`0x0065AD50`) and of a type with `Passengers=` above
+/// 0, is asked CAN_LOAD. ROGER takes it aboard; any other answer runs
+/// [`Simulation::unit_per_cell_enter_refused`]. Either returns before the rest
+/// of the visit. Answers that transport, which the caller asks
+/// ([`Simulation::unit_per_cell_board`]).
+#[must_use = "board it (unit_per_cell_board)"]
+fn unit_per_cell_transport(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let unit = entities.get(id)?;
+    let cell = (unit.position.rx(), unit.position.ry());
+    let layer = if unit.on_bridge() {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    let mut candidate = enter_candidate(occupancy, entities, cell, layer, false);
+    if candidate == Some(id) {
+        // `0x0073A640`: As_Techno of its own next object (`+0x30`).
+        candidate = occupancy
+            .get(cell.0, cell.1)
+            .and_then(|list| list.next_on_layer(layer, id));
     }
+    if unit.mission.effective() != MissionId::from_known(MissionType::Enter) {
+        return None;
+    }
+    let transport = candidate
+        .filter(|&candidate| candidate != id)
+        .and_then(|candidate| entities.get(candidate))?;
+    if (transport.position.rx(), transport.position.ry()) != cell
+        || !unit.seldom.radio_contacts.contains(transport.stable_id())
+        || interner
+            .object_type(transport.type_ref(), rules)
+            .is_none_or(|object| object.passengers <= 0)
+    {
+        return None;
+    }
+    Some(transport.stable_id())
+}
 
+impl Simulation {
     /// The Unit arms' CAN_LOAD (`0x0073A273`, `0x0073A6D1`): ROGER boards
     /// through [`crate::sim::passenger::board_passenger`], anything else runs
     /// [`Self::unit_per_cell_enter_refused`].

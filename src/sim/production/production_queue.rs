@@ -14,8 +14,8 @@ use crate::sim::world::Simulation;
 use super::PRODUCTION_STEPS;
 use super::factory_lifecycle;
 use super::production_spawn::{
-    ExitArm, dock_exit, exit_arm, mark_war_factory_spawn_contact, naval_exit_cell,
-    unlimbo_held_naval_unit,
+    ExitArm, dock_exit, exit_arm, held_naval_unit_coord, mark_war_factory_spawn_contact,
+    naval_exit_cell,
 };
 use super::production_tech::production_category_for_object;
 use super::production_types::*;
@@ -254,6 +254,26 @@ pub fn dispatch_production_changes_for_tests(sim: &mut Simulation, rules: &RuleS
     spawned
 }
 
+/// NPatch bug-fix item 49 (#2954): the exit owner runs before native
+/// Factory_AI's constructing gate, so a war factory still under construction
+/// (`Building+534` is 0) emitted its finished vehicle into its own footprint.
+/// Only a war factory is held; cloning vats, hospitals, armories, transports
+/// and reinforcement exits keep every native admission.
+pub(in crate::sim) fn npatch_holds_unfinished_factory(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    producer: u64,
+) -> bool {
+    rules.npatch_fixes()
+        && entities.get(producer).is_some_and(|entity| {
+            entity.in_construction_bstate()
+                && interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.weapons_factory)
+        })
+}
+
 /// BuildingClass::ExitObject_Main443C60 for one retained object.
 /// Human House PLACE and AI Building::Factory_AI use this same exit owner;
 /// their refund/retry/release policies remain with their respective callers.
@@ -270,6 +290,11 @@ pub(in crate::sim) fn exit_produced_object(
 ) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::{self, BuildingExit};
     use crate::sim::ai_unit_choice::UnitChoiceKind;
+    // NPatch item 49 (#2954): an unfinished war factory holds its finished
+    // vehicle instead of emitting it. The caller's retry policy keeps it.
+    if npatch_holds_unfinished_factory(&sim.substrate.entities, &sim.interner, rules, producer_id) {
+        return BuildingExit::TryLater;
+    }
     let Some(entity) = sim.substrate.entities.get_mut(stable_id) else {
         return BuildingExit::Failed;
     };
@@ -492,9 +517,16 @@ fn exit_naval(
     ) else {
         return BuildingExit::Failed;
     };
-    let Some(spawned) =
-        unlimbo_held_naval_unit(sim, rules, stable_id, cell, overlay_registry, effects)
-    else {
+    let coord = held_naval_unit_coord(&sim.map, cell);
+    let Some(spawned) = sim.reveal_constructed_object_at_coord_with_overlay_context(
+        stable_id,
+        coord,
+        0x40,
+        crate::sim::world::PlacementEvidence::EvaluateMark,
+        rules,
+        overlay_registry,
+        effects,
+    ) else {
         return BuildingExit::Failed;
     };
     // Ares BuildingClass_KickOutUnit_Clone_NavalUnit (hook 0x0044441A ->

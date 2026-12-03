@@ -389,8 +389,7 @@ fn settled_repair_native_health_sample_factory_cadence_radar_and_later_advice() 
                             false,
                         );
                     }
-                    production::update_repair_and_power(
-                        &mut sim,
+                    sim.update_repair_and_power(
                         &rules,
                         PLANT,
                         None,

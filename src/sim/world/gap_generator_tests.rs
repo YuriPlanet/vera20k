@@ -206,7 +206,7 @@ fn defeated_gap_viewer_keeps_old_counter_and_suppresses_new_hostile_gaps() {
     insert(&mut sim, &rules, 4, alive, "SIGHT", 30, 30);
     insert(&mut sim, &rules, 5, gap_owner, "SIGHT", 29, 29);
     power(&mut sim, &rules);
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
     assert_eq!(gap_count(&sim, alive, (12, 12)), 1);
 
@@ -217,7 +217,7 @@ fn defeated_gap_viewer_keeps_old_counter_and_suppresses_new_hostile_gaps() {
     assert!(sim.go_building_offline(1, &rules, &mut FrameEffects::default()));
     // GoOffline removes immediately; Building Update samples the off edge
     // before the following online edge can publish another CreateGap.
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert_eq!(sim.fog.gap_sources()[&defeated].len(), 1);
     assert!(sim.fog.gap_sources()[&alive].is_empty());
     assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
@@ -226,13 +226,13 @@ fn defeated_gap_viewer_keeps_old_counter_and_suppresses_new_hostile_gaps() {
     assert!(!sim.fog.has_ground_bits(alive, 12, 12));
 
     assert!(sim.go_building_online(1, &rules, &mut FrameEffects::default()));
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
     assert_eq!(gap_count(&sim, alive, (12, 12)), 1);
 
     insert(&mut sim, &rules, 3, gap_owner, "GAGAP", 20, 20);
     power(&mut sim, &rules);
-    sim.visit_building_operational(3, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(3, &rules, None, &mut FrameEffects::default());
     refresh(&mut sim, &rules);
     assert_eq!(gap_count(&sim, defeated, (20, 20)), 0);
     assert_eq!(gap_count(&sim, alive, (20, 20)), 1);
@@ -255,7 +255,7 @@ fn defeated_gap_viewer_does_not_reenter_hostile_gap_after_shroud_reset() {
     insert(&mut sim, &rules, 3, alive, "SIGHT", 30, 30);
     insert(&mut sim, &rules, 4, gap_owner, "SIGHT", 29, 29);
     power(&mut sim, &rules);
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert_eq!(gap_count(&sim, defeated, (12, 12)), 1);
     assert_eq!(gap_count(&sim, alive, (12, 12)), 1);
 
@@ -326,7 +326,7 @@ fn explicit_power_off_removes_gap_before_the_operational_visit_and_on_defers_add
     insert(&mut sim, &rules, 1, a, "GAGAP", 12, 12);
     insert(&mut sim, &rules, 2, a, "POWER", 16, 12);
     power(&mut sim, &rules);
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert!(sim.fog.is_cell_gap_covered(b, 12, 12));
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(sim.go_building_offline(1, &rules, &mut FrameEffects::default()));
@@ -334,13 +334,13 @@ fn explicit_power_off_removes_gap_before_the_operational_visit_and_on_defers_add
         !sim.fog.is_cell_gap_covered(b, 12, 12),
         "DisableStuff4524E9 removes immediately"
     );
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert!(sim.go_building_online(1, &rules, &mut FrameEffects::default()));
     assert!(
         !sim.fog.is_cell_gap_covered(b, 12, 12),
         "GoOnline has no gap-add callback"
     );
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert!(sim.fog.is_cell_gap_covered(b, 12, 12));
     assert_eq!(
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
@@ -431,7 +431,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
     refresh(&mut sim, &rules);
     insert(&mut sim, &rules, 20, first, "GAGAP", 10, 12);
     power(&mut sim, &rules);
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         20,
         &rules,
         None,
@@ -440,7 +440,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
     sim.techno_limbo_with_rules(10, &rules); // leave, with its stored sight
     insert(&mut sim, &rules, 30, last, "GAGAP", 14, 12);
     power(&mut sim, &rules);
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         30,
         &rules,
         None,
@@ -459,7 +459,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
     damage(&mut sim, &rules, 40, 75);
     assert_eq!(sim.substrate.entities.get(40).unwrap().health.current(), 25);
     power(&mut sim, &rules);
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         20,
         &rules,
         None,
@@ -621,7 +621,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
 fn gap_operational_spy_sat_rechecks_live_candidates_per_viewer() {
     let (mut sim, rules, a, owner, b) = fixture();
     insert(&mut sim, &rules, 1, owner, "GAGAP", 12, 12);
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         1,
         &rules,
         None,
@@ -723,7 +723,7 @@ fn spy_sat_gap_reentry_and_removal_publish_the_native_ground_bits() {
     insert(&mut sim, &rules, 1, owner, "GAGAP", 12, 12);
     insert(&mut sim, &rules, 2, owner, "POWER", 16, 12);
     power(&mut sim, &rules);
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     insert(&mut sim, &rules, 3, viewer, "GASPYSAT", 1, 1);
     reconcile_active_vision_structures(
         sim.playfield_bounds(),
@@ -753,9 +753,9 @@ fn spy_sat_gap_reentry_and_removal_publish_the_native_ground_bits() {
     assert!(sim.go_building_offline(1, &rules, &mut FrameEffects::default()));
     assert!(sim.fog.is_cell_revealed(viewer, 12, 12));
     assert_eq!(ground(&sim), 0x18);
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert!(sim.go_building_online(1, &rules, &mut FrameEffects::default()));
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     assert!(!sim.fog.is_cell_revealed(viewer, 12, 12));
     assert_eq!(ground(&sim), 0);
 }
@@ -770,7 +770,7 @@ fn gap_operational_owner_change_reveals_sight_before_new_gap_and_death_removes()
     power(&mut sim, &rules);
     insert(&mut sim, &rules, 1, owner, "GAGAP", 12, 12);
     refresh(&mut sim, &rules);
-    sim.visit_building_operational(
+    sim.visit_building_operational_for_test(
         1,
         &rules,
         None,
@@ -845,7 +845,7 @@ pub fn sustained_source_gap_limbo_views() -> Vec<(vision::FogState, InternedId, 
         .spawn_object("GAGAP", "Soviet", 18, 16, 0, &rules)
         .expect("gap Unlimbo");
     power(&mut sim, &rules);
-    sim.visit_building_operational(gap, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(gap, &rules, None, &mut FrameEffects::default());
     assert!(
         sim.substrate
             .entities
@@ -907,7 +907,7 @@ pub fn nontransitive_source_gap_views() -> Vec<(vision::FogState, InternedId, In
     power(&mut sim, &rules);
     let mut views = Vec::new();
     for _ in 0..3 {
-        sim.visit_building_operational(gap, &rules, None, &mut FrameEffects::default());
+        sim.visit_building_operational_for_test(gap, &rules, None, &mut FrameEffects::default());
         refresh(&mut sim, &rules);
         assert!(sim.fog.is_cell_visible(b, 16, 16));
         assert!(!sim.fog.is_cell_visible(c, 16, 16));
@@ -937,7 +937,7 @@ fn a_raised_gap_generator_centres_its_circle_by_its_height() {
         .set_exact_z_leptons_for_test(Some(4 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS));
     insert(&mut sim, &rules, 2, a, "POWER", 20, 16);
     power(&mut sim, &rules);
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     let disc = |sim: &Simulation| {
         (
             sim.fog.is_cell_gap_covered(b, 4, 14),
@@ -981,7 +981,7 @@ fn alliance_callbacks_skip_only_the_allied_map_between_gap_maps() {
         std::collections::BTreeSet::from(["SOVIET".to_string()]),
     )]);
     power(&mut sim, &rules);
-    sim.visit_building_operational(1, &rules, None, &mut FrameEffects::default());
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
     let maps = |sim: &Simulation| {
         [a, b, c].map(|viewer| {
             (

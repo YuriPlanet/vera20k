@@ -45,6 +45,7 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::miner::CargoBale;
@@ -59,6 +60,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LoadObjectLifecycle;
 use crate::sim::world::ObjectSubstrate;
@@ -68,6 +70,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_by_country_index;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::publish_tiberium_cells;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation};
 use crate::util::native_x87::MaskedX87Chop53 as X87;
@@ -543,7 +546,7 @@ pub(crate) fn ares_spill_tiberium(
     );
 }
 
-/// [`Self::ares_spill_tiberium`]'s placements, until `value` is spent.
+/// [`ares_spill_tiberium`]'s placements, until `value` is spent.
 fn ares_spill_tiberium_cells(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -637,7 +640,7 @@ pub(crate) fn ares_leaves_tiberium_remains(
 }
 
 /// Ares 3.0 1004B050 (hook 0x702216), after the Stun, for a death plan
-/// with its tiberium-remains bit ([`Self::ares_leaves_tiberium_remains`]
+/// with its tiberium-remains bit ([`ares_leaves_tiberium_remains`]
 /// natively): `RandomRanged(0, 2)` Riparius on the four orthogonal
 /// neighbours (directions 0, 2, 4, 6) and the centre (8) of the cell of
 /// the dying techno's GetCoords.
@@ -719,7 +722,7 @@ pub(crate) fn ares_tiberium_remains(
     );
 }
 
-/// [`Self::ares_tiberium_remains`]'s placements.
+/// [`ares_tiberium_remains`]'s placements.
 fn ares_tiberium_remains_cells(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -836,148 +839,175 @@ pub(crate) fn finish_ares_tiberium_batch(
     }
 }
 
-impl Simulation {
-    /// Ares 3.0 1004BD90 (hook 0x738749), in place of stock's dead sum
-    /// (`0x00738749..0x007387C4`): with `[CombatDamage] TiberiumExplosive`
-    /// and no HarvesterImmune, a dying unit holding tiberium deals the sum
-    /// of `ftol(amount * Power)` over the types as Apply_area_damage at its
-    /// GetCoords (source itself, no house, affects-tiberium false) with
-    /// `[CombatDamage] TiberiumExplosiveWarhead`, then plays `[AudioVisual]
-    /// TiberiumExplosiveAnim` there (flags 0x2600, zAdjust -15), each only
-    /// when set and the sum is positive.
-    pub(crate) fn ares_unit_tiberium_explosive(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if !rules.combat_damage.tiberium_explosive || self.session.harvester_immune() {
-            return;
+/// The TiberiumExplosive blast of a dying unit
+/// ([`ares_unit_tiberium_explosive`]): `damage`, the stored
+/// tiberium's sum, at the unit's GetCoords `coord`.
+#[derive(Clone, Copy)]
+pub(crate) struct TiberiumExplosive<'r> {
+    pub(crate) coord: DriveCoord,
+    pub(crate) damage: i32,
+    /// `[CombatDamage] TiberiumExplosiveWarhead` and its id, when set.
+    pub(crate) warhead: Option<(&'r crate::rules::warhead_type::WarheadType, InternedId)>,
+}
+
+/// Ares 3.0 1004BD90 (hook 0x738749), in place of stock's dead sum
+/// (`0x00738749..0x007387C4`): with `[CombatDamage] TiberiumExplosive`
+/// and no HarvesterImmune, a dying unit holding tiberium deals the sum
+/// of `ftol(amount * Power)` over the types as Apply_area_damage at its
+/// GetCoords (source itself, no house, affects-tiberium false) with
+/// `[CombatDamage] TiberiumExplosiveWarhead`, then plays `[AudioVisual]
+/// TiberiumExplosiveAnim` there (flags 0x2600, zAdjust -15), each only
+/// when set and the sum is positive.
+///
+/// Answers that blast when the sum is positive. Its world caller
+/// ([`Simulation::unit_death_explosion`]) makes the Apply_area_damage
+/// when the warhead is set, then [`ares_tiberium_explosive_anim`].
+#[must_use = "apply_area_damage the warhead's blast, then ares_tiberium_explosive_anim"]
+pub(crate) fn ares_unit_tiberium_explosive<'r>(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    session: &ScenarioSession,
+    map: &WorldMap,
+    id: u64,
+    rules: &'r RuleSet,
+) -> Option<TiberiumExplosive<'r>> {
+    if !rules.combat_damage.tiberium_explosive || session.harvester_immune() {
+        return None;
+    }
+    let entity = entities.get(id)?;
+    let mut amounts = vec![0i32; rules.tiberium_types.len()];
+    for bale in stored_bales(entity) {
+        if let Some(amount) = amounts.get_mut(usize::from(bale.tiberium_type.0)) {
+            *amount += 1;
         }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let mut amounts = vec![0i32; rules.tiberium_types.len()];
-        for bale in stored_bales(entity) {
-            if let Some(amount) = amounts.get_mut(usize::from(bale.tiberium_type.0)) {
-                *amount += 1;
-            }
-        }
-        if amounts.iter().all(|&amount| amount <= 0) {
-            return;
-        }
-        let damage = rules
-            .tiberium_types
-            .types()
-            .iter()
-            .zip(&amounts)
-            .fold(0i32, |sum, (tiberium, &amount)| {
-                sum.wrapping_add(amount.wrapping_mul(tiberium.power))
-            });
-        if damage <= 0 {
-            return;
-        }
-        let coord = crate::sim::movement::ground_pose::object_get_coords(
-            entity,
-            self.map.resolved_terrain.as_ref(),
+    }
+    if amounts.iter().all(|&amount| amount <= 0) {
+        return None;
+    }
+    let damage = rules
+        .tiberium_types
+        .types()
+        .iter()
+        .zip(&amounts)
+        .fold(0i32, |sum, (tiberium, &amount)| {
+            sum.wrapping_add(amount.wrapping_mul(tiberium.power))
+        });
+    if damage <= 0 {
+        return None;
+    }
+    let coord =
+        crate::sim::movement::ground_pose::object_get_coords(entity, map.resolved_terrain.as_ref());
+    let warhead = rules
+        .ares_tiberium_globals()
+        .explosive_warhead()
+        .and_then(|name| rules.warhead(name))
+        .map(|warhead| (warhead, interner.intern(&warhead.id)));
+    Some(TiberiumExplosive {
+        coord,
+        damage,
+        warhead,
+    })
+}
+
+/// 1004BD90's anim after its blast's Apply_area_damage: `[AudioVisual]
+/// TiberiumExplosiveAnim`, when set, at the blast's `coord` (flags
+/// 0x2600, zAdjust -15).
+pub(crate) fn ares_tiberium_explosive_anim(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    coord: DriveCoord,
+    rules: &RuleSet,
+) {
+    if let Some(anim) = rules.ares_tiberium_globals().explosive_anim() {
+        spawn_named_anim(
+            object_placement_scope.depth(),
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            &mut map.resolved_terrain,
+            &map.shared_cell_dummy,
+            &mut map.overlay_grid,
+            &mut map.smudge_grid,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            anim,
+            crate::sim::anim_class::AnimWorldCoord {
+                x: coord.x,
+                y: coord.y,
+                z: coord.z,
+            },
+            0,
+            0x2600,
+            -15,
         );
-        let globals = rules.ares_tiberium_globals();
-        if let Some(warhead) = globals
-            .explosive_warhead()
-            .and_then(|name| rules.warhead(name))
-        {
-            let warhead_ref = self.interner.intern(&warhead.id);
-            // 1004BE4D..1004BE59: DamageArea(coord, sum, unit, warhead, 0, NULL).
-            crate::sim::combat::world_receiver::apply_area_damage(
-                self,
-                rules,
-                registry,
-                crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
-                damage,
-                warhead,
-                false,
-                (id, None, warhead_ref),
-                effects,
-            );
-        }
-        if let Some(anim) = globals.explosive_anim() {
-            spawn_named_anim(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                anim,
-                crate::sim::anim_class::AnimWorldCoord {
-                    x: coord.x,
-                    y: coord.y,
-                    z: coord.z,
-                },
-                0,
-                0x2600,
-                -15,
-            );
-        }
     }
 }
 
-impl Simulation {
-    /// Ares 3.0 DamageArea_ChainReaction (10051000, hook 0x48964F): in
-    /// Apply_area_damage's cell spread walk, a cell whose `ChainReaction=yes`
-    /// overlay the blast may reduce (a Tiberium overlay needs a `Tiberium=yes`
-    /// warhead, and the call must affect tiberium) chain-reacts before its
-    /// Reduce_Tiberium. The spread cell is the impact cell plus `(dx, dy)`
-    /// through the same `MapClass::GetCellAt` lookup the walk uses; the
-    /// shared Dummy has no overlay. A non-tiberium overlay passes the hook
-    /// but CellChainReact ignores it.
-    pub(crate) fn ares_area_damage_chain_reaction(
-        &mut self,
-        impact: (u16, u16),
-        offset: (i16, i16),
-        warhead: &crate::rules::warhead_type::WarheadType,
-        affects_tiberium: bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if !affects_tiberium || !warhead.tiberium {
-            return;
-        }
-        let requested = (
-            (impact.0 as i16).wrapping_add(offset.0),
-            (impact.1 as i16).wrapping_add(offset.1),
-        );
-        let cell = match self.map.resolved_terrain.as_ref() {
-            Some(terrain) => {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                match cells.lookup(requested) {
-                    real @ crate::map::cell_index::NativeCellIdentity::Real(_) => {
-                        let coord = cells.coord(real);
-                        (coord.0 as u16, coord.1 as u16)
-                    }
-                    crate::map::cell_index::NativeCellIdentity::Dummy => return,
-                }
-            }
-            None => (requested.0 as u16, requested.1 as u16),
-        };
-        self.ares_cell_chain_react(cell, rules, registry, effects);
+/// Ares 3.0 DamageArea_ChainReaction (10051000, hook 0x48964F): in
+/// Apply_area_damage's cell spread walk, a cell whose `ChainReaction=yes`
+/// overlay the blast may reduce (a Tiberium overlay needs a `Tiberium=yes`
+/// warhead, and the call must affect tiberium) chain-reacts before its
+/// Reduce_Tiberium. The spread cell is the impact cell plus `(dx, dy)`
+/// through the same `MapClass::GetCellAt` lookup the walk uses; the
+/// shared Dummy has no overlay. A non-tiberium overlay passes the hook
+/// but CellChainReact ignores it. The reaction is the walk's last act
+/// here: it waits as [`CallFollowUp::ChainReact`] for the caller.
+///
+/// [`CallFollowUp::ChainReact`]: crate::sim::world::CallFollowUp::ChainReact
+pub(crate) fn ares_area_damage_chain_reaction(
+    call_follow_ups: &mut CallFollowUps,
+    map: &WorldMap,
+    impact: (u16, u16),
+    offset: (i16, i16),
+    warhead: &crate::rules::warhead_type::WarheadType,
+    affects_tiberium: bool,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    if !affects_tiberium || !warhead.tiberium || registry.is_none() {
+        return;
     }
+    let requested = (
+        (impact.0 as i16).wrapping_add(offset.0),
+        (impact.1 as i16).wrapping_add(offset.1),
+    );
+    let cell = match map.resolved_terrain.as_ref() {
+        Some(terrain) => {
+            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+            match cells.lookup(requested) {
+                real @ crate::map::cell_index::NativeCellIdentity::Real(_) => {
+                    let coord = cells.coord(real);
+                    (coord.0 as u16, coord.1 as u16)
+                }
+                crate::map::cell_index::NativeCellIdentity::Dummy => return,
+            }
+        }
+        None => (requested.0 as u16, requested.1 as u16),
+    };
+    call_follow_ups.push(crate::sim::world::CallFollowUp::ChainReact { cell });
 }
 
 /// `CellClass::GetCoords` (`0x00486840`) of the cell `MapClass::GetCellAt`

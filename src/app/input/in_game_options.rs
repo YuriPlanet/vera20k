@@ -3,7 +3,6 @@
 //! BBB's settings: which way the Game Speed slider runs, whether its row
 //! shows and the speed it stands at.
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
 use crate::net::live_commands::MatchSpeedStatus;
@@ -12,7 +11,7 @@ use crate::ui::shell::game_speed::{MAX_POSITION, SpeedContext};
 use crate::ui::shell::in_game_options_state::InGameOptionsState;
 
 /// Every opening of the menu's page runs BBB's init ([`init`]).
-pub(crate) fn on_open(frontend: &FrontendState, match_state: &mut MatchState) {
+pub(crate) fn on_open(match_state: &mut MatchState) {
     let relay_speed = match_state
         .live_network
         .as_ref()
@@ -27,11 +26,10 @@ pub(crate) fn on_open(frontend: &FrontendState, match_state: &mut MatchState) {
         world,
         mode,
         relay_speed,
-        frontend.campaign_speed_control,
     );
 }
 
-/// BBB's init: the GameSpeed row hides as [`game_speed_hidden`] decides. The
+/// BBB's init: the GameSpeed row hides after the local defeat (below). The
 /// slider stands at the speed in effect: BBB reads `[0xA8EB60]`
 /// (`0x004E209E`), which every player's GAMESPEED event writes
 /// (`0x004C794E`), so here the world's speed.
@@ -45,7 +43,6 @@ fn init(
     world: Option<&Simulation>,
     mode: SessionMode,
     relay_speed: Option<MatchSpeedStatus>,
-    speed_control: bool,
 ) {
     let context = if matches!(mode, SessionMode::Lan | SessionMode::Wol) {
         SpeedContext::Network
@@ -65,12 +62,12 @@ fn init(
             .then(|| position(speed.frames_per_second).zip(position(speed.fastest)))
             .flatten()
     });
-    options.game_speed_hidden = matches!(relay, Some(None))
-        || game_speed_hidden(
-            mode,
-            world.is_some_and(|world| world.local_player_defeated()),
-            speed_control,
-        );
+    // BBB init hides the row in GameMode 0 without `-SPEEDCONTROL`
+    // ([0xA8EDDC], read at 4E2036..4E2079), or with Session+0x300, which
+    // MPlayer_Defeated (4FC205) sets only for the local House. VERA shows it
+    // in every campaign mission (`docs/campaign-game-speed.md`).
+    options.game_speed_hidden =
+        matches!(relay, Some(None)) || world.is_some_and(|world| world.local_player_defeated());
     options.speed_context = context;
     options.game_speed_fastest = MAX_POSITION as u32;
     match relay.flatten() {
@@ -82,28 +79,24 @@ fn init(
     }
 }
 
-/// BBB init hides the GameSpeed row in GameMode 0 without `-SPEEDCONTROL`
-/// ([0xA8EDDC]), or with Session+0x300, which MPlayer_Defeated (4FC205) sets
-/// only for the local House.
-///
-/// Options init4E2036..4E2079 reads the retained process flag. Ordinary
-/// campaign startup installs Main_Tick's speed2 unless that flag is set.
-fn game_speed_hidden(mode: SessionMode, local_defeated: bool, speed_control: bool) -> bool {
-    (mode == SessionMode::Campaign && !speed_control) || local_defeated
-}
-
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
 
+    /// VERA shows the Game Speed row in every campaign mission, where BBB's
+    /// init hides it without `-SPEEDCONTROL` (`docs/campaign-game-speed.md`).
     #[test]
-    fn gamespeed_row_hides_in_campaign_and_after_local_defeat() {
-        assert!(game_speed_hidden(SessionMode::Campaign, false, false));
-        assert!(!game_speed_hidden(SessionMode::Campaign, false, true));
-        assert!(game_speed_hidden(SessionMode::Campaign, true, true));
-        for mode in [SessionMode::Skirmish, SessionMode::Lan, SessionMode::Wol] {
-            assert!(!game_speed_hidden(mode, false, false), "{mode:?}");
-            assert!(game_speed_hidden(mode, true, true), "{mode:?}");
+    fn gamespeed_row_shows_in_a_campaign_too() {
+        for mode in [
+            SessionMode::Campaign,
+            SessionMode::Skirmish,
+            SessionMode::Lan,
+            SessionMode::Wol,
+        ] {
+            let mut options = InGameOptionsState::default();
+            options.game_speed_hidden = true;
+            init(&mut options, None, mode, None);
+            assert!(!options.game_speed_hidden, "{mode:?}");
         }
     }
 
@@ -118,23 +111,11 @@ mod tests {
             frames_per_second: 30,
             fastest: 45,
         };
-        init(
-            &mut options,
-            None,
-            SessionMode::Wol,
-            Some(relay(true)),
-            false,
-        );
+        init(&mut options, None, SessionMode::Wol, Some(relay(true)));
         assert!(!options.game_speed_hidden);
         assert_eq!(options.game_speed_position(), 4, "Fast, 30 a second");
         assert_eq!(options.game_speed_fastest, 5, "Faster, 45 a second");
-        init(
-            &mut options,
-            None,
-            SessionMode::Wol,
-            Some(relay(false)),
-            false,
-        );
+        init(&mut options, None, SessionMode::Wol, Some(relay(false)));
         assert!(options.game_speed_hidden);
     }
 
@@ -178,7 +159,7 @@ mod tests {
         let due = world.take_due_commands();
         world.advance_tick(&due, None, None, None, 33);
         assert_eq!(world.session().game_options().game_speed, 1);
-        init(&mut options, Some(&world), SessionMode::Lan, None, false);
+        init(&mut options, Some(&world), SessionMode::Lan, None);
         assert_eq!(options.game_speed_position(), 5, "Faster, which Other set");
     }
 }

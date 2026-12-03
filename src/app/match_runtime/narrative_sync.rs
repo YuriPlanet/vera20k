@@ -6,13 +6,15 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::fullscreen_movie::{FullscreenMovie, MovieReturn};
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::state::FrontendState;
 use crate::app::lan_service::CampaignControlSend;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
+use crate::app::shell_movies_credits::MovieReturn;
+use crate::app::strings::Strings;
 use crate::app::{App, AppState, GameScreen, PlatformState};
 use crate::net::global::GlobalBatch;
 use crate::net::lan_messages::extended_setup::campaign::Signal;
@@ -107,15 +109,12 @@ impl NarrativeSync {
 }
 
 pub(crate) fn owns_fullscreen(
-    frontend: &crate::app::frontend::state::FrontendState,
+    movie_player: &MoviePlayer<MovieReturn>,
     presentation: &crate::app::presentation::state::MatchPresentationState,
 ) -> bool {
-    presentation.narrative_sync.owns_fullscreen(
-        frontend
-            .fullscreen_movie
-            .as_ref()
-            .map(FullscreenMovie::return_to),
-    )
+    presentation
+        .narrative_sync
+        .owns_fullscreen(movie_player.return_to())
 }
 
 fn enabled(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
@@ -202,7 +201,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
     if !enabled(&state.match_state)
         || state.match_state.scenario_exit.is_some()
         || (state.frontend.screen != GameScreen::InGame
-            && !owns_fullscreen(&state.frontend, &state.match_state.match_presentation))
+            && !owns_fullscreen(&state.movie_player, &state.match_state.match_presentation))
     {
         return;
     }
@@ -247,15 +246,22 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
         state.match_state.scenario_elapsed_clock.pause(wall_ms);
         super::sim_tick::prepare_replay_recording(&mut state.match_state, &state.process_assets);
         if movie_pause {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             scenario_pause::apply_pause_service(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 ScenarioPauseInput::Pause,
             );
         }
@@ -279,15 +285,22 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
         // A viewer projects the same services at this boundary, while the
         // ordered stream supplies the live relay hold and resume markers.
         if !chrono {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             release(
                 &mut state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
+                &state.strings,
                 &mut state.audio,
-                &state.persistence,
+                &state.settings,
                 wall_ms,
             );
         }
@@ -298,7 +311,7 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
 }
 
 fn play_next_clip(state: &mut AppState) {
-    if state.frontend.fullscreen_movie.is_some() {
+    if state.movie_player.is_playing() {
         return;
     }
     let radar_pending = crate::app::radar_movie::has_pending(&state.match_state.match_presentation);
@@ -315,11 +328,7 @@ fn play_next_clip(state: &mut AppState) {
                 .and_then(|rules| rules.movies().name(index))
                 .map(str::to_owned);
             if let Some(name) = name {
-                App::start_fullscreen_movie(
-                    state,
-                    &name,
-                    crate::app::frontend::fullscreen_movie::MovieReturn::RunningScenario,
-                );
+                App::start_fullscreen_movie(state, &name, MovieReturn::RunningScenario);
             }
         }
         Some(Clip::Radar(index)) => {
@@ -327,7 +336,7 @@ fn play_next_clip(state: &mut AppState) {
             // supplied by the synchronized scenario services instead.
             crate::app::radar_movie::enqueue(
                 &mut state.match_state,
-                &mut state.persistence.options_profile,
+                &mut state.settings,
                 &state.process_assets,
                 &state.renderer,
                 index,
@@ -377,8 +386,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                 },
             );
         }
-        let step =
-            App::finish_fullscreen_movie(&mut state.frontend.fullscreen_movie, &mut state.audio);
+        let step = App::finish_fullscreen_movie(&mut state.movie_player, &mut state.audio);
         if let Some(step) = step {
             App::apply_step(state, step);
         }
@@ -386,14 +394,17 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
         App::open_shell_notice(
             &state.platform.window,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
             &state.process_assets,
-            &state.persistence.options_profile,
+            &state.strings,
+            &state.settings,
             crate::i18n::tr("VERA:CampaignNarrativeTimeout"),
         );
         return;
     }
-    let ready = state.frontend.fullscreen_movie.is_none()
+    let ready = !state.movie_player.is_playing()
         && sync.clips.is_empty()
         && !sync.radar_playing
         && !chrono
@@ -436,17 +447,26 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             .is_some_and(|batch| live.is_some_and(|live| live.global().batch_delivered(batch)));
         match sync.host_release(delivered) {
             HostRelease::Wait => {}
-            HostRelease::Complete => release(
-                &mut state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio,
-                &state.persistence,
-                wall_ms,
-            ),
+            HostRelease::Complete => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                release(
+                    &mut state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.settings,
+                    wall_ms,
+                )
+            }
             HostRelease::Send => {
                 if let Some(CampaignControlSend::Queued(batch)) =
                     crate::app::lan_service::send_campaign_control(
@@ -471,15 +491,22 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                             barrier.release_batch = Some(batch);
                         }
                     } else {
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         release(
                             &mut state.platform,
                             &state.renderer,
                             &state.diag,
                             &state.frontend,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
+                            &state.strings,
                             &mut state.audio,
-                            &state.persistence,
+                            &state.settings,
                             wall_ms,
                         );
                     }
@@ -487,15 +514,22 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             }
         }
     } else if ready && sync.release == Some(point) {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         release(
             &mut state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
+            &state.strings,
             &mut state.audio,
-            &state.persistence,
+            &state.settings,
             wall_ms,
         );
     }
@@ -507,9 +541,12 @@ fn release(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
+    settings: &RetailOptionsProfile,
     wall_ms: u64,
 ) {
     let sync = &mut match_state.match_presentation.narrative_sync;
@@ -529,9 +566,12 @@ fn release(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
             ScenarioPauseInput::Resume,
         );
     }
@@ -542,9 +582,12 @@ fn release(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
+            strings,
             audio,
-            persistence,
+            settings,
             ScenarioPauseInput::ExpireTimedPause,
         );
     }

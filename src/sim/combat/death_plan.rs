@@ -50,9 +50,9 @@ use crate::rules::weapon_type::WeaponType;
 use crate::sim::ares_tiberium::ares_leaves_tiberium_remains;
 use crate::sim::combat::destruction_effects::dropped_bomb_water_death_location;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::ext_modules::{DecideAsk, ModuleEvent};
 use crate::sim::intern::StringInterner;
-use crate::sim::world::Simulation;
+use crate::sim::trigger_runtime::TriggerRuntime;
 
 const EXPLODE: i64 = 1;
 const DEATH_WEAPON: i64 = 1 << 1;
@@ -137,51 +137,60 @@ impl DeathPlan {
 }
 
 /// `dead_id`'s death plan at the death arm's entry (module docs): the
-/// engine's own, or a `FatalDamage` decider's. `None` for an object that is
-/// gone.
-pub(super) fn death_plan(
-    world: &mut Simulation,
-    rules: &RuleSet,
+/// engine's own, with the `FatalDamage` request when a decider may replace
+/// it ([`decided_death_plan`]). `None` for an object that is gone.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn death_plan<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    trigger_runtime: &TriggerRuntime,
+    rules: &'r RuleSet,
     dead_id: u64,
     damage_events: &[EntityDamageEvent],
-) -> Option<DeathPlan> {
-    let native = native_death_plan(
-        &world.substrate.entities,
-        &world.interner,
-        world.map.resolved_terrain.as_ref(),
-        &world.map.shared_cell_dummy,
-        rules,
-        dead_id,
-        damage_events,
-    )?;
-    if !world.trigger_runtime.module_decides(EVENT_FATAL_DAMAGE) {
-        return Some(native);
-    }
+) -> Option<(DeathPlan, Option<DecideAsk<'r>>)> {
     let killing = damage_events
         .iter()
         .rfind(|event| event.target_id == dead_id);
+    let native = native_death_plan(
+        entities,
+        interner,
+        terrain,
+        shared_cell_dummy,
+        rules,
+        dead_id,
+        killing,
+    )?;
+    if !trigger_runtime.module_decides(EVENT_FATAL_DAMAGE) {
+        return Some((native, None));
+    }
     let event = ModuleEvent {
-        other: super::world_receiver::killing_attacker(
-            &world.substrate.entities,
-            damage_events,
-            dead_id,
-        )
-        .unwrap_or(0),
+        other: super::world_receiver::killing_attacker(entities, damage_events, dead_id)
+            .unwrap_or(0),
         value: killing.map_or(-1, |event| i64::from(event.damage)),
         id: killing
-            .and_then(|event| rules.warhead_index(world.interner.resolve(event.warhead_ref)))
+            .and_then(|event| rules.warhead_index(interner.resolve(event.warhead_ref)))
             .map_or(-1, |index| index as i32),
         at_subject: true,
         ..ModuleEvent::new(EVENT_FATAL_DAMAGE, dead_id)
     };
-    let decided = world.decide_module_event(rules, &event, None, None, native.bits(), |bits| {
+    let ask = DecideAsk::new(event, native.bits(), move |bits| {
         DeathPlan::from_bits(bits, &native, rules).map(|_| bits)
     });
-    Some(
-        decided
-            .and_then(|bits| DeathPlan::from_bits(bits, &native, rules))
-            .unwrap_or(native),
-    )
+    Some((native, Some(ask)))
+}
+
+/// The plan `FatalDamage`'s `answer` (`None` when no link answered) leaves
+/// of the engine's `native` one.
+pub(super) fn decided_death_plan(
+    native: DeathPlan,
+    rules: &RuleSet,
+    answer: Option<i64>,
+) -> DeathPlan {
+    answer
+        .and_then(|bits| DeathPlan::from_bits(bits, &native, rules))
+        .unwrap_or(native)
 }
 
 /// The engine's own plan: the reads the death arm and the concrete
@@ -193,7 +202,7 @@ fn native_death_plan(
     shared_cell_dummy: &SharedCellDummy,
     rules: &RuleSet,
     dead_id: u64,
-    damage_events: &[EntityDamageEvent],
+    killing: Option<&EntityDamageEvent>,
 ) -> Option<DeathPlan> {
     let entity = entities.get(dead_id)?;
     let object = interner.object_type(entity.type_ref(), rules);
@@ -201,6 +210,11 @@ fn native_death_plan(
     // KillPassengers and the death weapon.
     let low_water_bomb =
         dropped_bomb_water_death_location(entities, terrain, shared_cell_dummy, dead_id).is_some();
+    // NPATCH (#2947): a suicide weapon firing is a numbered weapon for the
+    // death arm even from a non-primary slot. Native reads +0x138 (the
+    // gunner's IFVMode or 0), so a modded secondary `Suicide=` weapon only
+    // self-destructed while `Explodes=no` suppressed its death weapon.
+    let fired_suicide = rules.npatch_fixes() && killing.is_some_and(|event| event.suicide_self);
     let explode = !low_water_bomb
         && object.is_some_and(|object| {
             let numbered_weapon = super::combat_weapon::get_weapon(
@@ -212,10 +226,8 @@ fn native_death_plan(
                 interner,
             );
             super::death_arm_explodes(object, entity.veterancy.rank(), numbered_weapon)
+                || fired_suicide
         });
-    let killing = damage_events
-        .iter()
-        .rfind(|event| event.target_id == dead_id);
     let warhead = killing.and_then(|event| interner.warhead_type(event.warhead_ref, rules));
     // Ares TechnoClass_ReceiveDamage_SuppressDeathWeapon (hook 0x702669).
     let suppressed = rules.ares()

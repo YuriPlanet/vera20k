@@ -12,8 +12,10 @@ use crate::sim::aircraft::carryall::carryall_carry_cargo;
 use crate::sim::aircraft::emit_aircraft_trailer;
 use crate::sim::aircraft::remove_aircraft_off_map;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_firestorm::ares_foot_firestorm;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
+use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -26,11 +28,15 @@ use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::foot_path_request_runs;
 use crate::sim::movement::infantry_action::infantry_crash_impact;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
+use crate::sim::movement::process_mech_head;
 use crate::sim::movement::run_walk_boundary;
+use crate::sim::movement::teleport_movement::process_teleport;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
+use crate::sim::movement::track_process_prefix;
 use crate::sim::movement::track_turn::track_process_rest_tail;
 use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
@@ -303,7 +309,7 @@ fn scatter_idle_infantry_from_building(
 
 /// The first ground Building in the cell under `infantry`'s physical
 /// location (Object+9C, not the virtual+4C navigation or bridge XY), which
-/// [`Self::scatter_idle_infantry_from_building`] scatters it out of. A
+/// [`scatter_idle_infantry_from_building`] scatters it out of. A
 /// sleeping infantryman is woken by one (`world::idle_sleep`).
 pub(super) fn ground_building_in_cell(
     occupancy: &OccupancyGrid,
@@ -418,7 +424,12 @@ impl Simulation {
             }
             LocomotorKind::Teleport => self.process_teleport_locomotor(stable_id, rules, ctx),
             LocomotorKind::Rocket => {
-                Ok(self.process_rocket_locomotor(stable_id, rules, &mut ctx.effects))
+                let outcome = self.process_rocket(stable_id, rules, &mut ctx.effects);
+                Ok(process_rocket_locomotor(
+                    &self.substrate.entities,
+                    stable_id,
+                    outcome.bridge_state_changed,
+                ))
             }
             LocomotorKind::Tunnel => {
                 complete_pending_order(
@@ -554,11 +565,12 @@ impl Simulation {
         // The impact UnInits the object; `FootClass::AI` returns on the
         // cleared Object+90 (`0x004DA87E`) and the class AI after it
         // (`AircraftClass::AI 0x00414DAA`).
-        process.bridge_state_changed |= if jumpjet {
-            self.jumpjet_crash_impact(stable_id, rules, overlay_registry, effects)
+        if jumpjet {
+            process.bridge_state_changed |=
+                self.jumpjet_crash_impact(stable_id, rules, overlay_registry, effects);
         } else {
-            self.fly_crash_impact(stable_id, rules, overlay_registry, effects)
-        };
+            self.fly_crash_impact(stable_id, rules, overlay_registry, effects);
+        }
         process.ended = true;
         Ok(process)
     }
@@ -621,7 +633,7 @@ impl Simulation {
             // `0x007193C7`: the detach sweep (`0x0070D4A0`) with the owner,
             // so every Techno aiming at it restores its mission and takes the
             // class NULL target setter.
-            sim.stop_all_targeting_on_detach(stable_id, rules, &mut ctx.effects);
+            sim.stop_all_targeting_target(TargetKind::Entity(stable_id), rules, &mut ctx.effects);
             // 7193CC..7193F4: walk the Bullet array backwards before WarpOut,
             // Mark(UP), or relocation changes the target's original pose.
             lose_projectile_targets(
@@ -701,7 +713,14 @@ impl Simulation {
                 rules,
             );
         }
-        sim.process_teleport(stable_id, rules, ctx);
+        if process_teleport(
+            &mut sim.substrate.entities,
+            &sim.map,
+            sim.session.binary_frame(),
+            stable_id,
+        ) {
+            sim.teleport_timer_check(stable_id, rules, ctx);
+        }
         if teleport_relocating {
             foot_mark_put(
                 sim.playfield_bounds(),
@@ -859,26 +878,23 @@ impl Simulation {
         }
         Ok(process)
     }
+}
 
-    /// Rocket Process (`0x006622C0`, [`Simulation::process_rocket`]). A
-    /// detonation UnInits its owner, which ends `FootClass::AI` and
-    /// `AircraftClass::AI` (`0x004DA87A`).
-    fn process_rocket_locomotor(
-        &mut self,
-        stable_id: u64,
-        rules: &RuleSet,
-        effects: &mut super::FrameEffects<'_>,
-    ) -> LocomotorProcess {
-        let mut process = LocomotorProcess::admitted();
-        let outcome = self.process_rocket(stable_id, rules, effects);
-        process.bridge_state_changed = outcome.bridge_state_changed;
-        process.ended = !self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.is_object_alive());
-        process
-    }
+/// What Rocket Process (`0x006622C0`, [`Simulation::process_rocket`],
+/// which the caller runs) did to the Foot's AI. A detonation UnInits its
+/// owner, which ends `FootClass::AI` and `AircraftClass::AI`
+/// (`0x004DA87A`).
+fn process_rocket_locomotor(
+    entities: &EntityStore,
+    stable_id: u64,
+    bridge_state_changed: bool,
+) -> LocomotorProcess {
+    let mut process = LocomotorProcess::admitted();
+    process.bridge_state_changed = bridge_state_changed;
+    process.ended = !entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.is_object_alive());
+    process
 }
 
 /// One post-order read of the ground mover: the active kind and whether it
@@ -1069,10 +1085,26 @@ impl Simulation {
         let mut outcome = GroundLocomotorOutcome::default();
         if facts.is_some_and(|facts| {
             facts.kind == Some(crate::rules::locomotor_type::LocomotorKind::Mech)
-        }) && let Some(changed) =
-            sim.process_mech_head(stable_id, rules, overlay_registry, effects)?
-        {
-            outcome.bridge_state_changed |= changed;
+        }) && let Some(head) = process_mech_head(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.map,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            stable_id,
+            rules,
+            overlay_registry,
+        ) {
+            if let movement::MechHead::Completed(head) = head {
+                outcome.bridge_state_changed |=
+                    sim.run_completed_walk_step(stable_id, head, rules, overlay_registry, effects)?;
+            }
             outcome.movement.movers_total += 1;
             return Ok(outcome);
         }
@@ -1138,10 +1170,17 @@ impl Simulation {
         let mut process_tail = true;
         loop {
             if let Some(mut request) = pending_movement.take_foot_path_request() {
-                let outcome = sim
-                    .run_foot_path_request(&mut request, rules, overlay_registry, effects)
-                    .map_err(|cause| frame_error(sim, cause))?;
-                if outcome == movement::FootPathOutcome::Resume {
+                let resumed = foot_path_request_runs(
+                    &mut sim.substrate,
+                    &mut sim.path_batch,
+                    &sim.map,
+                    &mut request,
+                )
+                .map_err(|cause| frame_error(sim, cause))?
+                    && sim
+                        .run_walk_path_request(&request, rules, overlay_registry, effects)
+                        .map_err(|cause| frame_error(sim, cause))?;
+                if resumed {
                     pending_movement.reenter_mover(
                         sim.playfield_bounds(),
                         &mut sim.substrate.entities,
@@ -1215,9 +1254,31 @@ impl Simulation {
                 retry,
                 ..invocation
             };
-            let pass = sim
-                .run_track_process(invocation, rules, overlay_registry, effects)
-                .map_err(|cause| frame_error(sim, cause))?;
+            let pass = match track_process_prefix(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.lifecycle_test_events,
+                &sim.houses,
+                &mut sim.map,
+                invocation,
+                rules,
+                overlay_registry,
+            )
+            .map_err(|cause| frame_error(sim, cause))?
+            {
+                Some(fresh_budget) => sim
+                    .try_run_track_points_observed(
+                        invocation,
+                        fresh_budget,
+                        rules,
+                        overlay_registry,
+                        &mut |_, _, _| {},
+                        effects,
+                    )
+                    .map_err(|cause| frame_error(sim, cause))?,
+                None => Default::default(),
+            };
             outcome.bridge_state_changed |= pass.bridge_state_changed;
             pending_movement.record_track_movement(pass.moved);
             // Only the FIRST, active-track call tests Process_Track's AL
@@ -1495,38 +1556,47 @@ impl Simulation {
         } else {
             0
         };
-        let scanned = match self.answer_batched_path_searches(
-            rules,
-            (objects, |world: &Simulation, index: usize| {
-                scans.as_ref()?.answer(
-                    world.playfield_bounds(),
-                    world.playfield_size_height(),
-                    &world.substrate.logic,
-                    &world.substrate.display,
-                    &world.substrate.occupancy,
-                    &world.substrate.raw_cell_occupation,
-                    &world.substrate.entities,
-                    &world.substrate.voxel_anims,
-                    &world.interner,
-                    &world.type_tech_levels,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.scenario_rng,
-                    &world.fog,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &world.team_script_vm,
-                    &world.houses,
-                    world.map.zone_grid.as_ref(),
-                    world.map.path_grid.as_deref(),
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
-                    &world.power_states,
-                    &world.planning,
-                    index,
-                )
-            }),
-        ) {
+        // The searches with the scans beside them count toward PATHFINDING;
+        // the area ends before scans answered by themselves count toward
+        // TARGETING.
+        let searched = {
+            let _area =
+                crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
+            self.answer_path_searches_within(
+                rules,
+                crate::sim::movement::path_batch::RepathBounds::PASS,
+                (objects, |world: &Simulation, index: usize| {
+                    scans.as_ref()?.answer(
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        &world.substrate.logic,
+                        &world.substrate.display,
+                        &world.substrate.occupancy,
+                        &world.substrate.raw_cell_occupation,
+                        &world.substrate.entities,
+                        &world.substrate.voxel_anims,
+                        &world.interner,
+                        &world.type_tech_levels,
+                        &world.terrain_objects,
+                        &world.session,
+                        &world.scenario_rng,
+                        &world.fog,
+                        &world.house_alliances,
+                        &world.active_wave_links,
+                        &world.team_script_vm,
+                        &world.houses,
+                        world.map.zone_grid.as_ref(),
+                        world.map.path_grid.as_deref(),
+                        world.map.resolved_terrain.as_ref(),
+                        world.map.overlay_grid.as_ref(),
+                        &world.power_states,
+                        &world.planning,
+                        index,
+                    )
+                }),
+            )
+        };
+        let scanned = match searched {
             Some(scanned) => scanned,
             // A pass with no search to run answers its scans by themselves.
             None => {
@@ -1688,7 +1758,17 @@ fn visit_live_object(
         sim.apply_world_follow_ups(rules, &mut object_ctx.effects);
     }
     if let Some(check) = check {
-        sim.finish_sleep_check(stable_id, *check);
+        let hash_after = check.hashes().then(|| sim.state_hash_owners());
+        super::idle_sleep::finish_sleep_check(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.scenario_rng,
+            &sim.main_rng,
+            stable_id,
+            *check,
+            hash_after,
+        );
     }
     // Sleep is asked here, at the end of the object's own turn: its
     // owner note must be the power this turn ran under. The quiet
@@ -1869,12 +1949,18 @@ impl Simulation {
                 )
             })
         {
-            outcome.bridge_state_changed |= sim.ares_foot_firestorm(
+            ares_foot_firestorm(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                &sim.map,
+                &sim.ares_firestorm,
                 stable_id,
                 rules,
-                overlay_registry,
-                &mut object_ctx.effects,
+                overlay_registry.is_some(),
             );
+            sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             ares_foot_tiberium_heal(
                 &mut sim.substrate.entities,
                 &sim.interner,

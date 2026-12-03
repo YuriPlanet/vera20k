@@ -23,18 +23,24 @@
 //! ([`crate::app::shell_network_setup`]). Quick Co-op (mode 2) runs the
 //! same runner; [`mode_active`] names where the two differ.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::util::time::{Duration, Instant};
 
 use super::WolPage;
 use super::leaf::{self, Pointer};
 use super::lobby;
 use super::service::{self, WolServiceRequest};
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
+use crate::app::maps::Maps;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_wol::WolVisit;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::UiSounds;
 use crate::app::{App, AppState};
 use crate::ui::lan_shell::LanChatLine;
+use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::page::{self, PageEvent};
 use crate::ui::wol_lobby::{GAME_CHANNEL, MEMBER_OPERATOR, WolChannel};
 use crate::ui::wol_login::WolAccountGlobals;
@@ -243,6 +249,7 @@ pub(crate) fn page_open(wol: Option<&WolVisit>) -> bool {
 /// the list widget then keeps its view ([`vera20k_gui::Gui::log_rows`]).
 fn with_transcript(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     f: impl FnOnce(&mut WolQuickMatchPage, &dyn Fn(&mut WolQuickMatchPage, LanChatLine)),
 ) {
@@ -251,8 +258,8 @@ fn with_transcript(
         .rect_of(crate::ui::wol_quick_match::TRANSCRIPT)
         .unwrap_or_default();
     let width = layout.page.scale.base_rect(rect).w;
-    let root = sync(frontend, renderer);
-    let gui = frontend.shell_controller.gui_mut();
+    let root = sync(frontend, dialogs, renderer);
+    let gui = dialogs.gui_mut();
     let font = &renderer.bit_font;
     let Some(WolPage::QuickMatch(dialog)) = frontend.wol.as_mut().map(|visit| &mut visit.page)
     else {
@@ -277,10 +284,11 @@ fn with_transcript(
 /// A line for `0x117`'s transcript (`0x005E2700` with `0x117` on top).
 pub(crate) fn append_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     renderer: &RendererState,
     line: LanChatLine,
 ) {
-    with_transcript(frontend, renderer, |ui, add| add(ui, line));
+    with_transcript(frontend, dialogs, renderer, |ui, add| add(ui, line));
 }
 
 pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolQuickMatchLayout {
@@ -298,18 +306,22 @@ pub(crate) fn status_key(wol: Option<&WolVisit>) -> Option<&str> {
 }
 
 /// Builds and places `0x117`'s widgets; under a box they take no pointer.
-pub(crate) fn sync(frontend: &mut FrontendState, renderer: &RendererState) -> Option<NodeId> {
+pub(crate) fn sync(
+    frontend: &FrontendState,
+    dialogs: &mut DialogController,
+    renderer: &RendererState,
+) -> Option<NodeId> {
     let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
     let boxed = App::wol_box_owns_input(frontend.wol.as_ref());
     let root = leaf::sync(
-        &mut frontend.shell_controller,
+        dialogs,
         &renderer.bit_font,
         DIALOG,
         layout.page.scale,
         spec,
         |id| layout.rect_of(id),
     )?;
-    let gui = frontend.shell_controller.gui_mut();
+    let gui = dialogs.gui_mut();
     for id in [CANCEL, TRANSCRIPT] {
         let hit = layout.rect_of(id).filter(|_| !boxed).unwrap_or_default();
         page::set(gui, root, id, Prop::HitRect, Value::Rect(hit));
@@ -320,8 +332,13 @@ pub(crate) fn sync(frontend: &mut FrontendState, renderer: &RendererState) -> Op
 /// `0x005E2700` into the current dialog's transcript.
 fn line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     text: String,
     color: u32,
@@ -329,8 +346,13 @@ fn line(
     crate::app::shell_lan::append_chat(
         renderer,
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         LanChatLine {
             text: text.encode_utf16().collect(),
             color,
@@ -340,30 +362,64 @@ fn line(
 
 fn csf_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     key: &str,
     color: u32,
 ) {
-    let text = process_assets.csf_text(key);
-    line(frontend, match_state, process_assets, renderer, text, color);
+    let text = strings.text(key);
+    line(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        renderer,
+        text,
+        color,
+    );
 }
 
 fn csf_name_line(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     key: &str,
     name: &str,
     color: u32,
 ) {
     let text = crate::assets::csf_file::format_csf(
-        &process_assets.csf_text(key),
+        &strings.text(key),
         &[crate::assets::csf_file::CsfArg::Str(name)],
     );
-    line(frontend, match_state, process_assets, renderer, text, color);
+    line(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        renderer,
+        text,
+        color,
+    );
 }
 
 fn nickname(account: &WolAccountGlobals) -> String {
@@ -377,9 +433,12 @@ fn nickname(account: &WolAccountGlobals) -> String {
 /// RESIDUAL: `Network__InitUdpSession` `0x0052F3F0` (the UDP port the
 /// request's PRT names) belongs to the transport.
 pub(super) fn run(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     session: &mut MatchSession,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -388,10 +447,7 @@ pub(super) fn run(
     if frontend.multiplayer_shell_runtime.lan_observer() {
         frontend.multiplayer_shell_runtime.set_lan_observer(false);
     }
-    let away = process_assets
-        .csf_text("TXT_AWAY_QUICKMATCH")
-        .encode_utf16()
-        .collect();
+    let away = strings.text("TXT_AWAY_QUICKMATCH").encode_utf16().collect();
     let Some(visit) = frontend.wol.as_mut() else {
         return;
     };
@@ -404,9 +460,12 @@ pub(super) fn run(
     globals.lobby = None;
     globals.search = None;
     lobby::open_runner(
+        shell_art,
         frontend,
+        dialogs,
         session,
         process_assets,
+        strings,
         renderer,
         options_profile,
         lobby::Runner::QuickMatch,
@@ -426,7 +485,6 @@ use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_network_setup::agreement::{
     OriginalGameChange, changed_files_text, original_game_changes,
 };
-use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::util::config::GameConfig;
 
@@ -468,7 +526,8 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
     if let Some(key) = original_game_refusal(state.frontend.mods.title(), &state.process_assets) {
         lobby::quick_match_box(
             &mut state.frontend,
-            &state.process_assets,
+            &mut state.dialogs,
+            &state.strings,
             key,
             lobby::QuickMatchBoxThen::Return,
         );
@@ -506,7 +565,8 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
         }
         lobby::quick_match_box(
             &mut state.frontend,
-            &state.process_assets,
+            &mut state.dialogs,
+            &state.strings,
             key,
             lobby::QuickMatchBoxThen::Return,
         );
@@ -516,10 +576,13 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
         globals.lobby = Some(found);
     }
     open_dialog(
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
         &state.process_assets,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
     );
     // 0x0079FEAC..0x0079FF3E: the buddy mirror restarts (API+0xDC; modes
     // 1-3 skip 0x0079CE70), then the ladder queue.
@@ -530,7 +593,10 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
 /// `0x0079FE44..0x0079FE8B`: the art, then `0x117` created, its slide
 /// (`0x4A9`) and shown.
 fn open_dialog(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
@@ -544,9 +610,9 @@ fn open_dialog(
         help: None,
     }));
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
-    super::leaf::open_art(frontend, process_assets, renderer, DIALOG);
-    frontend.shell_controller.reset_to(DIALOG);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
+    dialogs.reset_to(DIALOG);
 }
 
 /// The runner loop's stage tests (`0x0079FF50..0x0079FFC5`): stage 2 joins
@@ -566,13 +632,24 @@ pub(super) fn advance(state: &mut AppState) {
     else {
         return;
     };
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     let step = lobby::quick_match_join(
+        &mut state.shell_art,
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
         &state.platform.window,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
         target,
         QUICK_MATCH_KEY,
     );
@@ -580,13 +657,26 @@ pub(super) fn advance(state: &mut AppState) {
         App::apply_step(state, step);
     }
     set_stage(state.frontend.wol.as_mut(), stage::IN_LOBBY, Some(20));
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     runner_request(
         &mut state.frontend,
-        state.platform.game_config.as_ref(),
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
+        state.config.game_config(),
         &state.match_state,
+        rules,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
-        &state.persistence.options_profile,
+        &state.settings,
     );
 }
 
@@ -599,9 +689,14 @@ pub(super) fn advance(state: &mut AppState) {
 /// ([`lobby::leaving`]): a timeout there finds the lobby already left.
 fn runner_request(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -614,9 +709,14 @@ fn runner_request(
     {
         request(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             game_config,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             options_profile,
         );
@@ -627,35 +727,50 @@ fn runner_request(
 /// no stage test): the request; a refused one sets event 5.
 pub(super) fn lobby_users_listed(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) {
     if !request(
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         game_config,
         match_state,
+        rules,
         process_assets,
+        strings,
         renderer,
         options_profile,
     ) {
-        event_5(frontend, process_assets);
+        event_5(frontend, dialogs, strings);
     }
 }
 
 /// `0x00788800` returned 1 (still in the old channel after its leave):
 /// `[0xB77E14] = 1`, stage 0 and `WOL:ChannelJoinFailure`; the runner ends
 /// (`0x007A010A..0x007A0149`).
-pub(super) fn lobby_join_failed(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
+pub(super) fn lobby_join_failed(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    strings: &Strings,
+) {
     if let Some(globals) = globals_mut(frontend.wol.as_mut()) {
         globals.failure = FAILURE_NO_AGENT;
         globals.set(stage::FAILED, None);
     }
     lobby::quick_match_box(
         frontend,
-        process_assets,
+        dialogs,
+        strings,
         "WOL:ChannelJoinFailure",
         lobby::QuickMatchBoxThen::Exit,
     );
@@ -716,9 +831,14 @@ impl MatchRequest {
 /// `Pings` report to the matchbot belong to the transport.
 fn request(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) -> bool {
@@ -742,12 +862,7 @@ fn request(
     // LoadRecord with registry Options bit 1 clear (VERA reads no
     // registry).
     let nickname = nickname(&frontend.wol_account);
-    let persona = super::persona::load(
-        frontend.wol.as_ref(),
-        game_config,
-        process_assets,
-        &nickname,
-    );
+    let persona = super::persona::load(frontend.wol.as_ref(), game_config, strings, &nickname);
     let locale = frontend
         .wol
         .as_ref()
@@ -773,8 +888,13 @@ fn request(
     };
     csf_line(
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         renderer,
         "WOL:RequestingMatch",
         REQUEST_COLOR,
@@ -801,9 +921,14 @@ fn request(
 /// public text is dropped and its private text only logged.
 pub(super) fn ansi_message(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     from: &crate::ui::wol_lobby::WolMember,
@@ -819,9 +944,14 @@ pub(super) fn ansi_message(
     }
     matchbot_text(
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         game_config,
         match_state,
+        rules,
         process_assets,
+        strings,
         renderer,
         options_profile,
         text,
@@ -839,9 +969,14 @@ fn starts_with(text: &str, prefix: &str) -> bool {
 /// `0x007A16B0`: the matchbot's commands.
 fn matchbot_text(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     text: &str,
@@ -864,8 +999,13 @@ fn matchbot_text(
             // Event 0x11 re-pings (transport); the stage stays.
             csf_line(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 key,
                 FAIL_COLOR,
@@ -876,8 +1016,13 @@ fn matchbot_text(
     if starts_with(text, "Exit") {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchFailExit",
             FAIL_COLOR,
@@ -885,7 +1030,8 @@ fn matchbot_text(
         service::request(frontend.wol.as_mut(), WolServiceRequest::LeaveChannel);
         lobby::quick_match_box(
             frontend,
-            process_assets,
+            dialogs,
+            strings,
             "WOL:MatchFailExit",
             lobby::QuickMatchBoxThen::Exit,
         );
@@ -897,8 +1043,13 @@ fn matchbot_text(
         }
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             "GUI:MatchingProgress2",
             u32::MAX,
@@ -908,8 +1059,13 @@ fn matchbot_text(
     if starts_with(text, "Info ") {
         line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             text[5..].to_owned(),
             PROGRESS_COLOR,
@@ -919,8 +1075,13 @@ fn matchbot_text(
     if starts_with(text, "Pool ") {
         csf_name_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchingPlayerPool",
             &text[5..],
@@ -935,9 +1096,14 @@ fn matchbot_text(
         }
         start(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             game_config,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             options_profile,
             &text[6..],
@@ -953,8 +1119,13 @@ fn matchbot_text(
     if private {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchUnknownServerCommand",
             FAIL_COLOR,
@@ -1004,9 +1175,14 @@ fn start_role<'a>(payload: &'a str, local: &str) -> Option<StartRole<'a>> {
 /// RESIDUAL: each path's `0x0052F3F0` UDP re-init is the transport's.
 fn start(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
     payload: &str,
@@ -1015,11 +1191,27 @@ fn start(
     match start_role(payload, &local) {
         Some(StartRole::Host { guest }) => {
             let guest = guest.to_owned();
-            found_with(frontend, match_state, process_assets, renderer, &guest);
+            found_with(
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules,
+                process_assets,
+                strings,
+                renderer,
+                &guest,
+            );
             csf_line(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 "WOL:MatchCreatingGame",
                 u32::MAX,
@@ -1027,21 +1219,40 @@ fn start(
             set_stage(frontend.wol.as_mut(), stage::CREATING, Some(30));
             lobby::quick_match_create(
                 frontend,
+                dialogs,
+                maps,
                 game_config,
                 &match_state.session,
                 process_assets,
+                strings,
                 &renderer.gpu,
                 options_profile,
             );
         }
         Some(StartRole::Guest { host }) => {
             let host = host.to_owned();
-            found_with(frontend, match_state, process_assets, renderer, &host);
+            found_with(
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                rules,
+                process_assets,
+                strings,
+                renderer,
+                &host,
+            );
             let name = format!("{host}'s_game");
             csf_name_line(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 "WOL:MatchAttemptingToFindGame",
                 &host,
@@ -1060,8 +1271,13 @@ fn start(
         None => {
             csf_line(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 "WOL:MatchBadParameters",
                 ERROR_COLOR,
@@ -1069,9 +1285,14 @@ fn start(
             set_stage(frontend.wol.as_mut(), stage::IN_LOBBY, Some(20));
             runner_request(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 game_config,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 options_profile,
             );
@@ -1129,15 +1350,17 @@ pub(super) fn hosted_pairing(
 /// `None` for a pairing that cannot be built (logged).
 pub(super) fn online_start_options(
     frontend: &FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     pairing: MatchStart,
 ) -> Option<Box<crate::app::shell_network_setup::HostOptions>> {
     match host_options(
         frontend,
+        maps,
         game_config,
-        match_state,
+        rules,
         process_assets,
         &pairing,
         MatchMap::OfficialDuel,
@@ -1158,14 +1381,15 @@ pub(super) fn online_start_options(
 /// Online's both build them here.
 pub(crate) fn host_options(
     frontend: &FrontendState,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     pairing: &MatchStart,
     map: MatchMap<'_>,
 ) -> anyhow::Result<crate::app::shell_network_setup::HostOptions> {
     use crate::ui::skirmish_shell::{SkirmishComboItem, SkirmishCountryChoice};
-    let modes = &frontend.skirmish_modes;
+    let modes = maps.modes();
     let mode = if quick_coop(frontend.wol.as_ref()) {
         modes
             .iter()
@@ -1175,7 +1399,7 @@ pub(crate) fn host_options(
     }
     .ok_or_else(|| anyhow::anyhow!("no mode"))?;
     // My Information's countries (0x4E3A00).
-    let countries: Vec<_> = crate::app::state::active_rules(frontend, match_state)
+    let countries: Vec<_> = rules
         .map(crate::ui::skirmish_shell::country_choices)
         .unwrap_or_default()
         .into_iter()
@@ -1186,7 +1410,7 @@ pub(crate) fn host_options(
         .collect();
     build_host_options(
         mode,
-        frontend.scenario_catalog.records(),
+        maps.catalog().records(),
         &countries,
         pairing,
         map,
@@ -1194,7 +1418,7 @@ pub(crate) fn host_options(
         |file| {
             crate::app::shell_network_setup::local_map_metadata(
                 game_config,
-                &frontend.scenario_catalog,
+                maps.catalog(),
                 process_assets,
                 file,
             )
@@ -1378,8 +1602,13 @@ fn official_duel<'a>(
 /// the transport's; it is always unknown here.
 fn found_with(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     opponent: &str,
 ) {
@@ -1388,8 +1617,13 @@ fn found_with(
     }
     csf_name_line(
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         renderer,
         "WOL:MatchFoundWith",
         opponent,
@@ -1397,8 +1631,13 @@ fn found_with(
     );
     csf_line(
         frontend,
+        dialogs,
+        shell_layout,
+        maps,
         match_state,
+        rules,
         process_assets,
+        strings,
         renderer,
         "WOL:MatchOpponentPingUnknown",
         FOUND_COLOR,
@@ -1412,20 +1651,46 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
         let opponent = globals(state.frontend.wol.as_ref())
             .and_then(|globals| globals.opponent.clone())
             .unwrap_or_default();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         csf_name_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             "WOL:MatchWaitingForJoin",
             &opponent,
             u32::MAX,
         );
     } else {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         csf_line(
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
             "WOL:MatchErrorCreatingGame",
             ERROR_COLOR,
@@ -1477,13 +1742,24 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
         if let Some(globals) = globals_mut(state.frontend.wol.as_mut()) {
             globals.search = None;
         }
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         return lobby::quick_match_join_game(
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
             &state.platform.window,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
             game,
         );
     }
@@ -1499,10 +1775,23 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
         globals.search = None;
     }
     let host = search.name.trim_end_matches("'s_game").to_owned();
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     csf_name_line(
         &mut state.frontend,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
+        &state.strings,
         &state.renderer,
         "WOL:MatchGameChannelNotFound",
         &host,
@@ -1518,16 +1807,26 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
 /// timeout later goes back to stage 2.
 pub(super) fn game_joined(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     ok: bool,
 ) {
     if ok {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchJoinedGame",
             u32::MAX,
@@ -1536,8 +1835,13 @@ pub(super) fn game_joined(
     } else {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             "WOL:MatchErrorJoiningGame",
             ERROR_COLOR,
@@ -1552,17 +1856,38 @@ pub(super) fn game_joined(
 /// `TXT_MISMATCH` sends players to Westwood's site for a newer version.
 pub(super) fn game_refused(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     reason: Option<&'static str>,
 ) {
-    game_joined(frontend, match_state, process_assets, renderer, false);
+    game_joined(
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        rules,
+        process_assets,
+        strings,
+        renderer,
+        false,
+    );
     if let Some(key) = refusal_line(reason) {
         csf_line(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             key,
             ERROR_COLOR,
@@ -1665,8 +1990,8 @@ pub(super) fn box_closed(state: &mut AppState, then: lobby::QuickMatchBoxThen) {
 /// 11 and the away text set again; event 6 then ends the runner with 0.
 pub(crate) fn start_aborted(state: &mut AppState) {
     let away = state
-        .process_assets
-        .csf_text("TXT_AWAY_QUICKMATCH")
+        .strings
+        .text("TXT_AWAY_QUICKMATCH")
         .encode_utf16()
         .collect();
     if let Some(globals) = globals_mut(state.frontend.wol.as_mut()) {
@@ -1678,7 +2003,11 @@ pub(crate) fn start_aborted(state: &mut AppState) {
 
 /// Event 5 (`0x007A0226..0x007A027D`): only at stage 0 does it end the
 /// runner, after the leave and the failure's box.
-pub(super) fn event_5(frontend: &mut FrontendState, process_assets: &ProcessAssets) {
+pub(super) fn event_5(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    strings: &Strings,
+) {
     if stage(frontend.wol.as_ref()) != stage::FAILED {
         return;
     }
@@ -1692,7 +2021,8 @@ pub(super) fn event_5(frontend: &mut FrontendState, process_assets: &ProcessAsse
     };
     lobby::quick_match_box(
         frontend,
-        process_assets,
+        dialogs,
+        strings,
         key,
         lobby::QuickMatchBoxThen::Exit,
     );
@@ -1715,7 +2045,10 @@ pub(super) fn exit(state: &mut AppState) {
     // A game channel's nodes go with it.
     if state.frontend.network_setup_protocol.is_some() {
         crate::app::shell_network_setup::abandon_for_wol_runner(
+            &mut state.shell_art,
             &mut state.frontend,
+            &state.shell_layout,
+            &state.maps,
             &mut state.match_state,
         );
     }
@@ -1728,9 +2061,14 @@ pub(super) fn exit(state: &mut AppState) {
 #[must_use]
 pub(super) fn cancel(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
 ) -> Option<ClientStep> {
@@ -1742,8 +2080,13 @@ pub(super) fn cancel(
         Some(Some(host)) => {
             csf_name_line(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 "WOL:MatchGameChannelNotFound",
                 &host,
@@ -1752,9 +2095,14 @@ pub(super) fn cancel(
             // 0x007A1BB0 returned: the runner's stage-3 test asks again.
             runner_request(
                 frontend,
+                dialogs,
+                shell_layout,
+                maps,
                 game_config,
                 match_state,
+                rules,
                 process_assets,
+                strings,
                 renderer,
                 options_profile,
             );
@@ -1781,13 +2129,26 @@ fn pump(state: &mut AppState) {
                 globals.failure = FAILURE_TIMEOUT;
                 globals.set(stage::FAILED, None);
             }
-            event_5(&mut state.frontend, &state.process_assets);
+            event_5(&mut state.frontend, &mut state.dialogs, &state.strings);
         }
         _ => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             csf_line(
                 &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
+                &state.strings,
                 &state.renderer,
                 "WOL:MatchTimeout",
                 ERROR_COLOR,
@@ -1811,7 +2172,10 @@ fn pump(state: &mut AppState) {
             // takes the game channel and its nodes (0x00785740).
             if state.frontend.network_setup_protocol.is_some() {
                 crate::app::shell_network_setup::abandon_for_wol_runner(
+                    &mut state.shell_art,
                     &mut state.frontend,
+                    &state.shell_layout,
+                    &state.maps,
                     &mut state.match_state,
                 );
             }
@@ -1836,24 +2200,25 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         dialog.dot_at
     });
-    let repeat = leaf::poll(
-        &mut state.frontend.shell_controller,
-        &state.platform.window,
-        dot_at.is_some(),
-    );
+    let repeat = leaf::poll(&mut state.dialogs, &state.platform.window, dot_at.is_some());
     if dot {
         // 0x005E2AC0's rows take colour -1.
-        with_transcript(&mut state.frontend, &state.renderer, |ui, add| {
-            ui.dot(|ui, text| {
-                add(
-                    ui,
-                    LanChatLine {
-                        text,
-                        color: u32::MAX,
-                    },
-                )
-            })
-        });
+        with_transcript(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.renderer,
+            |ui, add| {
+                ui.dot(|ui, text| {
+                    add(
+                        ui,
+                        LanChatLine {
+                            text,
+                            color: u32::MAX,
+                        },
+                    )
+                })
+            },
+        );
     }
     let stage_deadline =
         globals(state.frontend.wol.as_ref()).and_then(|globals| globals.deadline(now_seconds()));
@@ -1874,22 +2239,22 @@ pub(crate) fn expire_stage(wol: Option<&mut WolVisit>) {
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
-    process_assets: &ProcessAssets,
     renderer: &RendererState,
-    sfx_player: &mut Option<SfxPlayer>,
+    sounds: &mut UiSounds,
 ) {
-    sync(frontend, renderer);
+    sync(frontend, dialogs, renderer);
     leaf::pointer(
         frontend,
+        dialogs,
         window,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         Pointer::Move,
     );
-    let help = leaf::status_key(&frontend.shell_controller, DIALOG).map(str::to_owned);
+    let help = leaf::status_key(dialogs, DIALOG).map(str::to_owned);
     if let Some(dialog) = dialog_mut(frontend.wol.as_mut()) {
         dialog.help = help;
     }
@@ -1899,32 +2264,45 @@ pub(super) fn cursor_moved(
 #[must_use]
 pub(super) fn mouse(
     frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     renderer: &RendererState,
     options_profile: &RetailOptionsProfile,
-    sfx_player: &mut Option<SfxPlayer>,
+    exit: &crate::app::process_exit::ProcessExit,
+    sounds: &mut UiSounds,
     pressed: bool,
 ) -> Option<ClientStep> {
-    if shell_transition::blocks_shell_input(frontend) || sync(frontend, renderer).is_none() {
+    if shell_transition::blocks_shell_input(frontend, exit)
+        || sync(frontend, dialogs, renderer).is_none()
+    {
         return None;
     }
     let events = leaf::pointer(
         frontend,
+        dialogs,
         window,
         match_state,
-        process_assets,
-        sfx_player,
+        sounds,
         if pressed { Pointer::Down } else { Pointer::Up },
     );
     if events.contains(&PageEvent::Activated(CANCEL)) {
         return cancel(
             frontend,
+            dialogs,
+            shell_layout,
+            maps,
             game_config,
             match_state,
+            rules,
             process_assets,
+            strings,
             renderer,
             options_profile,
         );
@@ -1944,18 +2322,18 @@ pub(super) fn postmatch(state: &mut AppState) {
     visit.in_game = false;
     let disconnected = visit.disconnected;
     let opponent = visit.quick_match.opponent.clone().unwrap_or_default();
-    let ask = super::persona::info_file(
-        state.frontend.wol.as_ref(),
-        state.platform.game_config.as_ref(),
-    )
-    .is_some_and(|file| file.ask_add_match_buddies());
+    let ask = super::persona::info_file(state.frontend.wol.as_ref(), state.config.game_config())
+        .is_some_and(|file| file.ask_add_match_buddies());
     let local = nickname(&state.frontend.wol_account);
     if !disconnected && ask && state.frontend.wol_buddies.valid_new(&opponent, &local) {
         super::persona::open_add_buddy_query(
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
             &state.process_assets,
+            &state.strings,
             &state.renderer,
-            &state.persistence.options_profile,
+            &state.settings,
             &opponent,
         );
         return;

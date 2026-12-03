@@ -74,12 +74,10 @@
 
 mod departure;
 pub(crate) mod garrison_eject;
-pub(crate) use departure::DepartureFailure;
+pub(crate) use departure::{DepartureFailure, release_unloading_passenger};
+pub use departure::{DepartureRoute, depart_cargo_head, exit_cell_position};
 #[cfg(any(test, feature = "test-support"))]
-pub use departure::depart_cargo_head_at_for_test;
-pub use departure::{
-    DepartureRoute, depart_cargo_head, exit_cell_position, reveal_unloaded_passenger,
-};
+pub use departure::{depart_cargo_head_at_for_test, reveal_unloaded_passenger};
 
 use vera20k_wasm_ext::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
 
@@ -91,6 +89,7 @@ use crate::sim::ares_garrison::ares_occupier_entered;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::refresh_garrison_anims;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::refresh_spatial_threat;
@@ -113,6 +112,7 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::client_world;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::lifecycle::reveal::current_reveal_request;
 use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation, UninitContext};
 
 /// The cargo hold of a type that holds passengers: CargoClass `Passengers`
@@ -326,8 +326,9 @@ impl PassengerCargo {
     /// AddPassenger tests neither count nor size: radio admission's total-size
     /// gate and paradrop's `*ParaDropNum` (not PDPLANE's `Passengers=` or
     /// `SizeLimit=`) belong to those callers.
-    /// Class Limbo belongs to Simulation::add_cargo_passenger_chain before
-    /// this splice. Known Foot IDs replace native raw link/AbstractFlags reads.
+    /// Class Limbo belongs to the world caller of [`add_cargo_passenger_chain`],
+    /// before this splice. Known Foot IDs replace native raw link/AbstractFlags
+    /// reads.
     pub fn board_forced_chain(&mut self, head_first: &[(u64, f64)]) {
         self.passengers
             .splice(0..0, head_first.iter().map(|&(id, _)| id));
@@ -552,12 +553,14 @@ impl Simulation {
         voices: bool,
         mut context: UninitContext<'_>,
     ) -> bool {
-        if !self.add_cargo_passenger_chain(carrier, head_first, context.reborrow()) {
-            return false;
-        }
         let Some(&(head, _)) = head_first.first() else {
             return true;
         };
+        // CargoClass::AddPassenger4733A0 Limbos the head first.
+        let _ = self.techno_limbo_with_context(head, context.reborrow());
+        if !add_cargo_passenger_chain(&mut self.substrate.entities, carrier, head_first) {
+            return false;
+        }
         let rules = context.rules();
         if voices
             && let Some(transport) = self.substrate.entities.get(carrier)
@@ -600,7 +603,9 @@ impl Simulation {
         if self.trigger_runtime.module_listens(EVENT_TRANSPORT_ENTERED)
             || self.trigger_runtime.module_listens(EVENT_PASSENGER_ADDED)
         {
-            self.raise_module_passengers_added(rules, context.effects(), carrier, head_first);
+            for event in ModuleEvent::passengers_added(carrier, head_first) {
+                self.raise_module_event(rules, context.effects(), event);
+            }
         }
         true
     }
@@ -685,60 +690,59 @@ fn enter_open_topped(call_follow_ups: &mut CallFollowUps, passenger: u64) {
     call_follow_ups.push(CallFollowUp::OpenToppedLogic { id: passenger });
 }
 
-impl Simulation {
-    /// CargoClass::AddPassenger4733A0: Limbo the supplied head, then attach
-    /// its existing member chain without count/size admission. The caller
-    /// owns transport/rider policy; this native leaf does not write +11C or
-    /// OpenTopped. No member/Team removal or owner transfer is invented here.
-    /// Steam gamemd; Full65DF88 and ordinary radio admission
-    /// share PassengerCargo's prepend/recount owner.
-    pub(crate) fn add_cargo_passenger_chain(
-        &mut self,
-        transport_id: u64,
-        head_first: &[(u64, f64)],
-        context: UninitContext<'_>,
-    ) -> bool {
-        let Some(&(head, _)) = head_first.first() else {
-            return true;
-        };
-        let _ = self.techno_limbo_with_context(head, context);
-        let Some(transport) = self.substrate.entities.get_mut(transport_id) else {
-            return false;
-        };
-        // Every native Techno has CargoClass even when Type.Passengers is0.
-        // Make its empty hold at the first raw Cargo attach; ordinary
-        // capacity admission remains a caller policy.
-        let cargo = transport.passenger_role_mut().ensure_hold();
-        // The existing size cache belongs to Cargo as well: ordinary callers
-        // supply their admitted type size; retries retain the popped size.
-        // Native quantity is the chain length, not its configured capacity.
-        cargo.board_forced_chain(head_first);
-        true
+/// CargoClass::AddPassenger4733A0 after its Limbo of the supplied head, which
+/// each world caller makes first (`techno_limbo_with_context`; none for an
+/// empty chain): attach the head's existing member chain without count/size
+/// admission. Answers false only when the transport is gone; an empty chain
+/// changes nothing. The caller owns transport/rider policy; this native leaf
+/// does not write +11C or OpenTopped. No member/Team removal or owner
+/// transfer is invented here. Steam gamemd; Full65DF88 and ordinary radio
+/// admission share PassengerCargo's prepend/recount owner.
+pub(crate) fn add_cargo_passenger_chain(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    transport_id: u64,
+    head_first: &[(u64, f64)],
+) -> bool {
+    if head_first.is_empty() {
+        return true;
     }
+    let Some(transport) = entities.get_mut(transport_id) else {
+        return false;
+    };
+    // Every native Techno has CargoClass even when Type.Passengers is0.
+    // Make its empty hold at the first raw Cargo attach; ordinary
+    // capacity admission remains a caller policy.
+    let cargo = transport.passenger_role_mut().ensure_hold();
+    // The existing size cache belongs to Cargo as well: ordinary callers
+    // supply their admitted type size; retries retain the popped size.
+    // Native quantity is the chain length, not its configured capacity.
+    cargo.board_forced_chain(head_first);
+    true
+}
 
-    /// [`Self::add_cargo_passenger_chain`] for members that enter the hold
-    /// without a transport arm's Transporter or `+0x82` write: a building's
-    /// cargo, a Carryall's pickup, and paradrop and reinforcement loading.
-    /// Native membership is the chain itself; VERA's carrier relation is its
-    /// inverse, so the hold's owner writes it as the chain takes the member.
-    pub(crate) fn add_cargo_members(
-        &mut self,
-        transport_id: u64,
-        head_first: &[(u64, f64)],
-        context: UninitContext<'_>,
-    ) -> bool {
-        if !self.add_cargo_passenger_chain(transport_id, head_first, context) {
-            return false;
-        }
-        for &(member, _) in head_first {
-            if let Some(entity) = self.substrate.entities.get_mut(member) {
-                entity
-                    .passenger_role_mut()
-                    .set_inside_transport(transport_id, false);
-            }
-        }
-        true
+/// [`add_cargo_passenger_chain`] for members that enter the hold
+/// without a transport arm's Transporter or `+0x82` write: a building's
+/// cargo, a Carryall's pickup, and paradrop and reinforcement loading.
+/// Native membership is the chain itself; VERA's carrier relation is its
+/// inverse, so the hold's owner writes it as the chain takes the member.
+/// Its world caller Limbos the head first, as for
+/// [`add_cargo_passenger_chain`], and gets the same answer.
+pub(crate) fn add_cargo_members(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    transport_id: u64,
+    head_first: &[(u64, f64)],
+) -> bool {
+    if !add_cargo_passenger_chain(entities, transport_id, head_first) {
+        return false;
     }
+    for &(member, _) in head_first {
+        if let Some(entity) = entities.get_mut(member) {
+            entity
+                .passenger_role_mut()
+                .set_inside_transport(transport_id, false);
+        }
+    }
+    true
 }
 
 /// The containment owner: an entity's passenger relation, true Cargo hold,
@@ -1589,7 +1593,12 @@ pub(crate) fn board_passenger(
     let boarded = if arm.building() {
         // A building's cargo shares VERA's carrier relation; Transporter
         // (`+0x11C`, `PassengerRole::transporter`) stays as it is.
-        sim.add_cargo_members(carrier_id, &[(pax_id, pax_size)], context.reborrow())
+        let _ = sim.techno_limbo_with_context(pax_id, context.reborrow());
+        add_cargo_members(
+            &mut sim.substrate.entities,
+            carrier_id,
+            &[(pax_id, pax_size)],
+        )
     } else {
         sim.add_passenger_with_context(carrier_id, &[(pax_id, pax_size)], context.reborrow())
     };
@@ -1614,7 +1623,9 @@ pub(crate) fn board_passenger(
             role.clear_carrier_relation();
             role.transporter = prior_transporter;
         }
-        let _ = sim.reveal_entity_with_context(pax_id, context);
+        if let Some(request) = current_reveal_request(&sim.substrate.entities, pax_id) {
+            let _ = sim.try_reveal_entity_with_context(pax_id, request, context);
+        }
         return false;
     }
     // Boarding keeps the passenger's TarCom and passive flag: neither arm
@@ -1760,7 +1771,9 @@ pub fn add_garrison_occupant(
     );
     // Wasm module `TransportEntered` and `PassengerAdded` in their garrison
     // form (RFC 0001 appendix 4.3, `value2` 1).
-    sim.raise_module_garrison_entered(rules, effects, building_id, pax_id, count);
+    for event in ModuleEvent::garrison_entered(building_id, pax_id, count) {
+        sim.raise_module_event(rules, effects, event);
+    }
     if count == 1 {
         let type_id = sim
             .substrate

@@ -561,7 +561,10 @@ fn render_original_body_pixels(
                 "{name}: original caller word"
             );
             let anchor = if join_viewport {
-                let (x, y) = crate::render::locomotor_visual::screen_position(gi);
+                let (x, y) = crate::render::locomotor_visual::screen_position(
+                    gi,
+                    crate::render::locomotor_visual::HighTerrainLift::Native,
+                );
                 if let Some(point) = row["admission"]["point"].as_array() {
                     assert_eq!(
                         [x - view.camera_pos[0], y - view.camera_pos[1]],

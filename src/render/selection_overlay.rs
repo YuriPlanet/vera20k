@@ -512,7 +512,7 @@ impl SelectionOverlay {
         assets: Option<&AssetManager>,
         sizes: PictureSizes<'_>,
     ) -> Self {
-        Self::new_on_device(&gpu.device, &gpu.queue, batch, assets, sizes)
+        Self::new_on_device(gpu.device(), gpu.queue(), batch, assets, sizes)
     }
 
     /// The same resource construction for windowed rendering and GPU checks.

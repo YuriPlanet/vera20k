@@ -41,16 +41,18 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_objects;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TrackWorldEvent {
+pub(crate) enum TrackWorldEvent {
     MarkRemove,
     SetCoords,
     MarkPut,
@@ -272,75 +274,75 @@ pub(crate) fn force_track(
     true
 }
 
-impl Simulation {
-    pub(crate) fn run_track_process(
-        &mut self,
-        invocation: TrackInvocation,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<TrackPass, String> {
-        let object = self
-            .substrate
-            .entities
-            .get(invocation.entity_id)
-            .and_then(|e| self.interner.object_type(e.type_ref(), rules));
-        let Some(entity) = self.substrate.entities.get_mut(invocation.entity_id) else {
-            return Ok(TrackPass::default());
-        };
-        if !super::track_turn::admit_track_entry(entity, object.is_some_and(|o| o.has_turret)) {
-            return Ok(TrackPass::default());
-        }
-        // One native entry owns admission, scalar prefix and paid loop, in that
-        // order. No scalar speed update crosses the world receiver handoff.
-        // The prefix also runs for `retry`, whose budget masks its speed.
-        let current_grid = self.map.path_grid.as_deref();
-        let (fresh_budget, first_car) = super::track_speed::advance(
-            entity,
-            object,
-            rules,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            current_grid,
-        );
-        if let Some(first) = first_car {
-            let bits = entity.foot_speed.native_applied_fraction().bits();
-            let mut cars = super::navcom::TrackFollowers::new(invocation.entity_id, first);
-            while let Some(id) = cars.next(&self.substrate.entities) {
-                if let Some(car) = self.substrate.entities.get_mut(id) {
-                    car.foot_speed.set_speed_fraction_native_bits(bits);
-                }
+/// The track Process entry's admission and scalar prefix: answers the
+/// paid loop's fresh budget, which the caller pays
+/// ([`Simulation::try_run_track_points_observed`]), or `None` when Process
+/// returns before the loop.
+pub(crate) fn track_process_prefix(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    map: &mut WorldMap,
+    invocation: TrackInvocation,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<Option<i32>, String> {
+    let object = substrate
+        .entities
+        .get(invocation.entity_id)
+        .and_then(|e| interner.object_type(e.type_ref(), rules));
+    let Some(entity) = substrate.entities.get_mut(invocation.entity_id) else {
+        return Ok(None);
+    };
+    if !super::track_turn::admit_track_entry(entity, object.is_some_and(|o| o.has_turret)) {
+        return Ok(None);
+    }
+    // One native entry owns admission, scalar prefix and paid loop, in that
+    // order. No scalar speed update crosses the world receiver handoff.
+    // The prefix also runs for `retry`, whose budget masks its speed.
+    let current_grid = map.path_grid.as_deref();
+    let (fresh_budget, first_car) = super::track_speed::advance(
+        entity,
+        object,
+        rules,
+        houses,
+        map.resolved_terrain.as_ref(),
+        current_grid,
+    );
+    if let Some(first) = first_car {
+        let bits = entity.foot_speed.native_applied_fraction().bits();
+        let mut cars = super::navcom::TrackFollowers::new(invocation.entity_id, first);
+        while let Some(id) = cars.next(&substrate.entities) {
+            if let Some(car) = substrate.entities.get_mut(id) {
+                car.foot_speed.set_speed_fraction_native_bits(bits);
             }
         }
-        // Drive4B1297 / Ship6A095F: a tube word with no selected track enters
-        // the tube instead of the paid loop.
-        if track_tube_head(
-            self.playfield_bounds(),
-            &mut self.substrate,
-            &self.interner,
-            &mut self.lifecycle_test_events,
-            &mut self.map.zone_grid,
-            &mut self.map.path_grid,
-            &self.map.structure_navigation_cells,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            invocation.entity_id,
-            invocation.family,
-            rules,
-            registry,
-        )? {
-            return Ok(TrackPass::default());
-        }
-        self.try_run_track_points_observed(
-            invocation,
-            fresh_budget,
-            rules,
-            registry,
-            &mut |_, _, _| {},
-            effects,
-        )
     }
+    // Drive4B1297 / Ship6A095F: a tube word with no selected track enters
+    // the tube instead of the paid loop.
+    if track_tube_head(
+        playfield_bounds,
+        substrate,
+        interner,
+        lifecycle_test_events,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &map.structure_navigation_cells,
+        &mut map.resolved_terrain,
+        &mut map.overlay_grid,
+        invocation.entity_id,
+        invocation.family,
+        rules,
+        registry,
+    )? {
+        return Ok(None);
+    }
+    Ok(Some(fresh_budget))
+}
 
+impl Simulation {
     /// Geometry/receiver fixtures explicitly supply the paid budget; they do
     /// not certify the native entry or scalar prefix. Production enters above.
     #[cfg(any(test, feature = "test-support"))]
@@ -400,7 +402,7 @@ impl Simulation {
         .moved
     }
 
-    fn try_run_track_points_observed(
+    pub(crate) fn try_run_track_points_observed(
         &mut self,
         invocation: TrackInvocation,
         fresh_budget: i32,
@@ -531,7 +533,15 @@ impl Simulation {
                         }
                     }
                 }
-                if self.track_navigation_gate(id, rules, effects) {
+                if track_navigation_idles(&self.substrate.entities, id)
+                    && crate::sim::world::enter_idle_mode(
+                        self,
+                        id,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        effects,
+                    )
+                {
                     return Ok(pass.abort());
                 }
                 if !self
@@ -1963,8 +1973,15 @@ impl Simulation {
                 )
         });
         // Wasm module `IdleMission` (`ext_modules::unit_ai`).
-        let selection =
-            selection.and_then(|selection| self.module_idle_mission(rules, id, Some(selection)));
+        let selection = selection.and_then(|selection| {
+            let answer = crate::sim::ext_modules::idle_mission_ask(
+                &self.trigger_runtime,
+                id,
+                Some(selection),
+            )
+            .and_then(|ask| self.decide(rules, ask).answer);
+            crate::sim::ext_modules::idle_mission_answer(Some(selection), answer)
+        });
         if let Some(selection) = selection {
             let _ = self.mission_queue_exact(
                 id,
@@ -1976,25 +1993,39 @@ impl Simulation {
         }
         saved_base_return
     }
+}
 
+/// Foot vt+0x504 (0x004DB9B0) calls the owner's vt+0x484 at 0x004DBA15
+/// when NavCom and TarCom are both null: true then, and the caller enters
+/// idle mode ([`crate::sim::world::enter_idle_mode`]).
+#[must_use = "enter idle mode when true (enter_idle_mode)"]
+fn track_navigation_idles(entities: &EntityStore, id: u64) -> bool {
+    // Enter with a UnitRepair building contact passes (0,0) instead of
+    // (0,1). The second flag only controls a legacy waypoint path
+    // (Foot+0x520, 0x004D83F8..0x004D8440). Fresh scenarios cannot
+    // populate the player's legacy path table; see aircraft::move_mission.
+    entities.get(id).is_some_and(|entity| {
+        entity.navigation.nav_com().is_none() && entity.attack_target.target().is_none()
+    })
+}
+
+impl Simulation {
+    /// For tests: the gate as the track loop runs it, answering vt+0x484's AL.
+    #[cfg(all(test, tests_sim_movement))]
     fn track_navigation_gate(
         &mut self,
         id: u64,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        // Foot vt+0x504 (0x004DB9B0) calls the owner's vt+0x484 at
-        // 0x004DBA15. Enter with a UnitRepair building contact passes (0,0)
-        // instead of (0,1). The second flag only controls a legacy waypoint
-        // path (Foot+0x520, 0x004D83F8..0x004D8440). Fresh scenarios cannot
-        // populate the player's legacy path table; see aircraft::move_mission.
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if entity.navigation.nav_com().is_some() || entity.attack_target.target().is_some() {
-            return false;
-        }
-        crate::sim::world::enter_idle_mode(self, id, rules, Some(rules.overlay_registry()), effects)
+        track_navigation_idles(&self.substrate.entities, id)
+            && crate::sim::world::enter_idle_mode(
+                self,
+                id,
+                rules,
+                Some(rules.overlay_registry()),
+                effects,
+            )
     }
 }
 

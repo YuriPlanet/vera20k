@@ -32,6 +32,7 @@ use std::sync::{Arc, Condvar, PoisonError};
 
 use crate::app::presentation::frame::PresentationFrame;
 use crate::app::sidebar_projection::SidebarTypes;
+use crate::render::locomotor_visual::HighTerrainLift;
 use crate::sim::command_queue::{FrameChecksumState, MultiplayerChecksumHistory};
 use crate::sim::runtime::SimRuntime;
 use crate::util::sync::Mutex;
@@ -41,7 +42,14 @@ use crate::util::time::{Duration, Instant};
 pub(crate) type SimJobResult = Box<dyn Any + Send>;
 /// Work the simulation thread runs on the lent runtime.
 pub(crate) type SimJob = Box<dyn FnOnce(&mut SimRuntime) -> SimJobResult + Send>;
-type Returned = (SimRuntime, std::thread::Result<SimJobResult>);
+/// What the simulation thread sends back after a job: the runtime, the job's
+/// result, and the thread's CPU time at the job's end where the system
+/// reports it (`thread_load::calling_thread_cpu`).
+type Returned = (
+    SimRuntime,
+    std::thread::Result<SimJobResult>,
+    Option<Duration>,
+);
 /// Wakes the frame loop once a lent job has ended.
 pub(crate) type SimWake = Arc<dyn Fn() + Send + Sync>;
 
@@ -67,7 +75,6 @@ pub(crate) enum SimWrite {
 }
 
 /// The installed simulation, if any, and the state a tick needs beyond it.
-#[derive(Default)]
 pub(crate) struct SimHost {
     /// `None` while uninstalled or lent.
     runtime: Option<SimRuntime>,
@@ -86,6 +93,10 @@ pub(crate) struct SimHost {
     worker: Option<SimWorker>,
     /// A lent job's return, once [`Self::pass_may_run`] found it ended.
     ended: Option<Returned>,
+    /// The simulation thread's CPU time at the end of the last job whose
+    /// return the host collected, for the performance panel's Threads row
+    /// (`thread_load`); zero before the first.
+    simulation_thread_cpu: Duration,
     /// The world without its objects as the frame found it
     /// ([`SimRuntime::presentation_copy`]), which drawing reads beside the
     /// frame's records while the live world ticks elsewhere. It shares only
@@ -98,9 +109,10 @@ pub(crate) struct SimHost {
     /// instead of copying the world whole.
     spare: Option<crate::sim::world::Simulation>,
     /// Time spent capturing frames and bringing the world copy up to date,
-    /// and how many of each, since the last report. A diagnostic counter in a
-    /// `Cell`: the draws that capture frames hold the host through `&`.
-    snapshot_costs: std::cell::Cell<SnapshotCosts>,
+    /// and how many of each, since the last report. A frame's capture is
+    /// counted when the frame is dropped or the costs are reported
+    /// ([`CapturedFrame::capture`]).
+    snapshot_costs: SnapshotCosts,
     /// What the last lent job cost this thread: copying the frame when the
     /// job left ([`Self::lend`]), kept in `copy_cost` meanwhile, then the
     /// wait for the job and the frame's drop when it came back. `None`
@@ -110,10 +122,11 @@ pub(crate) struct SimHost {
     /// Called by the simulation thread when a job ends, so the frame loop
     /// finishes it without waiting for its next redraw.
     wake: Option<SimWake>,
-    /// What drawing reads (`presentation::frame`): captured from the home
-    /// world on its first read after a write, and at [`Self::lend`] for the
-    /// world the lent tick starts from. Every write route empties it.
-    frame: std::cell::OnceCell<Box<PresentationFrame>>,
+    /// What drawing reads (`presentation::frame`), with what capturing it
+    /// cost: captured from the home world on its first read after a write,
+    /// and at [`Self::lend`] for the world the lent tick starts from. Every
+    /// write route empties it.
+    frame: std::cell::OnceCell<CapturedFrame>,
     /// Every object type the local sidebar has asked of this scenario's
     /// frames ([`Self::ask_sidebar_types`]), which each frame answers.
     sidebar_types: SidebarTypes,
@@ -125,13 +138,55 @@ pub(crate) struct SimHost {
     /// Whether frames capture the status templates' amounts
     /// ([`Self::capture_status_amounts`]).
     status_amounts: bool,
+    /// Where frames place buildings on high terrain: the config's
+    /// `[graphics] high_terrain_building_lift`, given at start-up
+    /// ([`Self::new`]) and never changed after. Each frame keeps it for the
+    /// draws that read the frame ([`PresentationFrame::high_terrain_lift`]).
+    high_terrain_lift: HighTerrainLift,
     /// Global B04474 and its comparison timer (`FrameChecksumState`):
     /// process state that launch and load retain, written and compared only
     /// inside a multiplayer tick.
     frame_checksums: FrameChecksumState,
 }
 
+/// A host whose frames place buildings as gamemd draws them.
+#[cfg(test)]
+impl Default for SimHost {
+    fn default() -> Self {
+        Self::new(HighTerrainLift::Native)
+    }
+}
+
 impl SimHost {
+    /// The process's host, with nothing installed. Its frames place
+    /// buildings on high terrain as `high_terrain_lift` says.
+    pub(crate) fn new(high_terrain_lift: HighTerrainLift) -> Self {
+        Self {
+            runtime: None,
+            dominator_ripples: Default::default(),
+            lent: false,
+            job_result: None,
+            lent_jobs: 0,
+            early_returns: 0,
+            worker: None,
+            ended: None,
+            simulation_thread_cpu: Duration::default(),
+            presentation: None,
+            spare: None,
+            snapshot_costs: Default::default(),
+            lend_cost: None,
+            copy_cost: Duration::default(),
+            wake: None,
+            frame: Default::default(),
+            sidebar_types: SidebarTypes::default(),
+            status_rows: false,
+            local_looks: Default::default(),
+            status_amounts: false,
+            high_terrain_lift,
+            frame_checksums: FrameChecksumState::default(),
+        }
+    }
+
     /// The installed scenario's runtime, for reading: the published frame
     /// while the runtime is lent.
     pub(crate) fn runtime(&self) -> Option<&SimRuntime> {
@@ -239,6 +294,9 @@ impl SimHost {
         }
         let worker = self.worker.as_ref().expect("a lent runtime has a worker");
         self.ended = worker.returned.take();
+        if let Some((_, _, Some(cpu))) = self.ended {
+            self.simulation_thread_cpu = cpu;
+        }
         // A worker's panic aborts it, so its tick never comes back.
         #[cfg(all(
             feature = "wasm-threads",
@@ -282,7 +340,10 @@ impl SimHost {
     /// did not overlap; common ones are worth finding.
     fn report_early_returns(&mut self) {
         if self.lent_jobs > 0 {
-            let costs = self.snapshot_costs.take();
+            if let Some(captured) = self.frame.get_mut() {
+                self.snapshot_costs.count_capture(captured.capture.take());
+            }
+            let costs = std::mem::take(&mut self.snapshot_costs);
             log::info!(
                 "Simulation thread: {} of the last {} ticks were taken back early; \
                  frame capture {:.3} ms mean over {}, world copy {:.3} ms mean over {}",
@@ -307,7 +368,7 @@ impl SimHost {
         self.lent = false;
         self.early_returns += u32::from(early);
         let wait_started = Instant::now();
-        let (runtime, result) = match self.ended.take() {
+        let (runtime, result, cpu) = match self.ended.take() {
             Some(returned) => returned,
             None => self
                 .worker
@@ -316,6 +377,9 @@ impl SimHost {
                 .wait(),
         };
         let waited = wait_started.elapsed();
+        if let Some(cpu) = cpu {
+            self.simulation_thread_cpu = cpu;
+        }
         self.runtime = Some(runtime);
         // The tick moved the world past the frame it found, which has done
         // its work: reads see the live world again.
@@ -326,6 +390,12 @@ impl SimHost {
             Ok(result) => self.job_result = Some(result),
             Err(panic) => std::panic::resume_unwind(panic),
         }
+    }
+
+    /// The simulation thread's CPU time at the end of the last job the host
+    /// collected; zero before the first.
+    pub(crate) fn simulation_thread_cpu(&self) -> Duration {
+        self.simulation_thread_cpu
     }
 
     /// The last lent job's result, waiting for the job if it still runs.
@@ -394,8 +464,9 @@ impl SimHost {
     /// world is kept for the next copy to bring up to date
     /// (`Simulation::presentation_copy`).
     fn forget_frame(&mut self) {
-        if let Some(frame) = self.frame.take() {
-            frame.retire();
+        if let Some(captured) = self.frame.take() {
+            self.snapshot_costs.count_capture(captured.capture);
+            captured.frame.retire();
         }
         if let Some(copy) = self.presentation.take() {
             self.spare = Some(copy.simulation);
@@ -417,20 +488,18 @@ impl SimHost {
         let _ = self.frame();
         if world
             && self.presentation.is_none()
-            && let (Some(frame), Some(runtime)) = (self.frame.get(), self.runtime.as_mut())
+            && let (Some(captured), Some(runtime)) = (self.frame.get(), self.runtime.as_mut())
         {
             // The cursor's pick and every draw read the Display members. Filed
             // now, while the pool is idle, no draw beside the lent tick files
             // them on the pool the tick works on.
-            frame.display_members(&runtime.simulation);
+            captured.frame.display_members(&runtime.simulation);
             let viewer = runtime.simulation.session().current_house();
             let reuse = self.spare.take();
             let started = Instant::now();
             self.presentation = Some(Box::new(runtime.presentation_copy(viewer, reuse)));
-            let mut costs = self.snapshot_costs.get();
-            costs.copy += started.elapsed();
-            costs.copies += 1;
-            self.snapshot_costs.set(costs);
+            self.snapshot_costs.copy += started.elapsed();
+            self.snapshot_costs.copies += 1;
         }
     }
 
@@ -439,10 +508,10 @@ impl SimHost {
     /// last write.
     pub(crate) fn frame(&self) -> Option<&PresentationFrame> {
         if self.lent {
-            return self.frame.get().map(Box::as_ref);
+            return self.frame.get().map(|captured| captured.frame.as_ref());
         }
         let runtime = self.runtime.as_ref()?;
-        Some(self.frame.get_or_init(|| {
+        let captured = self.frame.get_or_init(|| {
             let started = Instant::now();
             let frame = Box::new(PresentationFrame::capture_with_looks(
                 runtime,
@@ -450,13 +519,14 @@ impl SimHost {
                 self.status_rows,
                 &self.local_looks,
                 self.status_amounts,
+                self.high_terrain_lift,
             ));
-            let mut costs = self.snapshot_costs.get();
-            costs.capture += started.elapsed();
-            costs.captures += 1;
-            self.snapshot_costs.set(costs);
-            frame
-        }))
+            CapturedFrame {
+                frame,
+                capture: Some(started.elapsed()),
+            }
+        });
+        Some(captured.frame.as_ref())
     }
 
     /// Have every frame of this scenario answer the local sidebar's `types`
@@ -608,6 +678,16 @@ pub(crate) fn home_answer<T: Clone>(
     answer
 }
 
+/// A captured presentation frame and what capturing it cost this thread.
+struct CapturedFrame {
+    frame: Box<PresentationFrame>,
+    /// The capture's time; `None` once [`SimHost::snapshot_costs`] counts
+    /// it, when the frame is dropped ([`SimHost::forget_frame`]) or the
+    /// costs are reported ([`SimHost::report_early_returns`]), whichever
+    /// comes first.
+    capture: Option<Duration>,
+}
+
 /// What the presentation snapshots cost this thread since the last report
 /// ([`SimHost::report_early_returns`]).
 #[derive(Clone, Copy, Debug, Default)]
@@ -619,6 +699,15 @@ struct SnapshotCosts {
 }
 
 impl SnapshotCosts {
+    /// Counts a frame's capture that took `took`; `None` for one counted
+    /// already.
+    fn count_capture(&mut self, took: Option<Duration>) {
+        if let Some(took) = took {
+            self.capture += took;
+            self.captures += 1;
+        }
+    }
+
     fn capture_ms(self) -> f64 {
         self.capture.as_secs_f64() * 1000.0 / f64::from(self.captures.max(1))
     }
@@ -742,10 +831,10 @@ type LentJob = (SimRuntime, SimJob, Option<SimWake>);
 fn run_jobs(jobs: &Handoff<Option<LentJob>>, returned: &Handoff<Returned>) {
     while let Some((mut runtime, job, wake)) = jobs.wait() {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut runtime)));
-        // For the performance panel's Threads row, before the main thread
-        // can read it for this job.
-        crate::app::diagnostics::thread_load::note_simulation_thread();
-        returned.put((runtime, result));
+        // For the performance panel's Threads row: this thread's clock, read
+        // here, goes back with the job.
+        let cpu = crate::app::diagnostics::thread_load::calling_thread_cpu();
+        returned.put((runtime, result, cpu));
         if let Some(wake) = wake {
             wake();
         }
