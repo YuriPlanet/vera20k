@@ -1,7 +1,12 @@
 {
-  "generated": "2026-11-30",
+  "generated": "2026-12-04",
   "schema": 1,
   "translations": {
+    "ar/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "7d7456594d0b611da52bc0effa2426af0bc917e9a5ba50bbb7fabafe05a7ebf3"
+    },
     "ar/campaign-manifest-keys.md": {
       "source": "en/campaign-manifest-keys.md",
       "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
@@ -21,6 +26,11 @@
       "source": "en/Networking.md",
       "sourceHash": "ef110d4281aaf31f5da78eebf93dcaaf49b01a4f7d072dda21c995c3a61e30bb",
       "translationHash": "bc087729a227e6f6f24384175ff6c932b1c2f8f357321c2de83f275d7a30db39"
+    },
+    "de/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "0b0dd478ae6dad3d929d508022871a3530c59eece89acef3350b69ce8d0d2dc3"
     },
     "de/ai-nearest-enemy.md": {
       "source": "en/ai-nearest-enemy.md",
@@ -757,6 +767,11 @@
       "sourceHash": "b9b830ffcc3e79e986f3d04fb8e03b69a98879edee8ac1498e92cd2d6847a785",
       "translationHash": "e9254ae7788936d1a24c6573c465bb1c14c5db64eaa5212ea3d6448df6507f17"
     },
+    "ru/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "17daf22baf69d903f8f66d4d35ccacefb76927adda9aedcb49811cd973458c14"
+    },
     "ru/campaign-manifest-keys.md": {
       "source": "en/campaign-manifest-keys.md",
       "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
@@ -771,6 +786,11 @@
       "source": "en/index.md",
       "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
       "translationHash": "f8a706091ac98c831306b3f0e57e5bfa52ffa8944c2ecf29a18ec310bd966c68"
+    },
+    "sv/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "2cf1e411911f2f4207cc09ce482d49cabe16413e00a30e98be53fdc443d63845"
     },
     "sv/campaign-manifest-keys.md": {
       "source": "en/campaign-manifest-keys.md",
@@ -787,6 +807,11 @@
       "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
       "translationHash": "9206c8334d85f394e29ad21720edab9d7a80e80be5f71e88958fdc6b3fc771a7"
     },
+    "th/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "addd79bd8709a5173806507efdac6d36039bb51f710e2425a337bad08aab4c1a"
+    },
     "th/campaign-manifest-keys.md": {
       "source": "en/campaign-manifest-keys.md",
       "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
@@ -801,6 +826,11 @@
       "source": "en/index.md",
       "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
       "translationHash": "2ab5de62f1f0adb243678093a48f20abd6983747b1b1eda38855ecccc4eeb15e"
+    },
+    "tr/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "b874d4438e6ceb1da11d5a753ebce9cb995d66031aac0dc0b80a506b157901a5"
     },
     "tr/campaign-manifest-keys.md": {
       "source": "en/campaign-manifest-keys.md",
@@ -821,6 +851,11 @@
       "source": "en/Networking.md",
       "sourceHash": "ef110d4281aaf31f5da78eebf93dcaaf49b01a4f7d072dda21c995c3a61e30bb",
       "translationHash": "b6de99a980c78433f31fc6a7c0ac05cb8becd6aa08febae2ee007113508031df"
+    },
+    "zh-CN/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "ccc9bce3eee0503fe22e4c16ab6eac3e480bd7e83c9f7ecbb05a8a776872f51d"
     },
     "zh-CN/ai-nearest-enemy.md": {
       "source": "en/ai-nearest-enemy.md",
