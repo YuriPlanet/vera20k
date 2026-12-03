@@ -1755,6 +1755,22 @@ pub(crate) fn civilian_side_house(
         .find(|&owner| house_type_is_civilian(interner, houses, owner, rules))
 }
 
+/// The last house in HouseClass::Array order whose type is of the
+/// `Civilian` side: original RA2's AI trigger condition 7 walks the whole
+/// array and keeps the last match (game.exe `0x0041CF13..0x0041CF3A`).
+pub(crate) fn last_civilian_side_house(
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+) -> Option<InternedId> {
+    houses
+        .order()
+        .iter()
+        .copied()
+        .rev()
+        .find(|&owner| house_type_is_civilian(interner, houses, owner, rules))
+}
+
 impl Simulation {
     /// [`Self::civilian_side_house`] for `CheckAutoSellOrCivilian`, which
     /// every garrisonable civilian building asks in its turn: inside the

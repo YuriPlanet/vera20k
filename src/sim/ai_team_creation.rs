@@ -73,8 +73,8 @@ use crate::sim::timer::CdTimer;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
-use crate::sim::world::civilian_side_house;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::{civilian_side_house, last_civilian_side_house};
 use crate::util::native_x87::MaskedX87Chop53;
 
 /// The AI trigger weight that takes precedence (`0x006F0C72`): once one
@@ -674,7 +674,8 @@ pub(crate) fn defense_gate(
 /// - 4: the enemy's available money compares (`0x0041F230`);
 /// - 5: the house's Iron Curtain is nearly ready (`0x0041F0D0`); 6: its
 ///   Chronosphere (`0x0041F180`), see [`super_weapon_nearly_ready`];
-/// - 7: the first house of the Civilian side owns (`0x0041EC90`);
+/// - 7: the first house of the Civilian side owns (`0x0041EC90`); game.exe's
+///   (`0x0041CEF0`) asks the last ([`last_civilian_side_house`]);
 /// - any other fails.
 fn condition_holds(
     interner: &StringInterner,
@@ -727,8 +728,12 @@ fn condition_holds(
             owner,
             SuperWeaponKind::ChronoSphere,
         ),
-        7 => civilian_side_house(interner, houses, rules)
-            .is_some_and(|house| owned_count_holds(houses, trigger, house)),
+        7 => if rules.ra2() {
+            last_civilian_side_house(interner, houses, rules)
+        } else {
+            civilian_side_house(interner, houses, rules)
+        }
+        .is_some_and(|house| owned_count_holds(houses, trigger, house)),
         _ => false,
     }
 }
