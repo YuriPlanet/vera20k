@@ -322,12 +322,14 @@ impl Simulation {
                         .houses
                         .get(&owner)
                         .is_some_and(|house| !house.is_defeated())
-                        && let Some(id) = self.construct_crew_limbo(
-                            rules,
+                        && let Some(id) = self.construct_object_limbo_at_height(
                             &kind.id,
                             owner,
-                            ((origin.x / 256) as u16, (origin.y / 256) as u16),
+                            (origin.x / 256) as u16,
+                            (origin.y / 256) as u16,
                             0,
+                            0,
+                            rules,
                             effects,
                         )
                     {
@@ -425,12 +427,14 @@ impl Simulation {
                     if self.scenario_rng.next_range_u32_inclusive(1, 100) as i32 > chance {
                         continue;
                     }
-                    if let Some(id) = self.construct_crew_limbo(
-                        rules,
+                    if let Some(id) = self.construct_object_limbo_at_height(
                         &crew,
                         original_owner,
-                        ((origin.x / 256) as u16, (origin.y / 256) as u16),
+                        (origin.x / 256) as u16,
+                        (origin.y / 256) as u16,
                         0,
+                        0,
+                        rules,
                         effects,
                     ) {
                         let experience = self

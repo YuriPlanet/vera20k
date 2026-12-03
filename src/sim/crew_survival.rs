@@ -542,7 +542,11 @@ impl Simulation {
         let has_buildup = rules.has_buildup(self.interner.resolve(building.type_ref()));
         let unlimbo = survivor_unlimbo(self.map.resolved_terrain.as_ref(), cell);
         let (_, _, z) = unlimbo.cell_level();
-        let Some(id) = self.construct_crew_limbo(rules, crew, owner, cell, z, effects) else {
+        // `new InfantryClass(type, Owner)` (the TechnoClass constructor's Scenario
+        // draw): the crewman waits in limbo at the cell until its Unlimbo.
+        let Some(id) = self
+            .construct_object_limbo_at_height(crew, owner, cell.0, cell.1, 0, z, rules, effects)
+        else {
             return false;
         };
         if has_buildup && rules.object(crew).is_some_and(|object| object.nominal()) {
@@ -1280,7 +1284,8 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
         let (rx, ry, z) = unlimbo.cell_level();
-        let id = self.construct_crew_limbo(rules, crew, owner, (rx, ry), z, effects)?;
+        let id =
+            self.construct_object_limbo_at_height(crew, owner, rx, ry, 0, z, rules, effects)?;
         // Unlimbo (its test composite is `unlimbo_crew`).
         let revealed = self
             .unlimbo_crew_request(rules, id, unlimbo, None)
@@ -1301,20 +1306,6 @@ impl Simulation {
             return None;
         }
         Some(id)
-    }
-
-    /// `new InfantryClass(type, Owner)`: the TechnoClass constructor's
-    /// Scenario draw. The crewman waits in limbo at `cell` until its Unlimbo.
-    fn construct_crew_limbo(
-        &mut self,
-        rules: &RuleSet,
-        crew: &str,
-        owner: InternedId,
-        cell: (u16, u16),
-        z: u8,
-        effects: &mut FrameEffects<'_>,
-    ) -> Option<u64> {
-        self.construct_object_limbo_at_height(crew, owner, cell.0, cell.1, 0, z, rules, effects)
     }
 
     /// Unlimbo a Foot in limbo as `unlimbo` says, up to its Reveal; an
@@ -1573,8 +1564,9 @@ impl Simulation {
             if is_engineer(&crew) {
                 engineer_picked = true;
             }
-            let Some(id) = self.construct_crew_limbo(rules, &crew, owner, cells[0], 0, effects)
-            else {
+            let Some(id) = self.construct_object_limbo_at_height(
+                &crew, owner, cells[0].0, cells[0].1, 0, 0, rules, effects,
+            ) else {
                 continue;
             };
             //44A65E..44A74E: the cell pick, ordinary caller placement and

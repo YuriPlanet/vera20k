@@ -873,7 +873,28 @@ impl Simulation {
             }
             SlaveState::Dead => {
                 if node.timer.expired(now) {
-                    self.regrow_slave(master, node, rules, frame_effects);
+                    // `0x006AF650`: a new slave for the master's house
+                    // ([`regrow_slave_order`]), constructed in limbo, then
+                    // adopted ([`adopt_regrown_slave`]).
+                    if let Some(order) = regrow_slave_order(&self.substrate, master) {
+                        let slave = self.construct_object_limbo_at_height(
+                            order.slave_type,
+                            order.owner,
+                            order.cell.0,
+                            order.cell.1,
+                            0,
+                            order.z,
+                            rules,
+                            frame_effects,
+                        );
+                        adopt_regrown_slave(
+                            &mut self.substrate,
+                            &self.session,
+                            master,
+                            node,
+                            slave,
+                        );
+                    }
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
@@ -2191,58 +2212,59 @@ fn limbo_slave(call_follow_ups: &mut CallFollowUps, slave: u64) {
     call_follow_ups.push(CallFollowUp::Limbo { id: slave });
 }
 
-impl Simulation {
-    /// `0x006AF650`: a new slave for the master's house, left in limbo with
-    /// the master as its SlaveOwner, and the node back in state 0 with its
-    /// timer at now for 0. A refused construction leaves the node lost; its
-    /// expired timer retries on the next visit.
-    fn regrow_slave(
-        &mut self,
-        master: u64,
-        node: &mut SlaveNode,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(slave_type) = self
-            .substrate
-            .slave_manager(master)
-            .map(|manager| manager.slave_type)
-        else {
-            return;
-        };
-        let Some((owner, cell, z)) = self.substrate.entities.get(master).map(|master| {
-            (
-                master.owner(),
-                (master.position.rx(), master.position.ry()),
-                master.position.z(),
-            )
-        }) else {
-            return;
-        };
-        let slave = self.construct_object_limbo_at_height(
-            slave_type,
-            owner,
-            cell.0,
-            cell.1,
-            0,
-            z,
-            rules,
-            frame_effects,
-        );
-        node.slave = slave;
-        let Some(slave) = slave else {
-            return;
-        };
-        // Sim-scale deviation (notes wait for the world caller): the new
-        // slave's Limbo (0x006AF650) applies after its SlaveOwner and the
-        // node's state are written.
-        limbo_slave(&mut self.substrate.call_follow_ups, slave);
-        if let Some(entity) = self.substrate.entities.get_mut(slave) {
-            entity.seldom.slave.owner = Some(master);
-        }
-        node.state = SlaveState::Ready;
-        node.timer.start(Self::now_frame(&self.session), 0);
+/// The new slave `0x006AF650` makes for a dead node ([`regrow_slave_order`]):
+/// the manager's slave type for the master's house, at the master's cell and
+/// height.
+struct RegrownSlave {
+    slave_type: InternedId,
+    owner: InternedId,
+    cell: (u16, u16),
+    z: u8,
+}
+
+/// `0x006AF650`'s order for a dead node's new slave, or `None` without the
+/// master's manager or the master. Its world caller
+/// ([`Simulation::slave_node_step`]) constructs the slave in limbo with it
+/// (facing 0), then runs [`adopt_regrown_slave`].
+#[must_use = "construct the slave in limbo with it, then adopt_regrown_slave"]
+fn regrow_slave_order(substrate: &ObjectSubstrate, master: u64) -> Option<RegrownSlave> {
+    let slave_type = substrate
+        .slave_manager(master)
+        .map(|manager| manager.slave_type)?;
+    let master = substrate.entities.get(master)?;
+    Some(RegrownSlave {
+        slave_type,
+        owner: master.owner(),
+        cell: (master.position.rx(), master.position.ry()),
+        z: master.position.z(),
+    })
+}
+
+/// `0x006AF650` after the constructor ([`regrow_slave_order`]): the node
+/// takes the new slave, left in limbo with the master as its SlaveOwner, and
+/// the node goes back to state 0 with its timer at now for 0. A refused
+/// construction (`None`) leaves the node lost; its expired timer retries on
+/// the next visit.
+fn adopt_regrown_slave(
+    substrate: &mut ObjectSubstrate,
+    session: &ScenarioSession,
+    master: u64,
+    node: &mut SlaveNode,
+    slave: Option<u64>,
+) {
+    node.slave = slave;
+    let Some(slave) = slave else {
+        return;
+    };
+    // Sim-scale deviation (notes wait for the world caller): the new
+    // slave's Limbo (0x006AF650) applies after its SlaveOwner and the
+    // node's state are written.
+    limbo_slave(&mut substrate.call_follow_ups, slave);
+    if let Some(entity) = substrate.entities.get_mut(slave) {
+        entity.seldom.slave.owner = Some(master);
     }
+    node.state = SlaveState::Ready;
+    node.timer.start(Simulation::now_frame(session), 0);
 }
 
 /// `InfantryClass::Mission_Harvest @ 0x00522E70`, the slave's Harvest
