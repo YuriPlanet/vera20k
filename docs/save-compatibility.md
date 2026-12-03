@@ -122,6 +122,10 @@ Lightning Storms (`LightningStorm::more`,
 [concurrent storms](lightning-storm-concurrency.md)). Every older save converts
 with none, as those games played one storm.
 
+The `96902ab33` writer's layout `0xE1C54EBA` adds the AI each House plays
+(`HouseState::ai_profile`, [VERA AI](vera-ai.md)). Every older save converts
+with every House on Original AI, as those games played.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

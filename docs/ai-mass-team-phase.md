@@ -22,25 +22,25 @@ TeamDelays[difficulty] + 175 * HouseIndex
 
 frames (`0x004F7102..0x004F712D`). The phase exists so that an eight-seat game's computers
 do not all restart their team check on the same frame: with the retail
-`[AI] TeamDelays=180,270,360` the first check of house 1 is at 355 frames, house
-7 at 1,405.
+`[General] TeamDelays=2000,2500,3500`, read hardest first, a Brutal house 1's
+first check is at 2,175 frames, house 7's at 3,225.
 
 That is fine for eight seats. It is not fine for a mass-skirmish map. VERA20k
 plays the logic tick at 15 frames per second (`util::fixed_math`), so a hundred
 and nineteen computer houses mean:
 
-| House index | First team check |
+| House index | First team check, Brutal |
 | --- | --- |
-| 1 | 355 frames, about 24 seconds |
-| 40 | 7,180 frames, about 8 minutes |
-| 80 | 14,180 frames, about 16 minutes |
-| 119 | 21,005 frames, about 23 minutes |
+| 1 | 2,175 frames, about 2.4 minutes |
+| 40 | 9,000 frames, 10 minutes |
+| 80 | 16,000 frames, about 18 minutes |
+| 119 | 22,825 frames, about 25 minutes |
 
 Nothing else about the house is delayed. Buildings keep coming, because
 `HouseClass::Update` grants `production` from `CurrentIQ` every frame
 (`update_ai_activation`), while combat units come from teams, which only the
 team check creates. A team made of the last seats therefore builds a base and
-never attacks for the first twenty minutes — which reads as "the other teams
+never attacks for the first twenty minutes or more — which reads as "the other teams
 are broken", not as "they are waiting their turn".
 
 ## What the option changes
@@ -66,3 +66,5 @@ are broken", not as "they are waiting their turn".
 
 Only the first check changes. After it, every house restarts on
 `TeamDelays[difficulty]`, so the wrap removes a one-off wait, not a rate.
+A computer that plays [VERA AI](vera-ai.md) restarts on VERA AI's own
+`TeamDelays`, with the same phase.
