@@ -744,9 +744,9 @@ pub(crate) fn existing_personal_rules(
     // That match plays the player's own Wasm budget too (`cncnet`, which
     // shares the player's own rules), so its digest counts it.
     rules.set_wasm_budget(profile.wasm_budget());
-    // Building Production Queue stays off: the probe reports the digest a
-    // launcher's network match agrees on, which plays without it
-    // (`App::start_spawn_session`).
+    // Building Production Queue and Original AI stay off: the probe reports
+    // the digest a launcher's network match agrees on, which plays without
+    // them (`App::start_spawn_session`).
     rules
 }
 

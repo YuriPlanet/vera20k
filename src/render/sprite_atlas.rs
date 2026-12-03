@@ -967,8 +967,7 @@ impl SpriteAtlas {
         let new: Vec<_> = frames.iter().map(|(id, _)| id.clone()).collect();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
-            let mut pages =
-                crate::render::picture_atlas::pack_picture_pages(frames, max_side).into_iter();
+            let mut pages = crate::render::picture_atlas::pack_picture_pages(frames, max_side);
             while let Some(page) = pages.next() {
                 let index = self.pages.len();
                 let Ok(page_byte) = u8::try_from(index) else {
@@ -977,8 +976,9 @@ impl SpriteAtlas {
                         page.frames.len()
                     );
                     // Every file left out, this page's and the later ones'.
+                    let rest: Vec<_> = pages.by_ref().collect();
                     let files: std::collections::BTreeSet<&str> = std::iter::once(&page)
-                        .chain(pages.as_slice())
+                        .chain(&rest)
                         .flat_map(|page| &page.frames)
                         .map(|(frame, _)| frame.id.file.as_str())
                         .collect();
@@ -1020,6 +1020,14 @@ impl SpriteAtlas {
                     page.page.size[1],
                     page.page.scale
                 );
+                // One page's texels, mip chain and staging copy at a time:
+                // free this page's now, so the next one's allocations do not
+                // stack on it (docs/android.md, "Memory at match start").
+                #[cfg(target_os = "android")]
+                {
+                    drop(page.page);
+                    crate::render::picture_zoom::retire_page_upload(device, queue);
+                }
             }
         }
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -3508,6 +3516,13 @@ impl ShpAtlasUpload {
             atlas.page_count(),
             atlas.unrenderable.len(),
         );
+        // The match-start memory peak is what the low-memory killer sees
+        // (docs/android.md, "Memory at match start"): the log carries it.
+        #[cfg(target_os = "android")]
+        if initial {
+            crate::util::android_memory::release_free_memory();
+            crate::util::android_memory::log_resident("the sprite atlas build");
+        }
     }
 }
 

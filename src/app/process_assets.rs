@@ -80,8 +80,8 @@ pub(crate) struct ProcessAssets {
     /// The player's own rule switches, read at startup with VERA.INI and
     /// changed by the skirmish Game Options ([`Self::set_terrain_deformation`],
     /// [`Self::set_superweapon_limit`]) and the Options page
-    /// ([`Self::set_building_production_queue`]). A network match plays its
-    /// room's instead ([`Self::use_personal_rules`]).
+    /// ([`Self::set_building_production_queue`], [`Self::set_original_ai`]).
+    /// A network match plays its room's instead ([`Self::use_personal_rules`]).
     personal_rules: crate::rules::personal_rules::PersonalRules,
     manager: Option<AssetManager>,
     leased: bool,
@@ -399,6 +399,15 @@ impl ProcessAssets {
         self.personal_rules.set_building_production_queue(on);
         if let Some(rules) = self.native_rules.as_mut() {
             rules.set_building_production_queue(on);
+        }
+    }
+
+    /// The Options page's Original AI (docs/vera-ai.md): the next offline
+    /// scenario's rules read it.
+    pub(crate) fn set_original_ai(&mut self, on: bool) {
+        self.personal_rules.set_original_ai(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_original_ai(on);
         }
     }
 
@@ -995,6 +1004,7 @@ impl ProcessAssets {
             terrain_deformation: rules.personal_rules().terrain_deformation(),
             superweapon_limit: rules.personal_rules().superweapon_limit(),
             building_production_queue: rules.personal_rules().building_production_queue(),
+            original_ai: rules.personal_rules().original_ai(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.

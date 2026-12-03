@@ -151,7 +151,10 @@ A launcher can copy `version`, `rules_digest` and `map.source_sha256` into
 index) and `selectable` (the menu offers it), so a launcher can offer a mod's
 countries as the game does.
 `rules_digest` is Battle's. A network launch plays each player's own Terrain Deformation
-and Superweapon Limit, which the digest covers, and never the Building Production Queue. Without these keys, players whose
+and Superweapon Limit, which the digest covers, and never the Building Production Queue. A
+one-human launch plays all of the player's Options: with the Building Production Queue or
+Original AI ([VERA AI](../../docs/vera-ai.md)) on, which the digest leaves out, its
+`ExpectedRulesDigest` refuses the launch. Without these keys, players whose
 builds or rules differ still never play together: a relay launch ends at its start
 with `agreement_mismatch`, a direct one as the launcher notes below say.
 `[Settings] Ares=Auto|On|Off` replaces the player's [Ares setting](../../docs/ares.md#the-ares-setting)

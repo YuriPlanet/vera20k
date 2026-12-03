@@ -1370,8 +1370,9 @@ fn disguise_detection_roll(
     rules: &RuleSet,
 ) -> bool {
     let roll = rng.next_range_i32_inclusive(0, 99);
+    // VERA improvement: VERA AI's own chance (docs/vera-ai.md).
     roll <= house.map_or(0, |house| {
-        house.difficulty_value(&rules.general.disabled_disguise_detection_percent)
+        house.difficulty_value(house.ai_rules(rules).disabled_disguise_detection_percent())
     })
 }
 

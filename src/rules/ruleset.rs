@@ -846,6 +846,9 @@ pub struct RuleSet {
     /// `[CommanderFeedback]`: the talking-head layer's own switches, next to
     /// the personalities they govern.
     commander_feedback: crate::rules::personality::CommanderFeedbackRules,
+    /// VERA AI's built-in values, which a computer house that plays VERA AI
+    /// reads in place of the match's ([docs/vera-ai.md]).
+    vera_ai: crate::rules::vera_ai::VeraAiRules,
     /// `[EndGameScreens]`: per-country score-page music and backgrounds.
     ///
     /// Empty for every rules set without that section — which is all retail

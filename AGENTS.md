@@ -15,14 +15,24 @@ find the cause of a failure in a file you didn't touch.
 Start `feature/<topic>` from fetched `origin/main` in a checkout of its own and commit
 validated increments; never commit or push to `main`. Publishing needs user or goal
 authority; PRs target `main`. Remove a worktree or branch only once its work is merged
-or saved, with `git worktree remove` and `git branch -d`, never forced. Before merging
-someone else's work, follow the
-[attribution rule](.agents/skills/review-pr/SKILL.md#contributor-attribution) and
-verify the resulting commit.
-
-Run one read-only [critic review](.agents/skills/_shared/review.md) before merging
-each PR. Fix confirmed issues in the change and verify the fixes.
+or saved, with `git worktree remove` and `git branch -d`, never forced.
 
 After each fetch, fast-forward the main checkout (`merge --ff-only origin/main`) when it
 is on `main` with no tracked changes and no Cargo run from it: sessions load this
 contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
+
+## Tests and builds
+
+Before opening a PR, run only focused tests that cover the change.
+Use `--profile fast` for builds by default to keep compile times down.
+
+## Critic review
+
+Run one independent, read-only critic after validation and before merging each PR.
+For gameplay or online-play PRs you prepare, run it before opening the PR.
+
+Give the critic the request, exact commit and diff, relevant evidence, and validation
+results. The critic reports actionable findings with sources and impact, marks them
+confirmed or plausible, and lists coverage gaps.
+
+The owner handles builds, fixes confirmed issues in the change, and verifies the fixes.
