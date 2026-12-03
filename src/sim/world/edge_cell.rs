@@ -7,7 +7,7 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use super::Simulation;
-use crate::map::playfield::{PlayfieldBounds, cell_to_local_packed, local_to_packed_cell};
+use crate::map::playfield::{PlayfieldBounds, cell_to_local_point, local_to_packed_cell};
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::sim::cell_kernel::nearest_cell_object;
@@ -185,15 +185,15 @@ fn pick_on_edge(
     let width = bounds.off_104;
     let twice_height = bounds.off_108.wrapping_mul(2);
     let (edge, start, outside) = if let Some(reference) = reference {
-        let (x, y) = cell_to_local_packed(bounds, reference);
+        let (x, y) = cell_to_local_point(bounds, reference);
         // 4AA524..4AA611 applies the rect offsets again to these local
         // coordinates when choosing a side. Ties take the horizontal scan.
-        let left = i32::from(x).wrapping_sub(bounds.off_fc);
+        let left = x.wrapping_sub(bounds.off_fc);
         let right = width.wrapping_sub(left);
-        let top = i32::from(y).wrapping_sub(bounds.off_100.wrapping_mul(2));
+        let top = y.wrapping_sub(bounds.off_100.wrapping_mul(2));
         let bottom = twice_height.wrapping_sub(top);
         if left.min(right).wrapping_mul(2) < top.min(bottom) {
-            let row = i32::from(y).wrapping_sub(bounds.off_100);
+            let row = y.wrapping_sub(bounds.off_100);
             if left < width / 2 {
                 (Edge::West, row, -1)
             } else {
@@ -364,6 +364,26 @@ mod tests {
         );
         assert_eq!(chosen, (79, 96));
         assert_eq!(rng.logical_state(), before);
+    }
+
+    #[test]
+    fn retreat_keeps_the_full_local_point_for_a_distant_team_waypoint() {
+        let bounds = PlayfieldBounds::from_normalized_local_size(64, 2, 4, 60, 50);
+        let mut first_pair = None;
+        // Executed Map4AA440 with waypoint 32767100; every pair is clear.
+        let chosen = pick_on_edge(
+            bounds,
+            None,
+            Edge::North,
+            Some((100, 32767)),
+            &mut SimRng::new(1),
+            |entry, inside| {
+                first_pair.get_or_insert((entry, inside));
+                true
+            },
+        );
+        assert_eq!(first_pair, Some(((54, 114), (100, 32767))));
+        assert_eq!(chosen, (59, 116));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::object_center_xy;
 use crate::sim::world::edge_cell::Edge;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::{FrameEffects, Simulation, entity_object_type};
 
 pub(crate) fn mission_retreat(
     sim: &mut Simulation,
@@ -24,7 +24,7 @@ pub(crate) fn mission_retreat(
     let next_state = match actor.mission.handler_state() {
         0 => {
             if !has_destination
-                && let Some(object) = sim.interner.object_type(actor.type_ref(), rules)
+                && let Some(object) = entity_object_type(&sim.interner, actor, rules)
             {
                 let speed = object.speed_type;
                 let edge = sim.houses.get(&actor.owner()).map_or(Edge::North, |house| {
@@ -48,12 +48,16 @@ pub(crate) fn mission_retreat(
                     .and_then(|origin| sim.pick_retreat_edge_cell(edge, origin, speed))
                     .filter(|&cell| cell != (0, 0))
                     .or_else(|| sim.pick_retreat_edge_cell(edge, current, speed));
-                if let Some((rx, ry)) = destination {
+                if let Some((rx, ry)) = destination
+                    && let Some(terrain) = sim.map.resolved_terrain.as_ref()
+                {
                     // Even the empty result goes through Map5657A0 and
                     // Assign_Destination(vt+480, mode 1), including Dummy.
+                    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+                    let (x, y) = cells.coord(cells.lookup((rx as i16, ry as i16)));
                     let _ = sim.assign_destination_represented(
                         id,
-                        Some(NavTargetRef::cell(rx, ry)),
+                        Some(NavTargetRef::cell(x as u16, y as u16)),
                         rules,
                         effects,
                     );
@@ -90,13 +94,12 @@ mod tests {
     use crate::sim::scenario_session::ScenarioDescriptor;
     use crate::sim::world::TickLane;
 
-    #[test]
-    fn authored_ground_retreat_reaches_bound_mission_dispatch() {
+    fn authored_retreat_runtime() -> SimRuntime {
         let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
             "[Retreat]\nRate=.1\nRecruitable=no\n\
-             [InfantryTypes]\n0=FOOT\n[FOOT]\nStrength=100\nSpeed=4\nSpeedType=Foot\nMovementZone=Infantry\n\
+             [InfantryTypes]\n0=FOOT\n[FOOT]\nStrength=100\nSpeed=4\nMovementZone=Infantry\n\
              Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
-             [VehicleTypes]\n0=TRACK\n[TRACK]\nStrength=100\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+             [VehicleTypes]\n0=TRACK\n1=FOOT\n[TRACK]\nStrength=100\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
              Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
         )).unwrap();
         let map = MapFile::from_bytes(
@@ -139,10 +142,15 @@ mod tests {
             sim.map.resolved_terrain.as_ref().unwrap(),
         );
         sim.rebuild_zone_grid(&path);
-        let mut runtime = SimRuntime {
+        SimRuntime {
             simulation: sim,
             resources: std::sync::Arc::new(SimResources::new(rules)),
-        };
+        }
+    }
+
+    #[test]
+    fn authored_ground_retreat_reaches_bound_mission_dispatch() {
+        let mut runtime = authored_retreat_runtime();
         let before = runtime.simulation.session().binary_frame();
         runtime
             .advance_frame(&[], 67, TickLane::Ordinary, &mut FrameEffects::default())
@@ -165,5 +173,62 @@ mod tests {
                 Some(NavTargetRef::Cell { .. })
             ));
         }
+    }
+
+    #[test]
+    fn infantry_retreat_with_a_shared_type_name_uses_foot_passability() {
+        let mut runtime = authored_retreat_runtime();
+        let rules = &runtime.resources.rules;
+        let sim = &mut runtime.simulation;
+        // Isolate the land and occupancy gates as in the supplied-cell
+        // native controls. The first north pair admits only foot traffic.
+        *sim.map.zone_grid = None;
+        let entry = sim
+            .map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(36, 31)
+            .unwrap();
+        entry.speed_costs.track = None;
+        entry.speed_costs.wheel = None;
+        entry.base_speed_costs = entry.speed_costs;
+        let (id, _) = sim
+            .entities()
+            .iter_sorted()
+            .find(|(_, actor)| actor.category() == EntityCategory::Infantry)
+            .unwrap();
+        mission_retreat(sim, id, rules, &mut FrameEffects::default());
+        assert_eq!(
+            sim.entities().get(id).unwrap().navigation.nav_com(),
+            Some(NavTargetRef::cell(36, 31))
+        );
+    }
+
+    #[test]
+    fn empty_south_retreat_stamps_the_dummy_before_the_drive_reads_its_destination() {
+        use crate::map::resolved_terrain::NativeCellQuery;
+        use crate::sim::movement::track_process::TrackFamily;
+        let mut runtime = authored_retreat_runtime();
+        let sim = &mut runtime.simulation;
+        let rules = &runtime.resources.rules;
+        let id = sim
+            .spawn_object("TRACK", "Americans", 72, 83, 0, rules)
+            .unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        // The self-occupied south reference is real; (0,0) is outside the
+        // map's allocation and must overwrite a previous Dummy coordinate.
+        terrain.test_set_native_allocated_cells(&[(72, 83)]);
+        NativeCellQuery::canonical(terrain).lookup((-3, 8));
+        mission_retreat(sim, id, rules, &mut FrameEffects::default());
+        let actor = sim.entities().get(id).unwrap();
+        assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(0, 0)));
+        let dest = actor
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .track_destination(TrackFamily::Drive)
+            .unwrap();
+        assert_eq!((dest.x, dest.y), (128, 128));
     }
 }
