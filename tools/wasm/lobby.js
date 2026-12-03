@@ -3,7 +3,7 @@
     const visits = new Map();
     let next = 1;
 
-    // serviceOrigin: an external launch's match API (docs/spawn.md); the
+    // serviceOrigin: an external launch's match API (docs/en/spawn.md); the
     // built-in lobby shares the gateway's origin.
     globalThis.veraLobbyOpen = function(proxyOrigin, serviceOrigin) {
         let url;

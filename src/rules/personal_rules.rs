@@ -4,7 +4,7 @@
 //! page's Original AI, which only offline games play. VERA-only.
 //!
 //! VERARULES.INI, a file of the player's own rule keys, was read here until
-//! it was retired for New Mod (docs/modding.md); `persistence::rules_profile`
+//! it was retired for New Mod (docs/en/modding.md); `persistence::rules_profile`
 //! tells a player whose file still holds changes.
 //!
 //! Compose before the existing Rules readers rather than adding a Process pass:
@@ -44,7 +44,7 @@ pub struct PersonalRules {
     /// VERA improvement: the Options page's Original AI box (`[VERA]
     /// OriginalAI=` in VERA.INI). Computer houses play the original game's AI
     /// in place of VERA AI: it sets `[General] VeraAI=no` in the scenario
-    /// root (docs/vera-ai.md). Offline games only: a network room and a
+    /// root (docs/en/vera-ai.md). Offline games only: a network room and a
     /// launcher's match share none of it and play VERA AI.
     #[serde(default)]
     original_ai: bool,
@@ -361,7 +361,7 @@ mod tests {
     }
 
     /// Original AI reaches the simulation as the scenario's `[General]
-    /// VeraAI=no` (docs/vera-ai.md). With the Building Production Queue on
+    /// VeraAI=no` (docs/en/vera-ai.md). With the Building Production Queue on
     /// too, both keys share the one `[General]` a merge reads.
     #[test]
     fn original_ai_box_sets_the_scenarios_general_key_beside_the_queue() {

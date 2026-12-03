@@ -402,7 +402,7 @@ impl ProcessAssets {
         }
     }
 
-    /// The Options page's Original AI (docs/vera-ai.md): the next offline
+    /// The Options page's Original AI (docs/en/vera-ai.md): the next offline
     /// scenario's rules read it.
     pub(crate) fn set_original_ai(&mut self, on: bool) {
         self.personal_rules.set_original_ai(on);
@@ -672,13 +672,13 @@ impl ProcessAssets {
     }
 
     /// The rules digest network players compare for `mode`; its components
-    /// are [`Self::multiplayer_rules_parts`] (docs/spawn.md "Rules parts").
+    /// are [`Self::multiplayer_rules_parts`] (docs/en/spawn.md "Rules parts").
     /// VERA: the original game compares the theater INIs a retail install
     /// ships and no tiles, and leaves its folder's terrain files to each
     /// match (`Self::agreed_inis`, `Self::match_terrain_digest`).
     /// The legacy advertisement CRC remains a separate native UI value.
     /// This is the digest of a game, with the AI INI its folder supplies: a
-    /// launcher compares it before it seats anyone (docs/spawn.md). A match's
+    /// launcher compares it before it seats anyone (docs/en/spawn.md). A match's
     /// is [`Self::multiplayer_match_rules_digest`].
     pub(crate) fn multiplayer_rules_digest(&self, mode: &str) -> Result<String, String> {
         self.rules_digest_reading(mode, crate::rules::retail_sources::AiFile::GameFolder)
@@ -774,7 +774,7 @@ impl ProcessAssets {
         if self.startup_npatch_fixes {
             bytes.extend_from_slice(b"npatch fixes on\0");
         }
-        // VERA: RA2 mode (docs/ra2-mode.md) also plays RA2's rules in the
+        // VERA: RA2 mode (docs/en/ra2-mode.md) also plays RA2's rules in the
         // simulation (`util::ra2_launch`), which its INI roots alone do not
         // show: config.toml can name the same roots without it. Off adds
         // nothing, so a game without it keeps its digest.

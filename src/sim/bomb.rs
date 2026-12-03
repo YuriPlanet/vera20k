@@ -52,7 +52,7 @@
 //!   carrier for every player while it is out of limbo. The bomb keeps the
 //!   sound selected at attach; the app drives it under `ticking_sound_owner`.
 //!
-//! When Ares plays (`docs/ares-ivan-bomb-abductor.md`): `PlantBomb` (Ares.dll
+//! When Ares plays (`docs/en/ares-ivan-bomb-abductor.md`): `PlantBomb` (Ares.dll
 //! 10055AE0) remembers the planting weapon on its bomb, and every hook reads
 //! that weapon's `IvanBomb.*` keys over the Rules ones: any Techno plants,
 //! a CellSpread warhead plants on every Techno around its target

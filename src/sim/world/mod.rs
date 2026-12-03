@@ -950,7 +950,7 @@ fn every_frame() -> Forked<Option<std::num::NonZeroU64>> {
 /// `Clone` serves exactly one copy, through [`Simulation::presentation_copy`]:
 /// the world without its objects that drawing reads beside the presentation
 /// frame's records while a tick runs on the simulation thread
-/// (docs/sim-thread.md). No authority is copied: gameplay owns the one live
+/// (docs/en/sim-thread.md). No authority is copied: gameplay owns the one live
 /// world.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Simulation {
@@ -1097,7 +1097,7 @@ pub struct Simulation {
     #[serde(skip)]
     mission_spawned_entities: Forked<bool>,
     /// What the frame's end owes navigation: an ice run's Recalc_Ice changed
-    /// land (`ice`, docs/ts-ice.md), a damage commit destroyed a structure, or
+    /// land (`ice`, docs/en/ts-ice.md), a damage commit destroyed a structure, or
     /// a bridge changed state. The frame tail rebuilds or publishes once.
     /// Derived frame output, like `mission_spawned_entities`.
     #[serde(skip)]

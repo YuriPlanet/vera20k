@@ -61,7 +61,7 @@ pub struct LoadedVoxelModel {
     declared: Option<Arc<DeclaredModel>>,
 }
 impl LoadedVoxelModel {
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the model a
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the model a
     /// type whose art declares `Model=` draws instead of its VXL parts, which
     /// are then all `None`. Present only when the model was admitted.
     pub fn declared_model(&self) -> Option<&Arc<DeclaredModel>> {
@@ -100,7 +100,7 @@ fn tilt_half_sizes(size_x: u8, size_y: u8) -> [f32; 2] {
     [f32::from(size_y) * 0.5 + 0.5, f32::from(size_x) * 0.5]
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the tilt half sizes
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the tilt half sizes
 /// of a declared model, as [`voxel_tilt_half_sizes`] takes them from a VXL.
 ///
 /// No native constant relates a glTF model to voxels, so the model is first
@@ -134,7 +134,7 @@ pub fn model_tilt_half_sizes(
     ))
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): an admitted
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): an admitted
 /// `Model=` of one art section, decoded once at asset binding.
 #[derive(Debug)]
 pub struct DeclaredModel {
@@ -195,7 +195,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     })
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): read `decl` of art
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): read `decl` of art
 /// section `section` for `object`, standing in for ObjectType LoadVoxel
 /// `5F8110`. The model is admitted when the file decodes, has a `body` node
 /// with a forward length and, for a unit that loads indexed guns
@@ -341,7 +341,7 @@ fn admit_declared_model(
     })
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the `NoSpawnAlt=`
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the `NoSpawnAlt=`
 /// model of `decl`, `NAMEWO.glb` beside `Model=NAME.glb`, standing in for
 /// the `%sWO` VXL the stock loader reads (`0x005F8277`). Read only for a
 /// unit with `NoSpawnAlt=yes` whose art declares `Model=`. A missing file is
@@ -416,7 +416,7 @@ fn no_spawn_alt_model(
     })
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): `decl` of art
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): `decl` of art
 /// section `section` for art that is not a type's own voxel body, admitted
 /// once per section ([`admit_declared_model`]) and shared by every building
 /// gun, projectile and debris type that reads the section.
@@ -436,7 +436,7 @@ fn admit_section_model(
         .clone()
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the art section
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the art section
 /// whose `Model=` stands in for a building's voxel guns, the B8 turret and
 /// C0 barrel BuildingType `45FA90` loads (names from `464438`/`46467E`,
 /// [`super::voxel_frame_catalog::building_voxel_read_names`]): the
@@ -469,7 +469,7 @@ fn building_gun_model_decl<'a>(
     }
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the declared
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the declared
 /// model a debris type (`[VoxelAnims]`) draws in place of its VXL.
 #[derive(Debug, Clone)]
 pub struct DebrisModel {
@@ -676,7 +676,7 @@ pub(crate) struct VoxelAssetCatalog {
     /// skips its model work outright when none does. Derived from `models`
     /// and the three maps below.
     declared_models: bool,
-    /// VERA-only, experimental (`docs/picture-model-art.md`): building
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): building
     /// types, by upper-case ID, whose voxel guns' art declares `Model=`
     /// ([`building_gun_model_decl`]); None when it was refused, so the guns
     /// draw nothing. Their VXL and HVA are not opened. Empty for retail art.
@@ -726,7 +726,7 @@ impl VoxelAssetCatalog {
                     parts.extend([part(t), part(b)]);
                 }
                 // Only a declared model adds an entry, so a catalog without
-                // one hashes as it did before (docs/picture-model-art.md).
+                // one hashes as it did before (docs/en/picture-model-art.md).
                 if let Some(declared) = model.declared_model() {
                     parts.push(model_identity(declared));
                 }
@@ -752,7 +752,7 @@ impl VoxelAssetCatalog {
         result
     }
     pub(crate) fn bind(rules: &RuleSet, assets: &AssetManager) -> Self {
-        // VERA-only, experimental (docs/picture-model-art.md): a voxel type
+        // VERA-only, experimental (docs/en/picture-model-art.md): a voxel type
         // whose image's art section declares `Model=` takes its parts from
         // the model, admitted or not, and the VXL and HVA files only such
         // types would read are never opened. Retail art declares none, so
@@ -1054,7 +1054,7 @@ impl VoxelAssetCatalog {
     pub(crate) fn voxel_anim(&self, index: usize) -> Option<&VoxelPart> {
         self.voxel_anims.get(index)?.as_ref()
     }
-    /// VERA-only, experimental (`docs/picture-model-art.md`): the declared
+    /// VERA-only, experimental (`docs/en/picture-model-art.md`): the declared
     /// model of building `type_id`'s voxel guns. None when its art declares
     /// none (the VXL path); `Some(None)` when it was refused (nothing draws).
     pub(crate) fn building_gun_model(&self, type_id: &str) -> Option<Option<&Arc<DeclaredModel>>> {
@@ -1125,7 +1125,7 @@ mod tests {
 
     /// A type whose image's art declares `Model=` is loaded from its glb,
     /// with tilt half sizes from the body's bounds and `ModelSize=`
-    /// (docs/picture-model-art.md); `Model=` without `ModelSize=` is refused
+    /// (docs/en/picture-model-art.md); `Model=` without `ModelSize=` is refused
     /// and that section keeps its VXL path; a type without the key keeps its
     /// VXL path, which here finds no file.
     #[test]
@@ -1239,7 +1239,7 @@ mod tests {
     }
 
     /// A building's voxel guns and a debris type whose art declares
-    /// `Model=` take the model in place of their VXL (docs/picture-model-art.md,
+    /// `Model=` take the model in place of their VXL (docs/en/picture-model-art.md,
     /// chain 5): the building's gun from its `TurretAnim=` section, without
     /// becoming a voxel type (6F9E10); a missing file is refused and draws
     /// nothing; art without the key keeps the VXL path. The model's bytes
@@ -1298,7 +1298,7 @@ mod tests {
     /// A debris type that shares a part (`ShareTurretData=`, VoxelAnim
     /// `74B4D0`) of a type whose art declares `Model=` draws that part of
     /// the model, and its copied VXL pair is not loaded; one sharing a type
-    /// without a model keeps the shared VXL path (docs/picture-model-art.md).
+    /// without a model keeps the shared VXL path (docs/en/picture-model-art.md).
     #[test]
     fn a_sharing_debris_type_draws_its_source_models_part() {
         let directory = crate::map::source::test_support::TestDirectory::new("shared-debris-model");

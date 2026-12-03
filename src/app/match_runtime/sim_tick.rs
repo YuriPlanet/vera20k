@@ -255,7 +255,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     let Some(outcome) = outcome.map(|outcome| outcome.kind) else {
         return;
     };
-    // docs/spawn.md "Watching": a launcher's watcher is none of the players,
+    // docs/en/spawn.md "Watching": a launcher's watcher is none of the players,
     // so the House it stands in deciding ends the watch with no verdict or
     // score page of that player's, and its launch with no result.
     if state.external_launch.is_external() && super::watching::active(&state.match_state) {
@@ -1683,7 +1683,7 @@ fn advance_in_game_runtime_mode(
                 .record_admitted_frame(frame_start_ms);
         }
         // Which frames go to the simulation thread: [`frame_ticks_inline`]
-        // (docs/sim-thread.md).
+        // (docs/en/sim-thread.md).
         let (game_speed, network_fps) = local_pacing_inputs(&state.match_state);
         let pacer = &state.platform.frame_pacer;
         let hashes_state = !replaying
@@ -1987,7 +1987,7 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
 }
 
 /// A pass that finds a tick still on the simulation thread
-/// (docs/sim-thread.md): it admits no frame, as a pass the pacer does not
+/// (docs/en/sim-thread.md): it admits no frame, as a pass the pacer does not
 /// admit, and takes nothing from the world, reading the frame published for
 /// the tick. The camera takes the steps its own clock owes, so scrolling
 /// keeps the picture rate however long the tick takes, and the per-pass
@@ -2267,7 +2267,7 @@ fn after_simulation_pass<R>(
 }
 
 /// Whether an admitted frame ticks on this thread instead of going to the
-/// simulation thread (docs/sim-thread.md). A frame goes only when that saves
+/// simulation thread (docs/en/sim-thread.md). A frame goes only when that saves
 /// this thread time: one expected to cost less here than the last lent one
 /// did (`lend_cost`: its copy, drop and any wait) ticks inline. A frame that
 /// another pass of the service follows (`another_pass_follows`) ticks inline
@@ -2495,7 +2495,7 @@ fn advance_one_simulation_frame(
     // frame step never goes to the simulation thread.
     inline: bool,
 ) -> bool {
-    // docs/sim-thread.md phase 4: the tick the simulation thread ran since
+    // docs/en/sim-thread.md phase 4: the tick the simulation thread ran since
     // the last pass finishes first, so this frame starts from its results.
     // That tail takes this pass's camera scroll.
     let threaded_finished = finish_threaded_tick(state, mouse_scroll);
@@ -2602,7 +2602,7 @@ fn advance_one_simulation_frame(
     let prefix_eva_text = Vec::new();
     let fps_panel_shown = state.renderer.performance_overlay.is_visible();
     let observing_commands = state.match_state.match_diagnostics.observes_commands();
-    // docs/sim-thread.md: a network frame lent to the simulation thread runs
+    // docs/en/sim-thread.md: a network frame lent to the simulation thread runs
     // there up to Queue_AI. A restore replays many frames per pass, each
     // waiting for the last, so it stays inline.
     let queue_handoff = state.match_state.sim_runtime.thread_enabled()
@@ -2617,7 +2617,7 @@ fn advance_one_simulation_frame(
             .live_network
             .as_ref()
             .is_some_and(|live| !live.restoring_match());
-    // docs/sim-thread.md: a frame that can run without the lent client
+    // docs/en/sim-thread.md: a frame that can run without the lent client
     // owners takes what it reads from them now and records its writes.
     let deferred = (queue_handoff
         || super::deferred_effects::DeferredClientEffects::applies(

@@ -8,7 +8,7 @@ struct Params {
     // left (bit 0): see `warp_words`.
     warp: u32,
     reads_depth: u32,
-    // The camera's zoom. At zoom != 1 (`docs/zoom-one-pass.md`) a word is a
+    // The camera's zoom. At zoom != 1 (`docs/en/zoom-one-pass.md`) a word is a
     // world pixel, a `zoom`-sized block of target pixels: the warp's rows and
     // offsets are world pixels (see `snapshot_word`).
     zoom: f32,

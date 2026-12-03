@@ -114,7 +114,7 @@ pub(crate) const PAGE: MenuPageSpec = MenuPageSpec {
 
 /// Vera Online's sign-in form and its right-side actions.
 /// Play signs in with the page's form, then Create Account, Forgot Password
-/// and Delete Account, each opening its popup (docs/lobby-protocol.md
+/// and Delete Account, each opening its popup (docs/en/lobby-protocol.md
 /// "Accounts"). Back returns to the main menu. The page's
 /// left side holds the sign-in form (`[0x10F.Online]`).
 const ONLINE_PAGE: MenuPageSpec = MenuPageSpec {

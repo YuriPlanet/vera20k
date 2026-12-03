@@ -89,7 +89,7 @@ impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for InternKey<'a> {
 pub struct StringInterner {
     /// Uppercase-normalized key → ID. Only looked up, never walked, so it
     /// takes the lookup hasher.
-    /// Synced into the presentation copy (docs/sim-thread.md);
+    /// Synced into the presentation copy (docs/en/sim-thread.md);
     /// [`Self::intern`] writes only for a new string.
     to_id: Synced<LookupMap<String, InternedId>>,
     /// ID (index) → display string (first-seen casing).
@@ -488,7 +488,7 @@ pub fn test_interner() -> StringInterner {
 
 impl StringInterner {
     /// Bring `mirror`, the presentation copy of the world's interner, up to
-    /// this one (docs/sim-thread.md).
+    /// this one (docs/en/sim-thread.md).
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             to_id,

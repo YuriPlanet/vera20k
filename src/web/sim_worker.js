@@ -1,4 +1,4 @@
-// The browser's simulation thread (docs/sim-thread.md, "The browser"),
+// The browser's simulation thread (docs/en/sim-thread.md, "The browser"),
 // started as wasm-bindgen-rayon starts the pool's workers: this file, fetched
 // as a blob, runs as a module worker that imports the engine with its shared
 // memory and runs the job loop the main thread handed it (src/web/sim_worker.rs).

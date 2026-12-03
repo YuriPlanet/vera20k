@@ -122,7 +122,7 @@ where
     })())
 }
 
-/// `vera20k --version` (docs/spawn.md, "Version"): print the build's version
+/// `vera20k --version` (docs/en/spawn.md, "Version"): print the build's version
 /// as one JSON line and exit, without a game folder. Headless, like `--probe`.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn try_version<I>(args: I) -> Option<Result<i32>>
@@ -146,7 +146,7 @@ fn print_version() -> Result<i32> {
     Ok(0)
 }
 
-/// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/spawn.md): print
+/// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/en/spawn.md): print
 /// one JSON object describing what a spawn launch on this installation is
 /// checked against, then exit. Headless: no logger, window or audio. `--mod
 /// <folder>` and `--no-mod` choose the mod as they do for that launch, and
@@ -221,7 +221,7 @@ fn parse_probe_args(
 }
 
 /// `vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <path>`
-/// (docs/spawn.md, "Random maps"): write the random map a share code or
+/// (docs/en/spawn.md, "Random maps"): write the random map a share code or
 /// `.SED` file describes to `output` and print one JSON line reporting it.
 /// Headless, like `--probe`; `--mod <folder>` and `--no-mod` choose the mod.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

@@ -32,7 +32,7 @@ Nintendo Switch를 사용 중이라면 chumenzuoguai가 만든 비공식 [홈브
 
 ## 현재 상태
 
-스커미시, LAN, 온라인 대전이 모두 동작하며, VERA20K에는 원작에 없던 대형 명령, 지형 변형, 레드얼럿 2 모드 같은 기능이 이미 포함되어 있습니다. 모드와 맵은 [Wasm 모듈](docs/wasm-modules/guide.md)을 통해 자체 코드를 추가할 수도 있습니다. 캠페인은 아직 완성되지 않았습니다. 앞으로 캠페인을 완성하고, 오래된 PC에서도 대규모 전투가 원활하게 실행되도록 개선하며, 새로운 게임 모드와 기능을 추가할 계획입니다. 버그 수정, 랜덤 맵 생성기 개선, 특히 멀티플레이를 위한 UI 개선도 계획하고 있습니다.
+스커미시, LAN, 온라인 대전이 모두 동작하며, VERA20K에는 원작에 없던 대형 명령, 지형 변형, 레드얼럿 2 모드 같은 기능이 이미 포함되어 있습니다. 모드와 맵은 [Wasm 모듈](docs/en/wasm-modules/guide.md)을 통해 자체 코드를 추가할 수도 있습니다. 캠페인은 아직 완성되지 않았습니다. 앞으로 캠페인을 완성하고, 오래된 PC에서도 대규모 전투가 원활하게 실행되도록 개선하며, 새로운 게임 모드와 기능을 추가할 계획입니다. 버그 수정, 랜덤 맵 생성기 개선, 특히 멀티플레이를 위한 UI 개선도 계획하고 있습니다.
 
 ## 기여하기
 
@@ -95,12 +95,12 @@ VERA20K는 기본적으로 유리의 복수 원작의 규칙을 사용합니다.
 - **모드:** **옵션 → 모드**에서 **모드 추가**로 다운로드한 모드를 설치하고, **새 모드**로 직접 모드를 만들 수 있습니다. 각 모드는 `Mods` 폴더 안에 별도의 폴더를 갖습니다.
 - **맵:** `.map`, `.mpr`, `.yrm` 파일을 `Maps`에 넣으면 스커미시에서 플레이할 수 있습니다. 온라인에서 다운로드한 맵도 여기에 저장됩니다.
 - **음악:** WAV 또는 AUD 파일을 `musics`에 넣고, 같은 폴더에 `[Music]` 아래 `enable=yes`를 적은 `music.ini`를 추가합니다. 그러면 게임 음악과 함께 대전 중에 곡이 재생되며, `ExclusiveMode=yes`로 설정하면 내 곡만 재생됩니다.
-- **HD 그래픽:** [HD 그래픽 팩](docs/hd-art.md)은 모드와 같은 방식으로 설치하고 선택합니다. 그다음 **옵션**에서 **HD 그래픽**을 켭니다.
+- **HD 그래픽:** [HD 그래픽 팩](docs/en/hd-art.md)은 모드와 같은 방식으로 설치하고 선택합니다. 그다음 **옵션**에서 **HD 그래픽**을 켭니다.
 - **언어:** `vera20k.<language>.ini` 파일로 언어를 추가하거나 게임 문구를 변경할 수 있습니다. [번역 안내](src/i18n/README.md)를 참고하세요.
 
-로비 설정, 모드, 맵에 따라 대전 규칙이 달라질 수 있습니다. 모드와 맵은 자체 INI 파일로 VERA20K가 지원하는 [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md) 기능을 활성화할 수 있습니다. 모드에 `ares.mix`를 포함해도 Ares가 활성화됩니다. 일부 Phobos 기능은 아직 이식되지 않아 게임에 포함되어 있지 않습니다.
+로비 설정, 모드, 맵에 따라 대전 규칙이 달라질 수 있습니다. 모드와 맵은 자체 INI 파일로 VERA20K가 지원하는 [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md) 기능을 활성화할 수 있습니다. 모드에 `ares.mix`를 포함해도 Ares가 활성화됩니다. 일부 Phobos 기능은 아직 이식되지 않아 게임에 포함되어 있지 않습니다.
 
-모드를 만들려면 [모드 제작 가이드](docs/modding.md)부터 시작하세요.
+모드를 만들려면 [모드 제작 가이드](docs/en/modding.md)부터 시작하세요.
 
 ## 후원
 
@@ -158,22 +158,22 @@ OpenRA, XCC Mixer, ModEnc 위키, Project Perfect Mod, EA가 GPL로 공개한 Co
 
 본 제품에는 [Ares 기여자](LICENSES/Ares.txt)가 개발한 소프트웨어가 포함되어 있습니다.
 
-본 제품에는 [Phobos 개발자](docs/phobos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
+본 제품에는 [Phobos 개발자](docs/en/phobos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
 
-본 제품에는 [Kratos 작성자](docs/kratos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
+본 제품에는 [Kratos 작성자](docs/en/kratos.md#original-project-and-authors)가 개발한 소프트웨어가 포함되어 있습니다.
 
 **VERA20K를 공유, 판매 또는 포크하기 전에 [법적 고지](LEGAL.md)를 읽어보세요.**
 
 ## 문서
 
-- [WebAssembly 미리보기](docs/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
-- [모드 제작 가이드](docs/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
-- [INI 프로필](docs/ini-roots.md): 규칙, 아트, AI 파일 선택.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md), [NPatch](docs/npatch.md), [VeraX](docs/verax.md): 확장 기능 지원 범위와 제한 사항.
-- [엔진 개요](docs/index.md): 코드 구조와 엔진의 구성 방식.
+- [WebAssembly 미리보기](docs/en/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
+- [모드 제작 가이드](docs/en/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
+- [INI 프로필](docs/en/ini-roots.md): 규칙, 아트, AI 파일 선택.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md), [NPatch](docs/en/npatch.md), [VeraX](docs/en/verax.md): 확장 기능 지원 범위와 제한 사항.
+- [엔진 개요](docs/en/index.md): 코드 구조와 엔진의 구성 방식.
 - [개발자 도구](tools/README.md): 빌드, 테스트, 게임 리소스 분석.
 - [맵 테스트](tools/map_observation.md): 스크립트 시나리오, 스크린샷, 대전 관찰.
 - [원작 엔진과의 비교](tools/native_oracle.md): 원작 게임과의 동작 비교.
-- [Ghidra 워크플로](docs/ghidra-workflow.md): 원작 엔진 분석.
+- [Ghidra 워크플로](docs/en/ghidra-workflow.md): 원작 엔진 분석.
 
 이 문서는 [README.md](README.md)를 번역한 것입니다. 영문판에 맞춰 최신 상태로 유지해 주세요.

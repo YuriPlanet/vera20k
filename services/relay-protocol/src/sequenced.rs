@@ -235,7 +235,7 @@ pub struct OrderingCertificate {
     pub pacing: CertificatePacing,
     /// `VO2C` only: the relay orders this match although it has one source,
     /// a person who watches AI play, so that others can watch it too
-    /// (docs/Networking.md, Watching). See [`Self::relay_orders`].
+    /// (docs/en/Networking.md, Watching). See [`Self::relay_orders`].
     pub ordered_alone: bool,
 }
 

@@ -1,5 +1,5 @@
 //! VERA-only, experimental picture art (`Picture=`,
-//! `docs/picture-model-art.md`): the header facts of a PNG, APNG or WebP
+//! `docs/en/picture-model-art.md`): the header facts of a PNG, APNG or WebP
 //! (still or animated) that the simulation takes where it takes an SHP
 //! header's, read without decoding a pixel, its frames composited one at a
 //! time ([`FrameStream`]) or all together ([`PictureFrames`]), and the one
@@ -635,7 +635,7 @@ pub fn mean_color(rgba: &[u8]) -> Option<[u8; 3]> {
     (count > 0).then(|| sum.map(|total| ((total + count / 2) / count) as u8))
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): the size, in game
+/// VERA-only, experimental (docs/en/picture-model-art.md): the size, in game
 /// pixels, of the rectangle frame `frame` of the picture `bytes` draws on its
 /// `canvas` (game pixels; the picture is a whole multiple of it), by
 /// [`shrunk_region`]'s coverage rule: what an SHP frame header stores as its

@@ -20,7 +20,7 @@ use crate::util::time::{Duration, Instant};
 use anyhow::{Result, anyhow, ensure};
 use std::path::PathBuf;
 use std::sync::Arc;
-/// The lobby's map transfer chunk (docs/lobby-protocol.md, `map_upload`):
+/// The lobby's map transfer chunk (docs/en/lobby-protocol.md, `map_upload`):
 /// each chunk but a transfer's last holds exactly this many bytes, which
 /// [`Transfer::append_chunk`] alone checks.
 const MAP_CHUNK_BYTES: usize = 32768;
@@ -122,7 +122,7 @@ pub(super) struct Transfers {
     /// player's answer to the room's missing-map offer.
     asking: bool,
     /// VERA: the match whose map a watcher's game downloads, which takes
-    /// the room's place (docs/lobby-protocol.md "Watching").
+    /// the room's place (docs/en/lobby-protocol.md "Watching").
     watching: Option<String>,
 }
 
@@ -1483,7 +1483,7 @@ mod tests {
                 "about": "Each Game Speed a room can select (`launch.options.game_speed`) \
                     with the rate a match at that speed runs at, which the lobby signs \
                     as the ordering certificate's `tick_hz`, and the map transfer's \
-                    chunk size (docs/lobby-protocol.md). The game's test in \
+                    chunk size (docs/en/lobby-protocol.md). The game's test in \
                     src/app/shell_wol/live_service/maps.rs writes this file.",
                 "game_speeds": game_speeds,
                 "map_chunk_bytes": MAP_CHUNK_BYTES,

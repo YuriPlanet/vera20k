@@ -2349,7 +2349,7 @@ impl App {
                         .and_then(|mismatch| mismatch.parts.clone());
                     let error = format!("CnCNet startup failed: {error:#}");
                     log::error!("{error}");
-                    // docs/spawn.md: the page keeps its engine and may start
+                    // docs/en/spawn.md: the page keeps its engine and may start
                     // another launch; the report follows the Ready status.
                     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                     {
@@ -2705,7 +2705,7 @@ impl ApplicationHandler for App {
                 _ => state.platform.redraw_gate.note_input(),
             }
         }
-        // docs/sim-thread.md: an event may write the world, which takes it
+        // docs/en/sim-thread.md: an event may write the world, which takes it
         // back from a tick still on the simulation thread. The browser's main
         // thread cannot wait for that, and on desktop the wait would hold the
         // picture. Every event but a redraw waits, in order, for the pass that

@@ -3448,7 +3448,7 @@ fn continue_area_damage(
         );
     }
     // Firestorm ice: TS Explosion_Damage cracked ice after its particle
-    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/ts-ice.md). Break_Ice's
+    // system (Firestorm 2.0 0x4601b4..0x46024f, docs/en/ts-ice.md). Break_Ice's
     // occupant passes go before Recalc_Ice.
     let ice = explosion_ice(
         &world.substrate.entities,

@@ -1,5 +1,5 @@
 {
-  "about": "Player names, account passwords and emails at the edges of the lobby's rules (docs/lobby-protocol.md), each with whether the game takes it. The game's test in src/ui/wol_account.rs checks each; a lobby gives each the same answer.",
+  "about": "Player names, account passwords and emails at the edges of the lobby's rules (docs/en/lobby-protocol.md), each with whether the game takes it. The game's test in src/ui/wol_account.rs checks each; a lobby gives each the same answer.",
   "cases": [
     {
       "case": "a 24-byte name",

@@ -1430,7 +1430,7 @@ pub(super) fn build_ui_instances(
     let camera = [input.camera_x, input.camera_y].map(|v| v.round() as i32);
     // All path, planning and rally pixels go onto the world surface in world
     // pixels. Its camera owns the scale (each world pixel a block of the
-    // camera's zoom, `docs/zoom-one-pass.md`). Pre-scaling individual spans
+    // camera's zoom, `docs/en/zoom-one-pass.md`). Pre-scaling individual spans
     // here would quantize them twice, distorting dash spacing and node
     // borders at fractional zoom.
     let mut designations = std::collections::HashMap::new();
@@ -1559,7 +1559,7 @@ pub(crate) fn tactical_world_view(
         &match_state.match_presentation,
         settings,
     );
-    // The world camera carries the wheel zoom (`docs/zoom-one-pass.md`), so
+    // The world camera carries the wheel zoom (`docs/en/zoom-one-pass.md`), so
     // the view is in world pixels: the frame's battlefield divided by the
     // zoom. At zoom 1 it is the frame's.
     tactical_world_viewport(

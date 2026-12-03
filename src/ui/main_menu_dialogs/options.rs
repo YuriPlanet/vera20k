@@ -1042,7 +1042,7 @@ pub(crate) enum LauncherCheckboxId {
     CustomEndGameScore,
     CustomEndGameMovie,
     /// A mod's or map's computer commanders play their clips in the radar in
-    /// skirmish (`docs/ini-commander-personalities.md`).
+    /// skirmish (`docs/en/ini-commander-personalities.md`).
     CommanderFeedback,
     DetailedEvaText,
     /// Quick status rows (repair/reload countdowns today, more later).
@@ -1058,7 +1058,7 @@ pub(crate) enum LauncherCheckboxId {
     GroupedSuperTimers,
     /// VERA improvement: computer players play the original game's AI in
     /// place of VERA AI, a rule switch the next offline scenario reads
-    /// (`rules::personal_rules`, docs/vera-ai.md).
+    /// (`rules::personal_rules`, docs/en/vera-ai.md).
     OriginalAi,
 }
 

@@ -425,7 +425,7 @@ pub(crate) fn render_game(
     // palette sampling must use this frame's clamped camera and zoom.
     //
     // One camera draws the battlefield at the window's pixels at every zoom
-    // (`docs/zoom-one-pass.md`): the composition is the frame's rect in the
+    // (`docs/en/zoom-one-pass.md`): the composition is the frame's rect in the
     // window, the world camera's zoom is the wheel zoom times the Options
     // scale `frame_scale`, and the UI camera scales the frame's pixels by
     // `frame_scale`. World pixels stay `frame / z`: what the instances, the
@@ -543,7 +543,7 @@ pub(crate) fn render_game(
         world_camera.zoom,
         hd_art_on,
     );
-    // VERA-only, experimental (docs/zoom-one-pass.md): picture frames of art
+    // VERA-only, experimental (docs/en/zoom-one-pass.md): picture frames of art
     // above 1x stream in at their own resolution while the camera zooms in.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     if let Some(sprites) = presentation.sprite_atlas.as_ref()
@@ -1267,7 +1267,7 @@ fn update_native_z_origin(
 ///
 /// The logical pixels are world pixels, the frame's divided by the wheel
 /// zoom. The battlefield is drawn at the window's pixels
-/// (`docs/zoom-one-pass.md`), each logical pixel a block of the world
+/// (`docs/en/zoom-one-pass.md`), each logical pixel a block of the world
 /// camera's zoom (the wheel zoom times the Options scale), so the viewport
 /// takes the camera's zoom (the stores' zoom mode, 1 at the original's).
 pub(crate) fn tactical_surface_line_viewport(

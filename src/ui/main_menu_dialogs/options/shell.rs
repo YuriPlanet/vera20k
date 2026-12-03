@@ -580,7 +580,7 @@ impl LauncherOptionsLayout {
             .filter(|setting| match setting {
                 Setting::Slider(LauncherTrackbarId::GameSpeed) => game_speed,
                 // The clips play in a skirmish only (`app::commander_feedback`),
-                // and Original AI changes only offline games (docs/vera-ai.md);
+                // and Original AI changes only offline games (docs/en/vera-ai.md);
                 // under FF's group a 640x480 page has no row left for either box.
                 Setting::Checkbox(
                     LauncherCheckboxId::CommanderFeedback | LauncherCheckboxId::OriginalAi,

@@ -269,7 +269,7 @@ pub(super) fn chat(
 /// `visit` sends to the public lobby this player visits from their room.
 /// A page (API+0xF8, or `/reply` to `[0xB77E30]`) returns its result: the
 /// lobby delivers private chat only within one room and outside a match
-/// (docs/lobby-protocol.md, `chat`), so a page goes, under the name the
+/// (docs/en/lobby-protocol.md, `chat`), so a page goes, under the name the
 /// room lists, to this player's channel or the lobby they visit, and fails
 /// unsent for anyone neither lists.
 /// RESIDUAL: success is answered on sending; a later refusal shows the

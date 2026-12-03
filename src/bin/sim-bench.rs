@@ -37,7 +37,7 @@
 //! launch's local house sits the match out, as in the match scenario, and no
 //! command is issued. `--ticks` defaults to 9000, ten minutes of game time.
 //!
-//! `--scenario battle` is the scale benchmark's battle (docs/scale-benchmark.md):
+//! `--scenario battle` is the scale benchmark's battle (docs/en/scale-benchmark.md):
 //! the map itself makes the armies. It loads as a skirmish does, and the
 //! launch's local house plays too, so every start fights. `tools.scale_map
 //! --battle` writes its map, whose triggers give every start's house an army
@@ -62,7 +62,7 @@
 //!
 //! `--original-ai 2,4` (skirmish only) has those computer houses, counted from
 //! 1 as their `Computer<n>` names are, play Original AI while the others play
-//! VERA AI (docs/vera-ai.md); `--difficulty hard|normal|easy` gives every
+//! VERA AI (docs/en/vera-ai.md); `--difficulty hard|normal|easy` gives every
 //! computer house that difficulty, and `--country Russia` that country, in
 //! place of the roster's rotation. With
 //! `--watchers 1`, `--computers 2 --difficulty hard --original-ai 2` pits VERA
@@ -87,7 +87,7 @@
 //! values. Use the same map, seed, `--isolation-mode lan|wol`,
 //! `--isolation-humans 1|2`, computers and tick count. This exercises Rules,
 //! world construction and ordinary frames; app input and transport need the
-//! live LAN capture described in docs/Networking.md.
+//! live LAN capture described in docs/en/Networking.md.
 //! A frame that fails ends the run with its error, after the CSV, summary and
 //! periodic hashes of the frames before it; `final_hash` is then left out.
 //!
@@ -109,7 +109,7 @@
 //!
 //! `--presentation-frame` brings the copy of the world without its objects
 //! up to date after every frame, as the client's simulation host does for
-//! drawing (docs/sim-thread.md), and counts it in the frame's time. The
+//! drawing (docs/en/sim-thread.md), and counts it in the frame's time. The
 //! `presentation_copy_mean_ms` line reports the copy's own mean over the
 //! measured window, so two builds' copies compare in one run.
 //!

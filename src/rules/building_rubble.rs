@@ -39,12 +39,12 @@ pub const RUBBLE_BODY_FRAME: u16 = 3;
 pub struct RubbleArt {
     /// The SHP file the type's image resolved to (the building's own draw
     /// resolves the same name), or the picture file when its art declares
-    /// `Picture=` (docs/picture-model-art.md).
+    /// `Picture=` (docs/en/picture-model-art.md).
     pub shp: String,
     pub body_frame: u16,
     /// Physical frame selected by BuildingType45F1D0 for this own image.
     pub shadow_frame: u16,
-    /// VERA-only (docs/picture-model-art.md): the body art's `Picture=`
+    /// VERA-only (docs/en/picture-model-art.md): the body art's `Picture=`
     /// declaration when `shp` names its picture, which the renderers draw
     /// at its `PictureSize=`; None for an SHP. Presentation only, so the
     /// hash below leaves it out.
@@ -131,7 +131,7 @@ impl RubbleAssetCatalog {
                 .art()
                 .resolve_declared_picture(&object.id, &object.image)
             {
-                // VERA-only (docs/picture-model-art.md): the body picture's
+                // VERA-only (docs/en/picture-model-art.md): the body picture's
                 // frame count stands in for the SHP header's `+6`; the SHP is
                 // never opened, and a missing picture leaves no rubble.
                 let facts = rules
@@ -302,7 +302,7 @@ mod tests {
     }
     /// A `LeaveRubble` building whose art declares `Picture=` leaves rubble
     /// by the picture's frame count, not its SHP's, and names the picture
-    /// (docs/picture-model-art.md).
+    /// (docs/en/picture-model-art.md).
     #[test]
     fn a_declared_body_picture_decides_rubble_by_its_frames() {
         let root =

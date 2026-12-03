@@ -184,7 +184,7 @@ impl App {
         }
     }
 
-    /// docs/sim-thread.md: once a pass finds back the tick that held the
+    /// docs/en/sim-thread.md: once a pass finds back the tick that held the
     /// window events, finish that tick and replay them in order, so they act
     /// on its world before the pass services the next frame.
     pub(super) fn release_held_events(&mut self, event_loop: &ActiveEventLoop) {
@@ -295,7 +295,7 @@ impl App {
             return RuntimeServiceResult::default();
         }
         // No pass waits for a tick still on the simulation thread
-        // (docs/sim-thread.md). This one admits no frame and takes nothing
+        // (docs/en/sim-thread.md). This one admits no frame and takes nothing
         // from the world: the camera and the presentation services run as in
         // a pass the pacer does not admit, and it draws the frame published
         // for that tick. No Input, so the screen shake stands as last
@@ -2529,7 +2529,7 @@ impl App {
                 //53B460 copies the already-composed surface, before this
                 //frame's world replaces it. The effect owns the retained copy.
                 //The composition is at the window's pixels
-                //(`docs/zoom-one-pass.md`), and so is the battlefield's rect.
+                //(`docs/en/zoom-one-pass.md`), and so is the battlefield's rect.
                 let chrono_tactical = state.renderer.frame_to_composition(
                     &state.frontend.screen,
                     crate::app::input::camera::tactical_viewport_px(
@@ -2590,7 +2590,7 @@ impl App {
                 let game_output = if let Some(up) = state.renderer.upscale_pass.as_ref() {
                     // The frame's rect in the window: the game draws its
                     // composition at the window's pixels with that rect's
-                    // depth (`docs/zoom-one-pass.md`), which the zoom pass
+                    // depth (`docs/en/zoom-one-pass.md`), which the zoom pass
                     // then puts between the bars.
                     let game_depth = up.depth_view().clone();
                     state.renderer.depth_target.begin_zoomed_frame(game_depth);

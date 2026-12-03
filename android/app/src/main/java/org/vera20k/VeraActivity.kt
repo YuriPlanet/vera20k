@@ -208,7 +208,7 @@ class VeraActivity : GameActivity() {
         /** How many bytes may pass between two progress callbacks. */
         const val PROGRESS_STEP_BYTES = 16L shl 20
 
-        /** The intent extra a pinned shortcut carries (`docs/android.md`). */
+        /** The intent extra a pinned shortcut carries (`docs/en/android.md`). */
         const val EXTRA_ENTRY = "org.vera20k.ENTRY"
 
         /** The folders under `tmp/` that hold what Add Mod's pickers copied in. */

@@ -68,7 +68,7 @@ pub struct VxlPoseFrameCache {
     hd: HdSwitches,
 }
 
-/// VERA's HD voxels, VERA-only, experimental (`docs/hd-art.md`): what this
+/// VERA's HD voxels, VERA-only, experimental (`docs/en/hd-art.md`): what this
 /// frame's posed bodies make while the camera zooms in. Both off draws them
 /// as the original does.
 #[derive(Clone, Copy, Debug, Default)]
@@ -141,7 +141,7 @@ struct PosePage {
     /// Holds stable raster-style variants for the whole match.
     retained: bool,
     texture: Option<BatchTexture>,
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): the images'
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the images'
     /// [`crate::render::vxl_raster::VxlHd`] pictures at twice the resolution,
     /// 0 where an image has none. Made with the first HD picture placed on
     /// the page and bound beside it (`BatchRenderer::bind_unit_atlas_hd`).

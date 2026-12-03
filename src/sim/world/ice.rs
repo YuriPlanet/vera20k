@@ -1,4 +1,4 @@
-//! Firestorm ice, world half (docs/ts-ice.md). The terrain half
+//! Firestorm ice, world half (docs/en/ts-ice.md). The terrain half
 //! (`map::resolved_terrain::ice`) knows the theater's ice tiles and writes
 //! them; this owner runs Firestorm 2.0's chain over them with the Scenario
 //! stream (cracking, breaking, the neighbour updates, growth and
@@ -758,7 +758,7 @@ pub(crate) fn tick_ice_growth(
 /// cracked side (north, east, south, west, a draw each, tiles alone);
 /// then the cell is updated and recalculated and each side updated, and
 /// the entry leaves the list. Any other entry stays, so a crack that
-/// broke stays listed for good (RESIDUAL in docs/ts-ice.md).
+/// broke stays listed for good (RESIDUAL in docs/en/ts-ice.md).
 pub(crate) fn solidify_ice(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,

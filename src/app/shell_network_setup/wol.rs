@@ -507,7 +507,7 @@ fn guest_sink_tail(protocol: &mut Option<NetworkSetupProtocol>, session: &mut Ma
 /// RESIDUAL: the sink's `P%s` preview request to the first channel user and
 /// its 900-bucket repeat (`0x007A802B..0x007A80D7`) are not sent, and the
 /// host's `Z3` and `P` arms are not ported: the online lobby moves previews
-/// as map transfers (docs/lobby-protocol.md).
+/// as map transfers (docs/en/lobby-protocol.md).
 pub(super) fn options_preview(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,

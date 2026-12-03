@@ -30,7 +30,7 @@ Nintendo Switch をお使いの方は、chumenzuoguai による非公式の[home
 
 ## 現状
 
-スカーミッシュ、LAN 対戦、オンライン対戦は遊べます。陣形コマンド、地形変形、RA2 モードなど、オリジナルにはなかった機能もすでにあります。MOD やマップは [Wasm モジュール](docs/wasm-modules/guide.md)で独自のコードを追加することもできます。キャンペーンはまだ完成していません。今後はキャンペーンを仕上げ、古い PC でも大規模な戦闘が快適に動くようにし、新しいゲームモードや機能を加えていきます。バグの修正、ランダムマップ生成の改善、特にマルチプレイ向けの UI の改良にも取り組みます。
+スカーミッシュ、LAN 対戦、オンライン対戦は遊べます。陣形コマンド、地形変形、RA2 モードなど、オリジナルにはなかった機能もすでにあります。MOD やマップは [Wasm モジュール](docs/en/wasm-modules/guide.md)で独自のコードを追加することもできます。キャンペーンはまだ完成していません。今後はキャンペーンを仕上げ、古い PC でも大規模な戦闘が快適に動くようにし、新しいゲームモードや機能を加えていきます。バグの修正、ランダムマップ生成の改善、特にマルチプレイ向けの UI の改良にも取り組みます。
 
 ## 開発への参加
 
@@ -93,12 +93,12 @@ VERA20K は標準で Yuri's Revenge オリジナル版のルールを使いま�
 - **MOD：** **Options → Mods** の **Add Mod** でダウンロードした MOD をインストールでき、**New Mod** で自分の MOD を作り始められます。MOD ごとに `Mods` の中にフォルダーができます。
 - **マップ：** `.map`、`.mpr`、`.yrm` ファイルを `Maps` に置くと、スカーミッシュで遊べます。オンラインでダウンロードしたマップもここに保存されます。
 - **音楽：** WAV または AUD ファイルを `musics` に置き、同じフォルダーに `[Music]` の下に `enable=yes` と書いた `music.ini` を追加します。試合中にゲームの音楽と一緒に流れます。`ExclusiveMode=yes` にすると自分の曲だけが流れます。
-- **HD グラフィック：** [HD アートパック](docs/hd-art.md)は MOD と同じようにインストールして選びます。そのあと **Options** で **HD art** をオンにします。
+- **HD グラフィック：** [HD アートパック](docs/en/hd-art.md)は MOD と同じようにインストールして選びます。そのあと **Options** で **HD art** をオンにします。
 - **言語：** `vera20k.<language>.ini` ファイルで言語を追加したり、ゲームのテキストを変えたりできます。[翻訳ガイド](src/i18n/README.md)をご覧ください。
 
-対戦ルールはロビーの設定、MOD、マップで変更できます。MOD やマップの INI ファイルでは、VERA20K が対応する [Ares](docs/ares.md)、[Phobos](docs/phobos.md)、[Kratos](docs/kratos.md) の機能を有効にできます。MOD に `ares.mix` を同梱しても Ares が有効になります。Phobos の一部の機能はまだ移植されていないため、ゲームには含まれていません。
+対戦ルールはロビーの設定、MOD、マップで変更できます。MOD やマップの INI ファイルでは、VERA20K が対応する [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md)、[Kratos](docs/en/kratos.md) の機能を有効にできます。MOD に `ares.mix` を同梱しても Ares が有効になります。Phobos の一部の機能はまだ移植されていないため、ゲームには含まれていません。
 
-自分の MOD を作るには、[MOD 制作ガイド](docs/modding.md)をご覧ください。
+自分の MOD を作るには、[MOD 制作ガイド](docs/en/modding.md)をご覧ください。
 
 ## プロジェクトの支援
 
@@ -156,20 +156,20 @@ Command & Conquer および Red Alert は Electronic Arts Inc. の商標です�
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 **VERA20K を共有、販売、またはフォークする前に、[法的通知](LEGAL.md)をお読みください。**
 
 ## ドキュメント
 
-- [WebAssembly プレビュー](docs/wasm.md)：ブラウザーで動作する、オプトインのシングルプレイ用ビルド。
-- [MOD 制作ガイド](docs/modding.md)：MOD でできることとできないこと、VERA20K とオリジナル版の違い。
-- [INI プロファイル](docs/ini-roots.md)：ルール、アート、AI の各ファイルの選択。
-- [Ares](docs/ares.md)、[Phobos](docs/phobos.md)、[NPatch](docs/npatch.md)：拡張機能への対応状況と制限事項。
-- [エンジンの概要](docs/index.md)：コード構成とエンジン全体の仕組み。
+- [WebAssembly プレビュー](docs/en/wasm.md)：ブラウザーで動作する、オプトインのシングルプレイ用ビルド。
+- [MOD 制作ガイド](docs/en/modding.md)：MOD でできることとできないこと、VERA20K とオリジナル版の違い。
+- [INI プロファイル](docs/en/ini-roots.md)：ルール、アート、AI の各ファイルの選択。
+- [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md)、[NPatch](docs/en/npatch.md)：拡張機能への対応状況と制限事項。
+- [エンジンの概要](docs/en/index.md)：コード構成とエンジン全体の仕組み。
 - [開発者ツール](tools/README.md)：ビルド、テスト、アセットの調査。
 - [マップのテスト](tools/map_observation.md)：スクリプトによるシナリオ、スクリーンショット、対戦の観察。
 - [ネイティブ比較](tools/native_oracle.md)：オリジナルのゲームとの挙動の比較。
-- [Ghidra ワークフロー](docs/ghidra-workflow.md)：オリジナルのエンジンの解析。
+- [Ghidra ワークフロー](docs/en/ghidra-workflow.md)：オリジナルのエンジンの解析。
 
 この文書は [README.md](README.md) を翻訳したものです。英語版に合わせて最新の状態に保ってください。

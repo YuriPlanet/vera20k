@@ -132,7 +132,7 @@ impl RuleSet {
             b"infantry-theft-flags-v1".hash(&mut hasher);
             theft_flags.hash(&mut hasher);
         }
-        // Firestorm's web keys (docs/ts-webs.md) keep their values across
+        // Firestorm's web keys (docs/en/ts-webs.md) keep their values across
         // passes (WarheadWeb::read_pass), as the theft bytes do. Left out
         // while no rules set them.
         let webs = Self::by_upper_id(

@@ -72,12 +72,12 @@ impl SimResources {
 pub struct SimRuntime {
     pub simulation: Simulation,
     /// Immutable once a match is loaded: the presentation copy of the world
-    /// holds them too (docs/sim-thread.md); writes go through
+    /// holds them too (docs/en/sim-thread.md); writes go through
     /// [`Self::resources_mut`].
     pub resources: std::sync::Arc<SimResources>,
 }
 
-// docs/sim-thread.md moves the runtime onto its own thread; it must stay Send.
+// docs/en/sim-thread.md moves the runtime onto its own thread; it must stay Send.
 const _: () = {
     const fn assert_send<T: Send>() {}
     assert_send::<SimRuntime>();

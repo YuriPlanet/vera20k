@@ -1340,7 +1340,7 @@ const EXECUTE_MARGIN: u64 = 90;
 
 /// The frame by which a command scheduled at frame `now` has surely executed.
 /// Offline it executes at the next frame. Online it joins the relay's next
-/// unsealed frame (`docs/Networking.md`), past the relay's head this game
+/// unsealed frame (`docs/en/Networking.md`), past the relay's head this game
 /// last heard of, which is far ahead while the game catches up; a direct
 /// match's lockstep puts it up to MaxAhead frames past now. A VERA helper
 /// that sends a toggle waits for this before it sends another.

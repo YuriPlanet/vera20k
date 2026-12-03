@@ -1,4 +1,4 @@
-//! The online map library (docs/lobby-protocol.md): in an online room,
+//! The online map library (docs/en/lobby-protocol.md): in an online room,
 //! Choose Map lists the lobby's curated maps under its Online Maps row, and
 //! Use Map on one asks to download it. The download is saved in VERA's own
 //! Maps folder (never the game folder) as a loose `.map`, where it is an

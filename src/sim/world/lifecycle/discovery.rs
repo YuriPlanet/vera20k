@@ -109,7 +109,7 @@ fn network_discovery_view_bit(
 }
 
 impl Simulation {
-    /// VERA watching (docs/Networking.md "Watching"): this world plays a
+    /// VERA watching (docs/en/Networking.md "Watching"): this world plays a
     /// match its game watches. It stands in the followed player's seat for
     /// that player's view, sidebar and sounds, or shows the observer's
     /// sidebar there, but sends nothing, so every command record is another
@@ -120,7 +120,7 @@ impl Simulation {
     }
 }
 
-/// VERA watching (docs/Networking.md "Watching"): this world plays a
+/// VERA watching (docs/en/Networking.md "Watching"): this world plays a
 /// match its game watches. It stands in the followed player's seat for
 /// that player's view, sidebar and sounds, or shows the observer's
 /// sidebar there, but sends nothing, so every command record is another

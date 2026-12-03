@@ -34,7 +34,7 @@ Chơi trên Nintendo Switch? Hãy thử [bản homebrew không chính thức](ht
 
 ## Tình trạng
 
-Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. VERA20K còn có những tính năng mà bản gốc chưa từng có, như lệnh đội hình, biến dạng địa hình và chế độ RA2. Mod và bản đồ cũng có thể thêm mã riêng bằng [mô-đun Wasm](docs/wasm-modules/guide.md). Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm chế độ chơi và tính năng mới. Chúng tôi cũng muốn sửa lỗi, cải thiện trình tạo bản đồ ngẫu nhiên và làm giao diện tốt hơn, nhất là cho phần chơi nhiều người.
+Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. VERA20K còn có những tính năng mà bản gốc chưa từng có, như lệnh đội hình, biến dạng địa hình và chế độ RA2. Mod và bản đồ cũng có thể thêm mã riêng bằng [mô-đun Wasm](docs/en/wasm-modules/guide.md). Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm chế độ chơi và tính năng mới. Chúng tôi cũng muốn sửa lỗi, cải thiện trình tạo bản đồ ngẫu nhiên và làm giao diện tốt hơn, nhất là cho phần chơi nhiều người.
 
 ## Đóng góp
 
@@ -109,15 +109,15 @@ trong `VERA.INI`. Các tùy chọn riêng của VERA nằm trong mục `[VERA]`.
 - **Mod:** trong **Options → Mods**, **Add Mod** cài một mod bạn đã tải về, còn **New Mod** bắt đầu một mod của riêng bạn. Mỗi mod có thư mục riêng trong `Mods`.
 - **Bản đồ:** đặt tệp `.map`, `.mpr` hoặc `.yrm` vào `Maps` để chơi trong Skirmish. Bản đồ bạn tải về khi chơi trực tuyến cũng được lưu ở đó.
 - **Nhạc:** đặt tệp WAV hoặc AUD vào `musics` và thêm tệp `music.ini` vào đó với `enable=yes` trong mục `[Music]`. Nhạc của bạn sẽ phát trong trận cùng với nhạc của trò chơi; với `ExclusiveMode=yes`, chỉ nhạc của bạn được phát.
-- **Đồ họa HD:** [gói đồ họa HD](docs/hd-art.md) được cài và chọn giống như một mod. Sau đó bật **HD art** trong **Options**.
+- **Đồ họa HD:** [gói đồ họa HD](docs/en/hd-art.md) được cài và chọn giống như một mod. Sau đó bật **HD art** trong **Options**.
 - **Ngôn ngữ:** tệp `vera20k.<language>.ini` thêm một ngôn ngữ hoặc thay đổi chữ trong trò chơi. Xem [hướng dẫn dịch](src/i18n/README.md).
 
 Thiết lập phòng chờ, mod và bản đồ có thể thay đổi luật chơi của từng trận. Mod và bản đồ có thể
-dùng tệp INI để bật các tính năng của [Ares](docs/ares.md), [Phobos](docs/phobos.md) và [Kratos](docs/kratos.md) mà VERA20K
+dùng tệp INI để bật các tính năng của [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) và [Kratos](docs/en/kratos.md) mà VERA20K
 hỗ trợ. Mod cũng có thể bật Ares bằng cách kèm theo tệp `ares.mix`. Một số tính năng của Phobos
 chưa có trong trò chơi vì vẫn chưa được chuyển sang.
 
-Để tự làm mod, hãy bắt đầu với [hướng dẫn làm mod](docs/modding.md).
+Để tự làm mod, hãy bắt đầu với [hướng dẫn làm mod](docs/en/modding.md).
 
 ## Ủng hộ
 
@@ -182,18 +182,18 @@ Arts và không được Electronic Arts chứng thực.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 **Hãy đọc [thông báo pháp lý](LEGAL.md) trước khi chia sẻ, bán hoặc fork VERA20K.**
 
 ## Tài liệu
 
-- [Bản xem trước WebAssembly](docs/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
-- [Hướng dẫn modding](docs/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
-- [Hồ sơ INI](docs/ini-roots.md): chọn các tệp rules, art và AI.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md), [NPatch](docs/npatch.md) và [VeraX](docs/verax.md): hỗ trợ phần mở rộng và các giới hạn.
-- [Tổng quan engine](docs/index.md): bố cục mã và cách các phần của engine kết hợp với nhau.
+- [Bản xem trước WebAssembly](docs/en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
+- [Hướng dẫn modding](docs/en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
+- [Hồ sơ INI](docs/en/ini-roots.md): chọn các tệp rules, art và AI.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [NPatch](docs/en/npatch.md) và [VeraX](docs/en/verax.md): hỗ trợ phần mở rộng và các giới hạn.
+- [Tổng quan engine](docs/en/index.md): bố cục mã và cách các phần của engine kết hợp với nhau.
 - [Công cụ cho nhà phát triển](tools/README.md): build, kiểm thử và xem tài nguyên.
 - [Kiểm thử bản đồ](tools/map_observation.md): kịch bản dựng sẵn, ảnh chụp màn hình và quan sát trận đấu.
 - [So sánh với bản gốc](tools/native_oracle.md): so sánh hành vi với trò chơi gốc.
-- [Quy trình Ghidra](docs/ghidra-workflow.md): xem xét engine gốc.
+- [Quy trình Ghidra](docs/en/ghidra-workflow.md): xem xét engine gốc.

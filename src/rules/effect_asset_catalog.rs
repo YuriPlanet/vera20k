@@ -47,7 +47,7 @@ pub struct EffectAssetCatalog {
     overlay_admission: BTreeSet<u8>,
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): a declared overlay
+/// VERA-only, experimental (docs/en/picture-model-art.md): a declared overlay
 /// picture's admission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OverlayPicture {
@@ -113,7 +113,7 @@ impl EffectAssetCatalog {
         }
 
         for name in authoritative_effect_roots(rules) {
-            // VERA-only, experimental (docs/picture-model-art.md): an image
+            // VERA-only, experimental (docs/en/picture-model-art.md): an image
             // whose art section declares `Picture=` counts the picture's
             // frames; its SHP is never opened.
             let raw = if let Some((section, decl)) = rules.art().resolve_declared_picture(&name, "")
@@ -713,7 +713,7 @@ pub fn log_unbound_combat_explosion_roots(unbound: usize) {
 /// theater's archives. Authored-overlay finalization (`map::authored_overlay`)
 /// reads it on graphical and headless loads alike.
 ///
-/// VERA-only, experimental (`docs/picture-model-art.md`): a type whose art
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): a type whose art
 /// declares `Picture=` has an image when its picture is found and readable;
 /// its SHP is never opened.
 pub(super) fn resolved_overlay_shp_ids(

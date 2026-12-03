@@ -1,4 +1,4 @@
-//! VERA: the online login page's forms (docs/lobby-protocol.md "Accounts"):
+//! VERA: the online login page's forms (docs/en/lobby-protocol.md "Accounts"):
 //! account sign-in and the account popups:
 //! Create Account and the mailed code that confirms it, Forgot
 //! Password's username and then its code and new password, and Delete

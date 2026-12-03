@@ -129,7 +129,7 @@ pub(crate) fn acquire_hunter_seeker_target(
                 && candidate.category() == EntityCategory::Unit
                 && ty.harvester)
             // VERA: No Harvester Auto-Attack spares its harvesters here
-            // too (`docs/no-harvester-auto-attack.md`).
+            // too (`docs/en/no-harvester-auto-attack.md`).
             || session
                 .no_harvester_auto_attack_spares(candidate.category(), ty)
         {

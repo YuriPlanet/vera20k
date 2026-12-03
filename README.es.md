@@ -34,7 +34,7 @@ palabra sobre su rumbo.
 
 ## Estado
 
-Las escaramuzas y las partidas en red local y por internet funcionan, y VERA20K ya tiene funciones que el original nunca tuvo, como órdenes de formación, deformación del terreno y un modo RA2. Los mods y los mapas también pueden añadir su propio código con [módulos Wasm](docs/wasm-modules/guide.md). Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También queremos corregir errores, mejorar el generador de mapas aleatorios y renovar la interfaz, sobre todo para el multijugador.
+Las escaramuzas y las partidas en red local y por internet funcionan, y VERA20K ya tiene funciones que el original nunca tuvo, como órdenes de formación, deformación del terreno y un modo RA2. Los mods y los mapas también pueden añadir su propio código con [módulos Wasm](docs/en/wasm-modules/guide.md). Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También queremos corregir errores, mejorar el generador de mapas aleatorios y renovar la interfaz, sobre todo para el multijugador.
 
 ## Contribuir
 
@@ -111,15 +111,15 @@ en `VERA.INI`, con las opciones propias de VERA en la sección `[VERA]`.
 - **Mods:** en **Options → Mods**, **Add Mod** instala un mod que hayas descargado y **New Mod** empieza uno propio. Cada mod tiene su propia carpeta en `Mods`.
 - **Mapas:** pon archivos `.map`, `.mpr` o `.yrm` en `Maps` para jugarlos en escaramuza. Los mapas que descargues en línea también se guardan allí.
 - **Música:** pon archivos WAV o AUD en `musics` y añade allí un `music.ini` con `enable=yes` en `[Music]`. Tus canciones sonarán en las partidas junto a la música del juego; con `ExclusiveMode=yes` solo suenan las tuyas.
-- **Gráficos HD:** un [paquete de gráficos HD](docs/hd-art.md) se instala y se elige como un mod. Después activa **HD art** en **Options**.
+- **Gráficos HD:** un [paquete de gráficos HD](docs/en/hd-art.md) se instala y se elige como un mod. Después activa **HD art** en **Options**.
 - **Idiomas:** un archivo `vera20k.<language>.ini` añade un idioma o cambia los textos del juego. Consulta [cómo traducir](src/i18n/README.md).
 
 Los ajustes de la sala, los mods y los mapas pueden cambiar las reglas de una partida. Los mods y
-los mapas pueden activar las funciones compatibles de [Ares](docs/ares.md), [Phobos](docs/phobos.md) y [Kratos](docs/kratos.md)
+los mapas pueden activar las funciones compatibles de [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) y [Kratos](docs/en/kratos.md)
 mediante sus archivos INI. Un mod también puede activar Ares si incluye `ares.mix`. Algunas funciones
 de Phobos aún no están en el juego porque todavía no se han portado.
 
-Para crear tu propio mod, empieza por la [guía de modding](docs/modding.md).
+Para crear tu propio mod, empieza por la [guía de modding](docs/en/modding.md).
 
 ## Apoya el proyecto
 
@@ -184,20 +184,20 @@ propiedad de Electronic Arts. VERA20K no está afiliado a Electronic Arts ni cue
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 **Lee el [aviso legal](LEGAL.md) antes de compartir, vender o hacer un fork de VERA20K.**
 
 ## Documentación
 
-- [Vista previa en WebAssembly](docs/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
-- [Guía de modding](docs/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
-- [Perfiles INI](docs/ini-roots.md): elegir los archivos de reglas, arte e IA.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md) y [NPatch](docs/npatch.md): compatibilidad con las extensiones y sus limitaciones.
-- [Visión general del motor](docs/index.md): organización del código y cómo encajan las piezas del motor.
+- [Vista previa en WebAssembly](docs/en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
+- [Guía de modding](docs/en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
+- [Perfiles INI](docs/en/ini-roots.md): elegir los archivos de reglas, arte e IA.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) y [NPatch](docs/en/npatch.md): compatibilidad con las extensiones y sus limitaciones.
+- [Visión general del motor](docs/en/index.md): organización del código y cómo encajan las piezas del motor.
 - [Herramientas para desarrolladores](tools/README.md): compilaciones, pruebas e inspección de recursos.
 - [Pruebas de mapas](tools/map_observation.md): escenarios con scripts, capturas de pantalla y observación de partidas.
 - [Comparaciones con el original](tools/native_oracle.md): comparar el comportamiento con el juego original.
-- [Flujo de trabajo con Ghidra](docs/ghidra-workflow.md): inspeccionar el motor original.
+- [Flujo de trabajo con Ghidra](docs/en/ghidra-workflow.md): inspeccionar el motor original.
 
 Traducción de [README.md](README.md); mantenla al día con la versión en inglés.

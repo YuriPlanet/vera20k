@@ -18,7 +18,7 @@ struct Camera {
 @group(0) @binding(0) var<uniform> camera: Camera;
 
 // The tile atlas (encoded colour), its sampler and its R8 depth plane.
-// VERA-only, experimental (docs/zoom-one-pass.md): while the battlefield
+// VERA-only, experimental (docs/en/zoom-one-pass.md): while the battlefield
 // draws zoomed in with HD art on, the atlas's HD binding
 // (`TileAtlas::bind_hd_twin`) binds its 2x twin at 0 (premultiplied, two
 // levels) with a linear sampler; the depth plane stays the 1x one, so a
@@ -64,7 +64,7 @@ fn vs_main(
 
     let local: vec2f = quad_pos[idx];
     // Snap the corners to whole world pixels, then scale by the zoom: each
-    // world pixel is one zoom-sized block (docs/zoom-one-pass.md), the same
+    // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
     // rounding as the other tactical blitters; at zoom 1 the plain rounding.
     let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
         - camera.camera_pos);

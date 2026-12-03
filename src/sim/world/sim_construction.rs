@@ -471,7 +471,7 @@ pub fn take_looks(entities: &mut EntityStore, anims: &mut AnimStore) -> ChangedL
 
 impl Simulation {
     /// The copy of the world drawing reads while this one ticks elsewhere
-    /// (docs/sim-thread.md). It shares no storage with this world:
+    /// (docs/en/sim-thread.md). It shares no storage with this world:
     ///
     /// - it holds no objects (its entity store is [`EntityStore::detached`];
     ///   the presentation frame holds their draw records), and none of the

@@ -1,7 +1,7 @@
 //! Physical RushHr building through the production SHP atlas and emitter.
 //! Component admission and pixels through the actual lowerer, BUILDNGZ, SHP
 //! dispatcher, drawn at a wheel zoom of 4 by the world camera
-//! (`docs/zoom-one-pass.md`). This is not a native whole-Display capture.
+//! (`docs/en/zoom-one-pass.md`). This is not a native whole-Display capture.
 
 use super::draw_plan_lowering::{NativeDisplayOrder, PlannedObjects, lower_object_instances};
 use super::merge_passes::{ObjectDrawPhase, draw_native_object_pass};

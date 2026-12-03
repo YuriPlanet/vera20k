@@ -1,4 +1,4 @@
-//! VERA-only, experimental (`docs/picture-model-art.md`, `docs/zoom-one-pass.md`):
+//! VERA-only, experimental (`docs/en/picture-model-art.md`, `docs/en/zoom-one-pass.md`):
 //! picture pages on the GPU.
 //!
 //! A picture frame is on the GPU for good at game pixels, on a page

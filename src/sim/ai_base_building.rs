@@ -951,7 +951,7 @@ pub(crate) fn choose_building(
     }
 }
 
-/// VERA improvement (docs/vera-ai.md): the war factory a house that plays
+/// VERA improvement (docs/en/vera-ai.md): the war factory a house that plays
 /// VERA AI plans as its next building, and the plan index it goes in at (the
 /// first node not standing, after node 0, the Construction Yard's). Each war
 /// factory builds the house's vehicles alongside the others, and each past

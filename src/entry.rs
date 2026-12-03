@@ -61,7 +61,7 @@ pub fn log_banner(log_path: Option<&Path>) {
     );
     // The build two games must share to play together. A release's
     // downloads.yml reads this line from its Linux program for latest.json,
-    // and the release's Linux test checks it (docs/Networking.md, "Build
+    // and the release's Linux test checks it (docs/en/Networking.md, "Build
     // check").
     log::info!(
         "Multiplayer build: {}",
@@ -332,7 +332,7 @@ pub fn finish(result: Result<RunEnd>) -> Result<i32> {
     {
         crate::app::restart::start_again(restart);
     }
-    // docs/spawn.md: a `-SPAWN` launch exits with its result's status.
+    // docs/en/spawn.md: a `-SPAWN` launch exits with its result's status.
     Ok(status)
 }
 

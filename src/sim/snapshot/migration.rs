@@ -22,7 +22,7 @@ const BRIDGE_DECK_AND_FLY_SPIN: u32 = 0xCADF_6067;
 // hook 0x0050114D). Older worlds hold none: their Houses convert with it
 // unset and keep their country's answer, as they played when saved.
 const HOUSE_DEGRADES: u32 = 0xD6C7_5D57;
-// The Firestorm ice chain (docs/ts-ice.md) stores its Scenario growth timer,
+// The Firestorm ice chain (docs/en/ts-ice.md) stores its Scenario growth timer,
 // its solidify list and each unit's ice-sinking flag. Older worlds ran no
 // ice: no timer, no cracks and no unit sinking through ice.
 const TS_ICE: u32 = 0xAFC7_F643;
@@ -35,11 +35,11 @@ const TERRAIN_DENT: u32 = 0x82C3_2EA4;
 const TS_LIMPETS: u32 = 0xF612_7DC1;
 // Tiberian Sun's BounceSound and ExpireSound: each saved AnimType's
 // references gain both names. Older worlds had neither, which reads as None
-// and plays nothing (docs/ts-anim-sounds.md).
+// and plays nothing (docs/en/ts-anim-sounds.md).
 const TS_ANIM_SOUNDS: u32 = 0x9441_E8D8;
 // Older writers stored neither Kratos inputs nor its infantry firing offsets.
 const KRATOS_FLH: u32 = 0x9F1B_D701;
-// Tiberian Sun webs (docs/ts-webs.md) store the frame an infantryman's web
+// Tiberian Sun webs (docs/en/ts-webs.md) store the frame an infantryman's web
 // runs out with a byte saying he was webbed, a warhead's web keys and an
 // infantry type's Struggle record. Older worlds hold none: no man was
 // webbed, end frame 0 has passed, no warhead webs and no type has Struggle
@@ -119,14 +119,14 @@ const SPARSE_BUILDING_FACTS: u32 = 0xE033_4F41;
 // older writer's saves convert with no field edits.
 const WORLD_MAP: u32 = 0xB3B9_9F82;
 // The next writer stores VERA's extra concurrent Lightning Storms
-// (`LightningStorm::more`, docs/lightning-storm-concurrency.md). Older worlds
+// (`LightningStorm::more`, docs/en/lightning-storm-concurrency.md). Older worlds
 // ran one storm: they convert with none extra, as they played when saved.
 const STORM_INSTANCES: u32 = 0xD745_1610;
 // NPatch #2972 stores each building's stamped sensor/disguise deposit in the
 // fog's sensor bookkeeping. Older worlds hold none: their arrays stamped
 // nothing at a built opening, exactly the state those worlds saved.
 const NPATCH_SENSOR_DEPOSIT: u32 = 0xC2DC_4080;
-// VERA AI stores the AI each House plays (docs/vera-ai.md). Older worlds hold
+// VERA AI stores the AI each House plays (docs/en/vera-ai.md). Older worlds hold
 // none: every House converts to Original AI, the AI those matches played.
 const VERA_AI_PROFILE: u32 = 0xE1C5_4EBA;
 
