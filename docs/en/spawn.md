@@ -85,7 +85,8 @@ agree.
            "sections":["General","NUKE"],"sections_more":0}],
  "settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,
              "ini_roots_stock":true,"mod":null,
-             "ini":{"VERA":{"Ares":"Auto","Kratos":"Auto","RA2Mode":"no","SuperweaponLimit":"0",
+             "ini":{"VERA":{"Ares":"Auto","Kratos":"Auto","NPatch":"Auto","Phobos":"Auto",
+                            "RA2Mode":"no","SuperweaponLimit":"0",
                             "TerrainDeformation":"no","WasmBudget":"0"}}},
  "mod_check":null}
 ```
@@ -121,7 +122,10 @@ agree.
   computers play [VERA AI](vera-ai.md)), the Ares setting as the digest
   counts it (`on` or `off` where the setting decides which game opens; `auto` for Auto and for a
   setting that opens the game Auto opens, such as Off without a mod), whether
-  `ares.mix` is mounted, `kratos: true` when the startup rules enable Kratos (omitted while off), whether the INI roots listed under `resources` and the theater suffix are
+  `ares.mix` is mounted, `kratos: true` when the startup rules enable Kratos,
+  `npatch: true` when any NPatch feature or fix plays and `npatch_fixes: true`
+  when its fix chains play, `phobos: true` when the startup rules play Phobos
+  (each omitted while off), whether the INI roots listed under `resources` and the theater suffix are
   all YR's (`ini_roots_stock`), `ra2: true` when [RA2 Mode](ra2-mode.md) is on (left out while
   off), and the mod (`title` and `version`, from its `mod.ini`, else its folder's
   name; `version` is empty without one). When a mod requires Ares or the game reads one of these INI roots
@@ -136,8 +140,9 @@ agree.
   `settings.automation_allowed: true`. The player-facing label is “Allow automation”.
   While the switch is off, the field is omitted.
   `settings.ini` lists the effective launch settings in VERA.INI form, including defaults.
-  The `[VERA]` keys are `Ares`, `Kratos`, `RA2Mode`, `TerrainDeformation`, `SuperweaponLimit`
-  and `WasmBudget`. A launcher can show a difference by section and key.
+  The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
+  `TerrainDeformation`, `SuperweaponLimit` and `WasmBudget`. A launcher can show
+  a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key
   pairs may be written. Ignore unknown pairs. Accept only single-line scalar strings in the
   format the game writes for that key, and assign each value through an INI writer. Probe

@@ -96,9 +96,10 @@ build check. A rollback restores that build's earlier selection and INI reading.
 Ares needs no build feature; the retired `ares` feature's `false` is kept only in the
 replay and save rules hash (`RuleSet::simulation_config_hash`).
 Whether Phobos plays is decided from the same rules, mode and map
-([the Phobos switch](phobos.md#the-phobos-switch)) and adds nothing to the
-digest, so players on one build reach the same answer; older builds are refused
-by the build check.
+([the Phobos switch](phobos.md#the-phobos-switch)); the rules parts name the answer
+and the player's launch setting (`settings.phobos`, `settings.ini.VERA.Phobos`), so
+two games of one build either agree or are refused for their rules. Older builds
+are refused by the build check.
 
 The rules agreement is one digest of the process's rules sources
 (`ProcessAssets::multiplayer_rules_digest`). With **No mod** selected, the
@@ -1211,6 +1212,15 @@ keeps the previous form. On and Off are compared through what the startup rules
 play; a map or mode that changes the answer is compared at the loaded match's
 start. A mixed room with a build that has no NPatch setting is refused by the
 build check, and a rollback reads its old data-only answer.
+
+Phobos follows the same rule, with its launch setting as well as its data answer.
+The rules part is `settings.phobos` (Phobos plays in the startup rules), and
+`settings.ini.VERA.Phobos` carries the VERA.INI value a launcher copies. The part
+leaves `settings.phobos` out while Phobos is off, as for a game that had no
+switch; the agreed INI always names the setting. The answer itself comes from the
+same rules, mode and map every player loads, so one build reaches one answer
+without a new start field. A mixed room with a build that has no Phobos setting
+is refused by the build check, and a rollback reads its old data-only answer.
 
 [RA2 Mode](ra2-mode.md) (`[VERA] RA2Mode=` or `-ra2`) is not a room rule either: each
 game reads it at start, and it adds its own words to the rules digest
