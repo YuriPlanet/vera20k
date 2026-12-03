@@ -19,6 +19,6 @@
     "CaptureManagerClass capture": "0x00467FF0",
     "CaptureManagerClass release": "0x004681E0"
   },
-  "command": "game.exe harness kept outside the checkout",
+  "replay_command": "python -m tools.ra2_ai_oracle.mind_control",
   "payload_sha256": "c84af8030baaf07ba5e1438acbcf95dbf095672d40717881adbe1a4f1fadfa9a"
 }

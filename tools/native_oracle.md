@@ -458,6 +458,35 @@ a shared helper fails no check whose native output is unchanged. The runner stil
 hashes the sources a producer declares in `source_paths` and refuses to compare or
 publish if one changed while it ran; it records nothing.
 
+### Original RA2 computer AI
+
+RA2 Mode's computer AI compares with the original Red Alert 2 `game.exe`, not
+`gamemd.exe`. `tools/ra2_ai_oracle/` runs it through `map_pe32_image` and
+`run_checked`, with its own loader (`emu.py`): set `VERA20K_RA2_GAME_EXE` to
+that `game.exe`. As with `gamemd.exe`, any copy is the same game and no hash
+of it is recorded. Producers that read retail data take Red Alert 2's
+`rules.ini` from `VERA20K_RA2_RULES_INI`, or extract it from the `RA2_DIR`
+installation's `ra2.mix` with the `asset` binary (`VERA20K_ASSET_BIN`).
+
+```sh
+VERA20K_RA2_GAME_EXE=/path/to/RA2/game.exe RA2_DIR=/path/to/YR \
+  python -m tools.ra2_ai_oracle.base_defense_choice --check
+```
+
+| Producer | Native entry | Rust test |
+| --- | --- | --- |
+| `base_defense_values` | `0x0045EAA0` | `ruleset::loading` `ra2_base_defense_values_*` |
+| `base_defense_choice` | `0x004F1190` | `ai_base_defense` `ra2_choices_match_native_execution` |
+| `enemy_search` | `0x004E8990` | `house_strategy` `ra2_center_distances_*`, `ra2_enemy_search_*` |
+| `cloak_site_key` | `0x004F03C0` | `ai_base_site` `ra2_cloak_generator_keys_sites_from_the_centre` |
+| `super_action` | `0x006BE010` | `super_actions` `ra2_iron_curtain_action_matches_native` |
+| `mind_control` | `0x00467FF0`, `0x004681E0` | `capture_manager` `ra2_capture_and_release_match_game_exe` |
+| `war_factory_exit` | `0x00449515`, `0x00706601` | `building_coordinate`, `nav_list` `ra2_*` |
+
+`python -m tools.ai_nearest_enemy_oracle` runs `gamemd.exe`'s enemy search
+with the three own-centre reads taken from the candidate: the search VERA's
+`AINearestEnemy=` implements, not the shipped one.
+
 ## Add a comparison
 
 Read native instructions for ordinary control flow and arithmetic. Execute native

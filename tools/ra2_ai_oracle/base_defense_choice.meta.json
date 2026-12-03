@@ -20,6 +20,6 @@
   "entry_points": {
     "AI_ChooseNextProduction": "0x004F1190"
   },
-  "command": "game.exe harness kept outside the checkout",
+  "replay_command": "python -m tools.ra2_ai_oracle.base_defense_choice",
   "payload_sha256": "d6780ac4dab9fa2d3a9fe5de6de108f8367ef236c3cfc894c6d4187d888c5f89"
 }
