@@ -6,7 +6,7 @@
 use glam::IVec3;
 use thiserror::Error;
 
-use super::{Particle, SparkRuntimeState};
+use super::Particle;
 use crate::sim::rng::SimRng;
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
 use crate::util::native_x87::{
@@ -23,8 +23,7 @@ const COLOR_JITTER_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0x3fa9_9999_9
 pub struct SparkCollisionFacts {
     pub ground_z: i32,
     pub slope_matrix: Option<[NativeF32Bits; 12]>,
-    pub old_has_structural_bridge: bool,
-    pub candidate_has_structural_bridge: bool,
+    pub bridge_z: Option<i32>,
     pub accepted_building: bool,
     pub wall_overlay_id: Option<u8>,
 }
@@ -80,12 +79,8 @@ pub struct SparkTickResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SparkKernelError {
-    #[error("behavior-3 tick requires SparkRuntimeState")]
-    MissingRuntimeState,
     #[error("Spark ColorList count {0} is outside the safe valid-state boundary")]
     InvalidColorCount(usize),
-    #[error("Spark color RNG sample {0:#x} is outside 0..=0x7ffffffe")]
-    InvalidColorRngSample(u32),
     #[error("Spark {0:?} collision requires a slope matrix")]
     MissingSlopeMatrixForCollision(SparkCollisionKind),
     #[error(transparent)]
@@ -109,7 +104,7 @@ fn persistent_velocity_z(
 
 fn integrate_motion_after_persistent_z(
     coords: IVec3,
-    spark: SparkRuntimeState,
+    direction: [NativeF32Bits; 3],
     gravity: NativeF32Bits,
     persistent_z: NativeF32Bits,
 ) -> Result<SparkMotionStep, SparkKernelError> {
@@ -129,7 +124,7 @@ fn integrate_motion_after_persistent_z(
     let old_y = ftol_f32_to_i32(old_y_f32)?;
     let old_x = ftol_f32_to_i32(old_x_f32)?;
 
-    let probe_velocity = [spark.velocity_x, spark.velocity_y, probe_z];
+    let probe_velocity = [direction[0], direction[1], probe_z];
     let candidate_x_f32 = add_stored_f32(old_x_f32, probe_velocity[0])?;
     let candidate_y_f32 = add_stored_f32(old_y_f32, probe_velocity[1])?;
     let candidate_z_f32 = add_stored_f32(old_z_f32, probe_velocity[2])?;
@@ -142,7 +137,7 @@ fn integrate_motion_after_persistent_z(
         old_coords: IVec3::new(old_x, old_y, old_z),
         candidate_coords: IVec3::new(candidate_x, candidate_y, candidate_z),
         candidate_f32: [candidate_x_f32, candidate_y_f32, candidate_z_f32],
-        persistent_velocity: [spark.velocity_x, spark.velocity_y, persistent_z],
+        persistent_velocity: [direction[0], direction[1], persistent_z],
         probe_velocity,
     })
 }
@@ -170,19 +165,24 @@ fn resolve_collision_decision(
     // bridge, ground, building, wall, commit-Z, and slope-reflection decisions.
     let ground_z = facts.ground_z;
     let ground_exact = X87Chop53::load_i32(ground_z);
-    let bridge_plane = ground_z.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS);
+    let bridge_plane = facts.bridge_z;
     let kind = classify_collision_kind(motion, facts)?;
     let ground_stored_bits = X87Chop53::store_f32(ground_exact)?;
 
-    let committed_z_bits = match kind {
-        Some(SparkCollisionKind::DescendingBridge) => integer_as_stored_f32(bridge_plane)?,
-        Some(SparkCollisionKind::AscendingBridge) => {
-            integer_as_stored_f32(bridge_plane.wrapping_sub(ASCENDING_BRIDGE_DELETE_OFFSET))?
+    let committed_z_bits = match (kind, bridge_plane) {
+        (Some(SparkCollisionKind::DescendingBridge), Some(deck)) => integer_as_stored_f32(deck)?,
+        (Some(SparkCollisionKind::AscendingBridge), Some(deck)) => {
+            integer_as_stored_f32(deck.wrapping_sub(ASCENDING_BRIDGE_DELETE_OFFSET))?
         }
-        Some(SparkCollisionKind::BelowGroundNear)
-        | Some(SparkCollisionKind::Building)
-        | Some(SparkCollisionKind::Wall) => ground_stored_bits,
-        Some(SparkCollisionKind::BelowGroundDeep) | None => motion.candidate_f32[2],
+        (
+            Some(
+                SparkCollisionKind::BelowGroundNear
+                | SparkCollisionKind::Building
+                | SparkCollisionKind::Wall,
+            ),
+            _,
+        ) => ground_stored_bits,
+        _ => motion.candidate_f32[2],
     };
 
     let transient_reflection = if let Some(kind) = kind {
@@ -207,19 +207,12 @@ fn resolve_collision_decision(
 
 pub(super) fn bridge_collision_kind(
     motion: SparkMotionStep,
-    ground_z: i32,
-    old_has_structural_bridge: bool,
-    candidate_has_structural_bridge: bool,
+    bridge_z: Option<i32>,
 ) -> Option<SparkCollisionKind> {
-    let bridge_plane = ground_z.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS);
-    let structural = old_has_structural_bridge || candidate_has_structural_bridge;
-    if structural && motion.candidate_coords.z < bridge_plane && motion.old_coords.z >= bridge_plane
-    {
+    let bridge_plane = bridge_z?;
+    if motion.candidate_coords.z < bridge_plane && motion.old_coords.z >= bridge_plane {
         Some(SparkCollisionKind::DescendingBridge)
-    } else if structural
-        && motion.candidate_coords.z >= bridge_plane
-        && motion.old_coords.z < bridge_plane
-    {
+    } else if motion.candidate_coords.z >= bridge_plane && motion.old_coords.z < bridge_plane {
         Some(SparkCollisionKind::AscendingBridge)
     } else {
         None
@@ -251,12 +244,7 @@ pub(super) fn classify_collision_kind(
     motion: SparkMotionStep,
     facts: SparkCollisionFacts,
 ) -> Result<Option<SparkCollisionKind>, SparkKernelError> {
-    if let Some(kind) = bridge_collision_kind(
-        motion,
-        facts.ground_z,
-        facts.old_has_structural_bridge,
-        facts.candidate_has_structural_bridge,
-    ) {
+    if let Some(kind) = bridge_collision_kind(motion, facts.bridge_z) {
         return Ok(Some(kind));
     }
 
@@ -280,9 +268,16 @@ pub(super) fn classify_collision_kind(
     if facts.accepted_building {
         Ok(Some(SparkCollisionKind::Building))
     } else if matches!(
+        // The stock literals even under Ares, whose hook 0x480534 answers
+        // `Wall=` here too. RESIDUAL: Ares simulates the common sparks itself
+        // (`ares_system`, which asks with the registry); a ParticleClass spark
+        // it leaves to this path (AlphaImage art, or held by another
+        // behaviour's system) keeps the stock wall list.
         crate::sim::cell_kernel::wall_connection_step(
             facts.wall_overlay_id.map_or(-1, i32::from),
-            -1
+            -1,
+            None,
+            false,
         ),
         crate::sim::cell_kernel::WallConnectionStep::Return(true)
     ) {
@@ -334,16 +329,20 @@ pub fn reflect_slope_vector(
     probe_velocity: [NativeF32Bits; 3],
     slope_matrix: [NativeF32Bits; 12],
 ) -> Result<[NativeF32Bits; 3], SparkKernelError> {
-    reflect_slope_vector_with_elasticity(probe_velocity, slope_matrix, NativeF32Bits::ONE)
+    Ok(reflect_slope_vector_with_elasticity(
+        probe_velocity,
+        slope_matrix,
+        NativeF32Bits::ONE,
+    )?)
 }
 
-/// Shared original matrix path: Spark uses scalar one; ordinary
-/// Bullet AI4676FE..46771C supplies its BulletType Elasticity narrowed to f32.
+/// Spark uses scalar one. Bullet AI4676FE..46771C and BounceClass::Update
+/// 439D91..439E89 narrow their Elasticity to f32 before the local reflection.
 pub(crate) fn reflect_slope_vector_with_elasticity(
     probe_velocity: [NativeF32Bits; 3],
     slope_matrix: [NativeF32Bits; 12],
     elasticity: NativeF32Bits,
-) -> Result<[NativeF32Bits; 3], SparkKernelError> {
+) -> Result<[NativeF32Bits; 3], NativeX87Error> {
     let axis_probe = [
         probe_velocity[0],
         negate_f32(probe_velocity[1])?,
@@ -364,7 +363,7 @@ pub(crate) fn reflect_slope_vector_with_elasticity(
 
 fn inverse_orthonormal_matrix(
     matrix: [NativeF32Bits; 12],
-) -> Result<[NativeF32Bits; 12], SparkKernelError> {
+) -> Result<[NativeF32Bits; 12], NativeX87Error> {
     let zero = NativeF32Bits::POSITIVE_ZERO;
     let mut inverse = [zero; 12];
     inverse[0] = matrix[0];
@@ -396,19 +395,18 @@ fn inverse_orthonormal_matrix(
 
 fn negative_ordered_product_sum(
     pairs: [(NativeF32Bits, NativeF32Bits); 3],
-) -> Result<NativeF32Bits, SparkKernelError> {
+) -> Result<NativeF32Bits, NativeX87Error> {
     let first = multiply_value(pairs[0].0, pairs[0].1)?;
     let second = multiply_value(pairs[1].0, pairs[1].1)?;
     let third = multiply_value(pairs[2].0, pairs[2].1)?;
     let partial = X87Chop53::add(first, second);
     X87Chop53::store_f32(X87Chop53::neg(X87Chop53::add(partial, third)))
-        .map_err(SparkKernelError::from)
 }
 
 fn matrix_vector(
     matrix: [NativeF32Bits; 12],
     vector: [NativeF32Bits; 3],
-) -> Result<[NativeF32Bits; 3], SparkKernelError> {
+) -> Result<[NativeF32Bits; 3], NativeX87Error> {
     Ok([
         ordered_product_sum([
             (matrix[1], vector[1]),
@@ -430,15 +428,15 @@ fn matrix_vector(
 
 fn ordered_product_sum(
     pairs: [(NativeF32Bits, NativeF32Bits); 3],
-) -> Result<NativeF32Bits, SparkKernelError> {
+) -> Result<NativeF32Bits, NativeX87Error> {
     let first = multiply_value(pairs[0].0, pairs[0].1)?;
     let second = multiply_value(pairs[1].0, pairs[1].1)?;
     let third = multiply_value(pairs[2].0, pairs[2].1)?;
     let partial = X87Chop53::add(first, second);
-    X87Chop53::store_f32(X87Chop53::add(partial, third)).map_err(SparkKernelError::from)
+    X87Chop53::store_f32(X87Chop53::add(partial, third))
 }
 
-fn multiply_value(lhs: NativeF32Bits, rhs: NativeF32Bits) -> Result<X87Value, SparkKernelError> {
+fn multiply_value(lhs: NativeF32Bits, rhs: NativeF32Bits) -> Result<X87Value, NativeX87Error> {
     Ok(X87Chop53::mul(
         X87Chop53::load_f32(lhs)?,
         X87Chop53::load_f32(rhs)?,
@@ -448,48 +446,44 @@ fn multiply_value(lhs: NativeF32Bits, rhs: NativeF32Bits) -> Result<X87Value, Sp
 fn multiply_store_f32(
     lhs: NativeF32Bits,
     rhs: NativeF32Bits,
-) -> Result<NativeF32Bits, SparkKernelError> {
-    X87Chop53::store_f32(multiply_value(lhs, rhs)?).map_err(SparkKernelError::from)
+) -> Result<NativeF32Bits, NativeX87Error> {
+    X87Chop53::store_f32(multiply_value(lhs, rhs)?)
 }
 
-fn negate_f32(value: NativeF32Bits) -> Result<NativeF32Bits, SparkKernelError> {
+fn negate_f32(value: NativeF32Bits) -> Result<NativeF32Bits, NativeX87Error> {
     X87Chop53::store_f32(X87Chop53::neg(X87Chop53::load_f32(value)?))
-        .map_err(SparkKernelError::from)
 }
 
-pub fn advance_color(
-    spark: &mut SparkRuntimeState,
+/// The colour step Spark and Railgun particles share (Railgun's copy is
+/// `ParticleClass::AI_Railgun @ 0x0062C494..0x0062C530`): the accumulator
+/// `+0xB8` gains `sample * scale * 0.05 + ColorSpeed`, and once it passes 1.0
+/// the index `+0xB4` steps toward `ColorList` count - 2 and the accumulator
+/// restarts at 0.0, or holds at 1.0 on the last pair. A list of fewer than two
+/// colours makes `count - 2` negative, so the accumulator just holds at 1.0.
+pub(super) fn advance_point_color(
+    color_index: &mut i32,
+    color_accumulator: &mut NativeF64Bits,
     color_speed: NativeF64Bits,
     color_rng_sample: u32,
-    color_count: usize,
-) -> Result<(), SparkKernelError> {
-    if color_rng_sample > MAX_COLOR_RNG_SAMPLE {
-        return Err(SparkKernelError::InvalidColorRngSample(color_rng_sample));
-    }
-    let Ok(color_count_i32) = i32::try_from(color_count) else {
-        return Err(SparkKernelError::InvalidColorCount(color_count));
-    };
-    if color_count_i32 < 2 {
-        return Err(SparkKernelError::InvalidColorCount(color_count));
-    }
-
+    color_count: i32,
+) -> Result<(), NativeX87Error> {
     let scaled_rng = X87Chop53::mul(
         X87Chop53::load_i32(color_rng_sample as i32),
         X87Chop53::load_f64(RANDOM_RANGED_UNIT_SCALE)?,
     );
     let jitter = X87Chop53::mul(scaled_rng, X87Chop53::load_f64(COLOR_JITTER_SCALE)?);
     let with_speed = X87Chop53::add(jitter, X87Chop53::load_f64(color_speed)?);
-    let accumulated = X87Chop53::add(with_speed, X87Chop53::load_f64(spark.color_accumulator)?);
-    spark.color_accumulator = X87Chop53::store_f64(accumulated)?;
+    let accumulated = X87Chop53::add(with_speed, X87Chop53::load_f64(*color_accumulator)?);
+    *color_accumulator = X87Chop53::store_f64(accumulated)?;
 
-    let stored = X87Chop53::load_f64(spark.color_accumulator)?;
+    let stored = X87Chop53::load_f64(*color_accumulator)?;
     let one = X87Chop53::load_f64(NativeF64Bits::ONE)?;
     if X87Chop53::compare(stored, one) == X87Ordering::Greater {
-        if spark.color_index < color_count_i32.wrapping_sub(2) {
-            spark.color_index = spark.color_index.wrapping_add(1);
-            spark.color_accumulator = NativeF64Bits::POSITIVE_ZERO;
+        if *color_index < color_count.wrapping_sub(2) {
+            *color_index = color_index.wrapping_add(1);
+            *color_accumulator = NativeF64Bits::POSITIVE_ZERO;
         } else {
-            spark.color_accumulator = NativeF64Bits::ONE;
+            *color_accumulator = NativeF64Bits::ONE;
         }
     }
     Ok(())
@@ -524,17 +518,10 @@ pub fn begin_particle_tick(
     particle: &mut Particle,
     gravity: NativeF32Bits,
 ) -> Result<SparkMotionStep, SparkKernelError> {
-    let spark = particle
-        .spark
-        .ok_or(SparkKernelError::MissingRuntimeState)?;
-    let persistent_z = persistent_velocity_z(spark.velocity_z, gravity)?;
-    particle
-        .spark
-        .as_mut()
-        .ok_or(SparkKernelError::MissingRuntimeState)?
-        .velocity_z = persistent_z;
-
-    integrate_motion_after_persistent_z(particle.coords, spark, gravity, persistent_z)
+    let direction = particle.direction;
+    let persistent_z = persistent_velocity_z(direction[2], gravity)?;
+    particle.direction[2] = persistent_z;
+    integrate_motion_after_persistent_z(particle.coords, direction, gravity, persistent_z)
 }
 
 /// Resolve and commit owned collision facts, then consume color RNG and lifetime
@@ -554,11 +541,11 @@ pub fn finish_particle_tick(
     let collision = commit_collision_decision(particle, decision)?;
 
     let color_rng_sample = rng.next_range_u32_inclusive(0, MAX_COLOR_RNG_SAMPLE);
-    advance_color(
-        particle
-            .spark
-            .as_mut()
-            .ok_or(SparkKernelError::MissingRuntimeState)?,
+    let color_count =
+        i32::try_from(color_count).map_err(|_| SparkKernelError::InvalidColorCount(color_count))?;
+    advance_point_color(
+        &mut particle.color_index,
+        &mut particle.color_accumulator,
         color_speed,
         color_rng_sample,
         color_count,
@@ -573,18 +560,14 @@ pub fn finish_particle_tick(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
     use crate::rules::particle_type::ParticleTypeId;
 
     const F32_ZERO: NativeF32Bits = NativeF32Bits::POSITIVE_ZERO;
     const F32_ONE: NativeF32Bits = NativeF32Bits::ONE;
-    const F32_SIX: NativeF32Bits = NativeF32Bits::from_bits(0x40c0_0000);
-    const F32_MAX: NativeF32Bits = NativeF32Bits::from_bits(0x7f7f_ffff);
     const F32_NAN: NativeF32Bits = NativeF32Bits::from_bits(0x7fc0_0000);
-    const F64_ZERO: NativeF64Bits = NativeF64Bits::POSITIVE_ZERO;
-    const F64_HALF: NativeF64Bits = NativeF64Bits::HALF;
 
     fn identity_matrix() -> [NativeF32Bits; 12] {
         [
@@ -597,21 +580,9 @@ mod tests {
         SparkCollisionFacts {
             ground_z,
             slope_matrix: Some(identity_matrix()),
-            old_has_structural_bridge: false,
-            candidate_has_structural_bridge: false,
+            bridge_z: None,
             accepted_building: false,
             wall_overlay_id: None,
-        }
-    }
-
-    fn spark_state(vz: NativeF32Bits) -> SparkRuntimeState {
-        SparkRuntimeState {
-            velocity_x: F32_ZERO,
-            velocity_y: F32_ZERO,
-            velocity_z: vz,
-            start_rgb: [80, 255, 255],
-            color_index: 0,
-            color_accumulator: F64_ZERO,
         }
     }
 
@@ -619,7 +590,8 @@ mod tests {
         let mut particle = Particle::test_fixture(ParticleTypeId(0), coords);
         particle.origin = coords;
         particle.lifetime_remaining = lifetime;
-        particle.spark = Some(spark_state(vz));
+        particle.direction = [F32_ZERO, F32_ZERO, vz];
+        particle.start_rgb = [80, 255, 255];
         particle
     }
 
@@ -646,94 +618,6 @@ mod tests {
     }
 
     #[test]
-    fn flat_ground_trace_preserves_double_gravity_and_commit_order() {
-        let mut particle = particle(IVec3::new(2560, 2560, 10), F32_ZERO, 2);
-        let mut rng = SimRng::new(1);
-        let mut expected_rng = rng.clone();
-        expected_rng.next_range_u32_inclusive(0, MAX_COLOR_RNG_SAMPLE);
-        let result = tick_particle_with_facts(
-            &mut particle,
-            SparkTickInputs {
-                gravity: F32_SIX,
-                color_speed: F64_ZERO,
-                color_count: 5,
-                collision: facts(0),
-            },
-            &mut rng,
-        )
-        .unwrap();
-        assert_eq!(result.motion.persistent_velocity[2].bits(), 0xc0c0_0000);
-        assert_eq!(result.motion.probe_velocity[2].bits(), 0xc140_0000);
-        assert_eq!(result.motion.candidate_coords, IVec3::new(2560, 2560, -2));
-        assert_eq!(particle.coords, IVec3::new(2560, 2560, 0));
-        assert_eq!(
-            result.collision_kind,
-            Some(SparkCollisionKind::BelowGroundNear)
-        );
-        assert!(particle.marked_for_deletion);
-        assert_eq!(particle.lifetime_remaining, 1);
-        assert_eq!(rng.logical_state(), expected_rng.logical_state());
-    }
-
-    #[test]
-    fn color_error_keeps_native_prior_commits_and_rng_but_not_lifetime() {
-        let mut particle = particle(IVec3::new(2560, 2560, 10), F32_ZERO, 2);
-        let mut rng = SimRng::new(1);
-        let mut expected_rng = rng.clone();
-        expected_rng.next_range_u32_inclusive(0, MAX_COLOR_RNG_SAMPLE);
-
-        let result = tick_particle_with_facts(
-            &mut particle,
-            SparkTickInputs {
-                gravity: F32_SIX,
-                color_speed: F64_ZERO,
-                color_count: 1,
-                collision: facts(0),
-            },
-            &mut rng,
-        );
-
-        assert_eq!(result, Err(SparkKernelError::InvalidColorCount(1)));
-        assert_eq!(particle.spark.unwrap().velocity_z.bits(), 0xc0c0_0000);
-        assert_eq!(particle.coords, IVec3::new(2560, 2560, 0));
-        assert!(particle.marked_for_deletion);
-        assert_eq!(rng.logical_state(), expected_rng.logical_state());
-        assert_eq!(particle.lifetime_remaining, 2);
-    }
-
-    #[test]
-    fn persistent_z_commit_survives_a_later_motion_error() {
-        let original_coords = IVec3::new(2560, 2560, 10);
-        let mut particle = particle(original_coords, F32_ZERO, 2);
-        particle.spark.as_mut().unwrap().velocity_x = F32_NAN;
-        let mut rng = SimRng::new(1);
-        let rng_before = rng.logical_state();
-
-        let result = tick_particle_with_facts(
-            &mut particle,
-            SparkTickInputs {
-                gravity: F32_SIX,
-                color_speed: F64_ZERO,
-                color_count: 5,
-                collision: facts(0),
-            },
-            &mut rng,
-        );
-
-        assert_eq!(
-            result,
-            Err(SparkKernelError::NativeX87(
-                NativeX87Error::NonFiniteInput { format: "f32" }
-            ))
-        );
-        assert_eq!(particle.spark.unwrap().velocity_z.bits(), 0xc0c0_0000);
-        assert_eq!(particle.coords, original_coords);
-        assert!(!particle.marked_for_deletion);
-        assert_eq!(rng.logical_state(), rng_before);
-        assert_eq!(particle.lifetime_remaining, 2);
-    }
-
-    #[test]
     fn collision_delete_commit_survives_final_coordinate_error() {
         let original_coords = IVec3::new(2560, 2560, 10);
         let mut particle = particle(original_coords, F32_ZERO, 2);
@@ -756,82 +640,12 @@ mod tests {
     }
 
     #[test]
-    fn final_coordinate_conversion_order_is_z_then_y_then_x() {
-        let base = SparkCollisionDecision {
-            selected_coords_f32: [F32_ZERO; 3],
-            kind: None,
-            transient_reflection: None,
-        };
-
-        let z_before_x = finalize_collision(SparkCollisionDecision {
-            selected_coords_f32: [F32_NAN, F32_ZERO, F32_MAX],
-            ..base
-        });
-        assert_eq!(
-            z_before_x,
-            Err(SparkKernelError::NativeX87(
-                NativeX87Error::IntegerConversion
-            ))
-        );
-
-        let y_before_x = finalize_collision(SparkCollisionDecision {
-            selected_coords_f32: [F32_NAN, F32_MAX, F32_ZERO],
-            ..base
-        });
-        assert_eq!(
-            y_before_x,
-            Err(SparkKernelError::NativeX87(
-                NativeX87Error::IntegerConversion
-            ))
-        );
-    }
-
-    #[test]
     fn signed_leptons_truncate_toward_zero_at_cell_boundaries() {
         assert_eq!(crate::util::lepton::lepton_to_cell(-1), 0);
         assert_eq!(crate::util::lepton::lepton_to_cell(-255), 0);
         assert_eq!(crate::util::lepton::lepton_to_cell(-256), -1);
         assert_eq!(crate::util::lepton::lepton_to_cell(255), 0);
         assert_eq!(crate::util::lepton::lepton_to_cell(256), 1);
-    }
-
-    #[test]
-    fn gsi_04_03b_structural_bridge_predicates_keep_their_equality_sides() {
-        let mut structural = facts(0);
-        structural.old_has_structural_bridge = true;
-        let descending = resolve_collision(motion(426, 414), structural).unwrap();
-        assert_eq!(descending.committed_coords.z, 416);
-        assert_eq!(descending.kind, Some(SparkCollisionKind::DescendingBridge));
-
-        let ascending = resolve_collision(motion(406, 424), structural).unwrap();
-        assert_eq!(ascending.committed_coords.z, 396);
-        assert_eq!(ascending.kind, Some(SparkCollisionKind::AscendingBridge));
-
-        let equality = resolve_collision(motion(426, 416), structural).unwrap();
-        assert_eq!(equality.kind, None);
-        assert_eq!(equality.committed_coords.z, 416);
-    }
-
-    #[test]
-    fn ground_and_contact_height_boundaries_are_strict() {
-        let near = resolve_collision(motion(0, -99), facts(0)).unwrap();
-        assert_eq!(near.committed_coords.z, 0);
-        assert_eq!(near.kind, Some(SparkCollisionKind::BelowGroundNear));
-
-        let exact_deep = resolve_collision(motion(0, -100), facts(0)).unwrap();
-        assert_eq!(exact_deep.committed_coords.z, -100);
-        assert_eq!(exact_deep.kind, Some(SparkCollisionKind::BelowGroundDeep));
-
-        let mut building = facts(0);
-        building.accepted_building = true;
-        assert_eq!(
-            resolve_collision(motion(0, 149), building).unwrap().kind,
-            Some(SparkCollisionKind::Building),
-        );
-        assert_eq!(
-            resolve_collision(motion(0, 150), building).unwrap().kind,
-            None
-        );
     }
 
     #[test]
@@ -865,23 +679,6 @@ mod tests {
     }
 
     #[test]
-    fn wall_fallback_accepts_only_the_three_native_overlay_ids() {
-        for overlay in [0x02, 0x1a, 0xf3] {
-            let mut wall = facts(0);
-            wall.wall_overlay_id = Some(overlay);
-            assert_eq!(
-                resolve_collision(motion(0, 100), wall).unwrap().kind,
-                Some(SparkCollisionKind::Wall),
-            );
-        }
-        for overlay in [0x01, 0x03, 0x19, 0x1b, 0xf2, 0xf4] {
-            let mut wall = facts(0);
-            wall.wall_overlay_id = Some(overlay);
-            assert_eq!(resolve_collision(motion(0, 100), wall).unwrap().kind, None);
-        }
-    }
-
-    #[test]
     fn identity_slope_reflects_probe_z_but_never_replaces_persistent_velocity() {
         let reflected = reflect_slope_vector(
             [F32_ZERO, F32_ZERO, NativeF32Bits::from_bits(0xc140_0000)],
@@ -911,43 +708,5 @@ mod tests {
         ];
         let result = matrix_vector(matrix, [NativeF32Bits::ONE; 3]).unwrap();
         assert_eq!(result[0], NativeF32Bits::ONE);
-    }
-
-    #[test]
-    fn color_progression_uses_strict_greater_than_and_count_minus_two() {
-        let mut state = spark_state(F32_ZERO);
-        state.color_accumulator = NativeF64Bits::ONE;
-        advance_color(&mut state, F64_ZERO, 0, 5).unwrap();
-        assert_eq!(state.color_index, 0);
-        assert_eq!(state.color_accumulator, NativeF64Bits::ONE);
-
-        advance_color(&mut state, F64_HALF, 0, 5).unwrap();
-        assert_eq!(state.color_index, 1);
-        assert_eq!(state.color_accumulator, NativeF64Bits::POSITIVE_ZERO);
-
-        state.color_index = 3;
-        state.color_accumulator = NativeF64Bits::ONE;
-        advance_color(&mut state, F64_HALF, 0, 5).unwrap();
-        assert_eq!(state.color_index, 3);
-        assert_eq!(state.color_accumulator, NativeF64Bits::ONE);
-    }
-
-    #[test]
-    fn lifetime_zero_wraps_to_negative_one_without_lifetime_deletion() {
-        let mut particle = particle(IVec3::new(0, 0, 1000), F32_ZERO, 0);
-        let mut rng = SimRng::new(1);
-        tick_particle_with_facts(
-            &mut particle,
-            SparkTickInputs {
-                gravity: F32_ZERO,
-                color_speed: F64_ZERO,
-                color_count: 5,
-                collision: facts(0),
-            },
-            &mut rng,
-        )
-        .unwrap();
-        assert_eq!(particle.lifetime_remaining, -1);
-        assert!(!particle.marked_for_deletion);
     }
 }

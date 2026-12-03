@@ -6,9 +6,10 @@ lang: en
 
 # Optional Phobos Shields
 
-Build with `--features phobos` to register `[ShieldTypes]`, bind a techno with
-`ShieldType=`, and read the warhead-side `Shield.*` overrides. Default builds
-have no shield state and keep gamemd's receiver untouched.
+This Phobos feature is not ported yet, so no build has it. Once ported, it will
+register `[ShieldTypes]`, bind a techno with `ShieldType=`, and read the
+warhead-side `Shield.*` overrides. Default builds have no shield state and keep
+gamemd's receiver untouched.
 
 ```ini
 [ShieldTypes]

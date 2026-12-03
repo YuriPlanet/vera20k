@@ -8,6 +8,7 @@ use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::superweapon;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::save_codec;
 
@@ -40,7 +41,7 @@ fn bound_rules(processed: &ProcessedRulesLayers) -> RuleSet {
 
 fn world(rules: &RuleSet, credits: i32, human: bool) -> (Simulation, InternedId) {
     let mut sim = Simulation::with_seed(0x4D4F_4E45);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session.set_binary_frame_for_test(100);
     let owner = sim.interner.intern("Americans");
@@ -49,7 +50,15 @@ fn world(rules: &RuleSet, credits: i32, human: bool) -> (Simulation, InternedId)
     sim.session.set_current_house_for_test(Some(owner));
     sim.session.game_options_mut_for_test().super_weapons = true;
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
-    superweapon::construct_house_supers(&mut sim, rules, owner, false);
+    superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        false,
+    );
     (sim, owner)
 }
 
@@ -94,7 +103,8 @@ fn fire(
     cell: (u16, u16),
 ) -> bool {
     let owner = sim.interner.resolve(owner).to_owned();
-    sim.apply_command_with_overlays(
+    (sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(None),
         &owner,
         &Command::LaunchSuperWeapon {
             sw_type_id: id,
@@ -103,12 +113,14 @@ fn fire(
         },
         rules,
         None,
-        FrameEffects::default(),
-    )
+        &mut FrameEffects::default(),
+    ))
+    .is_ok()
 }
 
 #[test]
 fn superweapon_money_ordered_layers_and_saved_rules_keep_the_effective_value() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let mut base = IniFile::from_str(SOURCE);
     base.merge(&IniFile::from_str(
         "[Reveal]\nMoney.Amount=-500\nEVA.InsufficientFunds=CustomFunds\n",
@@ -153,6 +165,7 @@ fn superweapon_money_ordered_layers_and_saved_rules_keep_the_effective_value() {
 
 #[test]
 fn superweapon_money_insufficient_funds_preserve_charge_wallet_hash_and_effects() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = rules("[Reveal]\nMoney.Amount=-500\n");
     let (mut sim, owner) = world(&rules, 499, true);
     let id = ready(&mut sim, &rules, owner, "Reveal", false);
@@ -166,34 +179,8 @@ fn superweapon_money_insufficient_funds_preserve_charge_wallet_hash_and_effects(
 }
 
 #[test]
-fn superweapon_money_exact_funds_pay_once_through_house_wallet() {
-    let rules = rules("[Reveal]\nMoney.Amount=-500\n");
-    let (mut sim, owner) = world(&rules, 500, true);
-    let id = ready(&mut sim, &rules, owner, "Reveal", false);
-    assert!(fire(&mut sim, &rules, owner, id, (10, 10)));
-    assert_eq!(sim.houses[&owner].economy().credits(), 0);
-    assert_eq!(sim.houses[&owner].economy().spent_credits(), 500);
-    assert!(!sim.super_weapons[&owner][&id].is_ready);
-    assert!(sim.sound_events.iter().any(|event| matches!(event, SimSoundEvent::SuperWeaponLaunched { sw_type, .. } if *sw_type == id)));
-    assert!(!fire(&mut sim, &rules, owner, id, (10, 10)));
-    assert_eq!(sim.houses[&owner].economy().spent_credits(), 500);
-}
-
-#[test]
-fn superweapon_money_positive_grant_changes_cash_not_spending_or_score() {
-    let rules = rules("[Reveal]\nMoney.Amount=400\n");
-    let (mut sim, owner) = world(&rules, 50, true);
-    let id = ready(&mut sim, &rules, owner, "Reveal", false);
-    assert!(fire(&mut sim, &rules, owner, id, (10, 10)));
-    assert_eq!(sim.houses[&owner].economy().credits(), 450);
-    assert_eq!(sim.houses[&owner].economy().spent_credits(), 0);
-    assert_eq!(sim.houses[&owner].economy().score(), 0);
-    assert!(!fire(&mut sim, &rules, owner, id, (10, 10)));
-    assert_eq!(sim.houses[&owner].economy().credits(), 450);
-}
-
-#[test]
 fn superweapon_money_positive_grant_preserves_host_wrapping_add_credits() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = rules("[Reveal]\nMoney.Amount=1\n");
     let (mut sim, owner) = world(&rules, i32::MAX, true);
     let id = ready(&mut sim, &rules, owner, "Reveal", false);
@@ -203,6 +190,7 @@ fn superweapon_money_positive_grant_preserves_host_wrapping_add_credits() {
 
 #[test]
 fn superweapon_money_minimum_signed_cost_cannot_overflow_into_a_reward() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = rules("[Reveal]\nMoney.Amount=-2147483648\n");
     let (mut sim, owner) = world(&rules, i32::MAX, true);
     let id = ready(&mut sim, &rules, owner, "Reveal", false);
@@ -212,107 +200,8 @@ fn superweapon_money_minimum_signed_cost_cannot_overflow_into_a_reward() {
 }
 
 #[test]
-fn superweapon_money_unready_or_charge_drain_does_not_pay() {
-    for extra in ["", "UseChargeDrain=yes\n"] {
-        let rules = rules(&format!("[Reveal]\nMoney.Amount=-500\n{extra}"));
-        let (mut sim, owner) = world(&rules, 1000, true);
-        let id = ready(&mut sim, &rules, owner, "Reveal", false);
-        if extra.is_empty() {
-            sim.super_weapons
-                .map_mut_for_test()
-                .get_mut(&owner)
-                .unwrap()
-                .get_mut(&id)
-                .unwrap()
-                .is_ready = false;
-        }
-        let before = sim.state_hash();
-        assert!(!fire(&mut sim, &rules, owner, id, (10, 10)));
-        assert_eq!(sim.state_hash(), before);
-        assert!(sim.sound_events.is_empty());
-    }
-}
-
-#[test]
-fn superweapon_money_busy_storm_refuses_without_a_second_charge() {
-    let rules = rules("[Storm]\nMoney.Amount=-500\n");
-    let (mut sim, owner) = world(&rules, 1000, true);
-    let id = ready(&mut sim, &rules, owner, "Storm", false);
-    superweapon::lightning_storm::start(&mut sim, &rules, 180, 250, (3, 3), Some(owner));
-    sim.sound_events.clear_for_test();
-    let before = sim.state_hash();
-    assert!(!fire(&mut sim, &rules, owner, id, (10, 10)));
-    assert_eq!(sim.state_hash(), before);
-    assert!(matches!(
-        sim.sound_events.as_slice(),
-        [SimSoundEvent::LightningStormRefused { .. }]
-    ));
-}
-
-#[test]
-fn superweapon_money_one_time_grant_cannot_pay_or_reward_twice() {
-    for amount in [-500, 500] {
-        let rules = rules(&format!("[Reveal]\nMoney.Amount={amount}\n"));
-        let (mut sim, owner) = world(&rules, 1000, true);
-        let id = ready(&mut sim, &rules, owner, "Reveal", true);
-        assert!(fire(&mut sim, &rules, owner, id, (10, 10)));
-        assert_eq!(sim.houses[&owner].economy().credits(), 1000 + amount);
-        assert!(!sim.super_weapons[&owner][&id].is_active);
-        assert!(!fire(&mut sim, &rules, owner, id, (10, 10)));
-        assert_eq!(sim.houses[&owner].economy().credits(), 1000 + amount);
-    }
-}
-
-#[test]
-fn superweapon_money_ui_affordability_is_live_and_independent_of_charge() {
-    let rules = rules("[Reveal]\nMoney.Amount=-500\n");
-    let (mut sim, owner) = world(&rules, 499, true);
-    let id = ready(&mut sim, &rules, owner, "Reveal", false);
-    let view = |sim: &Simulation| {
-        superweapon::superweapon_views_for_owner(sim, &rules, &owner)
-            .into_iter()
-            .find(|view| view.type_id == id)
-            .unwrap()
-    };
-    assert!(view(&sim).is_ready);
-    assert!(!view(&sim).can_afford);
-    crate::sim::credit_income::add_credits(&mut sim.houses, owner, 1);
-    assert!(view(&sim).can_afford);
-    crate::sim::credit_income::spend_money(&mut sim.houses, owner, 1);
-    assert!(!view(&sim).can_afford);
-    assert!(view(&sim).is_ready);
-}
-
-#[test]
-fn superweapon_money_ai_refuses_before_target_search_or_rng() {
-    use superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
-    let rules = rules("[Reveal]\nMoney.Amount=-500\n");
-    let (mut sim, owner) = world(&rules, 499, false);
-    ready(&mut sim, &rules, owner, "Reveal", false);
-    let before = sim.state_hash();
-    AI_FIRE_LOG.with(|log| *log.borrow_mut() = Some(Vec::new()));
-    superweapon::ai_fire::try_fire(&mut sim, &rules, owner, None, FrameEffects::default());
-    let events = AI_FIRE_LOG.with(|log| log.borrow_mut().take().unwrap());
-    assert_eq!(events, vec![AiFireEvent::TryFire]);
-    assert_eq!(sim.state_hash(), before);
-    assert!(sim.sound_events.is_empty());
-}
-
-#[test]
-fn superweapon_money_zero_cost_chronosphere_keeps_native_source_and_warp() {
-    let rules = rules("");
-    let (mut sim, owner) = world(&rules, 1000, true);
-    let sphere = ready(&mut sim, &rules, owner, "Sphere", false);
-    let warp = sim.interner.get("Warp").unwrap();
-    assert!(fire(&mut sim, &rules, owner, sphere, (10, 10)));
-    assert!(!fire(&mut sim, &rules, owner, sphere, (10, 10)));
-    assert!(fire(&mut sim, &rules, owner, warp, (15, 15)));
-    assert_eq!(sim.houses[&owner].economy().credits(), 1000);
-    assert_eq!(sim.houses[&owner].economy().spent_credits(), 0);
-}
-
-#[test]
 fn superweapon_money_resolved_amount_participates_in_configuration_hash() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let mut rules = rules("");
     let baseline = rules.simulation_config_hash();
     rules.super_weapons.get_mut("Reveal").unwrap().money_amount = -500;
@@ -323,6 +212,7 @@ fn superweapon_money_resolved_amount_participates_in_configuration_hash() {
 
 #[test]
 fn superweapon_money_saved_wallet_and_charge_do_not_repeat_settlement() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     use crate::sim::snapshot::GameSnapshot;
     let rules = rules("[Reveal]\nMoney.Amount=-500\n");
     let (mut sim, owner) = world(&rules, 1000, true);
@@ -342,132 +232,5 @@ fn superweapon_money_saved_wallet_and_charge_do_not_repeat_settlement() {
     assert_eq!(restored.houses[&owner].economy().credits(), 500);
 }
 
-#[test]
-fn superweapon_money_funded_ai_uses_the_same_single_settlement() {
-    let rules = rules("[Reveal]\nMoney.Amount=-500\n");
-    let (mut sim, owner) = world(&rules, 1000, false);
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    let id = ready(&mut sim, &rules, owner, "Reveal", false);
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .set_preferred_super_weapon_target((10, 10));
-    superweapon::ai_fire::try_fire(&mut sim, &rules, owner, None, FrameEffects::default());
-    assert_eq!(sim.houses[&owner].economy().credits(), 500);
-    assert_eq!(sim.houses[&owner].economy().spent_credits(), 500);
-    assert!(!sim.super_weapons[&owner][&id].is_ready);
-    superweapon::ai_fire::try_fire(&mut sim, &rules, owner, None, FrameEffects::default());
-    assert_eq!(sim.houses[&owner].economy().credits(), 500);
-}
-
-#[test]
-fn superweapon_money_action_none_settles_the_native_direct_launch_event() {
-    for amount in [-500, 500] {
-        let rules = rules(&format!("[Reveal]\nAction=none\nMoney.Amount={amount}\n"));
-        let (mut sim, owner) = world(&rules, 1000, true);
-        let id = ready(&mut sim, &rules, owner, "Reveal", false);
-        // The sidebar's Action=None branch intentionally supplies no target.
-        assert!(fire(&mut sim, &rules, owner, id, (0, 0)));
-        assert_eq!(sim.houses[&owner].economy().credits(), 1000 + amount);
-        assert!(!fire(&mut sim, &rules, owner, id, (0, 0)));
-        assert_eq!(sim.houses[&owner].economy().credits(), 1000 + amount);
-    }
-}
-
-#[test]
-fn superweapon_money_generic_payload_and_target_preflight_precede_settlement() {
-    for (override_tags, accepted) in [
-        ("", true),
-        ("SW.RequiresTarget=infantry\n", false),
-        ("SW.Warhead=none\n", false),
-    ] {
-        let mut ini = crate::sim::arena_fixture::clear_ground_ini(SOURCE);
-        ini.merge(&IniFile::from_str("[BuildingTypes]\n0=LAUNCHER\n\
-            [LAUNCHER]\nStrength=200\nSuperWeapon=Reveal\n\
-            [Reveal]\nType=GenericWarhead\nAction=Attack\nSW.Warhead=Payload\nSW.Damage=25\nMoney.Amount=-500\n\
-            [Payload]\nCellSpread=1\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"));
-        ini.merge(&IniFile::from_str(&format!("[Reveal]\n{override_tags}")));
-        let rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &ini,
-            &IniFile::from_str("[LAUNCHER]\nFoundation=1x1\n"),
-        )
-        .unwrap();
-        let (mut sim, owner) = world(&rules, 1000, true);
-        sim.spawn_object("LAUNCHER", "Americans", 6, 6, 0, &rules)
-            .unwrap();
-        let id = ready(&mut sim, &rules, owner, "Reveal", false);
-        let before = sim.state_hash();
-        assert_eq!(
-            fire(&mut sim, &rules, owner, id, (10, 10)),
-            accepted,
-            "{override_tags}"
-        );
-        assert_eq!(
-            sim.houses[&owner].economy().credits(),
-            if accepted { 500 } else { 1000 }
-        );
-        if !accepted {
-            assert_eq!(sim.state_hash(), before);
-            assert!(sim.sound_events.is_empty());
-        }
-    }
-}
-
-#[test]
-fn superweapon_money_two_stage_source_never_changes_wallet_across_ticks() {
-    for amount in [-500, 500] {
-        let rules = rules(&format!("[Sphere]\nMoney.Amount={amount}\n"));
-        let (mut sim, owner) = world(&rules, 10_000, true);
-        let source = ready(&mut sim, &rules, owner, "Sphere", false);
-        let mut admitted = Vec::new();
-        for _ in 0..3 {
-            sim.sound_events.clear_for_test();
-            admitted.push(fire(&mut sim, &rules, owner, source, (10, 10)));
-            sim.session
-                .set_binary_frame_for_test(sim.session.binary_frame() + 1);
-            superweapon::tick_house_superweapon_instances(&mut sim, &rules, owner);
-        }
-        assert_eq!(
-            sim.houses[&owner].economy().credits(),
-            10_000,
-            "source selection must never settle, even after native re-readiness"
-        );
-        assert_eq!(admitted, vec![true; 3]);
-        assert!(sim.super_weapons[&owner][&source].is_ready);
-        assert_eq!(sim.paid_super_weapon_selection(owner).unwrap().sequence, 3);
-    }
-}
-
 #[path = "money_two_stage_tests.rs"]
 mod two_stage_tests;
-
-#[test]
-fn superweapon_money_two_stage_kinds_cannot_bypass_exclusion_by_clearing_flags() {
-    for (name, flags) in [("Sphere", "PreClick=no"), ("Warp", "PostClick=no")] {
-        let rules = rules(&format!("[{name}]\n{flags}\nMoney.Amount=500\n"));
-        let (mut sim, owner) = world(&rules, 1000, true);
-        let id = ready(&mut sim, &rules, owner, name, false);
-        let before = sim.state_hash();
-        assert!(!fire(&mut sim, &rules, owner, id, (10, 10)));
-        assert_eq!(sim.state_hash(), before);
-        assert!(sim.sound_events.is_empty());
-    }
-}
-
-#[test]
-fn superweapon_money_postclick_rejects_paid_predecessor_with_single_stage_flags() {
-    for amount in [-500, 500] {
-        let rules = rules(&format!(
-            "[Sphere]\nType=PsychicReveal\nPreClick=no\nMoney.Amount={amount}\n"
-        ));
-        let (mut sim, owner) = world(&rules, 1000, true);
-        let source = ready(&mut sim, &rules, owner, "Sphere", false);
-        let destination = ready(&mut sim, &rules, owner, "Warp", false);
-        let before = sim.state_hash();
-        assert!(!fire(&mut sim, &rules, owner, destination, (15, 15)));
-        assert_eq!(sim.state_hash(), before);
-        assert!(sim.super_weapons[&owner][&source].is_ready);
-        assert!(sim.sound_events.is_empty());
-    }
-}

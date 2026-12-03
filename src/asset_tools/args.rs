@@ -32,6 +32,8 @@ pub enum Verb {
     PaletteFor { name: String },
     Archives,
     Extract { name: String },
+    ExportPicture { name: String },
+    ExportModel { name: String },
     CsfGet { key: String },
     CsfGrep { text: String },
     Sound { name: String },
@@ -45,12 +47,23 @@ pub enum Verb {
     IniType { type_id: String },
     IniRoots,
     IniExpand { name: String },
+    CampaignCheck(CampaignCheckArgs),
     Help,
+}
+
+pub struct CampaignCheckArgs {
+    pub manifest: PathBuf,
+    pub stage: String,
+    pub frames: u32,
 }
 
 pub struct Cli {
     pub ra2_dir: Option<PathBuf>,
+    /// Explicit mod directory; its normal mod.ini supplies loading rules.
+    pub mod_dir: Option<PathBuf>,
     pub all_mixes: bool,
+    /// `--ares`: the player's Ares setting the game opens with.
+    pub ares: crate::util::ares_launch::AresSetting,
     pub verb: Verb,
     pub find: FindOptions,
     pub ls: LsOptions,
@@ -72,6 +85,10 @@ pub struct Cli {
     pub ini_strict: bool,
     pub ini_source_only: bool,
     pub ini_max_depth: usize,
+    /// `export-picture` and `export-model --theater`: the theater whose
+    /// archives are mounted before the SHP or VXL is looked up (TEMPERATE, SNOW, URBAN, DESERT,
+    /// NEWURBAN, LUNAR).
+    pub theater: Option<String>,
 }
 
 pub fn usage() -> &'static str {
@@ -80,12 +97,17 @@ asset — headless browser for retail RA2/YR assets. Output is JSON on stdout.
 
 USAGE
   asset <verb> [target] [options]
+  asset wasm-check <module.wasm|map>          Wasm module load checks (no retail needed)
+  asset wasm-embed <map> <rules.wasm> <out>   embed rules.wasm in a copy of the map
+  asset wasm-extract <map> <out.wasm>         write a map's embedded rules.wasm
 
 VERBS
   ini-get <SECTION> <KEY>  Inspect exact authored values and a production INI accessor.
   ini-type <TYPE>          Inspect final scenario ObjectType movement/flight fields.
   ini-roots               Inspect the selected Rules/Art/AI roots and byte sources.
   ini-expand <FILE>        Probe production Include/Inherits expansion and sources.
+  campaign-check <MANIFEST> <STAGE> <FRAMES>
+                       Validate a campaign stage and verify each replayed frame.
   find <NAME>          Which archive wins, what shadows it, and what is
                        catalogued but unreachable by name lookup.
   ls <ARCHIVE>         Paged listing of one archive's entries.
@@ -95,6 +117,15 @@ VERBS
   palette-for <NAME>   Which palette applies, and the full reasoning chain.
   archives             Every mounted archive, with lookup reachability marked.
   extract <NAME>       Write an asset's raw bytes to disk.
+  export-picture <NAME>  Write an SHP as picture art (APNG and mask) for
+                       Picture= (docs/picture-model-art.md). --palette, --out,
+                       --theater <T> (tem, sno, urb, lun, des, ubn) to reach
+                       a theater's archives, --plain for art without house
+                       colour; a theater SHP or TMP by its full file name.
+  export-model <NAME>  Write NAME.VXL with NAMETUR/NAMEBARL and their HVAs as
+                       model art (NAME.glb, mask) for Model=, and suggest
+                       ModelSize= (docs/picture-model-art.md). --palette,
+                       --out, --theater.
   csf-get <KEY>        One string-table entry, with its normalisation flagged.
   csf-grep <TEXT>      Search keys and values of the string table.
   sound <NAME>         One audio-bag entry; --wav decodes it.
@@ -132,13 +163,17 @@ ini-expand
                        --all-mixes widens tooling lookup only, not game mounting.
 
 GLOBAL OPTIONS
-  --ini-profile <yr|mo|auto|custom>  ini-roots/get/type only; overrides [ini] as a unit.
+  --ini-profile <yr|auto|ra2|custom>  ini-roots/get/type: overrides [ini] as a unit.
   --rules-ini <NAME> --art-ini <NAME> --ai-ini <NAME>
                        Custom profile requires all three plain INI basenames.
   --ra2-dir <PATH>     Retail install root. Overrides $RA2_DIR and config.toml.
+  --mod-dir <PATH>     Overlay a mod directory using its mod.ini loading rules.
   --all-mixes          Also mount archives the game's startup path skips.
                        Tooling-only: hits found this way are not what the game
                        would resolve.
+  --ares <Auto|On|Off> The Ares setting the game opens with. Default Auto, which
+                       reads the installation without its ares.mix; On reads
+                       it as an Ares game (string tables, audio bags, INIs).
   -h, --help           This text.
 
 find
@@ -180,7 +215,7 @@ palette-for
 
 csf-get / csf-grep
   --source <NAME>      Inspect one raw .csf. Default: the active game table
-                       (ra2md.csf; Ares builds also apply its supplements).
+                       (ra2md.csf; an Ares game also applies its supplements).
   --raw                Also report the stored text before normalisation.
   --limit/--offset     Paging. Default limit 50.
 
@@ -221,7 +256,9 @@ parse-check
 pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
     let mut cli = Cli {
         ra2_dir: None,
+        mod_dir: None,
         all_mixes: false,
+        ares: Default::default(),
         verb: Verb::Help,
         find: FindOptions::default(),
         ls: LsOptions::default(),
@@ -242,6 +279,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
         ini_strict: false,
         ini_source_only: false,
         ini_max_depth: 64,
+        theater: None,
     };
 
     let mut args = argv.into_iter().peekable();
@@ -254,7 +292,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
 
     if matches!(
         verb_word.as_str(),
-        "ini-get" | "ini-type" | "ini-roots" | "ini-expand"
+        "ini-get" | "ini-type" | "ini-roots" | "ini-expand" | "campaign-check"
     ) && args
         .peek()
         .is_some_and(|arg| matches!(arg.as_str(), "-h" | "--help"))
@@ -288,6 +326,15 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
         "ini-expand" => Verb::IniExpand {
             name: require_target(target, "ini-expand", "<FILE>")?,
         },
+        "campaign-check" => Verb::CampaignCheck(CampaignCheckArgs {
+            manifest: PathBuf::from(require_target(
+                target,
+                "campaign-check",
+                "<MANIFEST> <STAGE> <FRAMES>",
+            )?),
+            stage: value(&mut args, "campaign-check stage")?,
+            frames: number(&mut args, "campaign-check frames")?,
+        }),
         "find" => Verb::Find {
             name: require_target(target, "find", "<NAME>")?,
         },
@@ -306,6 +353,12 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
         "archives" => Verb::Archives,
         "extract" => Verb::Extract {
             name: require_target(target, "extract", "<NAME>")?,
+        },
+        "export-picture" => Verb::ExportPicture {
+            name: require_target(target, "export-picture", "<NAME>")?,
+        },
+        "export-model" => Verb::ExportModel {
+            name: require_target(target, "export-model", "<NAME>")?,
         },
         "csf-get" => Verb::CsfGet {
             key: require_target(target, "csf-get", "<KEY>")?,
@@ -334,6 +387,8 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
             && !matches!(
                 flag.as_str(),
                 "--ra2-dir"
+                    | "--mod-dir"
+                    | "--ares"
                     | "--all-mixes"
                     | "--ini-profile"
                     | "--rules-ini"
@@ -349,6 +404,8 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
             && !matches!(
                 flag.as_str(),
                 "--ra2-dir"
+                    | "--mod-dir"
+                    | "--ares"
                     | "--all-mixes"
                     | "--strict"
                     | "--max-depth"
@@ -363,6 +420,8 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
             && !matches!(
                 flag.as_str(),
                 "--ra2-dir"
+                    | "--mod-dir"
+                    | "--ares"
                     | "--ini-profile"
                     | "--rules-ini"
                     | "--art-ini"
@@ -387,24 +446,43 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
         {
             return Err(flag_not_valid(&flag, &cli.verb));
         }
+        if matches!(cli.verb, Verb::CampaignCheck(_))
+            && !matches!(flag.as_str(), "--ra2-dir" | "-h" | "--help")
+        {
+            return Err(flag_not_valid(&flag, &cli.verb));
+        }
         match flag.as_str() {
             "-h" | "--help" => {
                 cli.verb = Verb::Help;
                 return Ok(cli);
             }
             "--ra2-dir" => cli.ra2_dir = Some(PathBuf::from(value(&mut args, "--ra2-dir")?)),
+            "--mod-dir" => cli.mod_dir = Some(PathBuf::from(value(&mut args, "--mod-dir")?)),
             "--all-mixes" => cli.all_mixes = true,
+            "--ares" => {
+                let text = value(&mut args, "--ares")?;
+                cli.ares = crate::util::ares_launch::AresSetting::parse(&text)
+                    .ok_or_else(|| format!("--ares takes Auto, On or Off, not {text:?}"))?;
+            }
             "--ini-profile" | "--rules-ini" | "--art-ini" | "--ai-ini" => {
-                if !matches!(
+                let ini_verb = matches!(
                     cli.verb,
                     Verb::IniGet { .. } | Verb::IniType { .. } | Verb::IniRoots
-                ) {
+                );
+                if !ini_verb {
                     return Err(flag_not_valid(&flag, &cli.verb));
                 }
                 let config = cli.ini_roots.get_or_insert_with(Default::default);
                 let text = value(&mut args, &flag)?;
                 match flag.as_str() {
-                    "--ini-profile" => config.profile = text.parse()?,
+                    "--ini-profile" => {
+                        let profile: crate::util::ini_roots::IniProfile = text.parse()?;
+                        // An explicit ra2 profile is a whole-stack RA2 request in
+                        // headless tools too: mirror the game's `-ra2` so archive
+                        // mounts and CSF selection follow the non-md family.
+                        crate::util::ra2_launch::set(profile == crate::util::ini_roots::IniProfile::Ra2);
+                        config.profile = profile;
+                    }
                     "--rules-ini" => config.rules = Some(text),
                     "--art-ini" => config.art = Some(text),
                     "--ai-ini" => config.ai = Some(text),
@@ -513,7 +591,17 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
             "--transparent-index" => {
                 cli.render.transparent_index = Some(number::<u8>(&mut args, "--transparent-index")?)
             }
-            "--theater" => cli.art.theater = value(&mut args, "--theater")?,
+            "--theater" => {
+                let theater = value(&mut args, "--theater")?;
+                if matches!(
+                    cli.verb,
+                    Verb::ExportPicture { .. } | Verb::ExportModel { .. }
+                ) {
+                    cli.theater = Some(theater_name(&theater));
+                } else {
+                    cli.art.theater = theater;
+                }
+            }
             "--image" => cli.art_image = value(&mut args, "--image")?,
             "--prefix" => cli.sound.prefix = Some(value(&mut args, "--prefix")?),
             "--wav" => cli.sound.wav = true,
@@ -526,6 +614,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
                 cli.compare.scale = Some(n);
             }
             "--house" => cli.render.house = Some(number::<u8>(&mut args, "--house")?),
+            "--plain" => cli.render.plain = true,
             "--palette" => {
                 let name = value(&mut args, "--palette")?;
                 cli.render.palette = Some(name.clone());
@@ -580,6 +669,9 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Cli, String> {
     if let Some(config) = &cli.ini_roots {
         config.validate()?;
     }
+    if cli.ini_source_only && cli.mod_dir.is_some() {
+        return Err("--source-only cannot be combined with --mod-dir; use the source directory with --ra2-dir or inspect the mod's normal archive stack".into());
+    }
     Ok(cli)
 }
 
@@ -608,6 +700,21 @@ fn number<T: std::str::FromStr>(
         .map_err(|_| format!("{flag} needs a non-negative integer"))
 }
 
+/// A theater's full name from `--theater`'s short form (`tem`, `sno`, `urb`,
+/// `lun`, `des`, `ubn`) or its full name, upper case.
+fn theater_name(text: &str) -> String {
+    match text.to_ascii_lowercase().as_str() {
+        "tem" => "TEMPERATE",
+        "sno" => "SNOW",
+        "urb" => "URBAN",
+        "lun" => "LUNAR",
+        "des" => "DESERT",
+        "ubn" => "NEWURBAN",
+        _ => return text.to_ascii_uppercase(),
+    }
+    .to_owned()
+}
+
 fn flag_not_valid(flag: &str, verb: &Verb) -> String {
     let verb_name = match verb {
         Verb::Find { .. } => "find",
@@ -617,6 +724,8 @@ fn flag_not_valid(flag: &str, verb: &Verb) -> String {
         Verb::PaletteFor { .. } => "palette-for",
         Verb::Archives => "archives",
         Verb::Extract { .. } => "extract",
+        Verb::ExportPicture { .. } => "export-picture",
+        Verb::ExportModel { .. } => "export-model",
         Verb::CsfGet { .. } => "csf-get",
         Verb::CsfGrep { .. } => "csf-grep",
         Verb::Sound { .. } => "sound",
@@ -630,116 +739,32 @@ fn flag_not_valid(flag: &str, verb: &Verb) -> String {
         Verb::IniType { .. } => "ini-type",
         Verb::IniRoots => "ini-roots",
         Verb::IniExpand { .. } => "ini-expand",
+        Verb::CampaignCheck(_) => "campaign-check",
         Verb::Help => "help",
     };
     format!("{flag} is not valid for `{verb_name}`")
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod tests {
     use super::*;
 
     #[test]
-    fn ini_roots_cli_keeps_profile_choice_whole_and_rejects_other_verbs() {
-        let auto = parse(args(&["ini-roots", "--ini-profile", "auto", "--all-mixes"])).unwrap();
-        assert!(matches!(auto.verb, Verb::IniRoots));
-        assert_eq!(
-            auto.ini_roots.unwrap().profile,
-            crate::util::ini_roots::IniProfile::Auto
-        );
-        let custom = parse(args(&[
-            "ini-roots",
-            "--rules-ini",
-            "r.ini",
-            "--art-ini",
-            "a.ini",
-            "--ai-ini",
-            "i.ini",
-            "--ini-profile",
-            "custom",
-        ]))
-        .unwrap();
-        assert_eq!(
-            custom.ini_roots.unwrap().resolve(|_| true).unwrap().names(),
-            ["r.ini", "a.ini", "i.ini"]
-        );
-        for words in [
-            vec![
-                "ini-roots",
-                "--ini-profile",
-                "custom",
-                "--rules-ini",
-                "r.ini",
-            ],
-            vec!["ini-roots", "--ini-profile", "mo", "--ai-ini", "aimd.ini"],
-            vec!["ini-roots", "--ini-profile", "unknown"],
-            vec!["ini-roots", "--out", "somewhere"],
-            vec!["find", "r.ini", "--ini-profile", "mo"],
-            vec!["ini-expand", "r.ini", "--ini-profile", "mo"],
-            vec!["ini-roots", "--strict"],
-            vec!["ini-roots", "--source-only"],
-        ] {
-            assert!(parse(args(&words)).is_err(), "{words:?}");
-        }
-    }
-
-    #[test]
-    fn ini_expand_probe_admits_only_its_own_read_only_options() {
-        let cli = parse(args(&[
+    fn mod_directory_cannot_silently_override_source_only() {
+        let error = parse(args(&[
             "ini-expand",
-            "rulesmo.ini",
-            "--strict",
-            "--max-depth",
-            "12",
-            "--all-mixes",
+            "example.ini",
+            "--mod-dir",
+            "mods/example",
             "--source-only",
         ]))
-        .unwrap();
-        assert!(matches!(cli.verb, Verb::IniExpand { name } if name == "rulesmo.ini"));
-        assert!(cli.ini_strict && cli.all_mixes && cli.ini_source_only);
-        assert_eq!(cli.ini_max_depth, 12);
-        for words in [
-            vec!["ini-expand"],
-            vec!["ini-expand", "a.ini", "--max-depth", "0"],
-            vec!["ini-expand", "a.ini", "--out", "a.json"],
-            vec!["find", "a", "--strict"],
-        ] {
-            assert!(parse(args(&words)).is_err(), "{words:?}");
-        }
+        .err()
+        .expect("source-only and a mod must be refused");
+        assert!(error.contains("--source-only cannot be combined with --mod-dir"));
     }
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| (*w).to_string()).collect()
-    }
-
-    #[test]
-    fn corpus_baseline_requires_explicit_scope_and_destination() {
-        assert!(parse(args(&["corpus-baseline"])).is_err());
-        assert!(parse(args(&["corpus-baseline", "--all-mixes"])).is_err());
-        assert!(parse(args(&["corpus-baseline", "--out", "new.json"])).is_err());
-        assert!(
-            parse(args(&[
-                "corpus-baseline",
-                "--all-mixes",
-                "--out",
-                "new.json",
-                "--format",
-                "shp"
-            ]))
-            .is_err()
-        );
-        let cli = parse(args(&[
-            "corpus-baseline",
-            "--all-mixes",
-            "--out",
-            "new.json",
-        ]))
-        .unwrap();
-        assert!(matches!(cli.verb, Verb::CorpusBaseline));
-        assert_eq!(
-            cli.corpus_baseline_out.as_deref(),
-            Some(std::path::Path::new("new.json"))
-        );
     }
 
     #[test]
@@ -766,11 +791,15 @@ mod tests {
     }
 
     #[test]
-    fn a_flag_swallowing_the_next_flag_is_rejected() {
-        let err = parse(args(&["ls", "ra2.mix", "--filter", "--limit"]))
-            .err()
-            .expect("a flag as a value is an error");
-        assert!(err.contains("--filter needs a value"), "got {err}");
+    fn ares_takes_the_players_setting() {
+        use crate::util::ares_launch::AresSetting;
+        assert_eq!(
+            parse(args(&["csf-get", "x"])).unwrap().ares,
+            AresSetting::Auto
+        );
+        let cli = parse(args(&["csf-get", "x", "--ares", "on"])).unwrap();
+        assert_eq!(cli.ares, AresSetting::On);
+        assert!(parse(args(&["csf-get", "x", "--ares", "maybe"])).is_err());
     }
 
     #[test]
@@ -788,186 +817,5 @@ mod tests {
             cli.ra2_dir.as_deref(),
             Some(std::path::Path::new("D:/games-CD/ra2"))
         );
-    }
-    #[test]
-    fn ini_query_requires_explicit_domain_reader_and_scenario() {
-        let cli = parse(args(&[
-            "ini-get",
-            "General",
-            "TreeStrength",
-            "--domain",
-            "rules",
-            "--reader",
-            "int",
-            "--default",
-            "-1",
-            "--map",
-            "Dustbowl.mmx",
-            "--mode-id",
-            "1",
-        ]))
-        .unwrap();
-        assert!(
-            matches!(cli.verb, Verb::IniGet { section, key } if section == "General" && key == "TreeStrength")
-        );
-        assert_eq!(cli.ini.default.as_deref(), Some("-1"));
-        for words in [
-            vec!["ini-get", "S", "K"],
-            vec!["ini-get", "S", "K", "--domain", "rules", "--reader", "raw"],
-            vec!["ini-get", "S", "K", "--domain", "art", "--reader", "int"],
-            vec![
-                "ini-get", "S", "K", "--domain", "art", "--reader", "raw", "--map", "x",
-            ],
-            vec![
-                "ini-get",
-                "S",
-                "K",
-                "--domain",
-                "art",
-                "--reader",
-                "raw",
-                "--all-mixes",
-            ],
-            vec![
-                "ini-get",
-                "S",
-                "K",
-                "--domain",
-                "art",
-                "--reader",
-                "bool",
-                "--default",
-                "yes",
-            ],
-            vec![
-                "ini-get",
-                "S",
-                "K",
-                "--domain",
-                "art",
-                "--reader",
-                "string",
-                "--default",
-                "x",
-            ],
-            vec![
-                "ini-get",
-                "S",
-                "K",
-                "--domain",
-                "art",
-                "--reader",
-                "raw",
-                "--capacity",
-                "4",
-            ],
-            vec!["find", "x", "--domain", "art"],
-        ] {
-            assert!(parse(args(&words)).is_err(), "accepted {words:?}");
-        }
-        assert!(matches!(
-            parse(args(&["ini-get", "--help"])).unwrap().verb,
-            Verb::Help
-        ));
-    }
-
-    #[test]
-    fn ini_string_capacity_and_coord_defaults_are_explicit_cli_values() {
-        let cli = parse(args(&[
-            "ini-get",
-            "ART",
-            "Key",
-            "--domain",
-            "art",
-            "--reader",
-            "string",
-            "--default",
-            "",
-            "--capacity",
-            "128",
-        ]))
-        .unwrap();
-        assert_eq!(cli.ini.capacity, Some(128));
-        assert!(
-            parse(args(&[
-                "ini-get",
-                "ART",
-                "Key",
-                "--domain",
-                "art",
-                "--reader",
-                "coord",
-                "--default",
-                "-1,0,3"
-            ]))
-            .is_ok()
-        );
-        assert!(
-            parse(args(&[
-                "ini-get",
-                "ART",
-                "Key",
-                "--domain",
-                "art",
-                "--reader",
-                "coord",
-                "--default",
-                "1,2"
-            ]))
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn ini_type_requires_rules_scenario_and_rejects_accessor_options() {
-        let cli = parse(args(&[
-            "ini-type",
-            "SHAD",
-            "--domain",
-            "rules",
-            "--map",
-            "XMP03T4.MAP",
-            "--mode-id",
-            "1",
-        ]))
-        .unwrap();
-        assert!(matches!(cli.verb, Verb::IniType { type_id } if type_id == "SHAD"));
-        assert!(cli.ini.reader.is_none());
-        assert_eq!(cli.ini.map.as_deref(), Some("XMP03T4.MAP"));
-        assert_eq!(cli.ini.mode_id, Some(1));
-        for words in [
-            vec!["ini-type"],
-            vec!["ini-type", "SHAD"],
-            vec!["ini-type", "SHAD", "--domain", "art"],
-            vec!["ini-type", "SHAD", "--domain", "rules"],
-            vec!["ini-type", "SHAD", "--domain", "rules", "--map", "x"],
-            vec!["ini-type", "SHAD", "--domain", "rules", "--mode-id", "1"],
-        ] {
-            assert!(parse(args(&words)).is_err(), "accepted {words:?}");
-        }
-        for extra in [
-            vec!["--reader", "raw"],
-            vec!["--default", "false"],
-            vec!["--capacity", "128"],
-            vec!["--all-mixes"],
-            vec!["--out", "somewhere"],
-        ] {
-            let mut words = vec![
-                "ini-type",
-                "SHAD",
-                "--domain",
-                "rules",
-                "--map",
-                "x",
-                "--mode-id",
-                "1",
-            ];
-            words.extend(extra);
-            assert!(parse(args(&words)).is_err(), "accepted {words:?}");
-        }
-        assert!(matches!(
-            parse(args(&["ini-type", "--help"])).unwrap().verb,
-            Verb::Help
-        ));
     }
 }

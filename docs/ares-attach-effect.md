@@ -1,9 +1,3 @@
----
-layout: default
-title: "Ares builtin AttachEffect"
-lang: en
----
-
 # Ares builtin AttachEffect
 
 When a game plays Ares ([Ares](ares.md)), every build runs ordinary ground-victim

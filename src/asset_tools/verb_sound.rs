@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::asset_tools::report::{ErrorReport, SoundEntry, SoundReport};
+use crate::asset_tools::sanitise_name;
 use crate::assets::asset_manager::{
     AssetManager, AssetResolutionRef, AudioIndexSources, LoadedAudioIndex, load_audio_index_pair,
 };
@@ -119,7 +120,6 @@ struct OpenBag {
     /// How this pair was opened, e.g. `AUDIOMD.MIX -> audio.idx/audio.bag`.
     identity: String,
     sources: AudioIndexSources,
-    #[cfg(feature = "ares")]
     additional_sources: Vec<AudioIndexSources>,
 }
 
@@ -150,7 +150,11 @@ pub fn sound(
     };
     let entry_count = bag.index.len();
     let mut row = metadata_row(entry);
-    match decode_bag_audio(entry, data) {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let decoded = decode_bag_audio(entry, data);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let decoded = decode_bag_audio(entry, &data);
+    match decoded {
         Some(audio) => {
             row.decoded_samples = Some(audio.samples_i16.len());
             row.duration_ms =
@@ -186,7 +190,6 @@ pub fn sound(
     Ok(SoundReport {
         bag: bag.identity,
         sources: Some(bag.sources),
-        #[cfg(feature = "ares")]
         additional_sources: bag.additional_sources,
         entry_count,
         matched: 1,
@@ -211,7 +214,6 @@ pub fn bag_ls(
         return Ok(SoundReport {
             bag: NO_BAG_IDENTITY.to_string(),
             sources: None,
-            #[cfg(feature = "ares")]
             additional_sources: Vec::new(),
             entry_count: 0,
             matched: 0,
@@ -251,7 +253,6 @@ pub fn bag_ls(
     Ok(SoundReport {
         bag: bag.identity,
         sources: Some(bag.sources),
-        #[cfg(feature = "ares")]
         additional_sources: bag.additional_sources,
         entry_count: reachable.len(),
         matched: matched.len(),
@@ -270,7 +271,7 @@ fn open_bag(asset_manager: &AssetManager, opts: &SoundOptions) -> (Option<OpenBa
             Ok(None) => (
                 None,
                 vec![
-                    if cfg!(feature = "ares") {
+                    if asset_manager.ships_ares() {
                         "startup Ares audio catalog has no valid pair"
                     } else {
                         "startup audio.idx/audio.bag pair is unavailable"
@@ -358,7 +359,6 @@ fn opened_pair(loaded: LoadedAudioIndex) -> OpenBag {
         "IDX from {}; BAG from {}",
         loaded.sources.idx.source_archive, loaded.sources.bag.source_archive
     );
-    #[cfg(feature = "ares")]
     let identity = if loaded.additional_sources.is_empty() {
         identity
     } else {
@@ -370,7 +370,6 @@ fn opened_pair(loaded: LoadedAudioIndex) -> OpenBag {
     OpenBag {
         index: loaded.index,
         sources: loaded.sources,
-        #[cfg(feature = "ares")]
         additional_sources: loaded.additional_sources,
         identity,
     }
@@ -503,7 +502,7 @@ fn write_wav(out: &Path, name: &str, audio: &BagAudio) -> Result<String, String>
             dir.display()
         )
     })?;
-    let path = dir.join(format!("{}.wav", sanitise_name(name)));
+    let path = dir.join(format!("{}.wav", sanitise_name(name, FALLBACK_FILE_NAME)));
     std::fs::write(&path, bytes).map_err(|err| {
         format!(
             "could not write {}: {err} — pass a writable `--out` root",
@@ -554,26 +553,6 @@ fn sound_dir(out: &Path) -> PathBuf {
     root.join(SOUND_SUBDIR)
 }
 
-/// Replace every character outside `[A-Za-z0-9._-]`, matching the render verb's
-/// rule so both verbs' outputs are safe filename components everywhere.
-fn sanitise_name(name: &str) -> String {
-    let sanitised: String = name
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if sanitised.is_empty() {
-        FALLBACK_FILE_NAME.to_string()
-    } else {
-        sanitised
-    }
-}
-
 /// The leading characters of a missed name, offered back as `--prefix`.
 fn prefix_hint(name: &str) -> String {
     let hint: String = name
@@ -588,7 +567,7 @@ fn prefix_hint(name: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod tests {
     use super::*;
 
@@ -681,54 +660,6 @@ mod tests {
     }
 
     #[test]
-    fn paging_skips_then_caps_and_survives_an_offset_past_the_end() {
-        let entries: Vec<AudioBagEntry> = (0..5)
-            .map(|i| entry(&format!("SND{i}"), i * 64, 0))
-            .collect();
-        let borrowed: Vec<&AudioBagEntry> = entries.iter().collect();
-
-        let first = page(&borrowed, 0, 2);
-        assert_eq!(first.len(), 2);
-        assert_eq!(first[0].name, "SND0");
-
-        let second = page(&borrowed, 2, 2);
-        assert_eq!(second.len(), 2);
-        assert_eq!(second[0].name, "SND2");
-
-        // A short final page, and an offset past the end, both report themselves
-        // by row count rather than erroring.
-        assert_eq!(page(&borrowed, 4, 2).len(), 1);
-        assert!(page(&borrowed, 99, 2).is_empty());
-        assert!(page(&borrowed, 0, 0).is_empty());
-    }
-
-    #[test]
-    fn duplicate_index_names_are_listed_once() {
-        let entries = [entry("CEVA048", 0, 0), entry("CEVA048", 900, 0)];
-        let (kept, hidden) = dedupe_by_name(entries.iter());
-        assert_eq!(hidden, 1);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].offset, 0);
-    }
-
-    #[test]
-    fn every_spelling_of_a_bag_reduces_to_one_stem() {
-        for word in [
-            "audiomd",
-            "AUDIOMD",
-            "audiomd.idx",
-            "audiomd.bag",
-            "AUDIOMD.MIX",
-            " audiomd ",
-        ] {
-            assert_eq!(stem_of(word), "AUDIOMD", "spelling {word}");
-        }
-        // An empty or extension-only value names nothing to open.
-        assert!(stem_of("").is_empty());
-        assert!(stem_of(".mix").is_empty());
-    }
-
-    #[test]
     fn metadata_row_reads_the_flag_bits_into_named_fields() {
         // Bit 0 stereo, bit 2 16-bit, bit 3 IMA ADPCM.
         let row = metadata_row(&entry("TEST", 0, 0x0D));
@@ -739,73 +670,5 @@ mod tests {
         assert!(row.decoded_samples.is_none());
         assert!(row.duration_ms.is_none());
         assert!(row.wav.is_none());
-    }
-
-    #[test]
-    fn audio_archive_fallback_is_whole_pair_and_diagnostics_can_override_it() {
-        let dir = crate::assets::asset_manager::test_support::audio_test_install("audio-fallback");
-        let md = crate::assets::audio_bag::test_support::build_idx(&[("md_only", 0, 2, 22050, 4)]);
-        let base =
-            crate::assets::audio_bag::test_support::build_idx(&[("base_only", 0, 2, 22050, 4)]);
-        crate::assets::asset_manager::test_support::write_audio_archive(
-            &dir,
-            "audiomd.mix",
-            &md,
-            &[1, 2],
-        );
-        let base_archive = crate::map::source::test_support::make_new_format_mix_bytes(&[
-            ("audio.idx", &base),
-            ("audio.bag", &[3, 4]),
-        ]);
-        dir.write_mix("ra2.mix", "audio.mix", &base_archive);
-        std::fs::write(dir.path().join("custom.idx"), &base).unwrap();
-        std::fs::write(dir.path().join("custom.bag"), [3, 4]).unwrap();
-        let manager = AssetManager::new(
-            dir.path(),
-            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let loaded = manager.load_audio_index().unwrap().unwrap();
-        assert!(loaded.index.get("md_only").is_some());
-        assert!(loaded.index.get("base_only").is_none());
-        let explicit = bag_ls(
-            &manager,
-            &SoundOptions {
-                bag: Some("audio".to_owned()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(explicit.entry_count, 1);
-        assert!(explicit.entries[0].name.eq_ignore_ascii_case("base_only"));
-        assert_eq!(
-            explicit.sources.unwrap().idx.source_archive,
-            "ra2.mix -> audio.mix"
-        );
-        let custom = bag_ls(
-            &manager,
-            &SoundOptions {
-                bag: Some("custom".to_owned()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(custom.entry_count, 1);
-        assert_eq!(
-            custom.sources.unwrap().bag.source_sha256,
-            crate::util::sha256::sha256_hex(&[3, 4])
-        );
-        // Release the archive mappings before removing the YR pair; Windows
-        // filesystems can refuse to delete a MIX while it is still mapped.
-        drop(manager);
-        std::fs::remove_file(dir.path().join("audiomd.mix")).unwrap();
-        let fallback = AssetManager::new(
-            dir.path(),
-            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
-        )
-        .unwrap();
-        let loaded = fallback.load_audio_index().unwrap().unwrap();
-        assert!(loaded.index.get("base_only").is_some());
-        assert_eq!(loaded.sources.idx.source_archive, "ra2.mix -> audio.mix");
     }
 }

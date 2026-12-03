@@ -32,6 +32,7 @@ pub(crate) fn fixed_art(row: &Value) -> IniFile {
 }
 
 pub(crate) fn rules(row: &Value) -> RuleSet {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let art = fixed_art(row);
     let processed = RulesLayerStack::new(base_ini())
         .process_with_fixed_art(&art)
@@ -41,99 +42,9 @@ pub(crate) fn rules(row: &Value) -> RuleSet {
     rules
 }
 
-fn terminated(row: &Value) -> Value {
-    let values = row.as_array().unwrap();
-    Value::Array(values[..values.len() - 1].to_vec())
-}
-
-#[test]
-fn custom_foundations_match_native_reader_geometry_and_retention() {
-    use crate::sim::docking::building_dock::{foundation_exit_list, foundation_exit_pair};
-    for row in native_rows() {
-        let art = fixed_art(&row);
-        let processed = RulesLayerStack::new(base_ini())
-            .process_with_fixed_art(&art)
-            .unwrap();
-        let rules = rules(&row);
-        let object = rules.object("CUSTOM_TEST").unwrap();
-        let foundation = &object.foundation;
-        let expected = &row["installed"];
-        assert_eq!(
-            u64::from(foundation.selector()),
-            expected["selector"].as_u64().unwrap()
-        );
-        assert_eq!(
-            serde_json::json!(foundation.dimensions()),
-            serde_json::json!([expected["width"], expected["height"]])
-        );
-        assert_eq!(
-            serde_json::json!(foundation.cell_offsets()),
-            terminated(&expected["cells"])
-        );
-        assert_eq!(
-            serde_json::json!(foundation_exit_list(foundation)),
-            terminated(&expected["outline"])
-        );
-        let bounds = foundation.cell_bounds();
-        assert_eq!(
-            serde_json::json!([bounds.0, bounds.1, bounds.2, bounds.3]),
-            row["getters"]["occupied_bounds"]
-        );
-        for bib in [false, true] {
-            for include in [false, true] {
-                let key = format!("height_bib{}_include{}", u8::from(bib), u8::from(include));
-                assert_eq!(
-                    i64::from(foundation.height_with_bib(include, bib)),
-                    row["getters"][key]["result"].as_i64().unwrap()
-                );
-            }
-        }
-        // The rectangle's actual index10 was captured by native GetOutline.
-        // The sparse reader still executes all ten slots (recorded key-format
-        // calls); absent slots and the final slot hold its captured sentinel.
-        let native_outline = expected["outline"].as_array().unwrap();
-        let pair10 = native_outline
-            .get(10)
-            .unwrap_or_else(|| native_outline.last().unwrap());
-        assert_eq!(
-            serde_json::json!(foundation_exit_pair(foundation, 10)),
-            *pair10
-        );
-        let outline_reads = row["numeric_format_service_calls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|call| call["format"] == "FoundationOutline.%d")
-            .count();
-        assert_eq!(
-            foundation.custom_outline().unwrap().len(),
-            outline_reads + 1
-        );
-        assert!(row["code_unchanged"].as_bool().unwrap());
-        assert_eq!(row["rng_states_before"], row["rng_states_after"]);
-
-        let registry = processed
-            .into_ini_and_native_type_construction_trace()
-            .1
-            .into_registry_state_discarding_events();
-        let changed_art = IniFile::from_str(
-            "[CUSTOM_ART]\nFoundation=Custom\n\
-            Foundation.X=1\nFoundation.Y=1\nFoundation.0=0,0\n",
-        );
-        let later = RulesLayerStack::new(base_ini())
-            .process_with_fixed_art_and_registry_state(&changed_art, registry)
-            .unwrap();
-        let retained = RuleSet::from_processed_rules(&later).unwrap();
-        assert_eq!(
-            retained.object("CUSTOM_TEST").unwrap().foundation,
-            *foundation
-        );
-        assert_eq!(row["reload_reader_calls"], 0);
-    }
-}
-
 #[test]
 fn fixed_art_custom_geometry_affects_configuration_hash_and_rejects_unsupported_sizes() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let row = native_rows().remove(0);
     let original = rules(&row);
     let mut changed = row.clone();
@@ -149,7 +60,10 @@ fn fixed_art_custom_geometry_affects_configuration_hash_and_rejects_unsupported_
     let processed = RulesLayerStack::new(base_ini())
         .process_with_fixed_art(&art)
         .unwrap();
-    assert!(RuleSet::from_processed_rules(&processed).is_err());
+    assert!(matches!(
+        RuleSet::from_processed_rules(&processed),
+        Err(crate::rules::error::RulesError::InvalidFoundation { type_id }) if type_id == "CUSTOM_TEST"
+    ));
     assert_eq!(
         Foundation::from("Custom").dimensions(),
         (1, 1),
@@ -159,6 +73,7 @@ fn fixed_art_custom_geometry_affects_configuration_hash_and_rejects_unsupported_
 
 #[test]
 fn custom_outline_backing_and_cursor_match_native_direct_consumers() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     use crate::sim::docking::building_dock::foundation_exit_pair;
     let packet: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/rules_oracle/ares_foundation.json",

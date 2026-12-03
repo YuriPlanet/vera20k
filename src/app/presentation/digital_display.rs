@@ -18,6 +18,7 @@
 //! GAME.FNT atlas. The native shape path is `ShapeTextPrinter::PrintShape`
 //! with `BlitterFlags::None` (no canvas-half centering).
 
+use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::ui_overlays::{
     BuildingBarGeometry, StatusTextOverlayInstances, StatusViewport, foot_select_bracket,
     health_bar_drawable,
@@ -26,12 +27,11 @@ use crate::map::entities::EntityCategory;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::selection_overlay::SelectionOverlay;
+use crate::rules::building_select_bracket::BuildingSelectBracketPosition;
 use crate::rules::digital_display::{
-    DigitalBuildingAnchor, DigitalDisplayType, DigitalInfoType, DigitalTextAlign,
-    DigitalVerticalAnchor,
+    DigitalDisplayType, DigitalInfoType, DigitalTextAlign, DigitalVerticalAnchor,
 };
 use crate::rules::ruleset::RuleSet;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::world::Simulation;
 
 /// Text height `DigitalDisplayTypeClass::DisplayText` uses for its Top anchor.
@@ -63,10 +63,9 @@ impl DigitalDisplayInstances {
 /// Build every digital display this parent shows. `enabled` is the
 /// `[Phobos] DigitalDisplay.Enable` client switch; the `phobos` build itself
 /// is the capability gate.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn digital_display_instances(
     sim: &Simulation,
-    entity: &GameEntity,
+    entity: &ObjectRecord,
     rules: &RuleSet,
     overlay: &SelectionOverlay,
     font: &BitFont,
@@ -91,7 +90,7 @@ pub(crate) fn digital_display_instances(
     }
     // `TechnoExt::ProcessDigitalDisplays` is called from DrawHealthBar, so the
     // stock health-bar admission is the only lifecycle gate here.
-    if !health_bar_drawable(sim, entity, hovered_id, local_owner, Some(rules)) {
+    if !health_bar_drawable(sim, entity, hovered_id, local_owner, rules.ares()) {
         return out;
     }
     let is_building = entity.category() == EntityCategory::Structure;
@@ -109,9 +108,11 @@ pub(crate) fn digital_display_instances(
             frame as u32,
         );
     let owner = entity.owner();
-    let (sx, sy) = screen_point(sim, entity);
+    let (sx, sy) = screen_point(entity);
+    // Captured for the frame's local player, `local_owner`.
+    let values = entity.hud.digital_values();
 
-    for index in indices {
+    for (slot, index) in indices.enumerate() {
         let display = &rules.digital_display_types().types()[index];
         // `DigitalDisplayTypeClass::CanShow`.
         if observer {
@@ -120,22 +121,14 @@ pub(crate) fn digital_display_instances(
             }
         } else {
             let viewer = viewer.expect("non-observer viewer");
-            let owner_name = sim.interner().resolve(owner);
-            let allied = crate::map::houses::is_allied_with(
-                sim.house_alliances(),
-                owner_name,
-                sim.interner().resolve(viewer),
-            );
             // `CanTargetHouse(flags, Owner, CurrentPlayer)` tests the viewer.
-            let viewer_neutral = sim
-                .houses()
-                .get(&viewer)
-                .is_some_and(|house| house.multiplay_passive());
-            if !can_target_house(
+            if !crate::sim::combat::can_target_house(
                 display.visible_to_houses,
-                owner == viewer,
-                viewer_neutral,
-                allied,
+                owner,
+                viewer,
+                sim.houses(),
+                sim.house_alliances(),
+                sim.interner(),
             ) {
                 continue;
             }
@@ -155,15 +148,8 @@ pub(crate) fn digital_display_instances(
             }
         }
 
-        let Some((mut value, mut maximum)) = crate::sim::digital_display::values_for_display(
-            sim,
-            entity,
-            object,
-            rules,
-            display.info_type,
-            display.info_index,
-            viewer,
-        ) else {
+        // `sim::digital_display::values_for_display`, captured.
+        let Some(&Some((mut value, mut maximum))) = values.get(slot) else {
             continue;
         };
         if value < 0 || maximum <= 0 {
@@ -184,7 +170,7 @@ pub(crate) fn digital_display_instances(
             )
             .is_some_and(|(shield, ty)| !shield.broken_non_respawning(ty));
         let mut position = if is_building {
-            building_bracket(sim, entity, object, rules, display.anchor_building)
+            building_bracket(entity, object, rules, display.anchor_building)
         } else {
             foot_bracket(sx, sy, is_infantry, display)
         };
@@ -208,8 +194,9 @@ pub(crate) fn digital_display_instances(
         }
         if is_building {
             match display.anchor_building {
-                DigitalBuildingAnchor::Top => position.1 -= 4.0,
-                DigitalBuildingAnchor::LeftTop | DigitalBuildingAnchor::LeftBottom => {
+                BuildingSelectBracketPosition::Top => position.1 -= 4.0,
+                BuildingSelectBracketPosition::LeftTop
+                | BuildingSelectBracketPosition::LeftBottom => {
                     position.0 -= 8.0;
                 }
                 _ => {}
@@ -256,34 +243,8 @@ pub(crate) fn digital_display_instances(
     out
 }
 
-/// Phobos `EnumFunctions::CanTargetHouse(flags, pThis->Owner, CurrentPlayer)`:
-/// All short-circuits, then owner, neutral, ally and enemy in that order.
-fn can_target_house(
-    flags: crate::rules::phobos_shields::AffectedHouse,
-    same_house: bool,
-    viewer_neutral: bool,
-    allied: bool,
-) -> bool {
-    use crate::rules::phobos_shields::AffectedHouse;
-    if flags == AffectedHouse::ALL {
-        return true;
-    }
-    if same_house {
-        return flags.contains(AffectedHouse::OWNER);
-    }
-    if viewer_neutral && flags.contains(AffectedHouse::NEUTRAL) {
-        return true;
-    }
-    if allied {
-        flags.contains(AffectedHouse::ALLIES)
-    } else {
-        flags.contains(AffectedHouse::ENEMIES)
-    }
-}
-
-fn screen_point(sim: &Simulation, entity: &GameEntity) -> (f32, f32) {
-    let coord =
-        crate::sim::movement::ground_pose::object_get_coords(entity, sim.resolved_terrain());
+fn screen_point(entity: &ObjectRecord) -> (f32, f32) {
+    let coord = entity.hud.get_coords;
     crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z)
 }
 
@@ -299,14 +260,13 @@ fn foot_bracket(sx: f32, sy: f32, is_infantry: bool, display: &DigitalDisplayTyp
 
 /// `TechnoExt::GetBuildingSelectBracketPosition`: project `Dimension2`
 /// (foundation edge plus ART Height), then apply the hexagon vertex.
-fn building_bracket(
-    sim: &Simulation,
-    entity: &GameEntity,
+pub(crate) fn building_bracket(
+    entity: &ObjectRecord,
     object: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
-    anchor: DigitalBuildingAnchor,
+    anchor: BuildingSelectBracketPosition,
 ) -> (f32, f32) {
-    let (sx, sy) = screen_point(sim, entity);
+    let (sx, sy) = screen_point(entity);
     let geometry = BuildingBarGeometry::new(rules, object);
     let (foundation_width, foundation_height) = object.foundation.dimensions();
     let length_w = i32::from(foundation_width) * 7 + i32::from(foundation_width) / 2;
@@ -315,23 +275,23 @@ fn building_bracket(
     let height_px = art_height * 12;
     let (mut x, mut y) = geometry.first_pip(sx, sy);
     match anchor {
-        DigitalBuildingAnchor::Top => {}
-        DigitalBuildingAnchor::LeftTop => {
+        BuildingSelectBracketPosition::Top => {}
+        BuildingSelectBracketPosition::LeftTop => {
             x -= (length_h * 4) as f32;
             y += (length_h * 2) as f32;
         }
-        DigitalBuildingAnchor::LeftBottom => {
+        BuildingSelectBracketPosition::LeftBottom => {
             x -= (length_h * 4) as f32;
             y += (length_h * 2 + height_px) as f32;
         }
-        DigitalBuildingAnchor::Bottom => {
+        BuildingSelectBracketPosition::Bottom => {
             y += (length_w * 2 + length_h * 2 + height_px) as f32;
         }
-        DigitalBuildingAnchor::RightBottom => {
+        BuildingSelectBracketPosition::RightBottom => {
             x += (length_w * 4) as f32;
             y += (length_w * 2 + height_px) as f32;
         }
-        DigitalBuildingAnchor::RightTop => {
+        BuildingSelectBracketPosition::RightTop => {
             x += (length_w * 4) as f32;
             y += (length_w * 2) as f32;
         }
@@ -339,7 +299,6 @@ fn building_bracket(
     (x, y)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn display_text(
     display: &DigitalDisplayType,
     font: &BitFont,
@@ -448,7 +407,6 @@ fn timer_text(value: i32) -> String {
 }
 
 /// `DigitalDisplayTypeClass::DisplayShape` + `ShapeTextPrinter::PrintShape`.
-#[allow(clippy::too_many_arguments)]
 fn display_shape(
     display: &DigitalDisplayType,
     shape: &crate::render::selection_overlay::CenteredShapeStrip,
@@ -575,7 +533,7 @@ fn display_shape(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
     use crate::rules::digital_display::DigitalHorizontalAnchor;
@@ -590,7 +548,7 @@ mod tests {
             align: DigitalTextAlign::Right,
             anchor_horizontal: DigitalHorizontalAnchor::Right,
             anchor_vertical: DigitalVerticalAnchor::Top,
-            anchor_building: DigitalBuildingAnchor::Top,
+            anchor_building: BuildingSelectBracketPosition::Top,
             shape: None,
             palette: None,
             shape_spacing: None,
@@ -628,34 +586,6 @@ mod tests {
         display.value_as_timer = true;
         assert_eq!(timer_text(30), "0:30");
         assert_eq!(timer_text(3661), "1:01:01");
-    }
-
-    #[test]
-    fn house_visibility_follows_phobos_can_target_house_order() {
-        use crate::rules::phobos_shields::AffectedHouse;
-        assert!(can_target_house(AffectedHouse::ALL, false, false, false));
-        assert!(can_target_house(AffectedHouse::OWNER, true, false, false));
-        assert!(!can_target_house(AffectedHouse::OWNER, false, false, true));
-        assert!(can_target_house(AffectedHouse::NEUTRAL, false, true, false));
-        assert!(!can_target_house(
-            AffectedHouse::NEUTRAL,
-            false,
-            false,
-            false
-        ));
-        assert!(can_target_house(AffectedHouse::ALLIES, false, false, true));
-        assert!(!can_target_house(
-            AffectedHouse::ENEMIES,
-            false,
-            false,
-            true
-        ));
-        assert!(can_target_house(
-            AffectedHouse::ENEMIES,
-            false,
-            false,
-            false
-        ));
     }
 
     #[test]

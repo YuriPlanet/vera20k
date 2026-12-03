@@ -1,47 +1,39 @@
----
-layout: default
-title: "Optional Phobos compatibility"
-lang: en
----
-
-# Phobos compatibility
+# Optional Phobos compatibility
 
 VERA20K can build in partial, Rust-native support for some Phobos extensions. It does not load the
 Phobos DLL and is not general mod support.
 
 ## The Phobos switch
 
-Every supported extension belongs in every build, the release build too, and plays in a game whose
-rules, mode or map hold one of its keys. Such a key turns Phobos on for that game, as loading Phobos.dll
+Four of these extensions are in every build, the release build too, and play in a game whose rules,
+mode or map hold one of their keys. Such a key turns Phobos on for that game, as loading Phobos.dll
 would, and the game's log names it, e.g.
 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`.
 `AllowParallelAIQueues`, which Ares reads too, turns neither extension on. Retail data holds no
 such key, so a retail game plays as the original. A save, a replay and every player in an online
 match reach the same answer from the same rules, mode and map
-([Networking](Networking.md)). The chains that already switch on this way are:
+([Networking](Networking.md)). The four are:
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
 
-The rest belongs to the same support set. Its code still sits behind the `phobos` build gate while it moves into every build; with that gate, a build plays Phobos in every game:
+The rest is not ported yet, so no build has it. Its code is still behind
+`cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build
+behind the Phobos switch as it is ported.
 
-```sh
-cargo run --release --bin vera20k --features phobos
-```
-
-The capability is independent of Ares and NPatch: a Phobos build needs neither. Every build holds
-Ares, which a game's data switches on ([Ares](ares.md)), and Phobos combines with NPatch as
-`--features phobos,npatch`. Every implemented Phobos chain must keep working
-when Ares plays or the other capabilities are compiled in — the compatibility rule and the pattern for two
+Phobos is independent of Ares and NPatch and needs neither, since both are
+in every build and a game's data switches them on ([Ares](ares.md),
+[NPatch](npatch.md)). Every implemented Phobos chain must keep working when Ares or NPatch
+plays, or the other capabilities are compiled in — the compatibility rule and the pattern for two
 extensions touching one native site are in
-[NPatch placeholder](npatch.md#cross-extension-compatibility).
+[NPatch](npatch.md#cross-extension-compatibility).
 
-Phobos builds identify themselves in the window title, the startup log, and the build description
-drawn at the tactical view's top right during a match. That description is Phobos's own text: the
-product name, the version and the build-type warning derived exactly as `Phobos.version.h` derives
-them, so a Phobos build prints
+The unported code marks a Phobos build in the window title, the startup log, and the build
+description drawn at the tactical view's top right during a match. That description is Phobos's own
+text: the product name, the version and the build-type warning derived exactly as `Phobos.version.h`
+derives them, so a Phobos build prints
 
 ```
 Phobos v0.5.0.0-alpha1. Please test the build before shipping.

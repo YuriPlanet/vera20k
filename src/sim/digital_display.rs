@@ -13,6 +13,7 @@
 
 use crate::rules::digital_display::DigitalInfoType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::capture_manager::capture_effective_count;
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
@@ -34,18 +35,20 @@ pub fn values_for_display(
         DigitalInfoType::Health => {
             let mut value = entity.health.current();
             let mut maximum = object.strength;
-            if entity.disguise.as_ref().is_some_and(|d| d.is_disguised())
+            if entity
+                .seldom
+                .disguise
+                .as_ref()
+                .is_some_and(|d| d.is_disguised())
                 && !viewer.is_some_and(|viewer| {
-                    crate::map::houses::is_allied_with(
-                        sim.house_alliances(),
-                        sim.interner().resolve(entity.owner()),
-                        sim.interner().resolve(viewer),
-                    )
+                    sim.house_alliances()
+                        .is_allied(sim.interner(), entity.owner(), viewer)
                 })
                 && object
                     .digital_display_health_fake_at_disguise()
                     .unwrap_or(rules.digital_display_globals().health_fake_at_disguise)
                 && let Some(disguise_type) = entity
+                    .seldom
                     .disguise
                     .as_ref()
                     .and_then(|d| d.type_id())
@@ -68,11 +71,18 @@ pub fn values_for_display(
         }
         DigitalInfoType::Ammo => (entity.ammo()?.current(), object.ammo),
         DigitalInfoType::MindControl => {
-            let manager = entity.capture_manager.as_ref()?;
-            (manager.count(), manager.max_control())
+            let manager = entity.capture_manager()?;
+            let count = capture_effective_count(
+                &sim.substrate.entities,
+                &sim.interner,
+                entity.stable_id(),
+                rules,
+            )
+            .unwrap_or_else(|| manager.count());
+            (count, manager.max_control())
         }
         DigitalInfoType::Spawns => {
-            let manager = entity.spawn_manager.as_ref()?;
+            let manager = entity.spawn_manager()?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }
@@ -85,7 +95,7 @@ pub fn values_for_display(
         }
         DigitalInfoType::Passengers => (
             entity
-                .passenger_role
+                .passenger_role()
                 .cargo()
                 .map_or(0, |cargo| cargo.count()) as i32,
             object.passengers,
@@ -118,7 +128,7 @@ pub fn values_for_display(
                 return None;
             }
             (
-                entity.passenger_role.occupants().count(),
+                entity.passenger_role().occupants().count(),
                 i32::try_from(object.max_number_occupants).unwrap_or(i32::MAX),
             )
         }
@@ -136,12 +146,18 @@ pub fn values_for_display(
             )
         }
         DigitalInfoType::Rof => {
-            if !crate::sim::combat::combat_weapon::is_armed(entity, object) {
+            if !crate::sim::combat::combat_weapon::is_armed(
+                entity,
+                object,
+                sim.entities(),
+                rules,
+                sim.interner(),
+            ) {
                 return None;
             }
             (
-                entity.rearm_timer.remaining(frame),
-                entity.rearm_timer.duration(),
+                entity.seldom.rearm_timer.remaining(frame),
+                entity.seldom.rearm_timer.duration(),
             )
         }
         DigitalInfoType::Reload => {
@@ -165,7 +181,7 @@ pub fn values_for_display(
             (value, maximum)
         }
         DigitalInfoType::SpawnTimer => {
-            let manager = entity.spawn_manager.as_ref()?;
+            let manager = entity.spawn_manager()?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }
@@ -220,12 +236,13 @@ pub fn values_for_display(
             if entity.category() != crate::map::entities::EntityCategory::Structure {
                 return None;
             }
-            // `SuperWeapons=` is the Ares list; a Phobos-only build has the
-            // two stock slots and no additional entries.
-            #[cfg(feature = "ares")]
-            let additional = object.additional_super_weapons();
-            #[cfg(not(feature = "ares"))]
-            let additional: &[String] = &[];
+            // `SuperWeapons=` is the Ares list; a game Ares does not play
+            // has the two stock slots and no additional entries.
+            let additional: &[String] = if rules.ares_form() {
+                object.additional_super_weapons()
+            } else {
+                &[]
+            };
             // `getSuperTimer`: an index within `GetSuperWeaponCount()` (the two
             // stock slots plus the list) selects that slot, even an empty one;
             // zero or an index past the end falls back to the first set slot.
@@ -298,7 +315,7 @@ pub fn values_for_display(
     Some(value)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

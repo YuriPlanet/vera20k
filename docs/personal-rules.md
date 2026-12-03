@@ -1,9 +1,3 @@
----
-layout: default
-title: "Personal gameplay rules (retired)"
-lang: en
----
-
 # Personal gameplay rules (retired)
 
 VERA20k used to read your own rule changes from `VERARULES.INI` beside `VERA.INI`. It no

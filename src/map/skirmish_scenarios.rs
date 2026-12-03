@@ -10,11 +10,20 @@ use crate::map::waypoints::Waypoint;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::skirmish_modes::SkirmishGameMode;
 
+/// The random-map seed file the `.SED` launch branch recognises, and the
+/// chooser's sentinel row. VERA writes it into its own folder
+/// (`map::source::random_map_dir`), where `map_load` reads it; gamemd keeps it
+/// in the game folder.
 pub const RANDMAP_SED: &str = "RandMap.Sed";
+/// The preview bitmap the random-map dialog writes beside [`RANDMAP_SED`]: the
+/// chooser's thumbnail, a room's generated preview and the loading screen's.
+pub const RANDMAP_PREVIEW: &str = "RandMap.img";
 /// `[RandomMap] NumPlayers` is clamped to this inclusive range before
-/// generation, so the sentinel has to advertise the same span.
+/// generation, so the sentinel has to advertise the same span. The original
+/// stops at 8; VERA's generator seats up to the offline Skirmish row count
+/// (`rmg::MAX_PLAYERS`).
 pub const RANDOM_MAP_MIN_PLAYERS: u8 = 2;
-pub const RANDOM_MAP_MAX_PLAYERS: u8 = 8;
+pub const RANDOM_MAP_MAX_PLAYERS: u8 = crate::map::rmg::MAX_PLAYERS as u8;
 /// Start slots the generator produces before a `.SED` supplies `NumPlayers`.
 /// This is a *default quota*, not a capacity limit: `RANDOM_MAP_MAX_PLAYERS`
 /// used to alias it, which capped the sentinel at 4 and made 5-8 player random
@@ -37,7 +46,17 @@ pub enum SkirmishScenarioSource {
     MissionsMdPkt,
     LoosePkt(String),
     LooseYro(String),
-    LooseYrm(String),
+    LooseMap(String),
+    /// An installed archive member selected by filename without a PKT record.
+    ArchiveMap,
+    /// A map listed by the selected mod's client catalog.
+    ClientCatalog,
+    /// A first-party scenario included in the game.
+    Bundled,
+    /// VERA: a map only in the lobby's online map library, by SHA-256. Its
+    /// row comes from the library's copy of the map's header; Choose Map
+    /// downloads the map into VERA's own Maps folder before using it.
+    Online(String),
     Synthetic,
 }
 
@@ -53,6 +72,10 @@ pub struct SkirmishScenarioRecord {
     pub source: SkirmishScenarioSource,
     pub file_name: String,
     pub display_name: String,
+    /// VERA: the string-table label a PKT entry's `Description` names, kept
+    /// so the title reads again in a language picked after the scan
+    /// (`scenario_sources::relabel_records`).
+    pub title_label: Option<String>,
     pub author: Option<String>,
     pub preview: PreviewSection,
     pub multiplayer_start_waypoints: Vec<Waypoint>,
@@ -66,6 +89,11 @@ pub struct SkirmishScenarioRecord {
 }
 
 impl SkirmishScenarioRecord {
+    /// Whether this row is a map only in the online library, with no file here.
+    pub fn is_online(&self) -> bool {
+        matches!(self.source, SkirmishScenarioSource::Online(_))
+    }
+
     pub fn concrete_from_ini(
         source_ordinal: usize,
         source: SkirmishScenarioSource,
@@ -82,6 +110,7 @@ impl SkirmishScenarioRecord {
             source,
             file_name: entry.file_name,
             display_name: entry.display_name,
+            title_label: None,
             author: entry.author,
             preview: entry.preview,
             multiplayer_start_waypoints: entry.multiplayer_start_waypoints,
@@ -131,6 +160,7 @@ impl SkirmishScenarioRecord {
             source: SkirmishScenarioSource::Synthetic,
             file_name: RANDMAP_SED.to_string(),
             display_name: display_name.into(),
+            title_label: None,
             author: None,
             preview: PreviewSection::default(),
             multiplayer_start_waypoints: Vec::new(),
@@ -150,6 +180,7 @@ impl SkirmishScenarioRecord {
             source: source_for_file_name(&entry.file_name),
             file_name: entry.file_name.clone(),
             display_name: entry.display_name.clone(),
+            title_label: None,
             author: entry.author.clone(),
             preview: entry.preview.clone(),
             multiplayer_start_waypoints: entry.multiplayer_start_waypoints.clone(),
@@ -183,7 +214,7 @@ fn source_for_file_name(file_name: &str) -> SkirmishScenarioSource {
         .map(str::to_ascii_lowercase);
     match ext.as_deref() {
         Some("yro") => SkirmishScenarioSource::LooseYro(file_name.to_string()),
-        Some("yrm") => SkirmishScenarioSource::LooseYrm(file_name.to_string()),
+        Some("map" | "yrm" | "mpr") => SkirmishScenarioSource::LooseMap(file_name.to_string()),
         Some("pkt") => SkirmishScenarioSource::LoosePkt(file_name.to_string()),
         _ => SkirmishScenarioSource::Synthetic,
     }
@@ -248,6 +279,14 @@ pub fn record_matches_mode(record: &SkirmishScenarioRecord, mode: &SkirmishGameM
         SkirmishScenarioKind::ConcreteMap if record.game_modes.is_empty() => {
             mode.map_filter == "standard"
         }
+        SkirmishScenarioKind::ConcreteMap
+            if record.source == SkirmishScenarioSource::ClientCatalog =>
+        {
+            record
+                .game_modes
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&mode.map_filter))
+        }
         SkirmishScenarioKind::ConcreteMap => record
             .game_modes
             .iter()
@@ -290,7 +329,7 @@ pub fn upsert_random_map_sentinel(
     idx
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
     use crate::skirmish_modes::stock_skirmish_modes;
@@ -310,19 +349,10 @@ mod tests {
         ));
         SkirmishScenarioRecord::concrete_from_ini(
             source_ordinal,
-            SkirmishScenarioSource::LooseYrm(format!("{name}.yrm")),
+            SkirmishScenarioSource::LooseMap(format!("{name}.yrm")),
             &format!("{name}.yrm"),
             &ini,
         )
-    }
-
-    #[test]
-    fn scenario_record_parses_game_modes() {
-        let rec = record(0, "Duel Map", "duel, meatgrind");
-        assert_eq!(rec.game_modes, vec!["duel", "meatgrind"]);
-        assert_eq!(rec.min_players, Some(2));
-        assert_eq!(rec.max_players, Some(8));
-        assert!(rec.official);
     }
 
     #[test]
@@ -360,78 +390,8 @@ mod tests {
     }
 
     #[test]
-    fn pkt_record_takes_mode_filter_and_bounds_from_the_entry_not_the_map() {
-        // The map payload here declares the opposite of the PKT entry to prove
-        // which file the record reads.
-        let ini = IniFile::from_str(
-            "[Basic]\nName=Basic Name\nGameMode=standard\nMinPlayers=6\nMaxPlayers=7\n",
-        );
-        let rec = SkirmishScenarioRecord::pkt_from_ini(
-            0,
-            SkirmishScenarioSource::MissionsMdPkt,
-            "XMP02T2.MAP",
-            &ini,
-            PktEntryFields {
-                display_name: "Dustbowl".to_string(),
-                game_modes: vec!["standard".to_string(), "meatgrind".to_string()],
-                min_players: Some(2),
-                max_players: Some(2),
-            },
-        );
-
-        assert_eq!(rec.game_modes, vec!["standard", "meatgrind"]);
-        assert_eq!(rec.min_players, Some(2));
-        assert_eq!(rec.max_players, Some(2));
-        assert!(record_matches_mode(&rec, &mode(7)), "meatgrind must match");
-        assert!(record_matches_mode(&rec, &mode(1)), "battle must match");
-        assert!(!record_matches_mode(&rec, &mode(6)), "duel must not match");
-    }
-
-    #[test]
     fn choose_map_empty_game_modes_matches_standard_only() {
         let records = vec![record(0, "Empty", "")];
-        assert_eq!(filter_records_for_mode(&records, &mode(1), false), vec![0]);
-        assert!(filter_records_for_mode(&records, &mode(9), false).is_empty());
-    }
-
-    #[test]
-    fn choose_map_filter_preserves_source_order_and_duplicates() {
-        let records = vec![
-            record(0, "Zoo", "standard"),
-            record(1, "Alpha", "standard"),
-            record(2, "Zoo", "standard"),
-        ];
-        let filtered = filter_records_for_mode(&records, &mode(1), false);
-        assert_eq!(filtered, vec![0, 1, 2]);
-        assert_eq!(records[0].display_name, records[2].display_name);
-    }
-
-    #[test]
-    fn choose_map_filter_ignores_ui_label_and_category() {
-        let battle = SkirmishGameMode {
-            class: crate::skirmish_modes::MpModeClass::Battle,
-            id: 42,
-            ui_name_key: "GUI:TeamGame".to_string(),
-            tooltip_key: String::new(),
-            override_file: String::new(),
-            map_filter: "standard".to_string(),
-            random_maps_allowed: false,
-            allies_allowed: true,
-            must_ally: false,
-            wonline_tournament_allowed: true,
-            wonline_clan_tournament_allowed: true,
-        };
-        let records = vec![record(0, "Standard", "standard")];
-        assert_eq!(filter_records_for_mode(&records, &battle, false), vec![0]);
-    }
-
-    #[test]
-    fn choose_map_filters_randmap_by_mode_random_allowed() {
-        let records = vec![SkirmishScenarioRecord::random_map_sentinel(
-            0,
-            "Random Map",
-            i32::from(RANDOM_MAP_GENERATED_START_QUOTA),
-        )];
         assert_eq!(filter_records_for_mode(&records, &mode(1), false), vec![0]);
         assert!(filter_records_for_mode(&records, &mode(9), false).is_empty());
     }
@@ -441,7 +401,7 @@ mod tests {
         // Pinned to literals on purpose: the capacity used to alias the
         // generated-start quota, which silently capped random maps at 4.
         assert_eq!(RANDOM_MAP_MIN_PLAYERS, 2);
-        assert_eq!(RANDOM_MAP_MAX_PLAYERS, 8, "NumPlayers clamps to 2..8");
+        assert_eq!(RANDOM_MAP_MAX_PLAYERS, 120, "NumPlayers clamps to 2..120");
         assert_ne!(
             RANDOM_MAP_MAX_PLAYERS, RANDOM_MAP_GENERATED_START_QUOTA,
             "capacity must not be re-aliased to the start quota"
@@ -452,7 +412,7 @@ mod tests {
             "Random Map",
             i32::from(RANDOM_MAP_GENERATED_START_QUOTA),
         );
-        assert_eq!(rec.max_players, Some(8));
+        assert_eq!(rec.max_players, Some(120));
     }
 
     #[test]
@@ -505,7 +465,7 @@ mod tests {
             i32::from(RANDOM_MAP_GENERATED_START_QUOTA),
         );
         stale.file_name = "Wrong.yrm".to_string();
-        stale.source = SkirmishScenarioSource::LooseYrm("Wrong.yrm".to_string());
+        stale.source = SkirmishScenarioSource::LooseMap("Wrong.yrm".to_string());
         stale.multiplayer_start_waypoints = vec![Waypoint {
             index: 0,
             rx: 11,

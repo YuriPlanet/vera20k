@@ -4,25 +4,24 @@ use super::combos::apply_combo_selection as apply_combo_selection_for_test;
 use super::*;
 use crate::app::loading::init::MapMenuEntry;
 use crate::map::preview::PreviewSection;
-use crate::map::skirmish_scenarios::{
-    SkirmishScenarioKind, SkirmishScenarioRecord, SkirmishScenarioSource,
-};
+use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSource};
 use crate::map::waypoints::Waypoint;
 use crate::rules::ini_parser::IniFile;
-use crate::skirmish_launch::{
-    LaunchCountry, LaunchStartPosition, LaunchTeam, LaunchValidationError, SKIRMISH_AI_SLOT_COUNT,
-    SkirmishLaunchOptions,
-};
+use crate::skirmish_launch::{LaunchCountry, LaunchStartPosition};
 use crate::skirmish_modes::stock_skirmish_modes;
-use crate::ui::shell::trackbar::{THUMB_W, TrackbarHold, TrackbarRange};
+use crate::ui::shell::page::PageCue;
 use crate::ui::skirmish_shell::layout::compute_choose_map_modal_layout;
-use crate::ui::skirmish_shell::{
-    COMBO_DROPDOWN_ROW_H, COMBO_DROPDOWN_SCROLLBAR_BUTTON_H, COMBO_DROPDOWN_SCROLLBAR_W,
-    COMBO_FACE_H, RectPx, checkbox_text_rect, compute_layout,
-};
 
-fn test_map_entry(name: &str) -> MapMenuEntry {
-    test_map_entry_with_starts(name, 8)
+// The page's widgets driven as the app drives them ([`page::pointer`]): one
+// shell controller per test thread, with the layout and maps of the last
+// call for the reads that take neither.
+thread_local! {
+    static PAGE: std::cell::RefCell<(
+        crate::ui::shell::controller::DialogController,
+        Option<(super::super::SkirmishShellLayout, Vec<MapMenuEntry>)>,
+        (i32, i32),
+    )> = Default::default();
+    static SOUNDS: std::cell::RefCell<Vec<PageCue>> = Default::default();
 }
 
 fn test_map_entry_with_starts(name: &str, start_count: usize) -> MapMenuEntry {
@@ -52,7 +51,7 @@ fn test_scenario_record(
     let ini = IniFile::from_str(&format!("[Basic]\nName={name}\nGameMode={game_modes}\n"));
     SkirmishScenarioRecord::concrete_from_ini(
         source_ordinal,
-        SkirmishScenarioSource::LooseYrm(format!("{name}.yrm")),
+        SkirmishScenarioSource::LooseMap(format!("{name}.yrm")),
         &format!("{name}.yrm"),
         &ini,
     )
@@ -105,73 +104,6 @@ fn country_catalog_uses_registered_identity_and_shared_native_eligibility() {
 }
 
 #[test]
-fn choose_map_action_bubbles_without_cycling_selected_map() {
-    let maps = [test_map_entry("a.mmx"), test_map_entry("b.mmx")];
-    let mut shell = SkirmishShellState {
-        selected_map_idx: 0,
-        ..Default::default()
-    };
-
-    assert_eq!(
-        apply_action(&mut shell, SkirmishShellAction::ChooseMap, &maps),
-        SkirmishShellAction::ChooseMap
-    );
-    assert_eq!(shell.selected_map_idx, 0);
-}
-
-#[test]
-fn choose_map_modal_open_filters_and_highlights_current_record() {
-    let modes = stock_skirmish_modes();
-    let records = vec![
-        test_scenario_record(0, "first", "standard"),
-        test_scenario_record(1, "second", "standard"),
-        test_scenario_record(2, "team", "teamgame"),
-    ];
-
-    let layout = compute_choose_map_modal_layout(800, 600);
-    let modal = ChooseMapModalState::open(
-        crate::ui::skirmish_shell::ChooseMapContext::Skirmish,
-        1,
-        Some(1),
-        &modes,
-        &records,
-        &layout,
-    );
-
-    assert_eq!(modal.selected_mode_id, 1);
-    assert_eq!(modal.filtered_record_indices, vec![0, 1]);
-    assert_eq!(modal.highlighted_filtered_index, Some(1));
-    assert_eq!(modal.selected_record_index(), Some(1));
-    assert_eq!(modal.pressed_button, None);
-}
-
-#[test]
-fn choose_map_modal_select_mode_rebuilds_map_list_by_filter() {
-    let modes = stock_skirmish_modes();
-    let records = vec![
-        test_scenario_record(0, "battle", "standard"),
-        test_scenario_record(1, "team", "teamgame"),
-        test_scenario_record(2, "duel", "duel"),
-    ];
-    let layout = compute_choose_map_modal_layout(800, 600);
-    let mut modal = ChooseMapModalState::open(
-        crate::ui::skirmish_shell::ChooseMapContext::Skirmish,
-        1,
-        Some(0),
-        &modes,
-        &records,
-        &layout,
-    );
-
-    assert!(modal.select_mode(9, &modes, &records, &layout));
-
-    assert_eq!(modal.selected_mode_id, 9);
-    assert_eq!(modal.filtered_record_indices, vec![1]);
-    assert_eq!(modal.selected_record_index(), Some(1));
-    assert_eq!(modal.map_top_index, 0);
-}
-
-#[test]
 fn choose_map_modal_cancel_restores_saved_selection_accept_uses_highlight() {
     let modes = stock_skirmish_modes();
     let records = vec![
@@ -193,420 +125,38 @@ fn choose_map_modal_cancel_restores_saved_selection_accept_uses_highlight() {
     assert_eq!(
         modal.accept_selection(),
         Some(ChooseMapSelection {
-            mode_id: 1,
+            mode: 1.into(),
             record_index: Some(1),
         })
     );
     assert_eq!(
         modal.cancel_selection(),
         ChooseMapSelection {
-            mode_id: 1,
+            mode: 1.into(),
             record_index: Some(0),
         }
     );
 }
 
 #[test]
-fn choose_map_modal_random_map_command_is_mode_gated_and_single_record() {
-    let modes = stock_skirmish_modes();
-    let mut records = vec![test_scenario_record(0, "battle", "standard")];
+fn a_random_map_that_could_not_be_saved_says_so_over_the_hidden_chooser() {
     let layout = compute_choose_map_modal_layout(800, 600);
-    let mut modal = ChooseMapModalState::open(
-        crate::ui::skirmish_shell::ChooseMapContext::Skirmish,
-        1,
-        Some(0),
-        &modes,
-        &records,
-        &layout,
-    );
-
-    let first_random = modal
-        .create_random_map(&mut records, &modes, "Random Map", 4, &layout)
-        .expect("battle allows random maps");
-    let second_random = modal
-        .create_random_map(&mut records, &modes, "Random Map", 4, &layout)
-        .expect("battle still allows random maps");
-
-    assert_eq!(first_random, second_random);
-    assert_eq!(records.len(), 2);
-    assert_eq!(
-        records[first_random].kind,
-        SkirmishScenarioKind::RandomMapSentinel
-    );
-    assert_eq!(modal.selected_record_index(), Some(first_random));
-
-    assert!(modal.select_mode(9, &modes, &records, &layout));
-    assert_eq!(
-        modal.create_random_map(&mut records, &modes, "Nope", 4, &layout),
-        None
-    );
-    assert_eq!(records.len(), 2);
-}
-
-#[test]
-fn owner_draw_button_hit_test_returns_control_identity() {
-    let layout = compute_layout(800, 600);
-    assert_eq!(
-        hit_test_owner_draw_button(
-            &layout,
-            layout.start_button.x + 1,
-            layout.start_button.y + 1
-        ),
-        Some(OwnerDrawButton::StartGame0x617)
-    );
-    assert_eq!(
-        hit_test_owner_draw_button(
-            &layout,
-            layout.choose_map_button.x + 1,
-            layout.choose_map_button.y + 1
-        ),
-        Some(OwnerDrawButton::ChooseMap0x5aa)
-    );
-    assert_eq!(
-        hit_test_owner_draw_button(&layout, layout.back_button.x + 1, layout.back_button.y + 1),
-        Some(OwnerDrawButton::Back0x5c0)
-    );
-    assert_eq!(
-        hit_test_owner_draw_button(
-            &layout,
-            layout.start_button.x + layout.start_button.w,
-            layout.start_button.y
-        ),
-        None
-    );
-}
-
-/// The first window row a press lands on (`y > bottom - 18`, `0x0061E505`).
-fn first_admitted_row(rect: RectPx) -> i32 {
-    rect.y + rect.h - 17
-}
-
-/// A Skirmish state with the slider ranges retail Rules gives through the
-/// production reader, or `None` without the retail INIs.
-fn retail_ranges_shell() -> Option<SkirmishShellState> {
-    let rules = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini")?;
-    let shell = SkirmishShellState {
-        trackbar_bounds: SkirmishTrackbarBounds::from_multiplayer_dialog_settings(&rules),
-        ..Default::default()
-    };
-    Some(shell)
-}
-
-/// The screen x of the Credits thumb's left edge.
-fn credits_thumb_x(shell: &SkirmishShellState, rect: RectPx) -> i32 {
-    let range = shell
-        .trackbar_bounds
-        .range(SkirmishTrackbarId::Credits0x511);
-    rect.x + range.thumb_left(shell.starting_credits, rect.w)
-}
-
-/// The original instructions' Credits samples for the runtime window
-/// (`tools/storage_oracle/launcher_trackbar.py`): `(x, position)` pairs.
-fn native_credits_pointers() -> Vec<(i32, i32)> {
-    let golden: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/storage_oracle/launcher_trackbar.json",
-    ))
-    .unwrap();
-    let geometry = golden["geometries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|g| g["width"] == 129 && g["maximum"] == 5000)
-        .expect("runtime Credits fixture");
-    geometry["pointers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| {
-            (
-                p["x"].as_i64().unwrap() as i32,
-                p["position"].as_i64().unwrap() as i32,
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn credits_presses_and_drags_follow_the_native_pointer_partition() {
-    let Some(retail) = retail_ranges_shell() else {
-        return;
-    };
-    // The native samples ran with retail Rules' Credits range.
-    let range = retail
-        .trackbar_bounds
-        .range(SkirmishTrackbarId::Credits0x511);
-    assert_eq!(range, TrackbarRange::new(5000, 10000, 100));
-    let layout = compute_layout(800, 600);
-    let rect = layout.trackbars.credits;
-    let y = first_admitted_row(rect);
-    let thumb = credits_thumb_x(&retail, rect) - rect.x;
-    let samples = native_credits_pointers();
-    for &(x, position) in &samples {
-        let mut shell = retail.clone();
-        let before = shell.starting_credits;
-        handle_option_mouse_down(&mut shell, &layout, &[], rect.x + x, y);
-        if !(0..rect.w).contains(&x) {
-            assert_eq!(shell.starting_credits, before, "x={x} is off the window");
-        } else if (thumb..thumb + THUMB_W).contains(&x) {
-            assert_eq!(shell.starting_credits, before, "x={x} grabs the thumb");
-        } else {
-            assert_eq!(shell.starting_credits, range.min + position, "x={x}");
-        }
-    }
-    // A grabbed thumb follows the pointer anywhere along the row.
-    let mut shell = retail;
-    handle_option_mouse_down(&mut shell, &layout, &[], rect.x + thumb, y);
-    for &(x, position) in &samples {
-        handle_option_mouse_move(&mut shell, &layout, &[], rect.x + x, y);
-        assert_eq!(shell.starting_credits, range.min + position, "drag x={x}");
-    }
-}
-
-#[test]
-fn player_name_focus_selects_all_and_typing_replaces_default() {
-    let mut shell = controlled_country_shell();
-
-    assert!(focus_player_name_edit(&mut shell));
-    assert_eq!(shell.player_name_edit.selection, Some((0, 6)));
-    assert_eq!(shell.player_name_edit.caret, 6);
-
-    assert!(insert_player_name_text(&mut shell, "Commander"));
-    assert_eq!(shell.player_name_edit.text, "Commander");
-    assert_eq!(shell.player_name_edit.selection, None);
-    assert_eq!(shell.player_name_edit.caret, 9);
-}
-
-#[test]
-fn player_name_user_entry_stops_at_nineteen_acp_bytes() {
-    let mut state = PlayerNameEditState::with_name("");
-    assert!(state.insert_text(&"é".repeat(PLAYER_NAME_EDIT_LIMIT_BYTES)));
-
-    assert!(
-        crate::util::native_string::acp_encode(&state.text).len() <= PLAYER_NAME_EDIT_LIMIT_BYTES
-    );
-    assert!(
-        crate::util::native_string::acp_encode(&(state.text.clone() + "é")).len()
-            > PLAYER_NAME_EDIT_LIMIT_BYTES
-    );
-}
-
-#[test]
-fn player_name_enter_and_tab_do_not_insert_control_text() {
-    let mut shell = controlled_country_shell();
-    focus_player_name_edit(&mut shell);
-    insert_player_name_text(&mut shell, "Ace");
-
-    assert!(!insert_player_name_text(&mut shell, "\r\n\t"));
-    assert_eq!(shell.player_name_edit.text, "Ace");
-    assert!(!shell.player_name_edit.text.contains('\r'));
-    assert!(!shell.player_name_edit.text.contains('\n'));
-    assert!(!shell.player_name_edit.text.contains('\t'));
-}
-
-#[test]
-fn player_name_backspace_and_delete_remove_selection_first() {
-    let mut shell = controlled_country_shell();
-    focus_player_name_edit(&mut shell);
-    insert_player_name_text(&mut shell, "Alpha");
-    shell.player_name_edit.selection = Some((1, 4));
-    shell.player_name_edit.caret = 4;
-
-    assert!(handle_player_name_backspace(&mut shell));
-    assert_eq!(shell.player_name_edit.text, "Aa");
-    assert_eq!(shell.player_name_edit.caret, 1);
-
-    shell.player_name_edit.selection = Some((0, 1));
-    shell.player_name_edit.caret = 1;
-    assert!(handle_player_name_delete(&mut shell));
-    assert_eq!(shell.player_name_edit.text, "a");
-    assert_eq!(shell.player_name_edit.caret, 0);
-}
-
-#[test]
-fn player_name_scroll_keeps_caret_visible_with_five_pixel_margin() {
-    let mut shell = controlled_country_shell();
-    shell.player_name_edit.text = "1234567890123456789".to_string();
-    shell.player_name_edit.caret = PLAYER_NAME_EDIT_LIMIT_BYTES;
-
-    assert!(update_player_name_scroll_for_caret(&mut shell, 50, 120));
-    assert_eq!(shell.player_name_edit.scroll_x, 75);
-
-    shell.player_name_edit.caret = 0;
-    assert!(update_player_name_scroll_for_caret(&mut shell, 50, 0));
-    assert_eq!(shell.player_name_edit.scroll_x, 0);
-}
-
-#[test]
-fn player_name_focus_survives_status_hover_update() {
-    let mut shell = controlled_country_shell();
-    focus_player_name_edit(&mut shell);
-
-    assert!(set_status_help_text(&mut shell, "Start Game"));
-
-    assert!(shell.player_name_edit.focused);
-    assert_eq!(shell.player_name_edit.selection, Some((0, 6)));
-}
-
-#[test]
-fn hovered_shell_control_resolves_core_controls_and_dropdown_rows() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = vec![test_map_entry("arena.map")];
-
-    assert_eq!(
-        hovered_shell_control(
-            &layout,
-            &shell,
-            &maps,
-            layout.start_button.x,
-            layout.start_button.y
-        ),
-        Some(SkirmishHoverTarget::OwnerDrawButton(
-            OwnerDrawButton::StartGame0x617
-        ))
-    );
-    assert_eq!(
-        hovered_shell_control(
-            &layout,
-            &shell,
-            &maps,
-            layout.player_name.x,
-            layout.player_name.y
-        ),
-        Some(SkirmishHoverTarget::PlayerName0x6a0)
-    );
-    assert_eq!(
-        hovered_shell_control(
-            &layout,
-            &shell,
-            &maps,
-            layout.status_help.x,
-            layout.status_help.y
-        ),
-        Some(SkirmishHoverTarget::StatusHelp0x695)
-    );
-    assert_eq!(
-        hovered_shell_control(
-            &layout,
-            &shell,
-            &maps,
-            layout.checkboxes[0].rect.x,
-            layout.checkboxes[0].rect.y
-        ),
-        Some(SkirmishHoverTarget::Checkbox(
-            SkirmishCheckboxId::ShortGame0x54e
-        ))
-    );
-    assert_eq!(
-        hovered_shell_control(
-            &layout,
-            &shell,
-            &maps,
-            layout.trackbars.credits.x,
-            layout.trackbars.credits.y
-        ),
-        Some(SkirmishHoverTarget::Trackbar(
-            SkirmishTrackbarId::Credits0x511
-        ))
-    );
-    assert_eq!(
-        hovered_shell_control(
-            &layout,
-            &shell,
-            &maps,
-            layout.rows.side_combos[0].x,
-            layout.rows.side_combos[0].y
-        ),
-        Some(SkirmishHoverTarget::ComboFace(SkirmishComboId::Side(0)))
-    );
-
-    shell.open_combo_dropdown = Some(OpenComboDropdown {
-        id: SkirmishComboId::AiType(0),
-        top_index: 0,
-        hot_row: None,
-    });
-    let content =
-        combo_dropdown_content_rect(&shell, &layout, &maps, SkirmishComboId::AiType(0)).unwrap();
-    assert_eq!(
-        hovered_shell_control(
-            &layout,
-            &shell,
-            &maps,
-            content.x + 1,
-            content.y + COMBO_DROPDOWN_ROW_H + 1,
-        ),
-        Some(SkirmishHoverTarget::ComboItem {
-            id: SkirmishComboId::AiType(0),
-            item: SkirmishComboItem::AiType(SkirmishAiRowType::Easy),
-        })
-    );
-}
-
-#[test]
-fn skirmish_status_help_includes_flag_and_right_panel_static_targets() {
-    let layout = compute_layout(800, 600);
-    let shell = controlled_country_shell();
-    let maps = vec![test_map_entry("arena.map")];
-
-    // Flag picture controls 0x6DA..0x6E1 -> STT:SkirmishPictureFlag.
-    for flag in &layout.flags {
-        let target = hovered_shell_control(&layout, &shell, &maps, flag.x, flag.y);
-        assert_eq!(target, Some(SkirmishHoverTarget::FlagPicture));
-        assert_eq!(
-            status_help_key_for_hover(target.unwrap()),
-            Some("STT:SkirmishPictureFlag")
-        );
-    }
-
-    // Right-panel game-type label 0x6EC -> STT:SkirmishLabelGameType.
-    let game_type = layout.right_panel_text.game_type;
-    let game_type_target = hovered_shell_control(&layout, &shell, &maps, game_type.x, game_type.y);
-    assert_eq!(
-        game_type_target,
-        Some(SkirmishHoverTarget::GameTypeLabel0x6ec)
-    );
-    assert_eq!(
-        status_help_key_for_hover(game_type_target.unwrap()),
-        Some("STT:SkirmishLabelGameType")
-    );
-
-    // Right-panel scenario/map label 0x5A8 -> STT:SkirmishLabelScenario.
-    let map_label = layout.right_panel_text.map_label;
-    let map_label_target = hovered_shell_control(&layout, &shell, &maps, map_label.x, map_label.y);
-    assert_eq!(
-        map_label_target,
-        Some(SkirmishHoverTarget::ScenarioLabel0x5a8)
-    );
-    assert_eq!(
-        status_help_key_for_hover(map_label_target.unwrap()),
-        Some("STT:SkirmishLabelScenario")
-    );
-}
-
-#[test]
-fn hovered_shell_control_blocks_parent_targets_when_modal_owns_input() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let chooser = compute_choose_map_modal_layout(800, 600);
-    shell.choose_map_modal = Some(ChooseMapModalState::open(
+    let mut chooser = ChooseMapModalState::open(
         crate::ui::skirmish_shell::ChooseMapContext::Skirmish,
         1,
         None,
         &[],
         &[],
-        &chooser,
-    ));
-
-    assert_eq!(
-        hovered_shell_control(
-            &layout,
-            &shell,
-            &[],
-            layout.start_button.x,
-            layout.start_button.y
-        ),
-        None
+        &layout,
     );
+    chooser.hide(); // The random-map run hid it.
+    chooser.show_random_map_failure();
+    // VERA: OK never goes on with Use Map, as no random map is selected.
+    let prompt = chooser.message_box.expect("the failure box");
+    assert_eq!(prompt.answer(true), ChooseMapPromptAnswer::Close);
+    assert!(chooser.is_hidden());
+    assert!(chooser.close_prompt());
+    assert!(!chooser.is_hidden());
 }
 
 #[test]
@@ -689,1466 +239,6 @@ fn status_help_color_row_uses_item_specific_stt_with_generic_miss_fallback() {
     );
 }
 
-#[test]
-fn hovered_choose_map_modal_control_resolves_0x6b_status_targets() {
-    let layout = compute_choose_map_modal_layout(800, 600);
-    let modes = stock_skirmish_modes();
-    let records = vec![test_scenario_record(0, "arena", "standard")];
-    let modal = ChooseMapModalState::open(
-        crate::ui::skirmish_shell::ChooseMapContext::Skirmish,
-        1,
-        Some(0),
-        &modes,
-        &records,
-        &layout,
-    );
-
-    assert_eq!(
-        hovered_choose_map_modal_control(
-            &layout,
-            &modal,
-            layout.use_map_button.x,
-            layout.use_map_button.y
-        ),
-        Some(ChooseMapHoverTarget::Button(
-            ChooseMapModalButton::UseMap0x6c5
-        ))
-    );
-    assert_eq!(
-        hovered_choose_map_modal_control(&layout, &modal, layout.preview.x, layout.preview.y),
-        Some(ChooseMapHoverTarget::Preview0x468)
-    );
-    assert_eq!(
-        hovered_choose_map_modal_control(
-            &layout,
-            &modal,
-            layout.status_help.x,
-            layout.status_help.y
-        ),
-        Some(ChooseMapHoverTarget::StatusHelp0x695)
-    );
-    assert_eq!(
-        hovered_choose_map_modal_control(
-            &layout,
-            &modal,
-            layout.mode_list.x + 1,
-            layout.mode_list.y + 1
-        ),
-        Some(ChooseMapHoverTarget::ModeListRow0x6eb { mode_id: 1 })
-    );
-    assert_eq!(
-        hovered_choose_map_modal_control(
-            &layout,
-            &modal,
-            layout.map_list.x + 1,
-            layout.map_list.y + 1
-        ),
-        Some(ChooseMapHoverTarget::MapList0x553)
-    );
-}
-
-#[test]
-fn checkbox_icon_click_toggles_but_label_click_does_not() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let checkbox = layout.checkboxes[0];
-    let initial = shell.short_game;
-
-    assert_eq!(
-        handle_option_mouse_down(&mut shell, &layout, &[], checkbox.rect.x, checkbox.rect.y),
-        SkirmishShellAction::None
-    );
-    assert_eq!(shell.short_game, !initial);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiCheckboxSound]
-    );
-
-    let label = checkbox_text_rect(checkbox.rect, crate::ui::shell::geom::ShellScale::RETAIL);
-    handle_option_mouse_down(&mut shell, &layout, &[], label.x, label.y + 1);
-    assert_eq!(shell.short_game, !initial);
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-}
-
-#[test]
-fn a_press_above_the_admitted_strip_only_holds_the_mouse() {
-    let layout = compute_layout(800, 600);
-    let rect = layout.trackbars.credits;
-    for y in [rect.y, first_admitted_row(rect) - 1] {
-        let mut shell = controlled_country_shell();
-        handle_option_mouse_down(&mut shell, &layout, &[], rect.x + 39, y);
-        handle_option_mouse_move(&mut shell, &layout, &[], rect.x, first_admitted_row(rect));
-        assert_eq!(shell.starting_credits, CREDITS_MAX, "y={y}");
-        assert_eq!(
-            shell.trackbar_hold,
-            Some(TrackbarHold {
-                id: SkirmishTrackbarId::Credits0x511,
-                dragging: false,
-            })
-        );
-        assert!(shell.drain_pending_ui_sounds().is_empty());
-    }
-}
-
-#[test]
-fn a_zero_money_increment_slides_credits_in_ones() {
-    // Every message turns a zero step into 1 (`0x0061DB94..0x0061DBAD`).
-    let ini = IniFile::from_str("[MultiplayerDialogSettings]\nMoneyIncrement=0\n");
-    let mut shell = SkirmishShellState {
-        trackbar_bounds: SkirmishTrackbarBounds::from_multiplayer_dialog_settings(&ini),
-        ..Default::default()
-    };
-    let layout = compute_layout(800, 600);
-    let rect = layout.trackbars.credits;
-    handle_option_mouse_down(
-        &mut shell,
-        &layout,
-        &[],
-        rect.x + 39,
-        first_admitted_row(rect),
-    );
-    let range = shell
-        .trackbar_bounds
-        .range(SkirmishTrackbarId::Credits0x511);
-    assert_eq!(range.step, 1);
-    assert_eq!(shell.starting_credits, range.value_at(39, rect.w));
-    assert_eq!(shell.credits(), shell.starting_credits);
-}
-
-#[test]
-fn the_game_starts_with_the_credits_the_slider_reads_back() {
-    // `TBM_GETPOS` (`0x0061E4AD`) rounds down to MoneyIncrement; the thumb
-    // keeps the saved value.
-    let Some(mut shell) = retail_ranges_shell() else {
-        return;
-    };
-    shell.starting_credits = 7549;
-    assert_eq!(shell.credits(), 7500);
-    let maps = [test_map_entry("first.mmx")];
-    let session = launch_session(&shell, &maps, &stock_skirmish_modes(), false).expect("session");
-    assert_eq!(session.options.starting_credits, 7500);
-}
-
-#[test]
-fn trackbar_mouse_move_updates_while_capture_active() {
-    let layout = compute_layout(800, 600);
-    let Some(mut shell) = retail_ranges_shell() else {
-        return;
-    };
-    let rect = layout.trackbars.credits;
-    let thumb_x = credits_thumb_x(&shell, rect);
-    let y = first_admitted_row(rect);
-
-    handle_option_mouse_down(&mut shell, &layout, &[], thumb_x, y);
-    handle_option_mouse_move(&mut shell, &layout, &[], rect.x - 100, y);
-    assert_eq!(shell.starting_credits, 5000);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GenericClick]
-    );
-
-    handle_option_mouse_up(&mut shell);
-    handle_option_mouse_move(&mut shell, &layout, &[], rect.x + 1000, y);
-    assert_eq!(shell.starting_credits, 5000);
-    assert_eq!(shell.trackbar_hold, None);
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-}
-
-#[test]
-fn trackbar_rail_click_jumps_once_and_does_not_track_cursor() {
-    let layout = compute_layout(800, 600);
-    let Some(mut shell) = retail_ranges_shell() else {
-        return;
-    };
-    let rect = layout.trackbars.credits;
-
-    handle_option_mouse_down(&mut shell, &layout, &[], 443, 319);
-    // A rail click captures the pointer but is NOT a thumb grab, so the
-    // following move must not retrack the value to the cursor.
-    handle_option_mouse_move(&mut shell, &layout, &[], 470, 319);
-
-    assert_eq!(shell.starting_credits, 7400);
-    assert_eq!(
-        shell.trackbar_hold,
-        Some(TrackbarHold {
-            id: SkirmishTrackbarId::Credits0x511,
-            dragging: false,
-        })
-    );
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GenericClick]
-    );
-
-    handle_option_mouse_up(&mut shell);
-    handle_option_mouse_move(&mut shell, &layout, &[], rect.x - 100, 319);
-    assert_eq!(shell.starting_credits, 7400);
-    assert_eq!(shell.trackbar_hold, None);
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-}
-
-#[test]
-fn trackbar_repeated_drag_same_value_is_silent() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let rect = layout.trackbars.credits;
-    let thumb_x = credits_thumb_x(&shell, rect);
-    let y = first_admitted_row(rect);
-
-    let max_value_x = thumb_x + THUMB_W / 2;
-    handle_option_mouse_down(&mut shell, &layout, &[], max_value_x, y);
-    handle_option_mouse_move(&mut shell, &layout, &[], max_value_x, y);
-
-    assert_eq!(
-        shell.starting_credits,
-        SkirmishLaunchOptions::default().starting_credits
-    );
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-}
-
-#[test]
-fn launch_session_packs_selected_map_and_enabled_slots() {
-    let mut shell = SkirmishShellState {
-        selected_map_idx: 1,
-        ..Default::default()
-    };
-    shell.player_name_edit.text = "Commander".to_string();
-    shell.player_country = LaunchCountry::Korea;
-    shell.player_color_index = 3;
-    shell.player_start_position = LaunchStartPosition::Position(2);
-    shell.player_team = 0;
-    shell.starting_credits = 7400;
-    shell.unit_count = 4;
-    shell.game_speed = game_speed_from_visual_position(3);
-    shell.short_game = false;
-    shell.super_weapons = false;
-    shell.build_off_ally = false;
-    shell.crates = false;
-    shell.mcv_redeploy = false;
-    shell.opponents[0].country = LaunchCountry::Yuri;
-    shell.opponents[0].color_index = 6;
-    shell.opponents[0].start_position = LaunchStartPosition::Position(4);
-    shell.opponents[0].team = 1;
-    shell.opponents[0].row_type = SkirmishAiRowType::Hard;
-
-    let maps = [test_map_entry("first.mmx"), test_map_entry("second.mmx")];
-    let modes = stock_skirmish_modes();
-    let session = launch_session(&shell, &maps, &modes, false).expect("session");
-
-    assert_eq!(session.mode.id, 1);
-    assert_eq!(session.selected_map_file.as_deref(), Some("second.mmx"));
-    assert_eq!(session.local_player().name, "Commander");
-    assert_eq!(session.local_slot().country, LaunchCountry::Korea);
-    assert_eq!(session.local_slot().color_index, 3);
-    assert_eq!(
-        session.local_slot().start_position,
-        LaunchStartPosition::Position(2)
-    );
-    assert_eq!(session.local_slot().team, LaunchTeam::Team(0));
-    assert_eq!(session.opponents.len(), 1);
-    assert_eq!(session.opponents[0].country, LaunchCountry::Yuri);
-    assert_eq!(session.opponents[0].color_index, 6);
-    assert_eq!(session.opponents[0].difficulty, AiDifficulty::Hard);
-    assert_eq!(session.options.starting_credits, shell.starting_credits);
-    assert_eq!(session.options.unit_count, shell.unit_count);
-    assert_eq!(session.options.game_speed, shell.game_speed);
-    assert_eq!(session.options.short_game, shell.short_game);
-    assert_eq!(session.options.super_weapons, shell.super_weapons);
-    assert_eq!(session.options.build_off_ally, shell.build_off_ally);
-    assert_eq!(session.options.crates, shell.crates);
-    assert_eq!(session.options.mcv_redeploy, shell.mcv_redeploy);
-}
-
-/// SkirmishDialog's packing forces Fog of War off, Bridge Destruction on,
-/// Harvester Truce off and MultiEngineer off (`0x006AD88F..0x006AD8A4`),
-/// whatever `[MultiplayerDialogSettings]` set.
-#[test]
-fn launch_session_forces_the_dialogs_fixed_session_options() {
-    let mut shell = SkirmishShellState::default();
-    shell.player_name_edit.text = "Commander".to_string();
-    shell.launch_options_base.fog_of_war = true;
-    shell.launch_options_base.bridges_destroyable = false;
-    shell.launch_options_base.harvester_truce = true;
-    shell.launch_options_base.multi_engineer = true;
-    let maps = [test_map_entry("first.mmx")];
-    let modes = stock_skirmish_modes();
-    let options = launch_session(&shell, &maps, &modes, false)
-        .expect("session")
-        .options;
-    assert_eq!(
-        (
-            options.fog_of_war,
-            options.bridges_destroyable,
-            options.harvester_truce,
-            options.multi_engineer
-        ),
-        (false, true, false, false)
-    );
-}
-
-#[test]
-fn launch_session_preserves_selected_team_game_mode_id() {
-    let mut shell = SkirmishShellState {
-        selected_mode_id: 9,
-        ..Default::default()
-    };
-    let maps = [test_map_entry("team.yrm")];
-    let modes = stock_skirmish_modes();
-    repair_teams_for_selected_mode(&mut shell, &modes);
-
-    let session = launch_session(&shell, &maps, &modes, false).expect("session");
-
-    assert_eq!(session.mode.id, 9);
-    assert_eq!(session.mode.ui_name_key, "GUI:TeamGame");
-    assert!(session.mode.must_ally);
-}
-
-#[test]
-fn launch_session_does_not_synthesize_unknown_mode() {
-    let shell = SkirmishShellState {
-        selected_mode_id: 99,
-        ..Default::default()
-    };
-    let maps = [test_map_entry("map.mmx")];
-
-    assert_eq!(
-        launch_session(&shell, &maps, &stock_skirmish_modes(), false).unwrap_err(),
-        LaunchValidationError::NoSelectedMode { mode_id: 99 }
-    );
-}
-
-#[test]
-fn launch_session_rejects_missing_map_and_bad_color() {
-    let mut shell = controlled_country_shell();
-    assert_eq!(
-        launch_session(&shell, &[], &stock_skirmish_modes(), false).unwrap_err(),
-        LaunchValidationError::NoSelectedMap
-    );
-
-    shell.player_color_index = HOUSE_COLOR_COUNT;
-    let maps = [test_map_entry("map.mmx")];
-    assert_eq!(
-        launch_session(&shell, &maps, &stock_skirmish_modes(), false).unwrap_err(),
-        LaunchValidationError::InvalidColorIndex {
-            slot: 0,
-            color_index: HOUSE_COLOR_COUNT,
-        }
-    );
-}
-
-#[test]
-fn skirmish_launch_random_country_succeeds_and_flags_slot_for_resolution() {
-    let mut shell = SkirmishShellState {
-        player_country_random: true,
-        ..Default::default()
-    };
-    let maps = [test_map_entry("map.mmx")];
-
-    // A Random local country no longer blocks Start; the session is built with
-    // the slot flagged so the concrete country is drawn during resolution.
-    let session = launch_session(&shell, &maps, &stock_skirmish_modes(), false)
-        .expect("random local country must not block Start");
-    assert!(session.local_slot().country_random);
-
-    shell.player_country_random = false;
-    shell.opponents[0].country_random = true;
-
-    let session = launch_session(&shell, &maps, &stock_skirmish_modes(), false)
-        .expect("random AI country must not block Start");
-    assert!(!session.local_slot().country_random);
-    assert!(session.opponents[0].country_random);
-}
-
-#[test]
-fn launch_session_rejects_map_capacity_overflow() {
-    let mut shell = controlled_country_shell();
-    shell.opponents[1].row_type = SkirmishAiRowType::Normal;
-    let maps = [test_map_entry_with_starts("tiny.mmx", 2)];
-
-    assert_eq!(
-        launch_session(&shell, &maps, &stock_skirmish_modes(), false).unwrap_err(),
-        LaunchValidationError::MapCapacityExceeded {
-            capacity: 2,
-            requested_players: 3,
-        }
-    );
-}
-
-#[test]
-fn raw_pack_skips_start_only_validation_for_back_transaction() {
-    let mut shell = controlled_country_shell();
-    for opponent in &mut shell.opponents {
-        opponent.row_type = SkirmishAiRowType::None;
-    }
-    let maps = [test_map_entry_with_starts("one-player.mmx", 1)];
-    let modes = stock_skirmish_modes();
-
-    assert_eq!(
-        launch_session(&shell, &maps, &modes, false).unwrap_err(),
-        LaunchValidationError::NoEnabledOpponent
-    );
-    let packed = pack_launch_session_without_start_validation(&shell, &maps, &modes)
-        .expect("Back must pack controls without Start-only gates");
-    assert!(packed.opponents.is_empty());
-    assert_eq!(packed.selected_map_file.as_deref(), Some("one-player.mmx"));
-}
-
-#[test]
-fn solo_skirmish_option_accepts_no_opponent_and_no_team_split() {
-    let mut shell = controlled_country_shell();
-    for opponent in &mut shell.opponents {
-        opponent.row_type = SkirmishAiRowType::None;
-    }
-    // An explicit team with no opponents is not a same-team conflict.
-    shell.player_team = 0;
-    let maps = [test_map_entry_with_starts("solo.mmx", 1)];
-
-    let session = launch_session(&shell, &maps, &stock_skirmish_modes(), true)
-        .expect("one player starts without opponents");
-    assert!(session.opponents.is_empty());
-    assert_eq!(session.ai_player_count, 0);
-    assert_eq!(session.humans.len(), 1);
-}
-
-#[test]
-fn raw_pack_retains_sparse_ai_house_slots_before_compaction() {
-    let mut shell = controlled_country_shell();
-    for opponent in &mut shell.opponents {
-        opponent.row_type = SkirmishAiRowType::None;
-    }
-    shell.opponents[1].row_type = SkirmishAiRowType::Normal;
-    shell.opponents[4].row_type = SkirmishAiRowType::Hard;
-    let maps = [test_map_entry("map.mmx")];
-    let packed =
-        pack_launch_session_without_start_validation(&shell, &maps, &stock_skirmish_modes())
-            .expect("sparse raw AI slots pack before gameplay compaction");
-
-    assert_eq!(
-        packed
-            .opponents
-            .iter()
-            .map(|slot| slot.raw_slot_index)
-            .collect::<Vec<_>>(),
-        vec![2, 5]
-    );
-    assert_eq!(
-        packed
-            .pre_fill_house_roster
-            .ai_slots()
-            .iter()
-            .map(|slot| (slot.slot_index, slot.valid))
-            .collect::<Vec<_>>(),
-        vec![
-            (0, false),
-            (1, false),
-            (2, true),
-            (3, false),
-            (4, false),
-            (5, true),
-            (6, false),
-            (7, false),
-        ]
-    );
-    assert_eq!(packed.required_start_count(), 3);
-    assert_eq!(packed.pre_fill_house_roster.created_house_count(), 5);
-}
-
-#[test]
-fn launch_session_rejects_same_explicit_team() {
-    let mut shell = SkirmishShellState {
-        player_team: 0,
-        ..Default::default()
-    };
-    shell.opponents[0].team = 0;
-    let maps = [test_map_entry("map.mmx")];
-
-    assert_eq!(
-        launch_session(&shell, &maps, &stock_skirmish_modes(), false).unwrap_err(),
-        LaunchValidationError::SameExplicitTeam { team: 0 }
-    );
-}
-
-#[test]
-fn team_game_must_ally_omits_team_none_combo_item() {
-    let mut shell = SkirmishShellState {
-        selected_mode_id: 9,
-        ..Default::default()
-    };
-    repair_teams_for_selected_mode(&mut shell, &stock_skirmish_modes());
-    let maps = [test_map_entry("map.mmx")];
-
-    assert_eq!(
-        combo_items(&shell, &maps, SkirmishComboId::Team(0)),
-        vec![
-            SkirmishComboItem::Team(0),
-            SkirmishComboItem::Team(1),
-            SkirmishComboItem::Team(2),
-            SkirmishComboItem::Team(3),
-        ]
-    );
-}
-
-#[test]
-fn ffa_combo_keeps_explicit_teams_despite_allies_disabled() {
-    let mut shell = SkirmishShellState {
-        selected_mode_id: 2,
-        ..Default::default()
-    };
-    repair_teams_for_selected_mode(&mut shell, &stock_skirmish_modes());
-    let maps = [test_map_entry("map.mmx")];
-
-    assert_eq!(
-        combo_items(&shell, &maps, SkirmishComboId::Team(0)),
-        vec![
-            SkirmishComboItem::Team(-2),
-            SkirmishComboItem::Team(0),
-            SkirmishComboItem::Team(1),
-            SkirmishComboItem::Team(2),
-            SkirmishComboItem::Team(3),
-        ]
-    );
-}
-
-#[test]
-fn accepted_map_shrink_resets_and_hides_complete_opponent_rows_atomically() {
-    let maps = [
-        test_map_entry_with_starts("eight.mmx", 8),
-        test_map_entry_with_starts("two.mmx", 2),
-    ];
-    let mut shell = SkirmishShellState {
-        selected_map_idx: 0,
-        ..Default::default()
-    };
-    for opponent in shell.opponents.iter_mut().take(4) {
-        opponent.row_type = SkirmishAiRowType::Hard;
-        opponent.enabled = true;
-        opponent.country_random = false;
-        opponent.color_claimed = true;
-        opponent.start_position = LaunchStartPosition::Position(4);
-        opponent.team = 1;
-    }
-    shell.open_combo_dropdown = Some(OpenComboDropdown {
-        id: SkirmishComboId::Team(3),
-        top_index: 0,
-        hot_row: None,
-    });
-
-    assert!(accept_selected_map(&mut shell, &maps, 1));
-
-    assert_eq!(shell.selected_map_idx, 1);
-    assert!(player_row_visible(&shell, &maps, 1));
-    assert!(!player_row_visible(&shell, &maps, 2));
-    assert!(shell.opponents[0].is_active());
-    for opponent in shell.opponents.iter().skip(1) {
-        assert_eq!(opponent.row_type, SkirmishAiRowType::None);
-        assert!(!opponent.enabled);
-        assert!(opponent.country_random);
-        assert!(!opponent.color_claimed);
-        assert_eq!(opponent.start_position, LaunchStartPosition::Auto);
-        assert_eq!(opponent.team, 3);
-    }
-    assert!(shell.open_combo_dropdown.is_none());
-}
-
-#[test]
-fn accepted_map_growth_reveals_rows_without_reactivating_hidden_state() {
-    let maps = [
-        test_map_entry_with_starts("two.mmx", 2),
-        test_map_entry_with_starts("eight.mmx", 8),
-    ];
-    let mut shell = SkirmishShellState {
-        selected_map_idx: 0,
-        ..Default::default()
-    };
-    initialize_rows_for_selected_map(&mut shell, &maps);
-
-    assert!(accept_selected_map(&mut shell, &maps, 1));
-
-    assert!(player_row_visible(&shell, &maps, 7));
-    assert!(
-        shell
-            .opponents
-            .iter()
-            .skip(1)
-            .all(|opponent| opponent.row_type == SkirmishAiRowType::None)
-    );
-}
-
-#[test]
-fn accepted_equal_capacity_map_does_not_rewrite_rows() {
-    let maps = [
-        test_map_entry_with_starts("first.mmx", 4),
-        test_map_entry_with_starts("second.mmx", 4),
-    ];
-    let mut shell = controlled_country_shell();
-    shell.opponents[2].row_type = SkirmishAiRowType::Normal;
-    shell.opponents[2].enabled = true;
-    shell.opponents[2].team = 2;
-
-    assert!(accept_selected_map(&mut shell, &maps, 1));
-
-    assert_eq!(shell.opponents[2].row_type, SkirmishAiRowType::Normal);
-    assert_eq!(shell.opponents[2].team, 2);
-}
-
-#[test]
-fn hidden_rows_are_excluded_from_combo_and_hover_input() {
-    let maps = [test_map_entry_with_starts("two.mmx", 2)];
-    let mut shell = controlled_country_shell();
-    initialize_rows_for_selected_map(&mut shell, &maps);
-    let layout = compute_layout(800, 600);
-    let hidden_ai_type = layout.rows.ai_type_combos[1];
-
-    assert!(!combo_enabled(&shell, &maps, SkirmishComboId::AiType(1)));
-    assert_eq!(
-        hovered_shell_control(&layout, &shell, &maps, hidden_ai_type.x, hidden_ai_type.y),
-        None
-    );
-}
-
-#[test]
-fn negative_native_capacity_hides_every_ai_row_without_eight_player_fallback() {
-    let mut map = test_map_entry_with_starts("negative.mmx", 0);
-    map.player_capacity = -2;
-    let maps = [map];
-    let mut shell = controlled_country_shell();
-
-    initialize_rows_for_selected_map(&mut shell, &maps);
-
-    assert!(player_row_visible(&shell, &maps, 0));
-    assert!(!player_row_visible(&shell, &maps, 1));
-    assert!(
-        shell
-            .opponents
-            .iter()
-            .all(|opponent| opponent.row_type == SkirmishAiRowType::None)
-    );
-}
-
-#[test]
-fn ai_type_none_applies_inactive_combo_defaults() {
-    let mut shell = controlled_country_shell();
-    shell.opponents[0].row_type = SkirmishAiRowType::Hard;
-    shell.opponents[0].enabled = true;
-    shell.opponents[0].country_random = false;
-    shell.opponents[0].country = LaunchCountry::Yuri;
-    shell.opponents[0].color_index = 4;
-    shell.opponents[0].color_claimed = true;
-    shell.opponents[0].start_position = LaunchStartPosition::Position(5);
-    shell.opponents[0].team = 1;
-
-    apply_combo_selection_for_test(
-        &mut shell,
-        SkirmishComboId::AiType(0),
-        SkirmishComboItem::AiType(SkirmishAiRowType::None),
-    );
-
-    assert_eq!(shell.opponents[0].row_type, SkirmishAiRowType::None);
-    assert!(!shell.opponents[0].enabled);
-    assert!(shell.opponents[0].country_random);
-    assert_eq!(shell.opponents[0].country, LaunchCountry::Yuri);
-    assert_eq!(shell.opponents[0].color_index, 4);
-    assert!(!shell.opponents[0].color_claimed);
-    assert_eq!(shell.opponents[0].start_position, LaunchStartPosition::Auto);
-    assert_eq!(shell.opponents[0].team, 3);
-}
-
-#[test]
-fn ai_type_none_uses_ffa_inactive_team_default() {
-    let mut shell = SkirmishShellState {
-        selected_mode_id: 2,
-        ..Default::default()
-    };
-    repair_teams_for_selected_mode(&mut shell, &stock_skirmish_modes());
-    shell.opponents[0].row_type = SkirmishAiRowType::Hard;
-    shell.opponents[0].enabled = true;
-    shell.opponents[0].team = 1;
-
-    apply_combo_selection_for_test(
-        &mut shell,
-        SkirmishComboId::AiType(0),
-        SkirmishComboItem::AiType(SkirmishAiRowType::None),
-    );
-
-    assert_eq!(shell.opponents[0].team, -2);
-}
-
-#[test]
-fn mode_refresh_reselects_native_local_and_ai_team_defaults() {
-    let mut shell = SkirmishShellState {
-        selected_mode_id: 9,
-        player_team: 1,
-        ..Default::default()
-    };
-    shell.opponents[0].team = 2;
-
-    repair_teams_for_selected_mode(&mut shell, &stock_skirmish_modes());
-
-    assert_eq!(shell.player_team, 0);
-    assert_eq!(shell.opponents[0].team, 3);
-
-    shell.selected_mode_id = 2;
-    shell.player_team = 2;
-    repair_teams_for_selected_mode(&mut shell, &stock_skirmish_modes());
-
-    assert_eq!(shell.player_team, -2);
-    assert_eq!(shell.opponents[0].team, -2);
-}
-
-#[test]
-fn ffa_mode_refresh_defaults_every_ai_team_to_none_and_disables_the_team_column() {
-    let mut shell = SkirmishShellState {
-        selected_mode_id: 2,
-        ..Default::default()
-    };
-    for opponent in &mut shell.opponents {
-        opponent.row_type = SkirmishAiRowType::Easy;
-        opponent.team = 1;
-    }
-    repair_teams_for_selected_mode(&mut shell, &stock_skirmish_modes());
-    let maps = [test_map_entry("ffa.yrm")];
-
-    assert!(shell.opponents.iter().all(|opponent| opponent.team == -2));
-    // Free For All is AlliesAllowed=no, so the native refresh greys every team
-    // control including the local row's, even though the rows are all active.
-    assert!(!combo_enabled(&shell, &maps, SkirmishComboId::Team(0)));
-    for row in 1..=shell.opponents.len() {
-        assert!(
-            !combo_enabled(&shell, &maps, SkirmishComboId::Team(row)),
-            "team combo for row {row} must be disabled in Free For All"
-        );
-    }
-    // Only the team column is gated on the mode; the sibling combos still track
-    // row-active state.
-    assert!(combo_enabled(&shell, &maps, SkirmishComboId::Side(0)));
-    assert!(combo_enabled(&shell, &maps, SkirmishComboId::Side(1)));
-    assert!(combo_enabled(&shell, &maps, SkirmishComboId::AiType(0)));
-}
-
-#[test]
-fn battle_mode_enables_the_team_column_for_local_and_active_rows_only() {
-    let mut shell = SkirmishShellState {
-        selected_mode_id: 1,
-        ..Default::default()
-    };
-    shell.opponents[0].row_type = SkirmishAiRowType::Easy;
-    shell.opponents[0].enabled = true;
-    shell.opponents[1].row_type = SkirmishAiRowType::None;
-    shell.opponents[1].enabled = false;
-    repair_teams_for_selected_mode(&mut shell, &stock_skirmish_modes());
-    let maps = [test_map_entry("battle.yrm")];
-
-    // Battle is AlliesAllowed=yes: the local combo is live, and an AI row's
-    // combo follows only whether that row is open.
-    assert!(combo_enabled(&shell, &maps, SkirmishComboId::Team(0)));
-    assert!(combo_enabled(&shell, &maps, SkirmishComboId::Team(1)));
-    assert!(!combo_enabled(&shell, &maps, SkirmishComboId::Team(2)));
-}
-
-#[test]
-fn disabled_team_combo_cannot_be_opened_or_reselected_in_free_for_all() {
-    let layout = compute_layout(800, 600);
-    let mut shell = SkirmishShellState {
-        selected_mode_id: 2,
-        ..Default::default()
-    };
-    shell.opponents[0].row_type = SkirmishAiRowType::Easy;
-    shell.opponents[0].enabled = true;
-    repair_teams_for_selected_mode(&mut shell, &stock_skirmish_modes());
-    let maps = [test_map_entry("ffa.yrm")];
-
-    for row in [0usize, 1] {
-        let rect = layout.rows.team_combos[row];
-        assert!(
-            combo_dropdown_rect(&shell, &layout, &maps, SkirmishComboId::Team(row)).is_none(),
-            "disabled team combo for row {row} must not offer a dropdown"
-        );
-        // A click on the arrow zone of a greyed combo neither opens the
-        // dropdown nor plays the open sound.
-        assert_eq!(
-            handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1),
-            SkirmishShellAction::None
-        );
-        assert!(shell.open_combo_dropdown.is_none());
-        assert!(shell.drain_pending_ui_sounds().is_empty());
-    }
-
-    // Both rows stay on None, so nothing can ally in a mode that forbids it.
-    assert_eq!(shell.player_team, -2);
-    assert_eq!(shell.opponents[0].team, -2);
-}
-
-#[test]
-fn side_combo_exposes_random_country_and_verified_dropdown_cap() {
-    let layout = compute_layout(800, 600);
-    let shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let items = combo_items(&shell, &maps, SkirmishComboId::Side(0));
-
-    assert_eq!(
-        items.first().copied(),
-        Some(SkirmishComboItem::Country(SkirmishCountryChoice::Random))
-    );
-    assert_eq!(items.len(), LaunchCountry::ALL.len() + 1);
-
-    let dropdown = combo_dropdown_rect(&shell, &layout, &maps, SkirmishComboId::Side(0)).unwrap();
-    assert_eq!(dropdown.y, layout.rows.side_combos[0].y + COMBO_FACE_H + 1);
-    assert_eq!(dropdown.h, 7 * COMBO_DROPDOWN_ROW_H);
-    assert_eq!(
-        combo_dropdown_visible_row_count(&shell, &maps, SkirmishComboId::Side(0)),
-        7
-    );
-    let content =
-        combo_dropdown_content_rect(&shell, &layout, &maps, SkirmishComboId::Side(0)).unwrap();
-    let scrollbar =
-        combo_dropdown_scrollbar_rect(&shell, &layout, &maps, SkirmishComboId::Side(0)).unwrap();
-    assert_eq!(content.w, dropdown.w - COMBO_DROPDOWN_SCROLLBAR_W);
-    assert_eq!(scrollbar.x, dropdown.x + content.w);
-    assert_eq!(scrollbar.h, dropdown.h);
-}
-
-#[test]
-fn dropdown_hover_uses_scrolled_rows_and_only_click_commits_the_choice() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let id = SkirmishComboId::Side(0);
-    let rect = combo_rect(&layout, id).unwrap();
-    let saved = selected_combo_item(&shell, id);
-
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1);
-    let scrollbar = combo_dropdown_scrollbar_rect(&shell, &layout, &maps, id).unwrap();
-    handle_option_mouse_down(
-        &mut shell,
-        &layout,
-        &maps,
-        scrollbar.x + 1,
-        scrollbar.y + scrollbar.h - 1,
-    );
-    handle_option_mouse_up(&mut shell);
-    shell.drain_pending_ui_sounds();
-    assert_eq!(shell.open_combo_dropdown.unwrap().top_index, 1);
-
-    let content = combo_dropdown_content_rect(&shell, &layout, &maps, id).unwrap();
-    let x = content.x + 1;
-    let y = content.y + 2 * COMBO_DROPDOWN_ROW_H + 1;
-    handle_option_mouse_move(&mut shell, &layout, &maps, x, y);
-    assert_eq!(shell.open_combo_dropdown.unwrap().hot_row, Some(3));
-    assert_eq!(selected_combo_item(&shell, id), saved);
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-
-    // The scrollbar is popup chrome, not another selectable row.
-    handle_option_mouse_move(&mut shell, &layout, &maps, scrollbar.x + 1, scrollbar.y + 1);
-    assert_eq!(shell.open_combo_dropdown.unwrap().hot_row, Some(3));
-    assert_eq!(selected_combo_item(&shell, id), saved);
-
-    let picked = combo_items(&shell, &maps, id)[3];
-    handle_option_mouse_down(&mut shell, &layout, &maps, x, y);
-    assert_eq!(selected_combo_item(&shell, id), Some(picked));
-    assert!(shell.open_combo_dropdown.is_none());
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboCloseSound],
-    );
-}
-
-#[test]
-fn dropdown_wheel_is_inert_and_content_click_uses_top_index() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let rect = layout.rows.side_combos[0];
-
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboOpenSound]
-    );
-    // No verified retail wheel-scroll: the wheel neither consumes the event
-    // nor moves the open dropdown's top index.
-    assert!(!handle_option_mouse_wheel(&mut shell, &maps, -1.0));
-    assert_eq!(shell.open_combo_dropdown.unwrap().top_index, 0);
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-
-    let content =
-        combo_dropdown_content_rect(&shell, &layout, &maps, SkirmishComboId::Side(0)).unwrap();
-    handle_option_mouse_down(&mut shell, &layout, &maps, content.x + 2, content.y + 1);
-
-    assert_eq!(
-        selected_combo_item(&shell, SkirmishComboId::Side(0)),
-        combo_items(&shell, &maps, SkirmishComboId::Side(0))
-            .first()
-            .copied()
-    );
-    assert_eq!(shell.open_combo_dropdown, None);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboCloseSound]
-    );
-}
-
-#[test]
-fn dropdown_scrollbar_arrows_step_and_drag_clamp_top_index() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let rect = layout.rows.side_combos[0];
-
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboOpenSound]
-    );
-    let scrollbar =
-        combo_dropdown_scrollbar_rect(&shell, &layout, &maps, SkirmishComboId::Side(0)).unwrap();
-    handle_option_mouse_down(
-        &mut shell,
-        &layout,
-        &maps,
-        scrollbar.x + 1,
-        scrollbar.y + scrollbar.h - 1,
-    );
-    assert_eq!(shell.open_combo_dropdown.unwrap().top_index, 1);
-    assert_eq!(
-        shell.dropdown_scroll_press,
-        Some(DropdownScrollbarPressState {
-            id: SkirmishComboId::Side(0),
-            part: DropdownScrollbarPart::DownArrow,
-        })
-    );
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-
-    let thumb =
-        combo_dropdown_scroll_thumb_rect(&shell, &layout, &maps, SkirmishComboId::Side(0)).unwrap();
-    handle_option_mouse_down(&mut shell, &layout, &maps, thumb.x + 1, thumb.y + 1);
-    assert_eq!(
-        shell.dropdown_scroll_drag,
-        Some(DropdownScrollDragState {
-            id: SkirmishComboId::Side(0),
-        })
-    );
-    assert_eq!(
-        shell.dropdown_scroll_press,
-        Some(DropdownScrollbarPressState {
-            id: SkirmishComboId::Side(0),
-            part: DropdownScrollbarPart::Thumb,
-        })
-    );
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-    // Native61D4AD captures without moving. The next mouse move uses
-    //61C8B3's pointer-centered projection, even at the original grab point.
-    assert_eq!(shell.open_combo_dropdown.unwrap().top_index, 1);
-    handle_option_mouse_move(&mut shell, &layout, &maps, thumb.x + 1, thumb.y + 1);
-    assert_eq!(shell.open_combo_dropdown.unwrap().top_index, 0);
-    handle_option_mouse_move(
-        &mut shell,
-        &layout,
-        &maps,
-        thumb.x + 1,
-        scrollbar.y + scrollbar.h,
-    );
-    assert_eq!(
-        shell.open_combo_dropdown.unwrap().top_index,
-        combo_dropdown_max_top_index(&shell, &maps, SkirmishComboId::Side(0))
-    );
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-    handle_option_mouse_up(&mut shell);
-    assert_eq!(shell.dropdown_scroll_drag, None);
-    assert_eq!(shell.dropdown_scroll_press, None);
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-}
-
-#[test]
-fn skirmish_side_dropdown_scrollbar_track_click_jumps_to_native_top_index() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let rect = layout.rows.side_combos[0];
-
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1);
-    shell.drain_pending_ui_sounds();
-    let scrollbar =
-        combo_dropdown_scrollbar_rect(&shell, &layout, &maps, SkirmishComboId::Side(0)).unwrap();
-    let max_top = combo_dropdown_max_top_index(&shell, &maps, SkirmishComboId::Side(0));
-    let click_y = scrollbar.y + scrollbar.h - COMBO_DROPDOWN_SCROLLBAR_BUTTON_H - 1;
-    let selected_before = selected_combo_item(&shell, SkirmishComboId::Side(0));
-    let expected = top_index_from_scrollbar_track_click(
-        &shell,
-        &layout,
-        &maps,
-        SkirmishComboId::Side(0),
-        click_y,
-    )
-    .unwrap();
-
-    handle_option_mouse_down(&mut shell, &layout, &maps, scrollbar.x + 1, click_y);
-
-    assert!(expected > 1);
-    assert!(expected <= max_top);
-    assert_eq!(shell.open_combo_dropdown.unwrap().top_index, expected);
-    assert_eq!(
-        selected_combo_item(&shell, SkirmishComboId::Side(0)),
-        selected_before
-    );
-    assert_eq!(
-        shell.open_combo_dropdown.unwrap().id,
-        SkirmishComboId::Side(0)
-    );
-    assert_eq!(
-        shell.dropdown_scroll_press,
-        Some(DropdownScrollbarPressState {
-            id: SkirmishComboId::Side(0),
-            part: DropdownScrollbarPart::Track,
-        })
-    );
-    assert!(shell.drain_pending_ui_sounds().is_empty());
-}
-
-#[test]
-fn combo_arrow_opens_dropdown_and_selects_color_row() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    // Deactivate all AI rows so slot 0's filter sees no other claimants and
-    // the dropdown maps row N → color N-1 as the test below assumes.
-    for opponent in &mut shell.opponents {
-        opponent.row_type = SkirmishAiRowType::None;
-        opponent.color_claimed = false;
-    }
-    let maps = [test_map_entry("map.mmx")];
-    let rect = layout.color_combos[0];
-
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboOpenSound]
-    );
-
-    assert_eq!(
-        shell.open_combo_dropdown,
-        Some(OpenComboDropdown {
-            id: SkirmishComboId::Color(0),
-            top_index: 0,
-            hot_row: Some(1),
-        })
-    );
-
-    let dropdown = combo_dropdown_rect(&shell, &layout, &maps, SkirmishComboId::Color(0)).unwrap();
-    handle_option_mouse_down(
-        &mut shell,
-        &layout,
-        &maps,
-        dropdown.x + 2,
-        dropdown.y + COMBO_DROPDOWN_ROW_H * 4 + 1,
-    );
-
-    assert_eq!(shell.player_color_index, 3);
-    assert_eq!(shell.open_combo_dropdown, None);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboCloseSound]
-    );
-}
-
-#[test]
-fn skirmish_color_dropdown_normal_population_omits_initialized_row_8() {
-    let mut shell = SkirmishShellState {
-        player_color_index: 8,
-        ..Default::default()
-    };
-    // Deactivate all AI rows so the filter sees no other claimants and the
-    // dropdown matches the historical unfiltered set.
-    for opponent in &mut shell.opponents {
-        opponent.row_type = SkirmishAiRowType::None;
-        opponent.color_claimed = false;
-    }
-    let maps = [test_map_entry("map.mmx")];
-
-    let items = combo_items(&shell, &maps, SkirmishComboId::Color(0));
-
-    assert_eq!(items.first(), Some(&SkirmishComboItem::ColorSentinel(-2)));
-    assert_eq!(
-        &items[1..],
-        &[
-            SkirmishComboItem::Color(0),
-            SkirmishComboItem::Color(1),
-            SkirmishComboItem::Color(2),
-            SkirmishComboItem::Color(3),
-            SkirmishComboItem::Color(4),
-            SkirmishComboItem::Color(5),
-            SkirmishComboItem::Color(6),
-            SkirmishComboItem::Color(7),
-        ]
-    );
-    assert!(!items.contains(&SkirmishComboItem::Color(8)));
-    assert_eq!(
-        selected_combo_item(&shell, SkirmishComboId::Color(0)),
-        Some(SkirmishComboItem::Color(7))
-    );
-    assert_eq!(
-        selected_combo_item_index(&shell, &maps, SkirmishComboId::Color(0)),
-        Some(8)
-    );
-}
-
-#[test]
-fn collapsed_combo_face_click_plays_open_sound_without_opening() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let rect = layout.rows.side_combos[0];
-
-    // Click the left/text portion of the collapsed face (not the arrow zone).
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + 2, rect.y + 1);
-
-    assert_eq!(shell.open_combo_dropdown, None);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboOpenSound]
-    );
-
-    // Click the rightmost arrow zone: open sound plays AND the dropdown opens.
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1);
-    assert_eq!(
-        shell.open_combo_dropdown.map(|open| open.id),
-        Some(SkirmishComboId::Side(0))
-    );
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboOpenSound]
-    );
-}
-
-#[test]
-fn switching_combos_closes_first_without_opening_second() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let combo_a = layout.rows.side_combos[0];
-    let combo_b = layout.rows.start_combos[0];
-
-    handle_option_mouse_down(
-        &mut shell,
-        &layout,
-        &maps,
-        combo_a.x + combo_a.w - 1,
-        combo_a.y + 1,
-    );
-    assert_eq!(
-        shell.open_combo_dropdown.map(|open| open.id),
-        Some(SkirmishComboId::Side(0))
-    );
-    shell.drain_pending_ui_sounds();
-
-    // With combo A open, clicking combo B's arrow only closes A (captured popup
-    // consumes the click); B does not open on this click.
-    handle_option_mouse_down(
-        &mut shell,
-        &layout,
-        &maps,
-        combo_b.x + combo_b.w - 1,
-        combo_b.y + 1,
-    );
-    assert_eq!(shell.open_combo_dropdown, None);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboCloseSound]
-    );
-
-    // A second click on B's arrow opens B with the open sound.
-    handle_option_mouse_down(
-        &mut shell,
-        &layout,
-        &maps,
-        combo_b.x + combo_b.w - 1,
-        combo_b.y + 1,
-    );
-    assert_eq!(
-        shell.open_combo_dropdown.map(|open| open.id),
-        Some(SkirmishComboId::Start(0))
-    );
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboOpenSound]
-    );
-}
-
-#[test]
-fn start_dropdown_omits_starts_reserved_by_other_rows() {
-    let mut shell = SkirmishShellState {
-        player_start_position: LaunchStartPosition::Position(0),
-        ..Default::default()
-    };
-    shell.opponents[0].start_position = LaunchStartPosition::Position(1);
-    let maps = [test_map_entry_with_starts("map.mmx", 4)];
-
-    let items = combo_items(&shell, &maps, SkirmishComboId::Start(2));
-
-    assert!(items.contains(&SkirmishComboItem::Start(LaunchStartPosition::Auto)));
-    assert!(!items.contains(&SkirmishComboItem::Start(LaunchStartPosition::Position(0))));
-    assert!(!items.contains(&SkirmishComboItem::Start(LaunchStartPosition::Position(1))));
-    assert!(items.contains(&SkirmishComboItem::Start(LaunchStartPosition::Position(2))));
-    assert!(items.contains(&SkirmishComboItem::Start(LaunchStartPosition::Position(3))));
-}
-
-#[test]
-fn ai_type_dropdown_updates_active_row_state() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let rect = layout.rows.ai_type_combos[1];
-
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboOpenSound]
-    );
-    let dropdown = combo_dropdown_rect(&shell, &layout, &maps, SkirmishComboId::AiType(1)).unwrap();
-    handle_option_mouse_down(
-        &mut shell,
-        &layout,
-        &maps,
-        dropdown.x + 2,
-        dropdown.y + COMBO_DROPDOWN_ROW_H * 2 + 1,
-    );
-
-    assert_eq!(shell.opponents[1].row_type, SkirmishAiRowType::Normal);
-    assert!(shell.opponents[1].enabled);
-    assert_eq!(shell.opponents[1].difficulty, AiDifficulty::Normal);
-    assert_eq!(
-        shell.drain_pending_ui_sounds(),
-        vec![SkirmishShellUiSound::GuiComboCloseSound]
-    );
-}
-
-#[test]
-fn inactive_ai_sibling_combo_does_not_open() {
-    let layout = compute_layout(800, 600);
-    let mut shell = controlled_country_shell();
-    let maps = [test_map_entry("map.mmx")];
-    let rect = layout.rows.side_combos[2];
-
-    handle_option_mouse_down(&mut shell, &layout, &maps, rect.x + rect.w - 1, rect.y + 1);
-
-    assert_eq!(shell.open_combo_dropdown, None);
-}
-
-#[test]
-fn color_default_state_each_row_excludes_other_claimed_colors() {
-    // Default state: every active row's filter excludes the other 7 default
-    // colors and includes its own + sentinel.
-    let mut shell = controlled_country_shell();
-    // Activate every AI row so all 8 slots hold claims.
-    for opponent in &mut shell.opponents {
-        opponent.row_type = SkirmishAiRowType::Easy;
-        opponent.color_claimed = true;
-    }
-    let maps = [test_map_entry("map.mmx")];
-
-    for row in 0..SKIRMISH_AI_SLOT_COUNT + 1 {
-        let items = combo_items(&shell, &maps, SkirmishComboId::Color(row));
-        // Sentinel + exactly one color visible: this row's own.
-        assert_eq!(items.len(), 2, "row {row} should see sentinel + self only");
-        assert_eq!(items[0], SkirmishComboItem::ColorSentinel(-2));
-        let expected_color = if row == 0 {
-            shell.player_color_index
-        } else {
-            shell.opponents[row - 1].color_index
-        };
-        assert_eq!(items[1], SkirmishComboItem::Color(expected_color));
-    }
-}
-
-#[test]
-fn color_selection_evicts_prior_claimant() {
-    // Player picks color 5 while AI row 1 already claimed color 5. After
-    // the selection, AI row 1 must no longer claim 5, even though its
-    // cached color_index can remain. The dropdown filter HIDES color 5
-    // from slot 0 (since slot 1 owns it), so the test drives
-    // apply_combo_selection directly — same entry point the mouse handler
-    // uses, just bypassing the row-index lookup.
-    let mut shell = SkirmishShellState {
-        player_color_index: 0,
-        player_color_claimed: true,
-        ..Default::default()
-    };
-    shell.opponents[0].row_type = SkirmishAiRowType::Easy;
-    shell.opponents[0].color_index = 5;
-    shell.opponents[0].color_claimed = true;
-
-    apply_combo_selection_for_test(
-        &mut shell,
-        SkirmishComboId::Color(0),
-        SkirmishComboItem::Color(5),
-    );
-
-    assert_eq!(shell.player_color_index, 5);
-    assert!(shell.player_color_claimed);
-    assert!(
-        !shell.opponents[0].color_claimed,
-        "AI row 1 must have its claim evicted when the player takes its color"
-    );
-    // Cached color_index stays — the evicted row keeps its prior color in
-    // case the user later re-picks from the dropdown.
-    assert_eq!(shell.opponents[0].color_index, 5);
-}
-
-#[test]
-fn sentinel_release_makes_color_available_to_other_rows() {
-    // AI row 1 claims color 3; AI row 1 selects sentinel; AI row 2 can now
-    // see color 3 in its dropdown.
-    let mut shell = SkirmishShellState {
-        player_color_index: 0,
-        player_color_claimed: true,
-        ..Default::default()
-    };
-    shell.opponents[0].row_type = SkirmishAiRowType::Easy;
-    shell.opponents[0].color_index = 3;
-    shell.opponents[0].color_claimed = true;
-    shell.opponents[1].row_type = SkirmishAiRowType::Easy;
-    shell.opponents[1].color_index = 6;
-    shell.opponents[1].color_claimed = true;
-    let maps = [test_map_entry("map.mmx")];
-
-    let before = combo_items(&shell, &maps, SkirmishComboId::Color(2));
-    assert!(!before.contains(&SkirmishComboItem::Color(3)));
-
-    apply_combo_selection_for_test(
-        &mut shell,
-        SkirmishComboId::Color(1),
-        SkirmishComboItem::ColorSentinel(-2),
-    );
-
-    assert!(!shell.opponents[0].color_claimed);
-    assert_eq!(shell.opponents[0].color_index, 3, "cached color preserved");
-    let after = combo_items(&shell, &maps, SkirmishComboId::Color(2));
-    assert!(after.contains(&SkirmishComboItem::Color(3)));
-}
-
-#[test]
-fn ai_type_none_releases_color() {
-    // AI row 1 (Easy, color 4) → None. color_claimed clears and AI row 2's
-    // filter regains color 4.
-    let mut shell = SkirmishShellState {
-        player_color_index: 0,
-        player_color_claimed: true,
-        ..Default::default()
-    };
-    shell.opponents[0].row_type = SkirmishAiRowType::Easy;
-    shell.opponents[0].color_index = 4;
-    shell.opponents[0].color_claimed = true;
-    shell.opponents[1].row_type = SkirmishAiRowType::Easy;
-    shell.opponents[1].color_index = 7;
-    shell.opponents[1].color_claimed = true;
-    let maps = [test_map_entry("map.mmx")];
-
-    let before = combo_items(&shell, &maps, SkirmishComboId::Color(2));
-    assert!(!before.contains(&SkirmishComboItem::Color(4)));
-
-    apply_combo_selection_for_test(
-        &mut shell,
-        SkirmishComboId::AiType(0),
-        SkirmishComboItem::AiType(SkirmishAiRowType::None),
-    );
-
-    assert!(!shell.opponents[0].color_claimed);
-    let after = combo_items(&shell, &maps, SkirmishComboId::Color(2));
-    assert!(after.contains(&SkirmishComboItem::Color(4)));
-}
-
-#[test]
-fn random_color_remains_the_selected_visible_sentinel() {
-    let mut shell = SkirmishShellState {
-        player_color_index: 3,
-        player_color_claimed: false,
-        ..Default::default()
-    };
-    shell.opponents[0].color_index = 6;
-    shell.opponents[0].color_claimed = false;
-    let maps = [test_map_entry("map.mmx")];
-
-    assert_eq!(
-        selected_combo_item(&shell, SkirmishComboId::Color(0)),
-        Some(SkirmishComboItem::ColorSentinel(-2))
-    );
-    assert_eq!(
-        selected_combo_item(&shell, SkirmishComboId::Color(1)),
-        Some(SkirmishComboItem::ColorSentinel(-2))
-    );
-    assert_eq!(
-        selected_combo_item_index(&shell, &maps, SkirmishComboId::Color(0)),
-        Some(0)
-    );
-}
-
-#[test]
-fn launch_session_carries_random_color_marker_and_cached_placeholder() {
-    // The shell retains its cached concrete index behind the visible sentinel;
-    // the launch copy carries both that placeholder and the raw Random marker.
-    let mut shell = SkirmishShellState {
-        player_color_index: 3,
-        player_color_claimed: false,
-        ..Default::default()
-    };
-    shell.opponents[0].row_type = SkirmishAiRowType::Easy;
-    shell.opponents[0].color_index = 6;
-    shell.opponents[0].color_claimed = false;
-    let maps = [test_map_entry("map.mmx")];
-    let modes = stock_skirmish_modes();
-
-    let session = launch_session(&shell, &maps, &modes, false).expect("session");
-
-    assert_eq!(session.local_slot().color_index, 3);
-    assert!(session.local_slot().color_random);
-    assert_eq!(session.opponents[0].color_index, 6);
-    assert!(session.opponents[0].color_random);
-}
-
-#[test]
-fn all_colors_claimed_activation_leaves_row_without_claim() {
-    // Defensive Ledger #11. Claim all 8 colors across 8 active rows,
-    // deactivate one, give its color to another slot, reactivate it.
-    // Activating must NOT re-grab a color or steal another row's.
-    let mut shell = SkirmishShellState {
-        player_color_index: 0,
-        player_color_claimed: true,
-        ..Default::default()
-    };
-    for (idx, opponent) in shell.opponents.iter_mut().enumerate() {
-        opponent.row_type = SkirmishAiRowType::Easy;
-        opponent.color_index = idx + 1; // colors 1..7
-        opponent.color_claimed = true;
-    }
-
-    // Deactivate AI row 1 (slot index 0) — its color 1 is released.
-    apply_combo_selection_for_test(
-        &mut shell,
-        SkirmishComboId::AiType(0),
-        SkirmishComboItem::AiType(SkirmishAiRowType::None),
-    );
-    // Another slot grabs color 1 before AI row 1 reactivates.
-    apply_combo_selection_for_test(
-        &mut shell,
-        SkirmishComboId::Color(2),
-        SkirmishComboItem::Color(1),
-    );
-    // Reactivate AI row 1.
-    apply_combo_selection_for_test(
-        &mut shell,
-        SkirmishComboId::AiType(0),
-        SkirmishComboItem::AiType(SkirmishAiRowType::Easy),
-    );
-
-    assert_eq!(shell.opponents[0].row_type, SkirmishAiRowType::Easy);
-    assert!(
-        !shell.opponents[0].color_claimed,
-        "reactivation must not silently re-grab a color another row took"
-    );
-    assert!(
-        shell.opponents[1].color_claimed && shell.opponents[1].color_index == 1,
-        "the other row's claim on color 1 must be preserved"
-    );
-}
-
 /// The help table lookup `0x006040B0` executed for `dialog`'s `control`
 /// (`tools/storage_oracle/shell_help_keys.py`).
 fn native_help_key(dialog: u64, control: u64) -> Option<String> {
@@ -2163,32 +253,6 @@ fn native_help_key(dialog: u64, control: u64) -> Option<String> {
         .find(|case| case["dialog_id"] == dialog && case["control_id"] == control)
         .unwrap_or_else(|| panic!("no help case for {dialog:#x}/{control:#x}"));
     case["help"].as_str().map(str::to_owned)
-}
-
-#[test]
-fn random_map_setup_help_keys_match_the_native_table() {
-    use crate::ui::skirmish_shell::RandomMapSetupControl as C;
-    for (control, id) in [
-        (C::MapType0x405, 0x405),
-        (C::Time0x3ea, 0x3EA),
-        (C::Theater0x407, 0x407),
-        (C::Size0x406, 0x406),
-        (C::Resources0x408, 0x408),
-        (C::Players0x3eb, 0x3EB),
-        (C::Randomize0x621, 0x621),
-        (C::Generate0x620, 0x620),
-        (C::Ok0x6c5, 0x6C5),
-        (C::Load0x6c2, 0x6C2),
-        (C::Save0x6c3, 0x6C3),
-        (C::Delete0x6c4, 0x6C4),
-        (C::Cancel0x5c0, 0x5C0),
-    ] {
-        assert_eq!(
-            Some(status_help_key_for_random_map_setup(control).to_owned()),
-            native_help_key(0x105, id),
-            "{id:#x}"
-        );
-    }
 }
 
 #[test]
@@ -2217,4 +281,174 @@ fn choose_map_help_keys_match_the_native_table() {
             "{id:#x}"
         );
     }
+}
+
+#[test]
+fn ares_country_catalog_sorts_hides_and_exposes_flag_and_status() {
+    use crate::rules::ini_parser::IniFile;
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = IniFile::from_str(
+        "[Countries]\n0=Low\n1=High\n2=Hidden\n3=Custom\n\
+         [Low]\nMultiplay=yes\nUIName=NAME:Low\nListIndex=10\n\
+         [High]\nMultiplay=yes\nUIName=NAME:High\nListIndex=1\n\
+         [Hidden]\nMultiplay=yes\nUIName=NAME:Hidden\nListIndex=-1\n\
+         [Custom]\nMultiplay=yes\nUIName=NAME:Custom\nListIndex=5\n\
+         File.Flag=CustomFlag.PCX\nMenuText.Status=STT:Custom\n",
+    );
+    let processed = crate::rules::native_processing::RulesLayerStack::new(ini)
+        .process()
+        .expect("country catalog rules");
+    let rules =
+        crate::rules::ruleset::RuleSet::from_processed_rules(&processed).expect("country catalog");
+    let expected = vec![
+        SkirmishComboItem::Country(SkirmishCountryChoice::Random),
+        SkirmishComboItem::Country(SkirmishCountryChoice::Country(
+            LaunchCountry::from_country_index(1),
+        )),
+        SkirmishComboItem::Country(SkirmishCountryChoice::Country(
+            LaunchCountry::from_country_index(3),
+        )),
+        SkirmishComboItem::Country(SkirmishCountryChoice::Country(
+            LaunchCountry::from_country_index(0),
+        )),
+    ];
+    assert_eq!(country_choices(&rules), expected);
+    let mut shell = SkirmishShellState::default();
+    shell.refresh_country_catalog(&rules);
+    assert_eq!(
+        shell
+            .country_catalog
+            .flag_for_choice(false, LaunchCountry::from_country_index(3)),
+        Some("customflag.pcx")
+    );
+    assert_eq!(
+        shell
+            .country_catalog
+            .status_key_for_choice(SkirmishCountryChoice::Country(
+                LaunchCountry::from_country_index(3)
+            )),
+        Some("STT:Custom")
+    );
+    assert_eq!(
+        status_help_key_for_hover_with_catalog(
+            SkirmishHoverTarget::ComboItem {
+                id: SkirmishComboId::Side(0),
+                item: SkirmishComboItem::Country(SkirmishCountryChoice::Country(
+                    LaunchCountry::from_country_index(3)
+                )),
+            },
+            Some(&shell.country_catalog),
+        ),
+        Some("STT:Custom")
+    );
+    assert_eq!(
+        status_help_key_for_hover_with_catalog(
+            SkirmishHoverTarget::ComboItem {
+                id: SkirmishComboId::Side(0),
+                item: SkirmishComboItem::Country(SkirmishCountryChoice::Random),
+            },
+            Some(&shell.country_catalog),
+        ),
+        Some("STT:PlayerSideRandom")
+    );
+}
+
+/// VERA's last setup goes back on the page as it was kept, clearing the
+/// page's own claims first; a saved choice the page does not offer leaves
+/// Random.
+#[test]
+fn saved_setup_loads_back_through_the_combo_rules() {
+    use SkirmishComboId as Id;
+    use SkirmishComboItem as Item;
+    let maps = [test_map_entry_with_starts("four.map", 4)];
+    let country = |index| {
+        Item::Country(SkirmishCountryChoice::Country(
+            LaunchCountry::from_country_index(index),
+        ))
+    };
+    let page = || {
+        let mut shell = controlled_country_shell();
+        initialize_rows_for_selected_map(&mut shell, &maps);
+        shell
+    };
+    let mut shell = page();
+    for (id, item) in [
+        (Id::Side(0), country(6)),
+        (Id::Color(0), Item::Color(2)),
+        (Id::Start(0), Item::Start(LaunchStartPosition::Position(3))),
+        (Id::Team(0), Item::Team(1)),
+        (Id::AiType(0), Item::AiType(SkirmishAiRowType::Hard)),
+        (Id::Side(1), country(2)),
+        (Id::Color(1), Item::Color(5)),
+        (Id::Start(1), Item::Start(LaunchStartPosition::Position(0))),
+        (Id::Team(1), Item::Team(0)),
+        (Id::AiType(1), Item::AiType(SkirmishAiRowType::Normal)),
+        (Id::Side(2), country(8)),
+        (Id::Team(2), Item::Team(1)),
+    ] {
+        apply_combo_selection_for_test(&mut shell, id, item);
+    }
+    shell.game_speed = 2;
+    shell.starting_credits = 7500;
+    shell.short_game = false;
+    shell.crates = false;
+    let saved = SkirmishSavedSetup::capture(&shell, &maps);
+    assert_eq!(saved.computers.len(), 3, "a four-start map shows three");
+
+    // The page to load on gives the player's saved colour and start to a
+    // third computer row.
+    let mut loaded = page();
+    for (id, item) in [
+        (Id::AiType(2), Item::AiType(SkirmishAiRowType::Easy)),
+        (Id::Color(3), Item::Color(2)),
+        (Id::Start(3), Item::Start(LaunchStartPosition::Position(3))),
+    ] {
+        apply_combo_selection_for_test(&mut loaded, id, item);
+    }
+    loaded.game_speed = 5;
+    saved.apply(&mut loaded, &maps);
+    assert_eq!(SkirmishSavedSetup::capture(&loaded, &maps), saved);
+
+    // Row 2's list lacks the colour row 1 took and any start past the map's
+    // four.
+    let mut clash = saved.clone();
+    clash.computers[1].seat.color = Some(5);
+    clash.computers[1].seat.start = LaunchStartPosition::Position(4);
+    clash.apply(&mut loaded, &maps);
+    let shown = SkirmishSavedSetup::capture(&loaded, &maps);
+    assert_eq!(shown.computers[0].seat.color, Some(5));
+    assert_eq!(shown.computers[1].seat.color, None);
+    assert_eq!(shown.computers[1].seat.start, LaunchStartPosition::Auto);
+}
+
+/// Keeping a setup and putting it back reach every computer row the map
+/// seats, not only the rows VERA's scrollbar shows.
+#[test]
+fn saved_setup_keeps_computer_rows_scrolled_out_of_view() {
+    let maps = [test_map_entry_with_starts("thirty.mmx", 30)];
+    let page = || {
+        let mut shell = controlled_country_shell();
+        initialize_rows_for_selected_map(&mut shell, &maps);
+        shell
+    };
+    // Player thirty takes the last start while the page shows rows 1-7.
+    let mut shell = page();
+    apply_combo_selection_for_test(
+        &mut shell,
+        SkirmishComboId::AiType(28),
+        SkirmishComboItem::AiType(SkirmishAiRowType::Hard),
+    );
+    apply_combo_selection_for_test(
+        &mut shell,
+        SkirmishComboId::Start(29),
+        SkirmishComboItem::Start(LaunchStartPosition::Position(29)),
+    );
+    assert!(!player_row_visible(&shell, &maps, 29));
+    let saved = SkirmishSavedSetup::capture(&shell, &maps);
+    assert_eq!(saved.computers.len(), 29);
+
+    let mut loaded = page();
+    saved.apply(&mut loaded, &maps);
+    assert_eq!(loaded.opponents[28].row_type, SkirmishAiRowType::Hard);
+    assert_eq!(SkirmishSavedSetup::capture(&loaded, &maps), saved);
 }

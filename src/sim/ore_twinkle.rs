@@ -5,14 +5,26 @@
 //! never on render/, ui/, app/, audio/, or net/.
 
 use crate::map::authored_overlay::NativeOverlayMapShape;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tiberium_cell::tiberium_value;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::tiberium_type::TiberiumTypeRegistry;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::particles::gas::initialize_gas_cloud_system;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{
     GROUND_LEVEL_HEIGHT_LEPTONS, LEPTONS_PER_CELL_I32, ground_height_leptons,
@@ -68,24 +80,73 @@ impl Simulation {
     /// `DAT_00A8ED78`. Returns whether this call spent the native ID.
     /// The ordinary particle owner retains the live GasCloudSys and children.
     pub fn construct_post_load_particle_system_id(&mut self, rules: &RuleSet) -> bool {
-        if self.post_load_particle_system_constructed.is_constructed()
-            || self.particle_systems().gas_cloud_system().is_some()
-        {
-            return false;
-        }
-        if self.native_unique_ids.is_none() {
-            return false;
-        }
-        if self.initialize_gas_cloud_system(rules).is_none() {
-            // Rules without GasCloudSys (constructor fixtures) still reserve
-            // its ID. Retail processing always registers GasCloudSys.
-            let _ = self.native_unique_ids.as_mut().unwrap().next_id();
-        }
-        self.post_load_particle_system_constructed
-            .mark_constructed();
-        true
+        construct_post_load_particle_system_id(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.native_unique_ids,
+            &mut self.post_load_particle_system_constructed,
+            &mut self.lifecycle_test_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            self.map.resolved_terrain.as_ref(),
+            self.map.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            rules,
+        )
     }
+}
 
+/// Spend the GasCloudSys `ParticleSystemClass @ 0x0062DC50` native ID the
+/// first time a post-load setup runs after `Clear_Scene` nulled
+/// `DAT_00A8ED78`. Returns whether this call spent the native ID.
+/// The ordinary particle owner retains the live GasCloudSys and children.
+pub fn construct_post_load_particle_system_id(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    post_load_particle_system_constructed: &mut crate::sim::ore_twinkle::PostLoadGasCloud,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+) -> bool {
+    if post_load_particle_system_constructed.is_constructed()
+        || substrate.particle_systems.gas_cloud_system().is_some()
+    {
+        return false;
+    }
+    if native_unique_ids_slot.as_ref().is_none() {
+        return false;
+    }
+    if initialize_gas_cloud_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        terrain,
+        smudge_grid,
+        alpha_shapes,
+        rules,
+    )
+    .is_none()
+    {
+        // Rules without GasCloudSys (constructor fixtures) still reserve
+        // its ID. Retail processing always registers GasCloudSys.
+        let _ = native_unique_ids_slot.as_mut().unwrap().next_id();
+    }
+    post_load_particle_system_constructed.mark_constructed();
+    true
+}
+
+impl Simulation {
     /// Tail of the native post-load setup `FUN_00684C30` (called from
     /// `ScenarioClass::Read_Scenario @ 0x00684620` after `Full_Init`).
     ///
@@ -119,15 +180,28 @@ impl Simulation {
         overlay_registry: &OverlayTypeRegistry,
         map_width: u16,
         map_height: u16,
-    ) -> OreTwinkleReceipt {
+    ) -> Result<OreTwinkleReceipt, crate::sim::crates::RuntimeOverlayError> {
         // `DAT_00A8ED78 == 0` gate at `0x00684FF0`: a generated launch already
         // constructed the object inside the synthetic `Full_Init`'s setup.
         let mut receipt = OreTwinkleReceipt {
-            particle_system_id_consumed: self.construct_post_load_particle_system_id(rules),
+            particle_system_id_consumed: construct_post_load_particle_system_id(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.native_unique_ids,
+                &mut self.post_load_particle_system_constructed,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.map.resolved_terrain.as_ref(),
+                self.map.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                rules,
+            ),
             ..Default::default()
         };
         let Some(anim_name) = rules.general.ore_twinkle.as_deref() else {
-            return receipt;
+            return Ok(receipt);
         };
         let chance = rules.general.ore_twinkle_chance;
         let type_id = self.interner.intern(anim_name);
@@ -137,6 +211,7 @@ impl Simulation {
                 continue;
             };
             let Some((level, slope_type)) = self
+                .map
                 .resolved_terrain
                 .as_ref()
                 .and_then(|terrain| terrain.cell(rx, ry))
@@ -144,7 +219,7 @@ impl Simulation {
             else {
                 continue;
             };
-            let Some(grid) = self.overlay_grid.as_ref() else {
+            let Some(grid) = self.map.overlay_grid.as_ref() else {
                 break;
             };
             let cell = grid.cell(rx, ry);
@@ -153,7 +228,7 @@ impl Simulation {
                 cell.overlay_data,
                 overlay_registry,
                 &rules.tiberium_types,
-            ) == 0
+            )? == 0
             {
                 continue;
             }
@@ -189,7 +264,26 @@ impl Simulation {
             );
             descriptor.draw_flags = ORE_TWINKLE_DRAW_FLAGS;
             descriptor.loop_count = ORE_TWINKLE_LOOP_ARG;
-            match self.spawn_anim_at_world(
+            match spawn_anim_at_world(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 descriptor,
                 AnimWorldCoord {
@@ -206,12 +300,15 @@ impl Simulation {
                     );
                 }
             }
+            // What the constructor left for the world lands before the next
+            // cell's draw, where gamemd's constructor ran it.
+            self.apply_world_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
-        receipt
+        Ok(receipt)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -222,14 +319,21 @@ mod tests {
             "[Tiberiums]\n0=Riparius\n[Riparius]\nImage=1\nValue=2147483647\n\
              [OverlayTypes]\n0=ORE\n1=ROCK\n[ORE]\nTiberium=yes\n[ROCK]\nIsARock=yes\n",
         );
+        let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
         let overlays = OverlayTypeRegistry::from_ini(&ini, None);
         let tiberiums = TiberiumTypeRegistry::from_ini(&ini);
 
-        assert_eq!(tiberium_value(None, 5, &overlays, &tiberiums), 0);
-        assert_eq!(tiberium_value(Some(1), 5, &overlays, &tiberiums), 0);
-        assert_eq!(tiberium_value(Some(0), 0, &overlays, &tiberiums), i32::MAX);
+        assert_eq!(tiberium_value(None, 5, &overlays, &tiberiums).unwrap(), 0);
         assert_eq!(
-            tiberium_value(Some(0), 1, &overlays, &tiberiums),
+            tiberium_value(Some(1), 5, &overlays, &tiberiums).unwrap(),
+            0
+        );
+        assert_eq!(
+            tiberium_value(Some(0), 0, &overlays, &tiberiums).unwrap(),
+            i32::MAX
+        );
+        assert_eq!(
+            tiberium_value(Some(0), 1, &overlays, &tiberiums).unwrap(),
             i32::MAX.wrapping_mul(2),
             "native imul wraps the signed product"
         );

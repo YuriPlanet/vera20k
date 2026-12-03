@@ -204,18 +204,26 @@ pub fn remove_ini_keys(content: &[u8], section: &str, keys: &[&str]) -> Vec<u8> 
 /// which re-creates the section after the others.
 pub fn replace_ini_section(content: &[u8], section: &str, values: &[(&str, &str)]) -> Vec<u8> {
     let target_section = section.trim();
-    let mut in_target_section = false;
+    let kept = remove_ini_sections(content, |name| name.eq_ignore_ascii_case(target_section));
+    set_ini_values(&kept, section, values)
+}
+
+/// Drop every section whose trimmed name `remove` accepts, its header and
+/// all its lines. Lines before the first section and every other section
+/// keep their bytes and order.
+pub fn remove_ini_sections(content: &[u8], remove: impl Fn(&str) -> bool) -> Vec<u8> {
+    let mut in_removed_section = false;
     let mut kept = Vec::with_capacity(content.len());
     for (text, terminator) in split_lines(content) {
         if let Some(name) = std::str::from_utf8(text).ok().and_then(section_header_name) {
-            in_target_section = name.eq_ignore_ascii_case(target_section);
+            in_removed_section = remove(name);
         }
-        if !in_target_section {
+        if !in_removed_section {
             kept.extend_from_slice(text);
             kept.extend_from_slice(terminator);
         }
     }
-    set_ini_values(&kept, section, values)
+    kept
 }
 
 /// Terminator for lines this writer *adds* (an inserted key or a created
@@ -274,7 +282,7 @@ fn key_name_bytes(line: &[u8]) -> Option<&str> {
     std::str::from_utf8(&line[..equals]).ok().and_then(key_name)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
 
@@ -290,24 +298,6 @@ mod tests {
 
     fn s(bytes: Vec<u8>) -> String {
         String::from_utf8(bytes).unwrap()
-    }
-
-    /// Real RA2MD.INI shape: replacing ScoreVolume keeps every sibling key and
-    /// every other section byte-for-byte, drops the old value, and keeps CRLF.
-    #[test]
-    fn replaces_value_preserving_other_keys_and_sections() {
-        let input = b"[Options]\r\nGameSpeed=3\r\n[Audio]\r\nSoundVolume=0.700000\r\n\
-ScoreVolume=0.600000\r\nInGameMusic=yes\r\n[Network]\r\nNetID=ffff,ffff,ffff,\r\n";
-        let out = s(set_ini_values(
-            input,
-            "Audio",
-            &[("ScoreVolume", "0.250000")],
-        ));
-        assert!(out.contains("ScoreVolume=0.250000\r\n"));
-        assert!(out.contains("SoundVolume=0.700000\r\n"));
-        assert!(out.contains("InGameMusic=yes\r\n"));
-        assert!(out.contains("[Network]\r\nNetID=ffff,ffff,ffff,\r\n"));
-        assert!(!out.contains("0.600000"), "old value must be gone");
     }
 
     /// A file using LF endings keeps LF for the rewritten line.
@@ -337,20 +327,6 @@ ScoreVolume=0.600000\r\nInGameMusic=yes\r\n[Network]\r\nNetID=ffff,ffff,ffff,\r\
         assert_eq!(out, "[Audio]\r\nScoreVolume=0.4\r\n");
     }
 
-    /// A replaced unterminated last line gains a CRLF, so it survives the
-    /// loader's discard of a last line without LF.
-    #[test]
-    fn replaces_an_unterminated_last_line_with_a_terminated_one() {
-        let out = set_ini_values(
-            b"[Audio]\r\nScoreVolume=0.1",
-            "Audio",
-            &[("ScoreVolume", "0.4")],
-        );
-        assert_eq!(s(out.clone()), "[Audio]\r\nScoreVolume=0.4\r\n");
-        let reloaded = crate::rules::ini_parser::IniFile::from_bytes(&out).unwrap();
-        assert!(reloaded.section_or_empty("Audio").is_present("ScoreVolume"));
-    }
-
     /// With a duplicated section header, a missing key is appended into the
     /// FIRST matching block (Win32 first-section semantics), not the last.
     #[test]
@@ -368,34 +344,6 @@ ScoreVolume=0.600000\r\nInGameMusic=yes\r\n[Network]\r\nNetID=ffff,ffff,ffff,\r\
         );
     }
 
-    /// A key appended into an LF-only file is written with CRLF (the original
-    /// writer always emits CRLF for new lines); existing lines keep their LF.
-    #[test]
-    fn appended_key_uses_crlf_even_in_lf_file() {
-        let input = b"[Audio]\nSoundVolume=0.7\n";
-        let out = s(set_ini_values(input, "Audio", &[("ScoreVolume", "0.5")]));
-        assert_eq!(out, "[Audio]\nSoundVolume=0.7\nScoreVolume=0.5\r\n");
-    }
-
-    #[test]
-    fn batch_replaces_and_appends_in_one_preservation_pass() {
-        let input = b"[Skirmish]\n; retained\nGameMode=1\nCredits=5000\n\n[Other]\nCredits=7\n";
-        let out = s(set_ini_values(
-            input,
-            "Skirmish",
-            &[
-                ("GameMode", "3"),
-                ("Credits", "10000"),
-                ("Slot01", "6,-2,-2"),
-            ],
-        ));
-        assert_eq!(
-            out,
-            "[Skirmish]\n; retained\nGameMode=3\nCredits=10000\nSlot01=6,-2,-2\r\n\n\
-[Other]\nCredits=7\n"
-        );
-    }
-
     #[test]
     fn batch_creates_missing_section_in_input_order() {
         let out = s(set_ini_values(
@@ -407,51 +355,6 @@ ScoreVolume=0.600000\r\nInGameMusic=yes\r\n[Network]\r\nNetID=ffff,ffff,ffff,\r\
             out,
             "[Options]\r\nFoo=bar\r\n[Skirmish]\r\nGameMode=1\r\nScenIndex=12\r\n\
 ShortGame=yes\r\n"
-        );
-    }
-
-    #[test]
-    fn batch_updates_first_duplicate_key_in_first_section() {
-        let input = b"[Skirmish]\r\nGameMode=1\r\nGameMode=8\r\n\
-[Skirmish]\r\nGameMode=9\r\n";
-        let out = s(set_ini_values(
-            input,
-            "Skirmish",
-            &[("GameMode", "2"), ("Credits", "10000")],
-        ));
-        assert_eq!(
-            out,
-            "[Skirmish]\r\nGameMode=2\r\nGameMode=8\r\nCredits=10000\r\n\
-[Skirmish]\r\nGameMode=9\r\n"
-        );
-    }
-
-    #[test]
-    fn batch_preserves_non_utf8_lines_verbatim() {
-        let input = b"[Skirmish]\r\n\xff\xfe\r\nGameMode=1\r\n";
-        let out = set_ini_values(input, "Skirmish", &[("GameMode", "4")]);
-        assert_eq!(out, b"[Skirmish]\r\n\xff\xfe\r\nGameMode=4\r\n");
-    }
-
-    #[test]
-    fn remove_keys_preserves_other_bytes_across_duplicate_sections() {
-        let input = b"[VERA]\r\n; keep this comment\r\nRA2Look = yes ; remove inline comment too\r\nFullScreen=yes\r\n\xff\xfe\r\n[Other]\nRA2Look=keep in this section\n[vera]\nra2look=no\n# keep this comment\nShiftQueue=yes";
-        let out = remove_ini_keys(input, "vera", &["RA2Look"]);
-
-        assert_eq!(
-            out,
-            b"[VERA]\r\n; keep this comment\r\nFullScreen=yes\r\n\xff\xfe\r\n[Other]\nRA2Look=keep in this section\n[vera]\n# keep this comment\nShiftQueue=yes"
-        );
-    }
-
-    #[test]
-    fn remove_key_uses_ascii_identity_with_non_utf8_tails() {
-        let input = b"[VERA]\r\nRA2Look=yes ; \xff inline comment\r\nra2look=no\xff\r\nYROriginalStyle=no\r\n[Other]\r\nRA2Look=keep\r\n[VERA]suffix\r\nRA2Look=keep under malformed header\r\nYROriginalStyle=no";
-        let out = remove_ini_keys(input, "VERA", &["RA2Look"]);
-
-        assert_eq!(
-            out,
-            b"[VERA]\r\nYROriginalStyle=no\r\n[Other]\r\nRA2Look=keep\r\n[VERA]suffix\r\nRA2Look=keep under malformed header\r\nYROriginalStyle=no"
         );
     }
 

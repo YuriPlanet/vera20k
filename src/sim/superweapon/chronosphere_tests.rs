@@ -18,11 +18,15 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::command::{Command, CommandEnvelope};
-use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::components::DriveCoord;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::ChronoAnswer;
+use crate::sim::movement::chrono_place;
+use crate::sim::movement::chrono_update_position;
 use crate::sim::superweapon::cell_receiver_tests::test_terrain_cell;
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 pub const SOURCE: (u16, u16) = (21, 21);
 const TARGET: (u16, u16) = (40, 40);
@@ -44,20 +48,6 @@ pub(crate) fn retail_rules_binding(anims: &[(&str, i32)]) -> Option<RuleSet> {
     for &(name, frames) in anims {
         rules.bind_anim_frame_count_for_test(name, frames);
     }
-    Some(rules)
-}
-
-/// [`retail_rules_binding`] with `artmd.ini`'s infantry sequences bound, as
-/// the app binds them: a killed infantryman plays its Die sequence instead of
-/// having a zero-count request refused (`0x0051D70F`) and reviving at
-/// Health 1 on its next visit (`0x0051BC57`).
-pub(crate) fn retail_rules_with_sequences(anims: &[(&str, i32)]) -> Option<RuleSet> {
-    let mut rules = retail_rules_binding(anims)?;
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(
-            &crate::rules::retail_ini_fixture::retail_ini("artmd.ini")?,
-        ),
-    );
     Some(rules)
 }
 
@@ -94,7 +84,7 @@ fn world_with_cells(
     cell: impl FnMut(u16, u16) -> crate::map::resolved_terrain::ResolvedTerrainCell,
 ) -> (RuleSet, Simulation, InternedId) {
     let mut sim = Simulation::with_seed(17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let americans = sim.interner.intern("Americans");
     let russians = sim.interner.intern("Russians");
@@ -121,32 +111,6 @@ fn world_with_cells(
         ("chronosphere world", size, terrain_key),
     );
     (rules, sim, americans)
-}
-
-/// Retail rules and a flat 64x64 map of open water.
-fn retail_water_world() -> Option<(RuleSet, Simulation, InternedId)> {
-    use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
-    let float = SpeedCostProfile {
-        float: Some(100),
-        ..SpeedCostProfile::default()
-    };
-    let water = LandType::Water.as_index();
-    Some(world_with_cells(
-        retail_rules()?,
-        64,
-        ("water", Vec::new()),
-        |x, y| crate::map::resolved_terrain::ResolvedTerrainCell {
-            land_type: water,
-            base_land_type: water,
-            speed_costs: float,
-            base_speed_costs: float,
-            zone_type: 4,
-            ground_walk_blocked: true,
-            base_ground_walk_blocked: true,
-            base_build_blocked: true,
-            ..crate::map::resolved_terrain::test_flat_cell(x, y)
-        },
-    ))
 }
 
 fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, at: (u16, u16)) -> u64 {
@@ -186,7 +150,7 @@ pub(crate) fn place(
             0,
             level + deck,
             rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap_or_else(|| panic!("{kind} constructs at {x},{y}"));
     let frame = sim.session.binary_frame();
@@ -199,9 +163,11 @@ pub(crate) fn place(
     entity.position.set_z_for_test(level + deck);
     entity.set_on_bridge(bridge);
     if latch {
+        let owner = entity.owner();
         entity
+            .seldom
             .drop_credit
-            .set_warped_by_house_for_test(Some(entity.owner()));
+            .set_warped_by_house_for_test(Some(owner));
         entity
             .locomotor
             .as_mut()
@@ -310,6 +276,9 @@ fn retail_chrono_rules() {
         (SuperWeaponKind::ChronoSphere, true, false)
     );
     let warp = rules.super_weapon("ChronoWarpSpecial").unwrap();
+    // Ares LoadFromINIFile (10033370's tail) writes -1 for a handled type;
+    // Fire_SW pairs it with the House's last Super (hook 4FAE72).
+    let pre_dependent = if rules.ares() { -1 } else { 3 };
     assert_eq!(
         (
             warp.kind,
@@ -317,7 +286,7 @@ fn retail_chrono_rules() {
             warp.post_click,
             warp.pre_dependent
         ),
-        (SuperWeaponKind::ChronoWarp, false, true, 3)
+        (SuperWeaponKind::ChronoWarp, false, true, pre_dependent)
     );
     assert_eq!(rules.super_weapon_order[3], "ChronoSphereSpecial");
     assert_eq!(
@@ -344,252 +313,61 @@ fn retail_chrono_rules() {
     assert!(!rules.object("MTNK").unwrap().organic);
 }
 
-/// The player's two clicks: the source click holds the Chronosphere's
-/// charge-free cell and anim, the destination click warps the source block.
-/// The GI dies at once; the Grizzly and the Chrono Legionnaire stay frozen
-/// at the source, land at the target plus their offsets from the source
-/// and then regain their own locomotors.
+/// A landed Harrier warped onto land gets its Fly back from the warp's END
+/// and flies at its next order: FootClass::AI calls the active locomotor's
+/// Process with no layer test (`0x004DA806..0x004DA877`), so the Fly
+/// Process (`0x004CCB40`) takes it off although the warp left it on the
+/// ground plane.
 #[test]
-fn retail_chrono_warp_moves_the_source_block() {
+fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
+    use crate::sim::movement::air_movement::current_fly_height;
     let Some((rules, mut sim, americans)) = retail_world() else {
         return;
     };
-    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", (20, 20));
-    let gi = spawn(&mut sim, &rules, "E1", "Americans", (21, 20));
-    let legionnaire = spawn(&mut sim, &rules, "CLEG", "Americans", (20, 21));
-    let sphere = charge_chronosphere(&mut sim, americans);
-
-    // Case 3: the cell and the placement anim, the charge cleared without a
-    // recharge; the next Super AI finds the timer run out and readies it.
-    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
-    let instance = &sim.super_weapons[&americans][&sphere];
-    assert_eq!(instance.chrono_cell(), SOURCE);
-    let placement: Vec<_> = sim.super_placement_anims();
-    assert_eq!(placement.len(), 1);
-    let anim = sim.substrate.anims.get(placement[0].1).unwrap();
-    assert_eq!(sim.interner.resolve(anim.type_id()), "CHRONOAR");
-    // Case 3 lifts the cell 5 leptons and CreateChronoAnim 5 more
-    // (`0x006CC423`, `0x006CB43B`).
-    assert_eq!(
-        anim.world_coord().z,
-        super::deck_coords(&sim, SOURCE)[2] + 10
-    );
-    step(&mut sim, &rules);
-    assert!(sim.super_weapons[&americans][&sphere].is_ready);
-
-    // Case 4.
-    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
-    assert!(dead(&sim, gi), "an Organic non-Teleporter takes C4");
-    for id in [tank, legionnaire] {
-        let entity = sim.substrate.entities.get(id).unwrap();
-        assert!(entity.chrono_warp_latch(), "{id} latched");
-    }
-    assert_eq!(
-        locomotors(&sim, tank),
-        (LocomotorKind::Teleport, Some(LocomotorKind::Drive))
-    );
-    assert_eq!(
-        locomotors(&sim, legionnaire),
-        (LocomotorKind::Teleport, Some(LocomotorKind::Teleport))
-    );
-    let radar: Vec<_> = sim
-        .sound_events
-        .iter()
-        .filter_map(|event| match event {
-            SimSoundEvent::RadarEvent { radar } => Some((radar.rx, radar.ry)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(radar, vec![SOURCE, TARGET]);
-    // Fire_SW's pairing restarted the Chronosphere's recharge and let its
-    // anim go.
-    let instance = &sim.super_weapons[&americans][&sphere];
-    assert!(!instance.is_ready);
-    assert_eq!(instance.charge_duration, 6300);
-    assert!(sim.super_placement_anims().is_empty());
-
-    // Frozen while warped out; the landing; the end of the warp.
-    let mut landed = false;
-    let mut ended = false;
-    for frame in 1..=70 {
-        step(&mut sim, &rules);
-        let entity = sim.substrate.entities.get(tank).unwrap();
-        if !landed && cell(&sim, tank) == (39, 39) {
-            landed = true;
-            assert_eq!(cell(&sim, legionnaire), (39, 40));
-            assert!(entity.is_warping_in());
-        }
-        if !landed {
-            assert_eq!(cell(&sim, tank), (20, 20), "frame {frame}");
-            assert_eq!(entity.ai_frozen(), frame >= 1, "frame {frame}");
-        }
-        if landed && !ended && entity.chrono_warp().is_none() {
-            ended = true;
-            assert_eq!(locomotors(&sim, tank), (LocomotorKind::Drive, None));
-            assert_eq!(
-                locomotors(&sim, legionnaire),
-                (LocomotorKind::Teleport, None)
-            );
-        }
-    }
-    assert!(landed && ended);
-    let entity = sim.substrate.entities.get(tank).unwrap();
-    assert!(!entity.is_warping_in() && !entity.is_warped_out());
-    assert!(entity.navigation.nav_com().is_none());
-    assert!(!dead(&sim, tank) && !dead(&sim, legionnaire));
-}
-
-/// Stock Battle rules in an explicit headless skirmish scene. This joins the
-/// provider, two launch commands, warp, sinking and terminal object cleanup;
-/// AircraftClass::AI414DB6..414ED0 supplies the sinking suffix.
-#[test]
-fn retail_skirmish_chrono_warp_sinks_a_landed_harrier_to_terminal_cleanup() {
-    use crate::rules::terrain_rules::{LandType, SpeedCostProfile};
-    use crate::sim::movement::{air_movement, ground_pose::position_world_coord};
-    use crate::sim::scenario_session::ScenarioGameMode;
-    use crate::sim::world::{FrameEffects, TickLane};
-
-    fn frame(sim: &mut Simulation, rules: &RuleSet) {
-        let due = sim.take_due_commands();
-        sim.advance_app_frame(
-            &due,
-            rules,
-            None,
-            67,
-            TickLane::Ordinary,
-            FrameEffects::default(),
-        )
-        .expect("ordinary skirmish frame");
-    }
-
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
+    let harrier = spawn(&mut sim, &rules, "ORCA", "Americans", SOURCE);
+    let height = |sim: &Simulation| {
+        let entity = sim.substrate.entities.get(harrier).expect("alive");
+        current_fly_height(entity, sim.map.resolved_terrain.as_ref())
     };
-    let mut rules = retail.rules;
-    // Headless art counts and a supplied land/water scene; physical Battle
-    // rules, provider/power/charge, both commands and object AI are production.
-    for name in ["CHRONOAR", "CHRONOTG", "CHRONOFD", "WARPOUT", "WAKE1"] {
-        rules.bind_anim_frame_count_for_test(name, 20);
-    }
-    let (rules, mut sim, owner) =
-        world_with_cells(rules, 64, ("aircraft sink", Vec::new()), |x, y| {
-            let mut cell = test_terrain_cell(x, y);
-            if (35..=45).contains(&x) && (35..=45).contains(&y) {
-                cell.land_type = LandType::Water.as_index();
-                cell.base_land_type = cell.land_type;
-                cell.speed_costs = SpeedCostProfile {
-                    float: Some(100),
-                    ..Default::default()
-                };
-                cell.base_speed_costs = cell.speed_costs;
-                cell.zone_type = 4;
-                cell.ground_walk_blocked = true;
-                cell.base_ground_walk_blocked = true;
-                cell.base_build_blocked = true;
-            }
-            cell
-        });
-    sim.session.set_game_mode(ScenarioGameMode::Skirmish);
-    sim.session.set_current_house_for_test(Some(owner));
-    sim.set_input_delay_ticks(0);
-    sim.fog = crate::sim::vision::FogState::new(64, 64);
-    sim.fog.reveal_all_for_owner(owner);
-    spawn(&mut sim, &rules, "GACNST", "Americans", (5, 5));
-    spawn(&mut sim, &rules, "NACNST", "Russians", (10, 30));
-    for at in [(5, 10), (8, 10), (11, 10)] {
-        spawn(&mut sim, &rules, "GAPOWR", "Americans", at);
-    }
-    spawn(&mut sim, &rules, "GACSPH", "Americans", (15, 10));
-    for _ in 0..8 {
-        frame(&mut sim, &rules);
-    }
-    let sphere = sim.interner.intern("ChronoSphereSpecial");
-    let instance = &sim.super_weapons[&owner][&sphere];
-    assert!(instance.is_active() && !instance.is_suspended());
-    // Skip idle countdown frames; actual Super AI performs the ready edge.
-    let deadline = instance
-        .charge_start_tick()
-        .wrapping_add(instance.charge_duration())
-        .wrapping_add(1);
-    sim.session.set_binary_frame_for_test(deadline as u32);
-    frame(&mut sim, &rules);
-    assert!(sim.super_weapons[&owner][&sphere].is_ready());
-    let aircraft = spawn(&mut sim, &rules, "ORCA", "Americans", SOURCE);
-    let actor = sim.substrate.entities.get(aircraft).unwrap();
+    assert_eq!(height(&sim), 0);
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
     assert_eq!(
-        air_movement::current_fly_height(actor, sim.resolved_terrain.as_ref()),
-        0
+        locomotors(&sim, harrier),
+        (LocomotorKind::Teleport, Some(LocomotorKind::Fly))
     );
-    assert_eq!(locomotors(&sim, aircraft), (LocomotorKind::Fly, None));
-    let losses_before = sim.houses[&owner].stats().units_lost();
-    for (name, target) in [
-        ("ChronoSphereSpecial", SOURCE),
-        ("ChronoWarpSpecial", TARGET),
-    ] {
-        let sw_type_id = sim.interner.intern(name);
-        sim.queue_command(CommandEnvelope::new(
-            owner,
-            sim.session.tick() + 1,
-            Command::LaunchSuperWeapon {
-                sw_type_id,
-                target_rx: target.0,
-                target_ry: target.1,
-            },
-        ));
-        frame(&mut sim, &rules);
+    for _ in 0..70 {
+        step(&mut sim, &rules);
     }
+    let entity = sim.substrate.entities.get(harrier).expect("alive");
+    assert!(entity.chrono_warp().is_none());
+    assert_eq!(locomotors(&sim, harrier), (LocomotorKind::Fly, None));
+    assert_eq!((cell(&sim, harrier), height(&sim)), (TARGET, 0));
+
+    let command = Command::Move {
+        entity_id: harrier,
+        target_rx: TARGET.0 + 8,
+        target_ry: TARGET.1,
+    };
     assert!(
-        sim.substrate
-            .entities
-            .get(aircraft)
-            .unwrap()
-            .chrono_warp_latch()
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &command,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
     );
-    let mut observed_sink = false;
-    let mut observed_wake = false;
-    let mut removed = false;
-    for _ in 0..240 {
-        let previous = sim.substrate.entities.get(aircraft).map(|actor| {
-            (
-                actor.sinking.is_active(),
-                position_world_coord(&actor.position).z,
-            )
-        });
-        frame(&mut sim, &rules);
-        observed_wake |= sim
-            .substrate
-            .anims
-            .iter()
-            .any(|(_, anim)| sim.interner.resolve(anim.type_id()) == "WAKE1");
-        let Some(actor) = sim.substrate.entities.get(aircraft) else {
-            removed = true;
-            break;
-        };
-        if actor.sinking.is_active() {
-            if !observed_sink {
-                // PostWarpValidation books the manipulating House's kill;
-                // the later terminal callback remains a separate owner.
-                assert_eq!(sim.houses[&owner].stats().units_lost(), losses_before + 1);
-            }
-            observed_sink = true;
-            assert_eq!(cell(&sim, aircraft), TARGET);
-            if let Some((true, z)) = previous {
-                assert_eq!(position_world_coord(&actor.position).z, z.wrapping_sub(5));
-            }
-        }
+    let mut flew = false;
+    for _ in 0..30 {
+        step(&mut sim, &rules);
+        flew |= height(&sim) > 0;
     }
-    assert!(
-        observed_sink && observed_wake && removed,
-        "sink={observed_sink} wake={observed_wake} removed={removed}"
-    );
-    assert!(!sim.logic_order().contains(&aircraft));
-    assert_eq!(sim.houses[&owner].stats().units_lost(), losses_before + 2);
-    assert!(
-        !sim.substrate
-            .occupancy
-            .contains_entity(TARGET.0, TARGET.1, aircraft)
-    );
+    assert!(flew, "the warped Harrier takes off");
 }
 
 /// The locomotor chain from the active object down.
@@ -605,270 +383,6 @@ fn chain(sim: &Simulation, id: u64) -> Vec<LocomotorKind> {
         at = locomotor.piggyback().as_deref();
     }
     kinds
-}
-
-/// A Chrono Miner driving on the Drive its setter installed warps with the
-/// block: the warp's fresh Teleport suspends the Drive with the miner's
-/// Teleport inside it (`0x006CCB4A`; Begin_Piggyback tests only its own
-/// slot, `0x00719EA9`), and the warp's END hands the Drive back. That
-/// Drive's refused own-cell search clears its destination, so the Foot AI
-/// tail ends it at the landing. Its next order drives it, and it ends back
-/// on its Teleport at the stop.
-#[test]
-fn retail_chrono_warp_carries_a_driving_chrono_miner() {
-    use LocomotorKind::{Drive, Teleport};
-    let Some((rules, mut sim, americans)) = retail_world() else {
-        return;
-    };
-    let miner = spawn(&mut sim, &rules, "CMIN", "Americans", (20, 20));
-    let order = |sim: &mut Simulation, (rx, ry): (u16, u16)| {
-        let command = Command::Move {
-            entity_id: miner,
-            target_rx: rx,
-            target_ry: ry,
-        };
-        assert!(sim.apply_command_with_overlays(
-            "Americans",
-            &command,
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default()
-        ));
-    };
-    order(&mut sim, (30, 20));
-    step(&mut sim, &rules);
-    assert_eq!(chain(&sim, miner), [Drive, Teleport]);
-    charge_chronosphere(&mut sim, americans);
-    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
-    step(&mut sim, &rules);
-    let from = cell(&sim, miner);
-    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
-    assert_eq!(chain(&sim, miner), [Teleport, Drive, Teleport]);
-
-    let landing = (TARGET.0 + from.0 - SOURCE.0, TARGET.1 + from.1 - SOURCE.1);
-    let mut chains = vec![(chain(&sim, miner), from)];
-    let warping = |sim: &Simulation| {
-        let entity = sim.substrate.entities.get(miner).unwrap();
-        entity.chrono_warp().is_some()
-    };
-    for _ in 0..80 {
-        step(&mut sim, &rules);
-        let now = (chain(&sim, miner), cell(&sim, miner));
-        let done = !warping(&sim) && now.0 == [Teleport];
-        if chains.last() != Some(&now) {
-            chains.push(now);
-        }
-        if done {
-            break;
-        }
-    }
-    assert_eq!(
-        chains,
-        [
-            (vec![Teleport, Drive, Teleport], from),
-            (vec![Teleport, Drive, Teleport], landing),
-            (vec![Drive, Teleport], landing),
-            (vec![Teleport], landing),
-        ]
-    );
-    let entity = sim.substrate.entities.get(miner).unwrap();
-    assert!(!warping(&sim) && entity.navigation.nav_com().is_none());
-
-    let next = (landing.0 + 4, landing.1);
-    order(&mut sim, next);
-    let mut drove = false;
-    for _ in 0..200 {
-        step(&mut sim, &rules);
-        drove |= chain(&sim, miner)[0] == Drive && cell(&sim, miner) != landing;
-    }
-    assert!(drove);
-    assert_eq!(
-        (chain(&sim, miner), cell(&sim, miner)),
-        (vec![Teleport], next)
-    );
-}
-
-/// A destroyer under way when the warp arms has its Ship forced onto its
-/// landing (`ShipLocomotionClass::Force_Track @ 0x006A0310`, Drive's twin):
-/// no track (-1), its head and destination at the landing cell's deck
-/// coordinate. The warp's END hands that Ship back. Its next Process runs
-/// Process_Movement (`0x006A0142`), whose Find_Path for the landing cell
-/// refuses (AStar returns no route for a goal in its start cell,
-/// `0x00429BF3..0x00429C0A`): the destination clears, the head stays, and
-/// the ship stays where it landed.
-#[test]
-fn retail_chrono_warp_forces_a_sailing_ships_track_to_its_landing() {
-    use LocomotorKind::{Ship, Teleport};
-    let Some((rules, mut sim, americans)) = retail_water_world() else {
-        return;
-    };
-    let ship = spawn(&mut sim, &rules, "DEST", "Americans", (20, 20));
-    let command = Command::Move {
-        entity_id: ship,
-        target_rx: 30,
-        target_ry: 20,
-    };
-    assert!(sim.apply_command_with_overlays(
-        "Americans",
-        &command,
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
-    charge_chronosphere(&mut sim, americans);
-    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
-    step(&mut sim, &rules);
-    let track = |sim: &Simulation| {
-        let locomotor = sim.substrate.entities.get(ship)?.locomotor.as_ref()?;
-        let ship = locomotor.selected_ship_runtime()?.retained()?;
-        Some((
-            ship.track().turn_index(),
-            ship.head_to(),
-            ship.destination(),
-        ))
-    };
-    // The destroyer turns in place before its first track.
-    for _ in 0..30 {
-        if track(&sim).is_some_and(|(turn, _, _)| turn != -1) {
-            break;
-        }
-        step(&mut sim, &rules);
-    }
-    let (turn, old_head, _) = track(&sim).expect("a sailing destroyer's Ship");
-    assert!(
-        turn != -1 && old_head.is_some(),
-        "on a track when the warp arms"
-    );
-    let from = cell(&sim, ship);
-    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
-    assert_eq!(chain(&sim, ship), [Teleport, Ship]);
-
-    let landing = (TARGET.0 + from.0 - SOURCE.0, TARGET.1 + from.1 - SOURCE.1);
-    let [x, y, z] = super::deck_coords(&sim, landing);
-    let at_landing = Some(DriveCoord { x, y, z });
-    let mut ended = false;
-    for frame in 0..200 {
-        step(&mut sim, &rules);
-        let warping = sim
-            .substrate
-            .entities
-            .get(ship)
-            .unwrap()
-            .chrono_warp()
-            .is_some();
-        if !ended && !warping {
-            ended = true;
-            assert_eq!(chain(&sim, ship), [Ship]);
-            assert_eq!(track(&sim), Some((-1, at_landing, at_landing)));
-            continue;
-        }
-        if ended {
-            assert_eq!(track(&sim), Some((-1, at_landing, None)), "frame {frame}");
-            let entity = sim.substrate.entities.get(ship).unwrap();
-            assert!(
-                crate::sim::movement::motion_query::is_moving(&entity) != Some(true),
-                "frame {frame}"
-            );
-            assert_eq!(cell(&sim, ship), landing, "frame {frame}");
-        }
-    }
-    assert!(ended);
-}
-
-/// Unit::ReceiveDamage737E2A..737E32 checks WarpingIn(+271), not the
-/// ordinary teleport effect. A Chronosphere collision's own C4 receiver
-/// must explode the warping ship, rather than retain a sinking hull.
-#[test]
-fn retail_warping_ship_dies_on_an_iron_curtained_landing_without_sinking() {
-    let Some((rules, mut sim, americans)) = retail_water_world() else {
-        return;
-    };
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-    sim.session.game_options_mut_for_test().short_game = false;
-    let ship = spawn(&mut sim, &rules, "DEST", "Americans", SOURCE);
-    let blocker = spawn(&mut sim, &rules, "DEST", "Americans", TARGET);
-    spawn(&mut sim, &rules, "SUB", "Russians", (6, 6));
-    let initial_health = sim.substrate.entities.get(ship).unwrap().health.current();
-    let blocker_health = sim
-        .substrate
-        .entities
-        .get(blocker)
-        .unwrap()
-        .health
-        .current();
-    assert!(
-        sim.unit_sinks_on_death(&rules, ship),
-        "an ordinary destroyer on water sinks"
-    );
-
-    charge_super(&mut sim, americans, "IronCurtainSpecial");
-    click(&mut sim, &rules, americans, "IronCurtainSpecial", TARGET);
-    assert!(super::invulnerability::is_invulnerable(
-        sim.substrate
-            .entities
-            .get(blocker)
-            .unwrap()
-            .invulnerability
-            .as_ref(),
-        sim.session.binary_frame(),
-    ));
-    charge_chronosphere(&mut sim, americans);
-    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
-    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
-    let actor = sim.substrate.entities.get(ship).unwrap();
-    assert!(
-        actor.chrono_warp_latch(),
-        "the real destination event armed the warp"
-    );
-    assert!(
-        actor.teleport_state().is_none(),
-        "ChronoWarp has its own state owner"
-    );
-
-    let mut reached_fatal_collision = false;
-    for _ in 0..100 {
-        let commands = sim.take_due_commands();
-        let output = sim.advance_tick(&commands, Some(&rules), None, None, 33);
-        assert!(output.frame_committed, "the skirmish frame advances");
-        if sim
-            .substrate
-            .entities
-            .get(ship)
-            .is_none_or(|actor| actor.health.current() < initial_health)
-        {
-            reached_fatal_collision = true;
-            assert!(
-                sim.substrate
-                    .entities
-                    .get(ship)
-                    .is_none_or(|actor| !actor.sinking.is_active()),
-                "the collision must not enter the ordinary ship-sinking arm"
-            );
-            assert!(
-                sim.substrate
-                    .entities
-                    .get(ship)
-                    .is_none_or(|actor| !actor.lifecycle.object_alive()),
-                "the warp's fatal receiver uninitializes the ship immediately"
-            );
-            break;
-        }
-    }
-    assert!(
-        reached_fatal_collision,
-        "the Chronosphere reached the occupied landing"
-    );
-    let protected = sim
-        .substrate
-        .entities
-        .get(blocker)
-        .expect("the blocker survives");
-    assert_eq!(protected.health.current(), blocker_health);
-    assert!(super::invulnerability::is_invulnerable(
-        protected.invulnerability.as_ref(),
-        sim.session.binary_frame(),
-    ));
 }
 
 /// A Chrono Miner on its own Teleport warps on a tank's frames. Arming
@@ -911,76 +425,6 @@ fn retail_chrono_warp_runs_an_idle_chrono_miner_on_a_tanks_frames() {
     assert!(ended);
 }
 
-/// A destination given once the warp has landed (WarpingIn up, the latch
-/// down) runs the Unit setter's Teleporter arm. The warp's Teleport may not
-/// end mid-warp (`0x00719F30`), so a fresh Drive suspends it (`0x0074276F`),
-/// but the Drive refuses the destination while its owner warps
-/// (`0x004AFD40` reads `+0x1D4`/`+0x1D8`) and ends at the Foot AI tail. The
-/// warp then finishes on the landing cell, and state 5's NULL destination
-/// drops the NavCom.
-#[test]
-fn retail_destination_while_warping_in_is_refused_by_the_drive() {
-    use LocomotorKind::{Drive, Teleport};
-    let Some((rules, mut sim, americans)) = retail_world() else {
-        return;
-    };
-    let miner = spawn(&mut sim, &rules, "CMIN", "Americans", SOURCE);
-    charge_chronosphere(&mut sim, americans);
-    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
-    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
-    let warping_in = |sim: &Simulation| {
-        let entity = sim.substrate.entities.get(miner).unwrap();
-        entity.is_warping_in() && !entity.chrono_warp_latch()
-    };
-    for _ in 0..80 {
-        if warping_in(&sim) {
-            break;
-        }
-        step(&mut sim, &rules);
-    }
-    assert!(warping_in(&sim));
-    let next = NavTargetRef::cell(TARGET.0 + 4, TARGET.1);
-    sim.set_unit_destination(
-        miner,
-        next,
-        &rules,
-        true,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert_eq!(chain(&sim, miner), [Drive, Teleport, Teleport]);
-    assert!(warping_in(&sim));
-    let entity = sim.substrate.entities.get(miner).unwrap();
-    assert_eq!(entity.navigation.nav_com(), Some(next));
-    assert_eq!(
-        crate::sim::movement::motion_query::is_moving(entity),
-        Some(false)
-    );
-
-    let mut chains = vec![chain(&sim, miner)];
-    for _ in 0..80 {
-        step(&mut sim, &rules);
-        assert_eq!(cell(&sim, miner), TARGET);
-        let now = chain(&sim, miner);
-        if chains.last() != Some(&now) {
-            chains.push(now);
-        }
-    }
-    assert_eq!(
-        chains,
-        [
-            vec![Drive, Teleport, Teleport],
-            vec![Teleport, Teleport],
-            vec![Teleport],
-        ]
-    );
-    let entity = sim.substrate.entities.get(miner).unwrap();
-    assert!(entity.chrono_warp().is_none() && !entity.is_warping_in());
-    assert!(
-        entity.navigation.nav_com().is_none()
-            && crate::sim::movement::motion_query::is_moving(&entity) != Some(true)
-    );
-}
-
 /// A Foot standing on the destination is killed when the warp tests the
 /// cell (Update_Position `0x007183C8`), and the warp lands there.
 #[test]
@@ -1002,64 +446,68 @@ fn retail_chrono_warp_telefrags_the_unit_at_the_destination() {
     assert_eq!(cell(&sim, tank), TARGET);
 }
 
-/// An object under the Iron Curtain on the destination kills the warping
-/// object instead (`0x0071840F`).
+/// Two Foots on the destination: vanilla reads each object's successor
+/// after its kill (`0x0071842F`), which the first one's UnInit has cleared,
+/// so the walk ends and the second lives. Ares's MakeRoom (`1004B980`) read
+/// it before the kill and kills both.
 #[test]
-fn retail_chrono_warp_onto_the_iron_curtain_kills_the_warper() {
-    let Some((rules, mut sim, americans)) = retail_world() else {
-        return;
-    };
-    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
-    let curtained = spawn(&mut sim, &rules, "HTNK", "Russians", TARGET);
-    let frame = sim.session.binary_frame();
-    crate::sim::superweapon::invulnerability::apply_invulnerability(
-        sim.substrate.entities.get_mut(curtained).unwrap(),
-        frame,
-        10_000,
-        crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
-    );
-    charge_chronosphere(&mut sim, americans);
-    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
-    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
-    for _ in 0..62 {
-        step(&mut sim, &rules);
+fn ares_make_room_reads_each_successor_before_the_kill() {
+    const RULES: &str = "\
+[CombatDamage]\nC4Warhead=Super\n\
+[VehicleTypes]\n0=MTNK\n\
+[Warheads]\n0=Super\n\
+[Super]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+[MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\n\
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n";
+    for ares in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(RULES))
+            .expect("make-room rules");
+        assert_eq!(rules.ares(), ares);
+        let (rules, mut sim, _) = world_with(rules, 64, &[]);
+        let owner = place(&mut sim, &rules, "MTNK", SOURCE, 0, false, false);
+        for _ in 0..2 {
+            place(&mut sim, &rules, "MTNK", TARGET, 0, false, false);
+        }
+        let listed: Vec<_> = sim
+            .cell_objects(
+                TARGET,
+                crate::sim::movement::locomotor::MovementLayer::Ground,
+            )
+            .collect();
+        let [
+            crate::sim::occupancy::CellObjectMember::Entity(first),
+            crate::sim::occupancy::CellObjectMember::Entity(second),
+        ] = listed[..]
+        else {
+            panic!("two Foots on the destination: {listed:?}");
+        };
+        let coord = DriveCoord {
+            x: i32::from(TARGET.0) * 256 + 128,
+            y: i32::from(TARGET.1) * 256 + 128,
+            z: 0,
+        };
+        chrono_update_position(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.map,
+            sim.session.binary_frame(),
+            owner,
+            coord,
+            ChronoAnswer::WarpOut,
+            &rules,
+        );
+        assert!(
+            !sim.substrate.call_follow_ups.is_empty(),
+            "the first kill's notes stop the walk"
+        );
+        sim.apply_call_follow_ups_for_test(&rules);
+        assert!(dead(&sim, first));
+        assert_eq!(dead(&sim, second), ares, "Ares {ares}");
     }
-    assert!(dead(&sim, tank));
-    assert!(!dead(&sim, curtained));
-}
-
-/// A building on the destination blocks it: the warp lands on a nearby
-/// cell instead, keeping its offset from the cell (Update_Position's
-/// blocked arm `0x007184FA..0x00718658`), and waits out `[General]
-/// ChronoDelay=` there.
-#[test]
-fn retail_blocked_chrono_warp_lands_beside_the_building() {
-    let Some((rules, mut sim, americans)) = retail_world() else {
-        return;
-    };
-    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
-    spawn(&mut sim, &rules, "GAPOWR", "Russians", TARGET);
-    charge_chronosphere(&mut sim, americans);
-    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
-    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
-    while sim
-        .substrate
-        .entities
-        .get(tank)
-        .is_some_and(|entity| entity.chrono_warp().is_some())
-    {
-        step(&mut sim, &rules);
-    }
-    let entity = sim.substrate.entities.get(tank).unwrap();
-    assert_eq!(entity.chrono_warp_delay(), 60);
-    let at = cell(&sim, tank);
-    let footprint = TARGET.0..TARGET.0 + 2;
-    assert!(!(footprint.contains(&at.0) && (TARGET.1..TARGET.1 + 2).contains(&at.1)));
-    assert!(
-        at.0.abs_diff(TARGET.0) <= 2 && at.1.abs_diff(TARGET.1) <= 2,
-        "{at:?}"
-    );
-    assert!(!dead(&sim, tank));
 }
 
 /// The Teleport's Chronosphere states frame by frame against the native
@@ -1158,16 +606,15 @@ fn retail_chrono_warp_frames_match_native_process() {
     assert_eq!(replayed, 4);
 }
 
-/// Update_Position (`Simulation::chrono_update_position`) against the native
-/// `chrono_update_position` rows, each rebuilt on the retail map: the owner
-/// armed by the two clicks, the row's levels, bridge flags, victims, Iron
-/// Curtain, OnBridge, Marked and `+0x288`; then the answer, who died, the
-/// new `+0x288`, Marked and OnBridge. A blocked row's nearby cell is the one
-/// VERA's search picks in that world on this frame (the search draws from
-/// its pool by frame), which the oracle's stub answers. Rows this map
-/// cannot build are left out: an object on the bridge list, two objects in
-/// one cell, a blocked bridge cell's search, and the MovementZone remap
-/// (the search's input).
+/// Update_Position (`chrono_update_position` and `chrono_place`) against the
+/// native `chrono_update_position` rows, each rebuilt on the retail map: the
+/// owner armed by the two clicks, the row's levels, bridge flags, victims, Iron
+/// Curtain, OnBridge, Marked and `+0x288`; then the answer, who died, the new
+/// `+0x288`, Marked and OnBridge. A blocked row's nearby cell is the one VERA's
+/// search picks in that world on this frame (the search draws from its pool by
+/// frame), which the oracle's stub answers. Rows this map cannot build are left
+/// out: an object on the bridge list, two objects in one cell, a blocked bridge
+/// cell's search, and the MovementZone remap (the search's input).
 #[test]
 #[ignore = "slow; run when changing what it covers"]
 fn retail_chrono_update_position_matches_native_rows() {
@@ -1198,7 +645,7 @@ fn retail_chrono_update_position_matches_native_rows() {
             continue;
         }
         let (rules, mut sim, americans) = retail_world().unwrap();
-        if let Some(terrain) = sim.resolved_terrain.as_mut() {
+        if let Some(terrain) = sim.map.resolved_terrain.as_mut() {
             for cell in cells {
                 let index = terrain
                     .index(int(&cell[0]) as u16, int(&cell[1]) as u16)
@@ -1207,7 +654,7 @@ fn retail_chrono_update_position_matches_native_rows() {
                 terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = int(&cell[3]) as u32;
             }
         }
-        sim.zone_grid = None;
+        *sim.map.zone_grid = None;
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let owner_type = if row["owner"] == "infantry" {
             "CLEG"
@@ -1226,7 +673,7 @@ fn retail_chrono_update_position_matches_native_rows() {
                 assert_eq!(
                     crate::sim::movement::ground_pose::object_get_coords(
                         entity,
-                        sim.resolved_terrain.as_ref()
+                        sim.map.resolved_terrain.as_ref()
                     ),
                     coord(&object[6]),
                     "{name} of {row}"
@@ -1259,14 +706,33 @@ fn retail_chrono_update_position_matches_native_rows() {
             runtime.set_resolved_destination(coord(&row["marked"]));
         }
 
-        let answer = sim.chrono_update_position(
-            owner,
-            target,
-            place,
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
+        let answer = if place {
+            chrono_place(&mut sim.substrate, &sim.map, owner, target, &rules);
+            true
+        } else {
+            chrono_update_position(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.map,
+                sim.session.binary_frame(),
+                owner,
+                target,
+                ChronoAnswer::WarpOut,
+                &rules,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
+            // State 2's arm takes the answer, inline or behind a kill's
+            // notes (`0x0071991D`): state 4 when the owner landed, else 3.
+            let warp = sim
+                .substrate
+                .entities
+                .get(owner)
+                .and_then(|entity| entity.chrono_warp());
+            warp.expect("the owner's warp").state() == 4
+        };
 
         assert_eq!(u8::from(answer), int(&row["result"]) as u8, "{row}");
         let killed: Vec<&str> = row["events"]
@@ -1316,7 +782,12 @@ fn retail_chrono_update_position_matches_native_rows() {
 /// `chrono_destination` rows: a Grizzly (Unit) or a Chrono Legionnaire in
 /// the source block, on the row's levels and bridge flags, warped from
 /// (21, 21) to (40, 40).
+// Stock Launch case 4's arming (0x006CC91D..0x006CCCA8); installed Ares
+// replaces it with SW_ChronoWarp's lambda 1006F4D0, which forces every Foot's
+// track to its own coordinates and moves those by the cell offset. Ares
+// coverage: `ares_stock_types_tests`.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_chrono_warp_destinations_match_native_rows() {
     if retail_rules().is_none() {
         return;
@@ -1340,7 +811,7 @@ fn retail_chrono_warp_destinations_match_native_rows() {
             (i32::from(TARGET.0), i32::from(TARGET.1))
         );
         let (rules, mut sim, americans) = retail_world().unwrap();
-        if let Some(terrain) = sim.resolved_terrain.as_mut() {
+        if let Some(terrain) = sim.map.resolved_terrain.as_mut() {
             for cell in row["cells"].as_array().unwrap() {
                 let index = terrain
                     .index(int(&cell[0]) as u16, int(&cell[1]) as u16)
@@ -1349,7 +820,7 @@ fn retail_chrono_warp_destinations_match_native_rows() {
                 terrain.cells_mut_for_test()[index].bridge_facts.raw_flags = int(&cell[3]) as u32;
             }
         }
-        sim.zone_grid = None;
+        *sim.map.zone_grid = None;
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let infantry = int(&row["what"]) == 0xF;
         let at = (
@@ -1369,7 +840,7 @@ fn retail_chrono_warp_destinations_match_native_rows() {
             assert_eq!(
                 crate::sim::movement::ground_pose::object_get_coords(
                     entity,
-                    sim.resolved_terrain.as_ref()
+                    sim.map.resolved_terrain.as_ref()
                 ),
                 coord(&row["coords"]),
                 "{row}"

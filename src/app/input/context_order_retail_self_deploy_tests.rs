@@ -46,9 +46,34 @@ fn self_click(
             OrderModifier::Normal,
             false,
             planning,
+            &mut Default::default(),
         ),
         self_click_command(sim, rules, None, owner, &[id], Some(&hover), planning),
     )
+}
+
+/// Ares hook 0x73FD5A (1004CF50): a Deactivated MCV's What_Action over
+/// itself is GetDeactivatedAction's Select, so it neither shows Deploy nor
+/// deploys.
+#[test]
+fn ares_deactivated_mcv_selects_itself_instead_of_deploying() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = arena(rules);
+    let mcv = sim
+        .spawn_object("AMCV", "Americans", 12, 12, 0, rules)
+        .expect("mcv");
+    sim.entity_mut_for_test(mcv)
+        .unwrap()
+        .deactivated
+        .set_for_test(true);
+    assert_eq!(
+        self_click(&sim, rules, mcv, HoverTargetKind::FriendlyUnit, false),
+        (CursorFeedbackKind::Select, None)
+    );
 }
 
 /// The player's MCV offers Deploy where its Construction Yard fits with the
@@ -164,8 +189,7 @@ fn a_bunkered_unit_offers_deploy_over_itself() {
         (CursorFeedbackKind::NoDeploy, None)
     );
     for id in [tank, ifv] {
-        sim.entities_mut_for_test()
-            .get_mut(id)
+        sim.entity_mut_for_test(id)
             .unwrap()
             .bunker
             .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(

@@ -3,8 +3,13 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::{TeamAiDefinitionSource, TeamAiIniRegistry};
 use crate::sim::team_script_vm::{TeamScriptMember, member_type_identity};
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::rng_state;
 
 const SCRIPT: &str = "\
 [ScriptTypes]
@@ -41,7 +46,8 @@ fn scene(extra: &str) -> Option<(RuleSet, Simulation, u64, u64)> {
             .unwrap()
             .map;
     map.ini.merge(&patch);
-    let registry = TeamAiIniRegistry::load_retail(&assets, &map.ini, true).unwrap();
+    let registry =
+        TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_multiplayer()).unwrap();
     assert_eq!(
         registry
             .scripts
@@ -58,8 +64,14 @@ fn scene(extra: &str) -> Option<(RuleSet, Simulation, u64, u64)> {
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    sim.intern_rule_type_ids(&rules);
-    sim.install_team_ai_registry(&registry, &rules).unwrap();
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let owner = sim.interner.get("Americans").unwrap();
     sim.session.set_current_house_for_test(Some(owner));
     let actor = sim
@@ -82,6 +94,7 @@ fn scene(extra: &str) -> Option<(RuleSet, Simulation, u64, u64)> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
     for (patch, rank_percent, panic_fear, unpanic_fear) in [
         ("", 0, 300, 0),
@@ -103,12 +116,12 @@ fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
         entity.restart_native_stage(7, 17, 92);
         let stage = *entity.native_stage();
         let leaf = entity.mission_leaf;
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         expected.set_fear_level_for_test(panic_fear);
         assert_eq!(sim.entities().get(actor).unwrap().infantry, Some(expected));
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         expected.set_fear_level_for_test(unpanic_fear);
         let entity = sim.entities().get(actor).unwrap();
         assert_eq!(entity.infantry, Some(expected), "{patch}");
@@ -118,18 +131,24 @@ fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
             "UnPanic does not restart Stage"
         );
         assert_eq!(entity.mission_leaf, leaf);
-        assert_eq!(sim.rng_state(), rng, "the callbacks draw nothing");
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng,
+            "the callbacks draw nothing"
+        );
         let state = sim.team_script_vm.team(team).unwrap();
         assert_eq!(state.cursor(), 1);
         assert!(state.advance_pending());
         assert!(state.refusal().is_none());
     }
-    assert!(action_is_ported(41));
+    for ares_way in [false, true] {
+        assert!(action_is_ported(41, ares_way));
+    }
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet) {
     let commands = sim.take_due_commands();
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&commands, Some(rules), grid.as_deref(), None, 33);
 }
 

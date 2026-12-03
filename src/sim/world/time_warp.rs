@@ -7,16 +7,25 @@
 
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::map::cell_index::NativeCellIdentity;
+use crate::map::resolved_terrain::NativeAllocatedCellCursor;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::shroud_refresh::next_allocated_map_cell;
+use crate::sim::world::shroud_refresh::reset_allocated_map_cell_cursor;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 
 impl Simulation {
     /// Execute1186E2C20 -> Map588AC0. Clear footprint identities in the
@@ -25,26 +34,81 @@ impl Simulation {
     /// VERA rebuilds/uploads smudge instances every frame, including count0.
     /// No native redraw epoch becomes simulation/persistent/hash state.
     pub(crate) fn trigger_clear_all_smudges(&mut self, rules: &RuleSet) -> bool {
-        if self.resolved_terrain.is_none() || !self.reset_allocated_map_cell_cursor() {
+        trigger_clear_all_smudges(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.map.resolved_terrain.as_ref(),
+            &mut self.map.native_allocated_cell_cursor,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            rules,
+        )
+    }
+}
+
+/// Execute1186E2C20 -> Map588AC0. Clear footprint identities in the
+/// existing shared allocated iterator, then publish existing drawing
+/// notifications.4F42F0(1)/578AC0 invalidate native surface/blit caches;
+/// VERA rebuilds/uploads smudge instances every frame, including count0.
+/// No native redraw epoch becomes simulation/persistent/hash state.
+pub(crate) fn trigger_clear_all_smudges(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<NativeAllocatedCellCursor>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    rules: &RuleSet,
+) -> bool {
+    if resolved_terrain.is_none()
+        || !reset_allocated_map_cell_cursor(
+            playfield_bounds,
+            playfield_size_height,
+            native_allocated_cell_cursor_slot,
+        )
+    {
+        return false;
+    }
+    let context = UninitContext::new(rules);
+    while let Some(source) = next_allocated_map_cell(
+        playfield_bounds,
+        playfield_size_height,
+        resolved_terrain,
+        native_allocated_cell_cursor_slot,
+        &context,
+    ) {
+        if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain)
+            && grid
+                .clear_footprint_identity_at(
+                    (source.0 as i16, source.1 as i16),
+                    &rules.smudge_types,
+                    terrain,
+                    |identity, at, changed| {
+                        if changed
+                            && matches!(
+                                identity,
+                                crate::map::cell_index::NativeCellIdentity::Real(_)
+                            )
+                        {
+                            dirty_cells.mark_cell((at.0 as u16, at.1 as u16));
+                        }
+                    },
+                )
+                .is_none()
+        {
+            log::debug!("Map588AC0 source has an unavailable SmudgeType");
+            crate::sim::world::Simulation::flush_smudge_dirty(
+                &mut *smudge_grid_slot,
+                &mut *dirty_cells,
+            );
             return false;
         }
-        let context = UninitContext::with_rules(rules);
-        while let Some(source) = self.next_allocated_map_cell(context) {
-            if let (Some(grid), Some(terrain)) =
-                (self.smudge_grid.as_mut(), self.resolved_terrain.as_ref())
-                && grid
-                    .clear_footprint_identity_at(source, &rules.smudge_types, terrain)
-                    .is_none()
-            {
-                log::debug!("Map588AC0 source has an unavailable SmudgeType");
-                Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
-                return false;
-            }
-        }
-        Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
-        true
     }
+    crate::sim::world::Simulation::flush_smudge_dirty(&mut *smudge_grid_slot, &mut *dirty_cells);
+    true
+}
 
+impl Simulation {
     /// Successful ReadScenario684C05..684C1B: reverse House array, then
     /// House50D610's reverse full Techno registry. No alive/limbo/class gate.
     /// Repeated calls append duplicates; saved-world restoration never calls it.
@@ -90,7 +154,7 @@ impl Simulation {
         recreate_all: bool,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(house) = self.houses.get(&owner) else {
             return false;
@@ -116,7 +180,7 @@ impl Simulation {
             }
             let strength = object.strength;
             if !recreate_all {
-                let Some(terrain) = self.resolved_terrain.as_ref() else {
+                let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                     return false;
                 };
                 let cell = NativeCellQuery::canonical(terrain).lookup(at);
@@ -164,16 +228,22 @@ impl Simulation {
                 }
             }
 
-            let type_name = self.interner.resolve(type_id).to_owned();
-            let owner_name = self.interner.resolve(owner).to_owned();
             // Type+8C constructs at zero held Location.50D48C/50D49F
             // do not seek an existing resident or skip a still-present object.
             // For Buildings, Type+8C=45E880 constructs43B740.
             // Allocation/cast failure is unsafe natively at50D40F. Rust reports
             // unavailable construction rather than inventing a successful no-op.
-            let Some(created) = self.construct_object_limbo_at_height(
-                &type_name,
-                &owner_name,
+            let Some(created) = construct_object_limbo_at_height(
+                &mut self.substrate,
+                &mut self.interner,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.houses,
+                &mut self.planning,
+                type_id,
+                owner,
                 0,
                 0,
                 0,
@@ -184,7 +254,7 @@ impl Simulation {
                 return false;
             };
             //50D3E3/50D4C9 query Map5657A0 after the actual constructor callbacks.
-            let coord = self.resolved_terrain.as_ref().and_then(|terrain| {
+            let coord = self.map.resolved_terrain.as_ref().and_then(|terrain| {
                 let cells = NativeCellQuery::canonical(terrain);
                 crate::sim::cell_kernel::native_cell_own_coords(cells.lookup(at), &cells).map(
                     |(x, y, z)| DriveCoord {
@@ -197,7 +267,7 @@ impl Simulation {
             let Some(coord) = coord else {
                 self.uninit_with_context(
                     created,
-                    UninitContext::new(rules, overlay_registry).with_effects(frame_effects),
+                    UninitContext::new(rules).with_effects(frame_effects),
                 );
                 return false;
             };
@@ -222,21 +292,26 @@ impl Simulation {
                     frame_effects,
                 )
             };
-            if placed.is_none() {
+            match placed {
+                // Wasm module `Birth` (RFC 0001 appendix 4.3) for the
+                // recreated object.
+                Some(placed) => {
+                    self.raise_module_event(rules, frame_effects, ModuleEvent::birth(placed, None))
+                }
                 //50D421/50D507 call F8 even after the placement method
                 // has already uninitialized a failed new object. Preserve
                 // the shared owner's repeated lifecycle/queue semantics.
-                self.uninit_with_context(
+                None => self.uninit_with_context(
                     created,
-                    UninitContext::new(rules, overlay_registry).with_effects(frame_effects),
-                );
+                    UninitContext::new(rules).with_effects(frame_effects),
+                ),
             }
         }
         true
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_t_z))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -262,18 +337,25 @@ mod tests {
             (11, "British"),
             (12, "Confederation"),
         ] {
-            let id = sim
-                .construct_object_limbo_at_height(
-                    "NANRCT",
-                    name,
-                    0,
-                    0,
-                    0,
-                    0,
-                    &rules,
-                    FrameEffects::default(),
-                )
-                .unwrap();
+            let id = crate::sim::world::world_spawn::construct_object_limbo_at_height(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.houses,
+                &mut sim.planning,
+                "NANRCT",
+                name,
+                0,
+                0,
+                0,
+                0,
+                &rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
             sim.substrate
                 .entities
                 .get_mut(id)

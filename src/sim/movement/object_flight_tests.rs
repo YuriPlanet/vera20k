@@ -2,6 +2,8 @@
 use super::*;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::world::next_cell_object;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -129,6 +131,7 @@ fn a_paratroopers_fall_moves_its_location_z_to_the_ground_or_deck() {
         paratrooper.lifecycle.set_in_limbo_for_test(false);
         paratrooper.lifecycle.set_cell_marked_for_test(true);
         paratrooper.set_on_bridge(on_bridge);
+        paratrooper.set_attached_anim_flag(true);
         sim.substrate.entities.insert(paratrooper);
         assert!(begin_parachute_descent(
             &mut sim.substrate.entities,
@@ -145,19 +148,17 @@ fn a_paratroopers_fall_moves_its_location_z_to_the_ground_or_deck() {
                 1,
                 -3,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
-                None,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default(),
             ));
         }
-        let t = sim.resolved_terrain.clone();
+        let t = sim.map.resolved_terrain.clone();
         assert_eq!(current_fly_height(entity(&sim), t.as_ref()), 209);
         assert!(is_high_flying(entity(&sim), t.as_ref(), None));
         assert!(!sim.advance_fall(
             1,
             -3,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default(),
         ));
         assert_eq!(current_fly_height(entity(&sim), t.as_ref()), 206);
         assert!(is_low_flying(entity(&sim), t.as_ref(), None));
@@ -167,8 +168,7 @@ fn a_paratroopers_fall_moves_its_location_z_to_the_ground_or_deck() {
             1,
             -3,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         ) {
             frames += 1;
             assert!(frames < 100, "the fall must ground");
@@ -197,7 +197,7 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
     use crate::sim::occupancy::CellObjectMember::Entity;
 
     let mut sim = crate::sim::world::Simulation::new();
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(
         25,
         25,
@@ -213,11 +213,25 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         infantry.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
         infantry.position.set_exact_z_leptons_for_test(Some(0));
         sim.substrate.entities.insert(infantry);
-        assert!(sim.foot_mark_put(
+        assert!(foot_mark_put(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.houses,
+            &mut sim.map.zone_grid,
+            &mut sim.map.path_grid,
+            &sim.map.structure_navigation_cells,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.overlay_grid,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             id,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            crate::sim::world::FrameEffects::default()
+            None
         ));
     }
     assert!(begin_parachute_descent(
@@ -226,7 +240,15 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         1000
     ));
     let next = |sim: &crate::sim::world::Simulation, id| {
-        sim.next_cell_object(crate::sim::occupancy::CellObjectMember::Entity(id))
+        next_cell_object(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            crate::sim::occupancy::CellObjectMember::Entity(id),
+        )
     };
     assert_eq!(next(&sim, 2), Some(Entity(1)));
 
@@ -234,8 +256,7 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         1,
         -3,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default(),
     ));
     assert_eq!(next(&sim, 1), Some(Entity(2)));
     let paratrooper = sim.substrate.entities.get(1).unwrap();

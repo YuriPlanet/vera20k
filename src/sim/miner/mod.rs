@@ -9,28 +9,34 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 mod harvest_mission;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 pub mod miner_dock;
 pub(crate) mod miner_system;
 pub(crate) mod ore_scan;
 mod refinery_dock;
+mod store;
 pub(crate) use refinery_dock::UnloadImage;
+pub(crate) use store::MinerStore;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 #[path = "outbound_drive_tests.rs"]
 mod outbound_drive_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 #[path = "pad_nudge_tests.rs"]
 mod pad_nudge_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 #[path = "no_ore_park_tests.rs"]
 mod no_ore_park_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 #[path = "refinery_reach_tests.rs"]
 mod refinery_reach_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "store_tests.rs"]
+mod store_tests;
 
 pub(crate) use self::harvest_mission::mission_harvest;
 pub(crate) use self::miner_system::extract_bale;
@@ -61,6 +67,9 @@ pub enum MinerKind {
     /// Yuri Slave Miner (SMIN): deploys into refinery (YAREFN), spawns slave infantry.
     /// Does not harvest directly — slaves harvest and deposit at the deployed building.
     Slave,
+    /// Retained StorageClass data after an in-place conversion to a type
+    /// without a miner role. The ore, unload latch and cursor are not reset.
+    Inactive,
 }
 
 /// State machine for the miner harvest loop.
@@ -132,15 +141,25 @@ pub struct CargoBale {
     /// Native StorageClass slot. Grouping and payment use this identity;
     /// multiple types can have the same ore/gem presentation classification.
     pub tiberium_type: crate::rules::tiberium_type::TiberiumTypeId,
-    /// Presentation only, derived from the harvested type's Image.
+    /// Presentation only: native Storage slot 1 is gems; the other slots are ore.
     pub resource_type: ResourceType,
     pub value: u16,
+}
+
+/// StorageClass::AddAmount @ 0x006C9690, represented as whole bales.
+/// Native adds to the selected slot without clearing or capacity clamping;
+/// harvesting owns its admission limit, while Full reinforcements add the
+/// positive Type.Storage to a freshly zeroed hold (CreateMembers65DE7B).
+/// Both holds that stand for Techno Storage (`+0x33C`), the [`Miner`]'s and
+/// the [`crate::sim::slave_manager::SlaveLink`]'s, add through it.
+pub(crate) fn add_amount(hold: &mut Vec<CargoBale>, bale: CargoBale, amount: u16) {
+    hold.extend(std::iter::repeat_n(bale, usize::from(amount)));
 }
 
 impl CargoBale {
     /// Unit Harvest_Ore_Tick73D450 and Infantry Harvest522E70 preserve the
     /// Cell's native Tiberium index when storing the reduction. Value comes
-    /// from that TiberiumClass, not the many-to-one Image classification.
+    /// from that TiberiumClass; Image does not change Storage slot identity.
     /// Native executions: spatial_oracle/harvest_field.json ore_tick rows.
     fn from_reduction(
         reduction: crate::sim::tiberium::ReduceTiberiumOutcome,
@@ -191,9 +210,9 @@ impl Default for MinerConfig {
     }
 }
 
-/// A harvester's hold and latches. `sim::miner` writes them; everyone else
-/// reads.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// A harvester's hold and latches. [`MinerStore`] owns the records; the
+/// entity's box is its derived read/save cache.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Miner {
     kind: MinerKind,
     // NOTE: the FSM cursor (`state`) retired from this struct at the
@@ -223,6 +242,12 @@ pub struct Miner {
 }
 
 impl Miner {
+    /// `UnitClass::IsHarvesting`, the bit the DiscardOn harvesting condition
+    /// reads.
+    pub(crate) fn is_harvesting(&self) -> bool {
+        self.harvesting
+    }
+
     /// Create a new miner in SearchOre state with the given kind and config.
     ///
     /// `obj_storage` is the per-unit `Storage=` value from rules.ini (in bales).
@@ -245,8 +270,12 @@ impl Miner {
                     config.chrono_miner_capacity
                 }
             }
-            // Slave Miners don't carry cargo — their slave infantry harvest instead.
+            // Slave Miners never harvest (their slaves do), so nothing admits
+            // bales against this capacity. A Full team still fills their
+            // Storage with Type.Storage (CreateMembers 0x0065DE7B), which no
+            // reader consumes for a Slave Miner.
             MinerKind::Slave => 0,
+            MinerKind::Inactive => 0,
         };
         Self {
             kind,
@@ -263,6 +292,16 @@ impl Miner {
         self.kind
     }
 
+    /// Ares10043740 changes the live Type without reconstructing Unit storage.
+    /// Unit Harvest73E5E0 reads the new Type's Storage (+800); only VERA's
+    /// derived role/capacity change, not its existing bales or unload state.
+    pub(crate) fn rebind_type(&mut self, kind: Option<MinerKind>, object: &ObjectType) {
+        self.kind = kind.unwrap_or(MinerKind::Inactive);
+        // The constructor's compatibility default is not a current-Type read:
+        // a conversion to Storage=0 retains zero rather than a chassis default.
+        self.capacity_bales = object.storage.max(0) as u16;
+    }
+
     /// The retired return-order refinery (see the field).
     pub fn reserved_refinery(&self) -> Option<u64> {
         self.reserved_refinery
@@ -271,6 +310,11 @@ impl Miner {
     /// The bales in the hold, oldest first.
     pub fn cargo(&self) -> &[CargoBale] {
         &self.cargo
+    }
+
+    /// [`add_amount`] on this Miner's hold.
+    pub(crate) fn add_bales(&mut self, bale: CargoBale, amount: u16) {
+        add_amount(&mut self.cargo, bale, amount);
     }
 
     /// The hold's capacity in bales.
@@ -341,7 +385,7 @@ pub fn miner_kind_for_object(object: &ObjectType) -> Option<MinerKind> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 mod tests {
     use super::*;
 

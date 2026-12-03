@@ -25,6 +25,9 @@ use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_ASCEND, STATE_HOLD};
 use crate::sim::production::ProductionCategory;
 use crate::sim::radio;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use serde_json::json;
 
 const TICK_MS: u32 = 67;
@@ -59,8 +62,8 @@ fn two_paid_rocketeers(rally: Option<(u16, u16)>) {
     let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let terrain_rules = TerrainRules::from_ini(&retail.processed_rules);
     let mut sim = Simulation::with_seed(2);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     install_ground(&mut sim, &rules, &terrain_rules, None);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(owner), true, 10_000, 10);
@@ -130,17 +133,16 @@ fn two_paid_rocketeers(rally: Option<(u16, u16)>) {
     let golden = &native["products"][0];
 
     for _ in 0..3_000 {
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         let visits = sim.production.factories().strip_visits_for_test(owner);
-        let effects = super::FrameEffects::default().with_production_strip(&visits, &|_| {});
+        let mut effects = super::FrameEffects::default().with_production_strip(&visits);
         let output = sim
             .advance_app_frame(
                 &due,
                 &rules,
-                Some(&registry),
                 TICK_MS,
                 super::TickLane::Ordinary,
-                effects,
+                &mut effects,
             )
             .expect("the ordinary app frame completes");
         let frame = sim.session.binary_frame();
@@ -163,7 +165,7 @@ fn two_paid_rocketeers(rally: Option<(u16, u16)>) {
             match event {
                 super::SimSoundEvent::AnimationStarted {
                     anim_id, sound_id, ..
-                } if sound_id == "RocketeerMoveLoop" => {
+                } if sound_id.name_in(&rules) == "RocketeerMoveLoop" => {
                     if let Some(p) = products.iter_mut().find(|p| p.id == *anim_id) {
                         p.sound_starts += 1;
                     }
@@ -186,8 +188,11 @@ fn two_paid_rocketeers(rally: Option<(u16, u16)>) {
             if product.placed_frame.is_none() {
                 product.placed_frame = Some(frame);
                 assert_eq!(json!(transmissions), golden["delivery_radio"], "{context}");
-                assert!(entity.tether.partner().is_some(), "{context}: tethered");
-                assert_eq!(entity.radio_contacts.slot(0), Some(producer));
+                assert!(
+                    entity.seldom.tether.partner().is_some(),
+                    "{context}: tethered"
+                );
+                assert_eq!(entity.seldom.radio_contacts.slot(0), Some(producer));
                 // 444CA3 skips the exit move and the Archive restore, so the
                 // Unlimbo idle handoff (Foot4D8472..852A) leaves a rally as
                 // the NavCom the Jumpjet already flies to; without one there is
@@ -211,7 +216,7 @@ fn two_paid_rocketeers(rally: Option<(u16, u16)>) {
             if product.lift_off_frame.is_none() && runtime.phase() == STATE_ASCEND {
                 product.lift_off_frame = Some(frame);
                 assert!(
-                    entity.tether.partner().is_some(),
+                    entity.seldom.tether.partner().is_some(),
                     "{context}: still tethered when he leaves the ground"
                 );
             }
@@ -227,12 +232,16 @@ fn two_paid_rocketeers(rally: Option<(u16, u16)>) {
                     golden["arrival_radio"],
                     "{context}"
                 );
-                assert!(entity.radio_contacts.is_empty() && entity.tether.partner().is_none());
+                assert!(
+                    entity.seldom.radio_contacts.is_empty()
+                        && entity.seldom.tether.partner().is_none()
+                );
                 assert!(
                     sim.substrate
                         .entities
                         .get(producer)
                         .unwrap()
+                        .seldom
                         .radio_contacts
                         .is_empty(),
                     "{context}: the barracks slot is free again"

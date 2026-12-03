@@ -42,6 +42,7 @@ fn run(sim: &mut Simulation, rules: &RuleSet, kind: i32) -> bool {
         entries["CASE"].entries()[0].clone(),
         None,
         None,
+        None,
     );
     let house = sim.interner.intern("IgnoredIncomingHouse");
     sim.apply_live_trigger_action(
@@ -54,7 +55,7 @@ fn run(sim: &mut Simulation, rules: &RuleSet, kind: i32) -> bool {
         &mut Vec::new(),
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
 }
 
@@ -137,16 +138,26 @@ fn counted_trigger_dispatches_both_strikes_then_continues() {
         [Tags]\nTAG=0,Strikes,T\n[VariableNames]\n0=Finished,0\n",
     )
     .unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
+        None,
     );
-    sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     sim.session.publish_started();
-    sim.advance_triggers(&rules, None, FrameEffects::default());
-    assert!(sim.trigger_local_is_set_for_test(0));
+    sim.advance_triggers(&rules, None, &mut FrameEffects::default());
+    assert!(trigger_local_is_set_for_test(&sim.trigger_runtime, 0));
     assert_eq!(sim.projectiles.iter().count(), 1);
     let entity = sim.entities().get(victim).unwrap();
     assert_eq!(
@@ -177,6 +188,7 @@ fn chemical_strike_uses_existing_fire_impact_and_retirement() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_chemical_weapon_requires_real_allocation_before_find() {
     let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
@@ -234,11 +246,11 @@ fn direct_strikes_reject_missing_safe_prerequisites() {
     // An unset *valid* waypoint is native (0,0), not a missing input. The
     // absent terrain adapter, unlike an unset slot, is a safe rejection.
     assert!(run(&mut sim, &rules, 109));
-    let terrain = sim.resolved_terrain.take();
+    let terrain = sim.map.resolved_terrain.take();
     for kind in [96, 109] {
         assert!(!run(&mut sim, &rules, kind));
     }
-    sim.resolved_terrain = terrain;
+    *sim.map.resolved_terrain = terrain;
     waypoint(&mut sim, (40, 40));
     let missing = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
     assert!(!run(&mut sim, &missing, 96));

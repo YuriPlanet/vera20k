@@ -4,11 +4,20 @@
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, object_type::ObjectCategory, ruleset::RuleSet};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::anim_class::spawn_anim_object;
 use crate::sim::command::{
     Command, CommandEnvelope, PlaceRecord, ProductionEvent, ProductionRecord,
 };
 use crate::sim::intern::InternedId;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::world::cost_of;
+use crate::sim::world::encode_place_mobile_record;
+use crate::sim::world::encode_production_record;
+use crate::sim::world::encode_selected_production_record;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 
 fn rules(collision: bool) -> RuleSet {
@@ -54,16 +63,13 @@ fn rules(collision: bool) -> RuleSet {
             .rate_logic_frames,
         1,
     );
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-    );
     rules
 }
 
 fn world(collision: bool, vat: bool) -> (SimRuntime, InternedId) {
     let rules = rules(collision);
     let mut sim = Simulation::with_seed(0x4c9c_7000);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     tests::install_infantry_delivery_fixture_map(&mut sim);
     let owner = sim.interner.intern("Americans");
     for (id, house, name, x, y) in [
@@ -84,7 +90,7 @@ fn world(collision: bool, vat: bool) -> (SimRuntime, InternedId) {
     (
         SimRuntime {
             simulation: sim,
-            resources: SimResources::new(rules),
+            resources: std::sync::Arc::new(SimResources::new(rules)),
         },
         owner,
     )
@@ -106,7 +112,7 @@ fn frame(
             commands,
             67,
             TickLane::Ordinary,
-            FrameEffects::default().with_production_strip(&visits, &|_| {}),
+            &mut FrameEffects::default().with_production_strip(&visits),
         )
         .unwrap()
         .take_admitted_commands()
@@ -127,10 +133,14 @@ fn produce(
         // Packet Naval is independent of the Infantry type's own false flag.
         selection.naval = rtti == 16;
     }
-    let record = runtime
-        .simulation
-        .encode_selected_production_record(owner, ProductionEvent::Produce, selection)
-        .unwrap();
+    let record = encode_selected_production_record(
+        &runtime.simulation.session,
+        &runtime.simulation.houses,
+        owner,
+        ProductionEvent::Produce,
+        selection,
+    )
+    .unwrap();
     CommandEnvelope::synchronized(record, runtime.simulation.session.tick() + 1)
 }
 
@@ -148,16 +158,13 @@ fn assert_type(runtime: &SimRuntime, id: u64, family: ObjectCategory, name: &str
     let object = rules.object_in_category(family, name).unwrap();
     assert_eq!(entity.category(), EntityCategory::from(family));
     assert!(std::ptr::eq(
-        runtime
-            .simulation
-            .entity_object_type(entity, rules)
-            .unwrap(),
+        entity_object_type(&runtime.simulation.interner, entity, rules).unwrap(),
         object
     ));
     assert_eq!(entity.health.current(), object.strength);
-    assert_eq!(entity.crushable_facts.crushable(), object.crushable);
+    assert_eq!(entity.seldom.crushable_facts.crushable(), object.crushable);
     assert_eq!(entity.ammo().map(|ammo| ammo.current()), Some(object.ammo));
-    assert_eq!(entity.type_facts.foundation(), &object.foundation);
+    assert_eq!(entity.seldom.type_facts.foundation(), &object.foundation);
     assert_eq!(
         entity
             .locomotor
@@ -312,10 +319,13 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
             .rules
             .object_in_category(ObjectCategory::Infantry, "E1")
             .unwrap();
-        let refund = runtime
-            .simulation
-            .cost_of(owner, object, &runtime.resources.rules)
-            - infantry_factory.balance();
+        let refund = cost_of(
+            &runtime.simulation.interner,
+            &runtime.simulation.houses,
+            owner,
+            object,
+            &runtime.resources.rules,
+        ) - infantry_factory.balance();
         assert!(refund > 0);
         let vehicle_factory = runtime
             .simulation
@@ -328,7 +338,7 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
         let credits = runtime.simulation.houses[&owner].economy().credits();
         runtime.simulation.uninit_with_context(
             1,
-            crate::sim::world::UninitContext::with_rules(&runtime.resources.rules),
+            crate::sim::world::UninitContext::new(&runtime.resources.rules),
         );
         if backup {
             assert_eq!(
@@ -341,7 +351,7 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
             );
             runtime.simulation.uninit_with_context(
                 4,
-                crate::sim::world::UninitContext::with_rules(&runtime.resources.rules),
+                crate::sim::world::UninitContext::new(&runtime.resources.rules),
             );
         }
         assert!(!runtime.simulation.entities().contains(infantry));
@@ -376,11 +386,18 @@ fn typed_duplicate_paid_start_place_and_promotion_preserve_constructor_type() {
                 .owned_count(EntityCategory::Unit, type_id),
             1
         );
-        validate_restored_factory_state(&runtime.simulation, &runtime.resources.rules).unwrap();
+        validate_restored_factory_state(
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.interner,
+            &runtime.simulation.production,
+            &runtime.resources.rules,
+        )
+        .unwrap();
     }
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identity() {
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::world::SnapshotProcessState;
@@ -431,7 +448,7 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
         assert!(live.simulation.houses[&owner].economy().spent_credits() > 0);
         // Match native player-load resets of Scenario RNG and the unsaved
         // planner before comparing whole state and continuing both copies.
-        live.simulation.scenario_rng = crate::sim::rng::SimRng::new(0);
+        *live.simulation.scenario_rng = crate::sim::rng::SimRng::new(0);
         live.simulation.reset_planning_after_player_load();
         let rules = &live.resources.rules;
         // Validate player-load admission against the supplied synthetic map
@@ -452,16 +469,35 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
         )
         .unwrap()
         .sim;
-        restored.retain_process_state_for_load(SnapshotProcessState::Live(&live.simulation));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
+            SnapshotProcessState::Live(&live.simulation),
+        );
         restored.restore_after_snapshot_load().unwrap();
         restored.resolve_type_handles(rules);
         restored.rebuild_caches_after_load(
-            live.simulation.resolved_terrain.as_ref().unwrap().clone(),
+            live.simulation
+                .map
+                .resolved_terrain
+                .as_ref()
+                .unwrap()
+                .clone(),
             live.simulation.terrain_speed_config().clone(),
             rules,
         );
         assert!(restored.rebuild_dynamic_navigation(rules));
-        validate_restored_factory_state(&restored, rules).unwrap();
+        validate_restored_factory_state(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.production,
+            rules,
+        )
+        .unwrap();
         assert_eq!(restored.state_hash(), live.simulation.state_hash());
         // Only malformed decoder inputs are mutated. Loosening Unit's Naval
         // relation must not loosen interned-owner/type/concrete-class/limbo integrity.
@@ -489,11 +525,19 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                 }),
                 _ => entity.lifecycle.set_in_limbo_for_test(false),
             }
-            assert!(validate_restored_factory_state(&bad, rules).is_err());
+            assert!(
+                validate_restored_factory_state(
+                    &bad.substrate.entities,
+                    &bad.interner,
+                    &bad.production,
+                    rules
+                )
+                .is_err()
+            );
         }
         let mut restored = SimRuntime {
             simulation: restored,
-            resources: SimResources::new(rules.clone()),
+            resources: std::sync::Arc::new(SimResources::new(rules.clone())),
         };
         let mut finished = false;
         for _ in 0..2048 {
@@ -542,10 +586,16 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
             for runtime in [&mut live, &mut restored] {
                 // Strip6A8ECB emits the actual object's own Naval=false,
                 // while HousePlace4FB140 selects that event's Vehicle slot.
-                let record = runtime
-                    .simulation
-                    .encode_place_mobile_record(owner, category, &runtime.resources.rules)
-                    .unwrap();
+                let record = encode_place_mobile_record(
+                    &runtime.simulation.interner,
+                    &runtime.simulation.production,
+                    &runtime.simulation.session,
+                    &runtime.simulation.houses,
+                    owner,
+                    category,
+                    &runtime.resources.rules,
+                )
+                .unwrap();
                 let packet = PlaceRecord::decode(&record).unwrap();
                 assert_eq!(
                     (
@@ -574,18 +624,18 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                 assert_type(runtime, product, family, "E1");
                 // A raw matching-slot wildcard cancels the head, rather than
                 // the indexed ABANDON arm that would remove a queued copy.
-                let record = runtime
-                    .simulation
-                    .encode_selected_production_record(
-                        owner,
-                        ProductionEvent::Abandon,
-                        ProductionSelection {
-                            rtti: 1,
-                            type_index: -1,
-                            naval: true,
-                        },
-                    )
-                    .unwrap();
+                let record = encode_selected_production_record(
+                    &runtime.simulation.session,
+                    &runtime.simulation.houses,
+                    owner,
+                    ProductionEvent::Abandon,
+                    ProductionSelection {
+                        rtti: 1,
+                        type_index: -1,
+                        naval: true,
+                    },
+                )
+                .unwrap();
                 let command =
                     CommandEnvelope::synchronized(record, runtime.simulation.session.tick() + 1);
                 frame(runtime, owner, &[command]);
@@ -611,7 +661,13 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
         );
         for runtime in [&live, &restored] {
             assert_type(runtime, successor, family, "E1");
-            validate_restored_factory_state(&runtime.simulation, &runtime.resources.rules).unwrap();
+            validate_restored_factory_state(
+                &runtime.simulation.substrate.entities,
+                &runtime.simulation.interner,
+                &runtime.simulation.production,
+                &runtime.resources.rules,
+            )
+            .unwrap();
         }
         for runtime in [&mut live, &mut restored] {
             let type_id = runtime.simulation.interner.get("E1").unwrap();
@@ -622,10 +678,14 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                 .unwrap();
             let selection =
                 ProductionSelection::for_type(&runtime.resources.rules, object).unwrap();
-            let record = runtime
-                .simulation
-                .encode_selected_production_record(owner, ProductionEvent::Abandon, selection)
-                .unwrap();
+            let record = encode_selected_production_record(
+                &runtime.simulation.session,
+                &runtime.simulation.houses,
+                owner,
+                ProductionEvent::Abandon,
+                selection,
+            )
+            .unwrap();
             let command =
                 CommandEnvelope::synchronized(record, runtime.simulation.session.tick() + 1);
             frame(runtime, owner, &[command]);
@@ -637,7 +697,13 @@ fn typed_duplicate_snapshot_rebind_continues_paid_queue_and_rejects_wrong_identi
                     .owned_count(EntityCategory::from(family), type_id),
                 if mismatched_naval { 0 } else { 1 }
             );
-            validate_restored_factory_state(&runtime.simulation, &runtime.resources.rules).unwrap();
+            validate_restored_factory_state(
+                &runtime.simulation.substrate.entities,
+                &runtime.simulation.interner,
+                &runtime.simulation.production,
+                &runtime.resources.rules,
+            )
+            .unwrap();
         }
         assert_eq!(
             live.simulation.state_hash(),
@@ -655,10 +721,16 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
         ObjectCategory::Vehicle
     );
     let type_id = runtime.simulation.interner.get("E1").unwrap();
-    let record = runtime
-        .simulation
-        .encode_production_record(owner, ProductionEvent::Produce, type_id, rules)
-        .unwrap();
+    let record = encode_production_record(
+        &runtime.simulation.interner,
+        &runtime.simulation.session,
+        &runtime.simulation.houses,
+        owner,
+        ProductionEvent::Produce,
+        type_id,
+        rules,
+    )
+    .unwrap();
     let decoded = crate::sim::command::ProductionRecord::decode(&record).unwrap();
     assert_eq!(decoded.rtti, 40);
     // Semantic QueueProduction remains deliberately name-only.
@@ -713,20 +785,37 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
     // An ordinary Anim constructor plus its producer's SetOwnerHouse prior,
     // then normal frame AI; no direct MakeInfantry leaf call or completed flag.
     let anim_type = runtime.simulation.interner.intern("CHANGE");
-    let anim = runtime
-        .simulation
-        .spawn_anim_object(
-            &runtime.resources.rules,
-            crate::sim::components::AnimClassSpawnDescriptor::new(
-                anim_type,
-                26,
-                26,
-                crate::util::fixed_math::SIM_HALF,
-                crate::util::fixed_math::SIM_HALF,
-                0,
-            ),
-        )
-        .unwrap();
+    let anim = spawn_anim_object(
+        runtime.simulation.object_placement_scope_depth(),
+        &mut runtime.simulation.substrate,
+        &mut runtime.simulation.interner,
+        &mut runtime.simulation.terrain_objects,
+        &runtime.simulation.ore_growth_config,
+        &mut runtime.simulation.ore_growth_state,
+        &runtime.simulation.session,
+        &mut runtime.simulation.scenario_rng,
+        &mut runtime.simulation.native_unique_ids,
+        &mut runtime.simulation.lifecycle_test_events,
+        &mut runtime.simulation.sound_events,
+        &mut runtime.simulation.projectiles,
+        &mut runtime.simulation.waves,
+        &mut runtime.simulation.map.resolved_terrain,
+        &runtime.simulation.map.shared_cell_dummy,
+        &mut runtime.simulation.map.overlay_grid,
+        &mut runtime.simulation.map.smudge_grid,
+        &mut runtime.simulation.dirty_cells,
+        &mut runtime.simulation.alpha_shapes,
+        &runtime.resources.rules,
+        crate::sim::components::AnimClassSpawnDescriptor::new(
+            anim_type,
+            26,
+            26,
+            crate::util::fixed_math::SIM_HALF,
+            crate::util::fixed_math::SIM_HALF,
+            0,
+        ),
+    )
+    .unwrap();
     assert!(
         runtime
             .simulation
@@ -790,10 +879,9 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
     let host = held(&runtime.simulation, owner, ProductionCategory::Vehicle).unwrap();
     assert_type(&runtime, host, ObjectCategory::Vehicle, "HOST");
     let entity = runtime.simulation.entities().get(host).unwrap();
-    let slaves: Vec<_> = entity.slave_manager.as_ref().unwrap().slaves().collect();
+    let slaves: Vec<_> = entity.slave_manager().unwrap().slaves().collect();
     let spawns: Vec<_> = entity
-        .spawn_manager
-        .as_ref()
+        .spawn_manager()
         .unwrap()
         .slots()
         .iter()
@@ -808,6 +896,7 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
             .entities()
             .get(spawns[0])
             .unwrap()
+            .seldom
             .type_facts
             .spawned_non_missile_aircraft()
     );

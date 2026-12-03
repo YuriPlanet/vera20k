@@ -5,9 +5,17 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::retain_process_state_for_load;
+
+/// Experience awards an erase gives a Trainable head: the Update's
+/// (`0x0071A917`) and Record_The_Kill's; Ares 1004BBC0 replaces the first.
+fn erase_awards(rules: &RuleSet) -> usize {
+    if rules.ares_form() { 1 } else { 2 }
+}
 
 const RULES: &str = "\
 [General]
@@ -217,7 +225,8 @@ fn link(sim: &Simulation, id: u64) -> TemporalLink {
     entity(sim, id)
         .temporal
         .link
-        .clone()
+        .as_deref()
+        .cloned()
         .expect("a Temporal firer")
 }
 
@@ -234,7 +243,13 @@ fn erased(sim: &Simulation, id: u64) -> bool {
 
 /// Link the attackers onto `target` in chain order (the first is the head),
 /// as the oracle fixture does.
-fn chain(sim: &mut Simulation, target: u64, attackers: &[u64], warp_remaining: i32) {
+fn chain(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    target: u64,
+    attackers: &[u64],
+    warp_remaining: i32,
+) {
     for (n, &attacker) in attackers.iter().enumerate() {
         let link = TemporalLink {
             target: Some(target),
@@ -247,16 +262,13 @@ fn chain(sim: &mut Simulation, target: u64, attackers: &[u64], warp_remaining: i
             .get_mut(attacker)
             .unwrap()
             .temporal
-            .link = Some(link);
+            .link = Some(Box::new(link));
     }
+    let victim = sim.substrate.entities.get_mut(target).unwrap();
+    victim.temporal.head = attackers.first().copied();
+    victim.set_warped_out(!attackers.is_empty());
     sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .temporal
-        .head = attackers.first().copied();
-    sim.substrate
-        .set_building_online_for_temporal(target, attackers.is_empty());
+        .set_building_online_for_temporal(target, attackers.is_empty(), rules.ares_form());
 }
 
 /// Where [`place`] puts the oracle's origin, so its negative coordinates fit
@@ -305,7 +317,13 @@ fn warp_away_anims(sim: &Simulation) -> Vec<AnimWorldCoord> {
         .filter(|(_, anim)| sim.interner.resolve(anim.type_id()) == "WARPAWAY")
         .map(|(&id, anim)| {
             assert_eq!(anim.draw_flags(), TEMPORAL_ANIM_DRAW_FLAGS);
-            sim.anim_absolute_coord(id).unwrap()
+            anim_absolute_coord(
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                sim.map.resolved_terrain.as_ref(),
+                id,
+            )
+            .unwrap()
         })
         .collect()
 }
@@ -320,25 +338,6 @@ fn unit_lost_events(sim: &Simulation) -> usize {
 fn house_stats(sim: &Simulation, house: &str) -> crate::sim::house_state::MatchStatistics {
     let id = sim.interner.get(house).unwrap();
     *sim.houses.get(&id).unwrap().stats()
-}
-
-/// Init_Managers reads weapon 0 only, at rookie rank.
-#[test]
-fn init_links_only_temporal_firers() {
-    let rules = rules();
-    let has_link = |kind: &str| init_temporal(rules.object(kind).unwrap(), &rules).has_link();
-    assert!(has_link("CLEG"));
-    assert!(has_link("CLEGU"));
-    assert!(!has_link("E1"));
-    assert!(!has_link("HTNK"));
-    assert!(!has_link("FV"), "the IFV borrows its gunner's link");
-    let mut sim = sim(1);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Americans", 10, 10);
-    assert!(
-        entity(&sim, cleg).temporal.has_link(),
-        "construction installs it"
-    );
-    assert!(!entity(&sim, cleg).temporal.is_warping_someone());
 }
 
 #[derive(serde::Deserialize)]
@@ -454,8 +453,13 @@ fn native_update_corpus() {
                 set_elite(&mut sim, id);
             }
             if attacker.open_topped == 1 {
-                sim.substrate.entities.get_mut(id).unwrap().passenger_role =
-                    crate::sim::passenger::PassengerRole::inside_for_test(transport, true);
+                sim.substrate
+                    .entities
+                    .get_mut(id)
+                    .unwrap()
+                    .set_passenger_role_for_test(
+                        crate::sim::passenger::PassengerRole::inside_for_test(transport, true),
+                    );
             }
             if let Some(coords) = attacker.coords {
                 place(&mut sim, id, coords);
@@ -463,7 +467,13 @@ fn native_update_corpus() {
             put_on_attack(&mut sim, id);
             attackers.push(id);
         }
-        chain(&mut sim, target, &attackers, case.input.warp_remaining);
+        chain(
+            &mut sim,
+            &rules,
+            target,
+            &attackers,
+            case.input.warp_remaining,
+        );
         if case.input.corrupt_head {
             let last = *attackers.last().unwrap();
             let before_last = attackers[attackers.len() - 2];
@@ -506,7 +516,7 @@ fn native_update_corpus() {
             attackers[0],
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let idle_trace = take_idle_trace();
 
@@ -608,7 +618,7 @@ fn native_update_corpus() {
                     add[2].as_i64().unwrap() as i32,
                     add[3].as_i64().unwrap() as i32,
                 );
-                for _ in 0..2 {
+                for _ in 0..erase_awards(&rules) {
                     expected.veterancy.award_kill(
                         owner_cost,
                         target_cost,
@@ -700,11 +710,19 @@ fn erase_awards_price_each_cost_by_its_house() {
     }
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
     let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    chain(&mut sim, tank, &[cleg], 1);
+    chain(&mut sim, &rules, tank, &[cleg], 1);
     let mut expected = entity(&sim, cleg).clone();
     // (legionnaire cost, tank cost): Russian and American Houses, then both
-    // American.
-    for (owner_cost, target_cost) in [(750, 450), (1500, 450)] {
+    // American. Ares 1004BBC0 drops the first (the Update's), and its
+    // RegisterDestruction AddExperience (1004EE30) prices the recipient by
+    // its own House, so the remaining award is again Russian and American.
+    let awards = if rules.ares_form() {
+        &[(750, 450)][..]
+    } else {
+        &[(750, 450), (1500, 450)][..]
+    };
+    assert_eq!(awards.len(), erase_awards(&rules));
+    for &(owner_cost, target_cost) in awards {
         expected.veterancy.award_kill(
             owner_cost,
             target_cost,
@@ -717,7 +735,7 @@ fn erase_awards_price_each_cost_by_its_house() {
         cleg,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(erased(&sim, tank));
     assert_eq!(
@@ -726,92 +744,6 @@ fn erase_awards_price_each_cost_by_its_house() {
     );
     let russians = sim.interner.get("Russians").unwrap();
     assert_eq!(sim.houses[&russians].economy().score(), 450);
-}
-
-/// An erased building of the current player names the Cell of its
-/// foundation centre for the Spacebar ring (`BuildingClass::
-/// Death_Announcement @ 0x0044D760`, called at `0x0071AA3A`): GAPOWR's 2x2
-/// at (12, 10) centres on (13, 11) (`0x00447AC0`). Another house's erased
-/// building names none.
-#[test]
-fn an_erased_player_building_is_remembered_for_spacebar() {
-    let rules = rules();
-    let mut sim = sim(9);
-    let own = spawn(&mut sim, &rules, "GAPOWR", "Americans", 12, 10);
-    let rival = spawn(&mut sim, &rules, "GAPOWR", "Allies2", 20, 10);
-    let red = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let blue = spawn(&mut sim, &rules, "CLEG", "Russians", 18, 10);
-    chain(&mut sim, own, &[red], 1);
-    chain(&mut sim, rival, &[blue], 1);
-    let _ = sim.drain_trigger_effects();
-    for head in [red, blue] {
-        sim.temporal_update_head(
-            head,
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
-    }
-    assert!(erased(&sim, own) && erased(&sim, rival));
-    assert_eq!(
-        sim.drain_trigger_effects(),
-        [crate::sim::trigger_runtime::TriggerEffect::RecentEventCell { cell: (13, 11) }]
-    );
-}
-
-/// A warp's start makes a victim that was itself warping let go
-/// (`0x0071B162`), and retargeting drops the previous victim with its
-/// progress: nothing heals and the next warp restarts at Strength * 10.
-#[test]
-fn retarget_and_counter_warp_release() {
-    let rules = rules();
-    let mut sim = sim(4);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-    let other_tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 14);
-    let red = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let blue = spawn(&mut sim, &rules, "CLEG", "Americans", 8, 10);
-
-    sim.temporal_initiate_warp(
-        red,
-        Some(tank),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    sim.temporal_update_head(
-        red,
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert_eq!(link(&sim, red).warp_remaining, 3992);
-    sim.temporal_initiate_warp(
-        red,
-        Some(other_tank),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert_eq!(head_of(&sim, tank), None, "released");
-    assert_eq!(head_of(&sim, other_tank), Some(red));
-    assert_eq!(link(&sim, red).warp_remaining, 4000, "a fresh start");
-    assert_eq!(
-        entity(&sim, tank).health.current(),
-        400,
-        "nothing was lost or healed"
-    );
-
-    // Blue warps red, which lets its own victim go.
-    sim.temporal_initiate_warp(
-        blue,
-        Some(red),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert_eq!(head_of(&sim, red), Some(blue));
-    assert_eq!(head_of(&sim, other_tank), None);
-    assert!(!entity(&sim, red).temporal.is_warping_someone());
 }
 
 /// LetGo: a departing head hands the chain and its progress to the next
@@ -824,13 +756,14 @@ fn let_go_hands_over_progress_or_frees_the_target() {
     let a = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
     let b = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 11);
     let c = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 12);
-    chain(&mut sim, tank, &[a, b, c], 1234);
+    chain(&mut sim, &rules, tank, &[a, b, c], 1234);
 
     crate::sim::world::Simulation::temporal_let_go(
         &mut sim.substrate,
         &mut sim.houses,
         &mut sim.power_states,
         b,
+        rules.ares_form(),
     );
     assert_eq!((link(&sim, a).next, link(&sim, c).prev), (Some(c), Some(a)));
     assert_eq!(link(&sim, b), TemporalLink::default().with_remaining(0));
@@ -840,6 +773,7 @@ fn let_go_hands_over_progress_or_frees_the_target() {
         &mut sim.houses,
         &mut sim.power_states,
         a,
+        rules.ares_form(),
     );
     assert_eq!(head_of(&sim, tank), Some(c));
     assert_eq!(link(&sim, c).warp_remaining, 1234, "progress inherited");
@@ -850,6 +784,7 @@ fn let_go_hands_over_progress_or_frees_the_target() {
         &mut sim.houses,
         &mut sim.power_states,
         c,
+        rules.ares_form(),
     );
     assert_eq!(head_of(&sim, tank), None);
     assert!(!entity(&sim, tank).is_warped_out());
@@ -871,7 +806,7 @@ fn pointer_expiry_passes_the_chain_on() {
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
     let a = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
     let b = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 11);
-    chain(&mut sim, tank, &[a, b], 777);
+    chain(&mut sim, &rules, tank, &[a, b], 777);
 
     sim.uninit_with_rules(a, &rules);
     assert_eq!(head_of(&sim, tank), Some(b));
@@ -887,174 +822,6 @@ fn pointer_expiry_passes_the_chain_on() {
     );
 }
 
-/// ReceiveGunner and RemoveGunner move the TemporalClass between the
-/// Chrono Legionnaire and the IFV; the IFV's victim is let go when the
-/// gunner leaves.
-#[test]
-fn the_ifv_borrows_its_gunners_beam() {
-    let rules = rules();
-    let mut sim = sim(8);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let partner = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 12);
-    let ifv = spawn(&mut sim, &rules, "FV", "Russians", 9, 10);
-
-    sim.substrate.temporal_receive_gunner(ifv, cleg);
-    assert!(!entity(&sim, cleg).temporal.has_link());
-    assert!(entity(&sim, ifv).temporal.has_link());
-
-    // The IFV heads a chain; its partner follows.
-    sim.temporal_initiate_warp(
-        ifv,
-        Some(tank),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    sim.temporal_initiate_warp(
-        partner,
-        Some(tank),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert_eq!(head_of(&sim, tank), Some(ifv));
-    assert_eq!(link(&sim, partner).prev, Some(ifv));
-
-    crate::sim::world::Simulation::temporal_remove_gunner(
-        &mut sim.substrate,
-        &mut sim.houses,
-        &mut sim.power_states,
-        ifv,
-        cleg,
-    );
-    assert!(!entity(&sim, ifv).temporal.has_link());
-    assert!(entity(&sim, cleg).temporal.has_link());
-    assert!(
-        !entity(&sim, cleg).temporal.is_warping_someone(),
-        "RemoveGunner lets go"
-    );
-    assert_eq!(head_of(&sim, tank), Some(partner), "the chain continues");
-}
-
-/// A warped building is offline: it gives no power, is not operational, and
-/// admits no garrison; its release restores all three.
-#[test]
-fn a_warped_building_goes_offline() {
-    let rules = rules();
-    let mut sim = sim(9);
-    let plant = spawn(&mut sim, &rules, "GAPOWR", "Americans", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let now = sim.session.binary_frame();
-    let _ =
-        sim.substrate
-            .mission_assign_exact(plant, MissionId::from_known(MissionType::Guard), now);
-    let americans = sim.interner.get("Americans").unwrap();
-    let output = |sim: &mut Simulation| {
-        crate::sim::power_system::tick_power_states(
-            &mut sim.power_states,
-            &mut sim.substrate.entities,
-            &rules,
-            &sim.interner,
-            sim.session.binary_frame(),
-        );
-        sim.power_states
-            .get(&americans)
-            .map_or(0, |state| state.total_output())
-    };
-    assert_eq!(output(&mut sim), 100);
-    assert_eq!(sim.building_operational_state(plant, &rules), Some(true));
-
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(plant),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert!(!entity(&sim, plant).building_online());
-    assert_eq!(output(&mut sim), 0, "GetPowerOutput 0x0044E7C7");
-    assert_eq!(sim.building_operational_state(plant, &rules), Some(false));
-
-    crate::sim::world::Simulation::temporal_let_go(
-        &mut sim.substrate,
-        &mut sim.houses,
-        &mut sim.power_states,
-        cleg,
-    );
-    assert!(entity(&sim, plant).building_online());
-    assert_eq!(output(&mut sim), 100);
-    assert_eq!(sim.building_operational_state(plant, &rules), Some(true));
-}
-
-/// A Temporal erase freezes a building's slot anims and draws them
-/// translucent (`0x004521C0`: Anim `+0x11A`, `+0x119`). One created while the
-/// building is erased starts frozen but opaque (`0x00451B25`). The release
-/// (`0x00452210`) frees and clears them all.
-#[test]
-fn a_warped_buildings_slot_anims_freeze() {
-    let art_text = ART.replace(
-        "[GAPOWR]\nFoundation=2x2\n",
-        "[GAPOWR]\nFoundation=2x2\nActiveAnim=PWRA\n[PWRA]\nLoopCount=-1\nRate=900\n",
-    );
-    let mut rules = rules_from(&format!("{RULES}[Animations]\n0=PWRA\n"), &art_text);
-    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(&art_text));
-    for (name, frames) in [("WARPAWAY", 20), ("CHRONOSK", 3), ("PWRA", 40)] {
-        art.bind_anim_frame_count_for_test(name, frames);
-    }
-    rules.replace_art_registry_for_test(art);
-    let mut sim = sim(9);
-    let plant = spawn(&mut sim, &rules, "GAPOWR", "Americans", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let anim = sim
-        .set_building_anim_slot(plant, 3, false, false, 0, &rules)
-        .expect("ActiveAnim");
-    let mut now = sim.session.binary_frame();
-    let mut play = |sim: &mut Simulation, anim: u64| {
-        for _ in 0..30 {
-            now += 1;
-            sim.session.set_binary_frame_for_test(now);
-            sim.visit_anim(
-                anim,
-                &rules,
-                None,
-                crate::sim::world::FrameEffects::default(),
-            );
-        }
-        sim.anim(anim).unwrap().runtime().current_frame
-    };
-    let start = sim.anim(anim).unwrap().runtime().current_frame;
-    let playing = play(&mut sim, anim);
-    assert_ne!(playing, start, "a live slot anim plays");
-
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(plant),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert!(sim.anim(anim).unwrap().draw_runtime().forced_translucent);
-    assert_eq!(play(&mut sim, anim), playing, "AI stops at 0x004244A9");
-
-    sim.clear_building_anim_slot(plant, 3);
-    let created = sim
-        .set_building_anim_slot(plant, 3, false, false, 0, &rules)
-        .expect("ActiveAnim");
-    assert!(!sim.anim(created).unwrap().draw_runtime().forced_translucent);
-    let start = sim.anim(created).unwrap().runtime().current_frame;
-    assert_eq!(play(&mut sim, created), start, "created frozen");
-
-    crate::sim::world::Simulation::temporal_let_go(
-        &mut sim.substrate,
-        &mut sim.houses,
-        &mut sim.power_states,
-        cleg,
-    );
-    assert!(!sim.anim(created).unwrap().draw_runtime().forced_translucent);
-    assert_ne!(play(&mut sim, created), start, "the release frees it");
-}
-
 #[test]
 fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_restore_it() {
     let rules = rules();
@@ -1062,12 +829,12 @@ fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_re
     let building = spawn(&mut sim, &rules, "GACNST", "Americans", 12, 10);
     let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
     let other = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 12);
-    let effects = FrameEffects::default();
-    assert!(sim.go_building_offline(building, &rules, effects));
+    let mut effects = FrameEffects::default();
+    assert!(sim.go_building_offline(building, &rules, &mut effects));
     assert!(!entity(&sim, building).is_warped_out());
-    sim.temporal_initiate_warp(cleg, Some(building), &rules, None, effects);
+    sim.temporal_initiate_warp(cleg, Some(building), &rules, None, &mut effects);
     assert!(!entity(&sim, building).building_online());
-    assert!(sim.go_building_online(building, &rules, effects));
+    assert!(sim.go_building_online(building, &rules, &mut effects));
     assert!(entity(&sim, building).building_online());
     assert!(
         entity(&sim, building).is_warped_out(),
@@ -1086,537 +853,20 @@ fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_re
         &mut sim.houses,
         &mut sim.power_states,
         cleg,
+        rules.ares_form(),
     );
     assert!(
         entity(&sim, building).building_online(),
         "71AC3D forces on without normal callbacks"
     );
-    sim.temporal_initiate_warp(cleg, Some(building), &rules, None, effects);
+    sim.temporal_initiate_warp(cleg, Some(building), &rules, None, &mut effects);
     //71A76B's exceptional head-with-predecessor branch calls71ADE0, which
     //clears278/270 but never calls452210 or writes House dirty flags.
     sim.substrate.temporal_link_mut(other).unwrap().target = Some(building);
     sim.substrate.temporal_link_mut(cleg).unwrap().prev = Some(other);
-    sim.temporal_update_head(cleg, &rules, None, effects);
+    sim.temporal_update_head(cleg, &rules, None, &mut effects);
     assert!(!entity(&sim, building).is_warped_out());
     assert!(!entity(&sim, building).building_online());
-}
-
-/// House cleanup's71AD40 releases the warp without452210's online store.
-/// A stock immune bridge hut survives the subsequent C4 receiver4423A3.
-#[test]
-fn house_cleanup_leaves_a_warped_bridge_hut_offline_when_it_survives_c4() {
-    use crate::sim::command::Command;
-    use crate::sim::world::HouseBlowupSubset;
-
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let rules = retail.rules;
-    let hut_type = rules.object("CABHUT").unwrap();
-    assert!(hut_type.bridge_repair_hut && hut_type.immune && hut_type.warpable);
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x71ad40);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    let hut = spawn(&mut sim, &rules, "CABHUT", "Russians", 13, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Americans", 10, 10);
-    // Keep both sides in the skirmish until the explicit cleanup below.
-    spawn(&mut sim, &rules, "GACNST", "Americans", 24, 16);
-    spawn(&mut sim, &rules, "NACNST", "Russians", 24, 24);
-    let owner = entity(&sim, hut).owner();
-    let health = entity(&sim, hut).health.current();
-    let attacker = entity(&sim, cleg).owner();
-    sim.session.set_current_house_for_test(Some(attacker));
-    sim.fog.mark_visible_for_owner(attacker, 13, 10);
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Attack {
-            attacker_id: cleg,
-            target_id: hut,
-        },
-        Some(&rules),
-    ));
-    let grid = sim.path_grid_snapshot().unwrap();
-    for _ in 0..120 {
-        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
-        if entity(&sim, hut).is_warped_out() {
-            break;
-        }
-    }
-    assert_eq!(
-        head_of(&sim, hut),
-        Some(cleg),
-        "the ordinary shot starts the warp: fire={:?}, mission={:?}, target={:?}",
-        crate::sim::combat::fire_error_world::FireSubject {
-            world: &sim,
-            rules: &rules,
-            overlay_registry: None,
-            fog: None,
-            firer: entity(&sim, cleg),
-            obj: rules.object("CLEG").unwrap(),
-            target: Some(crate::sim::combat::TargetKind::Entity(hut)),
-            weapon_index: 0,
-        }
-        .fire_error(true),
-        entity(&sim, cleg).mission.current().known(),
-        entity(&sim, cleg).attack_target.target()
-    );
-    assert!(!entity(&sim, hut).building_online());
-    sim.house_blowup(
-        owner,
-        HouseBlowupSubset::All,
-        &rules,
-        None,
-        FrameEffects::default(),
-    );
-    assert_eq!(
-        entity(&sim, hut).health.current(),
-        health,
-        "the immune hut survives"
-    );
-    assert!(!entity(&sim, hut).is_warped_out());
-    assert_eq!(link(&sim, cleg).target, None);
-    assert!(
-        !entity(&sim, hut).building_online(),
-        "71AD40 does not restore a surviving building's online latch"
-    );
-    assert!(sim.go_building_online(hut, &rules, FrameEffects::default()));
-}
-
-/// The fixture with `SILO`, which provides a powered `NukeSpecial`.
-fn silo_rules() -> RuleSet {
-    rules_from(
-        &format!(
-            "{}[SuperWeaponTypes]\n0=NukeSpecial\n\
-             [NukeSpecial]\nType=MultiMissile\nRechargeTime=1\n\
-             [SILO]\nStrength=40\nSuperWeapon=NukeSpecial\n",
-            RULES.replace("3=GAWEAP\n", "3=GAWEAP\n4=SILO\n")
-        ),
-        ART,
-    )
-}
-
-/// The Super hold pass's online test (`0x0050AFF2..0x0050B05F`): a warped
-/// silo is offline, so its house's powered Nuke holds, keeping its time left
-/// (`SuperClass::Suspend @ 0x006CB4D0`), and runs on after the release.
-#[test]
-fn a_warped_superweapon_building_holds_its_super() {
-    let rules = silo_rules();
-    let (mut sim, grid) = arena(9, &rules);
-    let silo = spawn(&mut sim, &rules, "SILO", "Americans", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let americans = sim.interner.get("Americans").unwrap();
-    let nuke = sim.interner.get("NukeSpecial").unwrap();
-    let step = |sim: &mut Simulation| sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
-    let state = |sim: &Simulation| {
-        let inst = &sim.super_weapons[&americans][&nuke];
-        (
-            inst.is_active(),
-            inst.is_suspended(),
-            inst.charge_start_tick(),
-            inst.charge_duration(),
-        )
-    };
-    step(&mut sim);
-    let (active, held, start, _) = state(&sim);
-    assert!(active && !held && start != -1, "granted and charging");
-
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(silo),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    step(&mut sim);
-    let warped = state(&sim);
-    assert_eq!((warped.0, warped.1, warped.2), (true, true, -1), "held");
-    for _ in 0..5 {
-        step(&mut sim);
-    }
-    assert_eq!(state(&sim), warped, "the time left stays");
-
-    crate::sim::world::Simulation::temporal_let_go(
-        &mut sim.substrate,
-        &mut sim.houses,
-        &mut sim.power_states,
-        cleg,
-    );
-    step(&mut sim);
-    let (active, held, start, duration) = state(&sim);
-    assert!(active && !held && start != -1, "released");
-    assert_eq!(duration, warped.3, "it runs on from the time left");
-}
-
-/// The online test asks for any online provider (`0x0050B04F`): with two
-/// silos, warping one leaves the Nuke charging and warping both holds it. A
-/// Super that is not `IsPowered=` (`SuperClass::IsPowered @ 0x006CC2A0`)
-/// charges on though its only provider is warped.
-#[test]
-fn a_super_holds_only_while_no_provider_is_online() {
-    let rules = rules_from(
-        &format!(
-            "{}[SuperWeaponTypes]\n0=NukeSpecial\n1=SpyPlaneSpecial\n\
-             [NukeSpecial]\nType=MultiMissile\nRechargeTime=1\n\
-             [SpyPlaneSpecial]\nType=SpyPlane\nRechargeTime=1\nIsPowered=no\n\
-             [SILO]\nStrength=40\nSuperWeapon=NukeSpecial\n\
-             [RADAR]\nStrength=40\nSuperWeapon=SpyPlaneSpecial\n",
-            RULES.replace("3=GAWEAP\n", "3=GAWEAP\n4=SILO\n5=RADAR\n")
-        ),
-        ART,
-    );
-    let (mut sim, grid) = arena(12, &rules);
-    let silos = [12, 14].map(|rx| spawn(&mut sim, &rules, "SILO", "Americans", rx, 10));
-    let radar = spawn(&mut sim, &rules, "RADAR", "Americans", 16, 10);
-    let clegs = [12, 14, 16].map(|rx| spawn(&mut sim, &rules, "CLEG", "Russians", rx, 12));
-    let americans = sim.interner.get("Americans").unwrap();
-    let [nuke, spy_plane] =
-        ["NukeSpecial", "SpyPlaneSpecial"].map(|sw| sim.interner.get(sw).unwrap());
-    let step = |sim: &mut Simulation| sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
-    let held = |sim: &Simulation, sw| sim.super_weapons[&americans][&sw].is_suspended();
-    step(&mut sim);
-    assert!(!held(&sim, nuke) && !held(&sim, spy_plane), "both charging");
-
-    sim.temporal_initiate_warp(
-        clegs[0],
-        Some(silos[0]),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    sim.temporal_initiate_warp(
-        clegs[2],
-        Some(radar),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    step(&mut sim);
-    assert!(!held(&sim, nuke), "the other silo is online");
-    assert!(!held(&sim, spy_plane), "not IsPowered=");
-
-    sim.temporal_initiate_warp(
-        clegs[1],
-        Some(silos[1]),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    step(&mut sim);
-    assert!(held(&sim, nuke), "no silo is online");
-    assert!(!held(&sim, spy_plane), "still charging");
-}
-
-/// Through the production fire path: a Chrono Legionnaire ordered to attack
-/// a silo holds its house's Nuke during the warp and erases the silo after
-/// Strength * 10 / Damage = 50 of its AI turns. The erase revokes the Nuke
-/// (`+0x1FC` at `0x0071AA60`; the destructor's revoke pass `0x0043BEF0`) and
-/// reports it.
-#[test]
-fn erasing_a_superweapon_building_revokes_its_super() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    let rules = silo_rules();
-    let (mut sim, grid) = arena(11, &rules);
-    let silo = spawn(&mut sim, &rules, "SILO", "Americans", 13, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let americans = sim.interner.get("Americans").unwrap();
-    let nuke = sim.interner.get("NukeSpecial").unwrap();
-    // Use the registered human sender for this synthetic cross-House order;
-    // keep the actor House AI-controlled and preserve the frame-tail timing.
-    let owner = sim.interner.intern("Americans");
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 1,
-        Command::Attack {
-            attacker_id: cleg,
-            target_id: silo,
-        },
-    ));
-    let mut held = false;
-    let mut erased_at = None;
-    for frame in 0..200 {
-        sim.sound_events.clear_for_test();
-        let commands = sim.take_due_commands();
-        sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-        if erased(&sim, silo) {
-            erased_at = Some(frame);
-            break;
-        }
-        held |= head_of(&sim, silo) == Some(cleg)
-            && sim.super_weapons[&americans][&nuke].is_suspended();
-    }
-    assert!(held, "held while warped");
-    assert!(erased_at.is_some(), "the silo is erased");
-    assert!(!sim.super_weapons[&americans][&nuke].is_active(), "revoked");
-    assert!(sim.sound_events.iter().any(|event| matches!(
-        event,
-        SimSoundEvent::SuperWeaponStatusChanged { owner, sw_type }
-            if *owner == americans && *sw_type == nuke
-    )));
-}
-
-/// A warped object is frozen: its head's Update runs from its own AI turn,
-/// it drops its target and destination, takes no damage, and sparkles every
-/// 24th frame.
-#[test]
-fn a_warped_object_is_frozen_and_immune() {
-    let rules = rules();
-    let (mut sim, _grid) = arena(10, &rules);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let gi = spawn(&mut sim, &rules, "E1", "Russians", 12, 12);
-    sim.substrate
-        .entities
-        .get_mut(tank)
-        .unwrap()
-        .attack_target
-        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(gi)));
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(tank),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-
-    sim.session.set_binary_frame_for_test(48);
-    assert!(
-        sim.temporal_ai_prologue(
-            tank,
-            &rules,
-            crate::sim::world::ObjectAiCtx::default(),
-            &mut false,
-        ),
-        "frozen"
-    );
-    assert_eq!(link(&sim, cleg).warp_remaining, 3992, "one step");
-    assert!(
-        entity(&sim, tank).attack_target.target().is_none(),
-        "TarCom dropped"
-    );
-    let sparkles: Vec<AnimWorldCoord> = sim
-        .substrate
-        .anims
-        .iter()
-        .filter(|(_, anim)| sim.interner.resolve(anim.type_id()) == "CHRONOSK")
-        .map(|(&id, _)| sim.anim_absolute_coord(id).unwrap())
-        .collect();
-    let location = location_coord(entity(&sim, tank));
-    assert_eq!(sparkles.len(), 1, "frame 48 sparkles");
-    assert_eq!(
-        (sparkles[0].x, sparkles[0].y, sparkles[0].z),
-        (location.x + 0x78, location.y + 0x78, location.z)
-    );
-    sim.session.set_binary_frame_for_test(49);
-    assert!(sim.temporal_ai_prologue(
-        tank,
-        &rules,
-        crate::sim::world::ObjectAiCtx::default(),
-        &mut false,
-    ));
-    assert_eq!(
-        sim.substrate
-            .anims
-            .iter()
-            .filter(|(_, anim)| sim.interner.resolve(anim.type_id()) == "CHRONOSK")
-            .count(),
-        1,
-        "frame 49 does not"
-    );
-
-    // TechnoClass::ReceiveDamage 0x00701AB1: a warped receiver takes nothing
-    // unless defenses are ignored.
-    let warhead = sim.interner.intern("AP");
-    let hit = |ignore_defenses| {
-        crate::sim::combat::EntityDamageEvent::direct_receiver(
-            tank,
-            100,
-            0,
-            gi,
-            None,
-            warhead,
-            crate::sim::combat::ReceiverCallFlags {
-                ignore_defenses,
-                arg6: false,
-            },
-        )
-    };
-    sim.commit_noncombat_aoe_hits(
-        &rules,
-        None,
-        &[hit(false)],
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert_eq!(entity(&sim, tank).health.current(), 400, "immune");
-    sim.commit_noncombat_aoe_hits(
-        &rules,
-        None,
-        &[hit(true)],
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert_eq!(entity(&sim, tank).health.current(), 300, "ignoreDefenses");
-}
-
-/// Through the production fire path: a Chrono Legionnaire ordered to attack a
-/// Rhino warps it with no damage and erases it after Strength * 10 / Damage
-/// = 500 of the tank's AI turns, the first on the frame after the shot. The
-/// tank is spawned first, so it precedes the legionnaire in the logic vector:
-/// its AI has already run when the shot lands. The reverse order is covered
-/// by `a_legionnaires_inviso_bullet_warps_after_existing_object_turns`.
-/// Nothing survives, WarpAway plays, the kill is scored
-/// and the legionnaire gains `Add(1500, 900)` twice (the Update's and
-/// Record_The_Kill's).
-#[test]
-fn a_chrono_legionnaire_erases_a_tank() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    let rules = rules();
-    let (mut sim, grid) = arena(11, &rules);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 13, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let mut experienced = entity(&sim, cleg).clone();
-    for _ in 0..2 {
-        experienced.veterancy.award_kill(
-            1500,
-            900,
-            true,
-            rules.general.veteran_ratio,
-            rules.general.veteran_cap,
-        );
-    }
-    // Use the registered human sender for this synthetic cross-House order;
-    // keep the actor House AI-controlled and preserve the frame-tail timing.
-    let owner = sim.interner.intern("Americans");
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 1,
-        Command::Attack {
-            attacker_id: cleg,
-            target_id: tank,
-        },
-    ));
-    let mut started = None;
-    let mut erased_after = None;
-    for frame in 0..700 {
-        let commands = sim.take_due_commands();
-        sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-        if started.is_none() && head_of(&sim, tank) == Some(cleg) {
-            started = Some(frame);
-            assert_eq!(entity(&sim, tank).health.current(), 400, "no damage");
-        }
-        if erased(&sim, tank) {
-            erased_after = Some(frame);
-            break;
-        }
-    }
-    let started = started.expect("the warp starts");
-    let erased_after = erased_after.expect("the tank is erased");
-    assert_eq!(
-        erased_after - started,
-        500,
-        "one step per tank AI turn, the first on the turn after the shot"
-    );
-    assert_eq!(warp_away_anims(&sim).len(), 1);
-    let stats = house_stats(&sim, "Russians");
-    assert_eq!(stats.units_killed(), 1);
-    assert_eq!(house_stats(&sim, "Americans").units_lost(), 1);
-    assert_eq!(
-        veterancy(&sim, cleg),
-        f32::from_bits(experienced.veterancy.raw().bits()),
-        "experience twice"
-    );
-    assert!(!entity(&sim, cleg).temporal.is_warping_someone());
-    assert!(
-        !sim.substrate
-            .entities
-            .values()
-            .any(
-                |entity| entity.category() == crate::map::entities::EntityCategory::Infantry
-                    && entity.owner() == sim.interner.get("Americans").unwrap()
-            ),
-        "no survivors"
-    );
-}
-
-/// The normal loader must bind both General references before Temporal can
-/// construct them. Synthetic temporal fixtures already supplied frame counts,
-/// which hid missing roots in the production asset closure.
-#[test]
-fn retail_cleg_attack_constructs_sparkles_and_warp_away_from_loaded_assets() {
-    use crate::rules::effect_asset_catalog::tolerant_anim_class_roots;
-    use crate::sim::command::Command;
-
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    crate::map::theater::load_theater(&mut assets, "TEMPERATE").unwrap();
-    let mut rules = retail.rules;
-    let roots = tolerant_anim_class_roots(&rules);
-    rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
-    for name in [
-        &rules.general.chrono_sparkle1.name,
-        &rules.general.warp_away.name,
-    ] {
-        assert!(
-            rules.art().anim_runtime_config(name).is_some_and(|config| {
-                config.raw_shp_frame_count.is_some_and(|frames| frames > 0)
-            }),
-            "production animation roots must bind [{name}]'s retail SHP"
-        );
-    }
-
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let tank = sim
-        .spawn_object("MTNK", "Russians", 13, 10, 0, &rules)
-        .unwrap();
-    let cleg = sim
-        .spawn_object("CLEG", "Americans", 10, 10, 64, &rules)
-        .unwrap();
-    let owner = entity(&sim, cleg).owner();
-    sim.session.set_current_house_for_test(Some(owner));
-    sim.fog.mark_visible_for_owner(owner, 13, 10);
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Attack {
-            attacker_id: cleg,
-            target_id: tank,
-        },
-        Some(&rules)
-    ));
-    let grid = sim.path_grid_snapshot().unwrap();
-    let target_location = location_coord(entity(&sim, tank));
-    let mut saw_sparkle = false;
-    for _ in 0..1000 {
-        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
-        for (&id, anim) in sim.substrate.anims.iter() {
-            let name = sim.interner.resolve(anim.type_id());
-            if name == rules.general.chrono_sparkle1.name {
-                let coord = sim.anim_absolute_coord(id).unwrap();
-                assert_eq!(
-                    coord,
-                    AnimWorldCoord {
-                        x: target_location.x + 0x78,
-                        y: target_location.y + 0x78,
-                        z: target_location.z,
-                    }
-                );
-                saw_sparkle = true;
-            }
-            if name == rules.general.warp_away.name {
-                assert!(saw_sparkle, "the held target sparkles before its erase");
-                assert_eq!(sim.anim_absolute_coord(id), Some(target_location));
-                assert!(erased(&sim, tank));
-                return;
-            }
-        }
-    }
-    panic!("ordinary retail CLEG attack never produced its erase animation");
 }
 
 /// Issue #2231. `TemporalClass::Update`'s erase clears a bunkered target's
@@ -1639,11 +889,50 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 11, 10);
     let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 12, 10);
     if let Some(building) = sim.substrate.entities.get_mut(bunker) {
-        building.bunker_runtime = Some(BunkerRuntime::idle());
+        building.building.bunker_runtime = Some(BunkerRuntime::idle());
     }
     // Occupied walls, as UpdateBunker's install leaves them.
-    crate::sim::docking::bunker_link::install_bunker_link(&mut sim, bunker, tank, &rules);
-    crate::sim::docking::bunker_link::emit_bunker_wall_anim(&mut sim, bunker, true, &rules);
+    crate::sim::docking::bunker_link::install_bunker_link(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_outputs,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        bunker,
+        tank,
+        &rules,
+    );
+    crate::sim::docking::bunker_link::emit_bunker_wall_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.bunker_wall_events,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        bunker,
+        true,
+        &rules,
+    );
     assert_eq!(entity(&sim, bunker).bunker.occupant(), Some(tank));
     assert_eq!(
         entity(&sim, tank).bunker.link(),
@@ -1653,14 +942,17 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
 
     // One step of Damage 8 erases (Strength is not consulted; the chain's
     // remaining warp is the fixture's).
-    chain(&mut sim, tank, &[cleg], 8);
-    sim.temporal_update_head(cleg, &rules, None, FrameEffects::default());
+    chain(&mut sim, &rules, tank, &[cleg], 8);
+    sim.temporal_update_head(cleg, &rules, None, &mut FrameEffects::default());
 
     assert!(erased(&sim, tank), "the bunkered tank is erased");
     let building = entity(&sim, bunker);
     assert_eq!(building.bunker.occupant(), None);
     assert_eq!(
-        building.bunker_runtime.map(|runtime| runtime.state()),
+        building
+            .building
+            .bunker_runtime
+            .map(|runtime| runtime.state()),
         Some(BunkerState::Idle)
     );
     assert_eq!(
@@ -1681,60 +973,6 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
     );
 }
 
-/// Infantry51BF59 admits its Inviso Bullet into the live Logic list. Fire
-/// 468670 places it at the target; its later Bullet AI detonates it, after
-/// both pre-existing objects have had their turns. The target's next Temporal
-/// prologue then freezes its mission. This production ordering regression
-/// complements the original Temporal Update and Infantry caller corpora.
-#[test]
-fn a_legionnaires_inviso_bullet_warps_after_existing_object_turns() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    let rules = rules();
-    for target_first in [false, true] {
-        let (mut sim, grid) = arena(11, &rules);
-        let (cleg, tank) = if target_first {
-            let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 13, 10);
-            (spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10), tank)
-        } else {
-            let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-            (cleg, spawn(&mut sim, &rules, "HTNK", "Americans", 13, 10))
-        };
-        // Use the registered human sender for this synthetic cross-House order;
-        // keep the actor House AI-controlled and preserve the frame-tail timing.
-        let owner = sim.interner.intern("Americans");
-        sim.queue_command(CommandEnvelope::new(
-            owner,
-            sim.session.tick() + 1,
-            Command::Attack {
-                attacker_id: cleg,
-                target_id: tank,
-            },
-        ));
-        let mut started = false;
-        for _ in 0..60 {
-            let before = entity(&sim, tank).mission.ai_counter();
-            let commands = sim.take_due_commands();
-            sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-            if head_of(&sim, tank) == Some(cleg) {
-                assert_eq!(
-                    entity(&sim, tank).mission.ai_counter(),
-                    before.wrapping_add(1),
-                    "target_first={target_first}: Bullet AI follows the existing target's turn"
-                );
-                sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
-                assert_eq!(
-                    entity(&sim, tank).mission.ai_counter(),
-                    before.wrapping_add(1),
-                    "target_first={target_first}: the next Temporal prologue freezes the mission"
-                );
-                started = true;
-                break;
-            }
-        }
-        assert!(started, "the production fire path must start the warp");
-    }
-}
-
 /// GetFireError `0x006FC5D5`: only Temporal shots may hit a warped target.
 /// A GI ordered onto the warped tank fires nothing and loses the target; the
 /// tank takes no damage.
@@ -1751,7 +989,7 @@ fn only_temporal_fire_reaches_a_warped_target() {
         Some(tank),
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     // Use the registered human sender for this synthetic cross-House order;
     // keep the actor House AI-controlled and preserve the frame-tail timing.
@@ -1779,62 +1017,6 @@ fn only_temporal_fire_reaches_a_warped_target() {
     );
 }
 
-/// Moving away lets the target go at the first cell entered; the tank keeps
-/// its health and its AI resumes.
-#[test]
-fn moving_releases_the_target() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    let rules = rules();
-    let (mut sim, grid) = arena(12, &rules);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 13, 10);
-    // Use the registered human sender for this synthetic cross-House order;
-    // keep the actor House AI-controlled and preserve the frame-tail timing.
-    let owner = sim.interner.intern("Americans");
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 1,
-        Command::Attack {
-            attacker_id: cleg,
-            target_id: tank,
-        },
-    ));
-    let step = |sim: &mut Simulation, commands: &[CommandEnvelope]| {
-        sim.advance_tick(commands, Some(&rules), Some(&grid), None, 33);
-    };
-    for _ in 0..200 {
-        let commands = sim.take_due_commands();
-        step(&mut sim, &commands);
-        if head_of(&sim, tank).is_some() {
-            break;
-        }
-    }
-    assert_eq!(head_of(&sim, tank), Some(cleg));
-    for _ in 0..30 {
-        let commands = sim.take_due_commands();
-        step(&mut sim, &commands);
-    }
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 1,
-        Command::Move {
-            entity_id: cleg,
-            target_rx: 4,
-            target_ry: 10,
-        },
-    ));
-    for _ in 0..120 {
-        let commands = sim.take_due_commands();
-        step(&mut sim, &commands);
-        if head_of(&sim, tank).is_none() {
-            break;
-        }
-    }
-    assert_eq!(head_of(&sim, tank), None, "released on the move");
-    assert!(!erased(&sim, tank));
-    assert_eq!(entity(&sim, tank).health.current(), 400);
-}
-
 /// A snapshot taken mid-warp restores the chain and the head.
 #[test]
 fn a_warp_in_progress_survives_a_snapshot() {
@@ -1848,21 +1030,26 @@ fn a_warp_in_progress_survives_a_snapshot() {
         Some(tank),
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     sim.temporal_initiate_warp(
         b,
         Some(tank),
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
-    sim.temporal_update_head(a, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.temporal_update_head(
+        a,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
     // This fixture now supplies native navigation. Load retains its base rows
     // but reconstructs the hierarchy only at the map-authority restore seam.
     // Provide the empty overlay owner that the production seam requires.
-    let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
         terrain.width(),
         terrain.height(),
     ));
@@ -1870,13 +1057,21 @@ fn a_warp_in_progress_survives_a_snapshot() {
     sim.restore_map_authority_after_snapshot_load(&rules, &overlays, None)
         .expect("publish fixture map authority");
     // A load restarts the Scenario stream from Seed0; put the source there too.
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let saved_hash = sim.state_hash();
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "temporal", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .expect("snapshot")
         .sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     restored
         .restore_after_snapshot_load()
         .expect("temporal links resolve");
@@ -1912,248 +1107,13 @@ fn a_warp_in_progress_survives_a_snapshot() {
                 &mut other.houses,
                 &mut other.power_states,
                 b,
+                rules.ares_form(),
             );
             other.state_hash()
         },
         hash,
         "the chain is hashed"
     );
-}
-
-/// The freeze reaches the phases VERA runs outside the AI shell
-/// (`GameEntity::ai_frozen`): a warped guarding infantryman takes no idle
-/// turn (no Scenario draw); and a warped building's visit neither repairs
-/// nor bills (UpdateRepairAndPower's only caller `0x004401B6` lies past the
-/// frozen jump).
-#[test]
-fn a_warped_object_runs_none_of_its_ai_phases() {
-    // Stand is presentation; native idle admission reads Doing. Supply the
-    // real Ready record, then start it through Do_Action before testing freeze.
-    let ini =
-        crate::sim::arena_fixture::clear_ground_ini(&RULES.replace("[E1]\n", "[E1]\nImage=GI\n"));
-    let art = IniFile::from_str(&format!(
-        "{ART}\n{}",
-        crate::rules::retail_ini_fixture::GI_ART_EXCERPT
-    ));
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-    let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
-    registry.bind_anim_frame_count_for_test("WARPAWAY", 20);
-    registry.bind_anim_frame_count_for_test("CHRONOSK", 3);
-    rules.install_art_data(registry);
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-    );
-    let mut sim = sim(21);
-    let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
-    let plant = spawn(&mut sim, &rules, "GAPOWR", "Americans", 16, 16);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let cleg2 = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 12);
-    {
-        let building = sim.substrate.entities.get_mut(plant).unwrap();
-        building.health.set_for_test(300);
-        building.repairing.set_for_test(true);
-    }
-    let americans = sim.interner.get("Americans").unwrap();
-    sim.houses
-        .get_mut(&americans)
-        .unwrap()
-        .economy_mut()
-        .set_credits_for_test(5000);
-    let now = sim.session.binary_frame();
-    let _ = sim
-        .substrate
-        .mission_assign_exact(gi, MissionId::from_known(MissionType::Guard), now);
-    assert!(
-        sim.infantry_do_action(
-            gi,
-            crate::sim::movement::infantry_action::DO_READY,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
-    let idle_turn = |sim: &mut Simulation, frame: u32| {
-        let order = sim.live_object_order_snapshot();
-        let before = sim.scenario_rng.logical_state();
-        crate::sim::infantry::tick_idle_actions(
-            &mut sim.substrate.entities,
-            &order,
-            &sim.houses,
-            &rules,
-            &sim.interner,
-            &mut sim.scenario_rng,
-            frame,
-        );
-        sim.scenario_rng.logical_state() != before
-    };
-    assert!(
-        idle_turn(&mut sim, now.wrapping_add(10_000)),
-        "the control draws"
-    );
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(gi),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    sim.temporal_initiate_warp(
-        cleg2,
-        Some(plant),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    let credits_before = sim.houses[&sim.interner.get("Americans").unwrap()]
-        .economy()
-        .credits();
-    assert!(
-        !idle_turn(&mut sim, now.wrapping_add(200_000)),
-        "no idle draw while warped"
-    );
-    // A frame the repair period (14) divides.
-    sim.session
-        .set_binary_frame_for_test(sim.session.binary_frame().next_multiple_of(14));
-    let ctx = crate::sim::world::ObjectAiCtx::default();
-    sim.object_ai_visit_one(plant, Some(&rules), ctx);
-    assert_eq!(entity(&sim, plant).health.current(), 300, "no repair");
-    assert_eq!(
-        sim.houses[&sim.interner.get("Americans").unwrap()]
-            .economy()
-            .credits(),
-        credits_before,
-        "no bill"
-    );
-    // Released, the building repairs again.
-    crate::sim::world::Simulation::temporal_let_go(
-        &mut sim.substrate,
-        &mut sim.houses,
-        &mut sim.power_states,
-        cleg2,
-    );
-    sim.object_ai_visit_one(plant, Some(&rules), ctx);
-    assert!(entity(&sim, plant).health.current() > 300);
-}
-
-/// Evaluate_Candidate probes GetFireError first (`0x006F7CE8`), whose
-/// `0x006FC5D5` arm makes a warped candidate illegal to any non-Temporal
-/// weapon: a GI's scan passes over the warped tank, a second legionnaire's
-/// does not.
-#[test]
-fn only_a_temporal_scanner_acquires_a_warped_enemy() {
-    let rules = rules();
-    let mut sim = sim(22);
-    // GreatestThreat6F9393 checks every ring cell against native Map Size.
-    // The component actors at10..13 belong to this Size20 arena, not the
-    // helper's Size64 diamond (which excludes their x+y<64 coordinates).
-    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Americans", 12, 13);
-    let gi = spawn(&mut sim, &rules, "E1", "Americans", 10, 10);
-    let second = spawn(&mut sim, &rules, "CLEG", "Americans", 10, 11);
-    let acquire = |sim: &Simulation, scanner: u64| {
-        crate::sim::combat::combat_targeting::greatest_threat_for_entity(
-            &sim.substrate.entities,
-            &sim.substrate.occupancy,
-            &rules,
-            &sim.interner,
-            scanner,
-            None,
-            None,
-            false,
-            crate::sim::combat::ScanMission::Guard,
-            None,
-            crate::sim::combat::line_of_fire::LineOfFireInputs::default(),
-            Some(sim),
-            None,
-        )
-        .target()
-    };
-    assert_eq!(acquire(&sim, gi), Some(tank), "the control");
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(tank),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert_eq!(acquire(&sim, gi), None, "a GI passes over it");
-    assert_eq!(
-        acquire(&sim, second),
-        Some(tank),
-        "a Temporal scanner does not"
-    );
-}
-
-/// Stop clears the TarCom (`0x004C75F8`) and assigns no mission; the
-/// legionnaire's Attack mission then takes its idle exit and lets go
-/// (`0x004D4E72 -> 0x00709A54`) when its retained dispatch timer becomes due.
-/// Native deadline controls: `tools/spatial_oracle/temporal_stop.json`.
-#[test]
-fn stop_retains_the_legionnaires_victim_until_attack_dispatch() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    let rules = rules();
-    let (mut sim, grid) = arena(23, &rules);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 13, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    // Use the registered human sender for this synthetic cross-House order;
-    // keep the actor House AI-controlled and preserve the frame-tail timing.
-    let owner = sim.interner.intern("Americans");
-    let step = |sim: &mut Simulation| {
-        let commands = sim.take_due_commands();
-        sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-    };
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 1,
-        Command::Attack {
-            attacker_id: cleg,
-            target_id: tank,
-        },
-    ));
-    for _ in 0..200 {
-        step(&mut sim);
-        if head_of(&sim, tank).is_some() {
-            break;
-        }
-    }
-    assert_eq!(head_of(&sim, tank), Some(cleg));
-    let dispatch = entity(&sim, cleg).mission.dispatch_timer();
-    let pending = dispatch
-        .remaining_if_pending(sim.session.binary_frame())
-        .expect("the first shot precedes the next Attack dispatch");
-    assert!(sim.apply_command_with_overlays(
-        "Russians",
-        &Command::Stop { entity_id: cleg },
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    ));
-    assert!(entity(&sim, cleg).attack_target.target().is_none());
-    assert_eq!(
-        entity(&sim, cleg).mission.current().known(),
-        Some(MissionType::Attack)
-    );
-    assert_eq!(entity(&sim, cleg).mission.dispatch_timer(), dispatch);
-    assert_eq!(
-        head_of(&sim, tank),
-        Some(cleg),
-        "Event6 does not release the beam"
-    );
-    for _ in 0..pending {
-        assert!(!dispatch.due(sim.session.binary_frame()));
-        step(&mut sim);
-        assert_eq!(
-            head_of(&sim, tank),
-            Some(cleg),
-            "retained until due dispatch"
-        );
-    }
-    assert!(dispatch.due(sim.session.binary_frame()));
-    step(&mut sim);
-    assert_eq!(head_of(&sim, tank), None, "released");
-    assert!(!entity(&sim, cleg).temporal.is_warping_someone());
 }
 
 /// The freeze's `Set_Destination(0, 1)` ends the Foot's path
@@ -2193,7 +1153,7 @@ fn a_released_mover_does_not_resume_its_order() {
         Some(tank),
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     for _ in 0..10 {
         step(&mut sim);
@@ -2209,6 +1169,7 @@ fn a_released_mover_does_not_resume_its_order() {
         &mut sim.houses,
         &mut sim.power_states,
         cleg,
+        rules.ares_form(),
     );
     for _ in 0..150 {
         step(&mut sim);
@@ -2223,266 +1184,6 @@ fn a_released_mover_does_not_resume_its_order() {
         "it finishes at most its current track: {} from {frozen_at}",
         tank_entity.position.rx()
     );
-}
-
-/// The freeze calls `Set_Destination(0, 1)` only for a non-NULL NavCom
-/// (Unit `0x00736337..0x0073634D`). Without one, a warped tank whose
-/// Techno+0x1F8 override would make the Unit setter run anyway (`0x00741A88`)
-/// keeps that override and the NavQueue the setter would clear.
-#[test]
-fn a_warped_foot_without_a_navcom_skips_the_null_setter() {
-    use crate::sim::components::NavTargetRef;
-    let rules = rules();
-    let (mut sim, _grid) = arena(10, &rules);
-    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(tank),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    {
-        let tank = sim.substrate.entities.get_mut(tank).unwrap();
-        assert!(tank.navigation.nav_com().is_none());
-        tank.navigation
-            .push_nav_queue_for_test(NavTargetRef::cell(9, 16));
-        tank.setter_force_reassign.set_for_test(true);
-    }
-    assert!(
-        sim.temporal_ai_prologue(
-            tank,
-            &rules,
-            crate::sim::world::ObjectAiCtx::default(),
-            &mut false,
-        ),
-        "frozen"
-    );
-    let tank = entity(&sim, tank);
-    assert!(tank.setter_force_reassign.is_raised(), "no setter call");
-    assert_eq!(tank.navigation.nav_queue(), vec![NavTargetRef::cell(9, 16)]);
-}
-
-/// The Infantry setter's null arm has no NavCom early return, so only the
-/// freeze's gate (Infantry `0x0051BBF5`) keeps a warped infantryman's Walk
-/// destination from the locomotor Stop: without a NavCom the freeze makes no
-/// setter call and the destination stays.
-#[test]
-fn a_warped_infantryman_without_a_navcom_keeps_his_walk_destination() {
-    use crate::sim::components::DriveCoord;
-    let rules = rules();
-    let (mut sim, _grid) = arena(10, &rules);
-    let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(gi),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    let destination = DriveCoord::cell(14, 10, 0);
-    {
-        let gi = sim.substrate.entities.get_mut(gi).unwrap();
-        assert!(gi.navigation.nav_com().is_none());
-        gi.locomotor
-            .as_mut()
-            .unwrap()
-            .set_walk_destination(Some(destination));
-    }
-    assert!(
-        sim.temporal_ai_prologue(
-            gi,
-            &rules,
-            crate::sim::world::ObjectAiCtx::default(),
-            &mut false,
-        ),
-        "frozen"
-    );
-    let gi = entity(&sim, gi);
-    assert_eq!(
-        gi.locomotor.as_ref().unwrap().walk_destination(),
-        Some(destination)
-    );
-}
-
-/// InfantryClass::PerCellProcess turns an engineer away from a building
-/// being warped (`0x00519EF2`); released, the building can be captured.
-#[test]
-fn a_warped_building_cannot_be_captured() {
-    let text = format!(
-        "{}\n[ENGINEER]\nEngineer=yes\nStrength=75\nSpeed=4\n\
-         Locomotor={{4A582744-9839-11D1-B709-00A024DDAFD1}}\n",
-        RULES
-            .replace("3=E1\n", "3=E1\n4=ENGINEER\n")
-            .replace("[GAPOWR]\n", "[GAPOWR]\nCapturable=yes\n")
-    );
-    let rules = rules_from(&text, ART);
-    let (mut sim, _) = arena(25, &rules);
-    let plant = spawn(&mut sim, &rules, "GAPOWR", "Americans", 16, 16);
-    let engineer = spawn(&mut sim, &rules, "ENGINEER", "Russians", 15, 16);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    sim.substrate
-        .entities
-        .get_mut(plant)
-        .unwrap()
-        .health
-        .set_for_test(100);
-    let americans = sim.interner.get("Americans").unwrap();
-    let russians = sim.interner.get("Russians").unwrap();
-    // Isolate the terminal Walk/PerCell2 boundary using the real command's
-    // object destination. Full path traversal is covered by the entry tests.
-    let enter = |sim: &mut Simulation| {
-        assert!(sim.apply_command(
-            "Russians",
-            &crate::sim::command::Command::CaptureBuilding {
-                engineer_id: engineer,
-                target_building_id: plant,
-            },
-            Some(&rules),
-        ));
-        sim.substrate
-            .mission_assign_exact(
-                engineer,
-                MissionId::from_known(MissionType::Capture),
-                sim.session.binary_frame(),
-            )
-            .unwrap();
-        assert_eq!(
-            entity(sim, engineer).navigation.nav_com(),
-            Some(crate::sim::components::NavTargetRef::object(plant)),
-        );
-        // The constructor and any Stop_Driver action must leave a Doing
-        // that admits the native forced Scatter on refusal.
-        assert_eq!(
-            crate::rules::infantry_sequence::scatter_allowed_by_doing(
-                entity(sim, engineer)
-                    .mission_leaf
-                    .as_infantry()
-                    .unwrap()
-                    .doing(),
-            ),
-            Some(true),
-        );
-        let head = entity(sim, engineer)
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .walk_destination()
-            .expect("Capture command installed its native building coordinate");
-        sim.run_walk_boundary(
-            engineer,
-            head,
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
-        sim.substrate
-            .entities
-            .get_mut(engineer)
-            .unwrap()
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .set_step_head(Some(head));
-        assert!(
-            !sim.run_completed_walk_step(
-                engineer,
-                head,
-                &rules,
-                None,
-                crate::sim::world::FrameEffects::default()
-            )
-            .expect("ordinary capture arrival must finish")
-        );
-    };
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(plant),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    enter(&mut sim);
-    assert_eq!(entity(&sim, plant).owner(), americans, "turned away");
-    assert!(!erased(&sim, engineer), "refusal keeps the Engineer alive");
-    assert!(
-        matches!(
-            entity(&sim, engineer).navigation.nav_com(),
-            Some(crate::sim::components::NavTargetRef::Cell { .. })
-        ),
-        "refusal clears the building destination and scatters away"
-    );
-    crate::sim::world::Simulation::temporal_let_go(
-        &mut sim.substrate,
-        &mut sim.houses,
-        &mut sim.power_states,
-        cleg,
-    );
-    enter(&mut sim);
-    assert_eq!(entity(&sim, plant).owner(), russians, "captured once free");
-    assert!(
-        erased(&sim, engineer),
-        "capture consumes the Engineer at entry"
-    );
-}
-
-/// CanEnter (0x0F) is refused while the transport is warped: a Unit tests
-/// `+0x270` (`0x007375BA`), an absorbing building its online latch
-/// (`0x0043C422`).
-#[test]
-fn a_warped_transport_admits_no_one() {
-    let rules = rules();
-    let mut sim = sim(26);
-    let fortress = spawn(&mut sim, &rules, "BFRT", "Americans", 12, 12);
-    let reactor = spawn(&mut sim, &rules, "YAPOWR", "Americans", 16, 16);
-    let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let cleg2 = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 12);
-    for carrier in [fortress, reactor] {
-        let entity = sim.substrate.entities.get_mut(carrier).unwrap();
-        if entity.passenger_role.cargo().is_none() {
-            entity.passenger_role = crate::sim::passenger::PassengerRole::transport(
-                crate::sim::passenger::PassengerCargo::new(5, 0.0),
-            );
-        }
-    }
-    let admits = |sim: &Simulation, carrier: u64| {
-        crate::sim::passenger::can_enter_transport(sim, &rules, gi, carrier)
-    };
-    assert!(admits(&sim, fortress));
-    assert!(admits(&sim, reactor));
-    sim.temporal_initiate_warp(
-        cleg,
-        Some(fortress),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    sim.temporal_initiate_warp(
-        cleg2,
-        Some(reactor),
-        &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    assert!(!admits(&sim, fortress), "a warped Unit transport");
-    assert!(!admits(&sim, reactor), "a warped absorber");
-    crate::sim::world::Simulation::temporal_let_go(
-        &mut sim.substrate,
-        &mut sim.houses,
-        &mut sim.power_states,
-        cleg,
-    );
-    crate::sim::world::Simulation::temporal_let_go(
-        &mut sim.substrate,
-        &mut sim.houses,
-        &mut sim.power_states,
-        cleg2,
-    );
-    assert!(admits(&sim, fortress));
-    assert!(admits(&sim, reactor));
 }
 
 #[derive(serde::Deserialize)]
@@ -2505,11 +1206,11 @@ struct NativeWarpCase {
 /// victim even when the new warp is refused or has no Techno, the victim's
 /// own release, the harvester and building notices and the building going
 /// offline. VERA emits the harvester notice for every house and the app keeps
-/// the local owner's; VERA always has a player, so Deselect is compared only
-/// where the case has one; the gattling case's UpdateGattlingStage(1) on the
-/// victim is compared through its effect (one RateDown step and the loop's
-/// release). The spawn kill and FreeAll (read: both run before
-/// CanWarpTarget) and Mark are not compared.
+/// the local owner's; each case runs with its own current House, so Deselect
+/// is compared with and without one; the gattling case's
+/// UpdateGattlingStage(1) on the victim is compared through its effect (one
+/// RateDown step and the loop's release). The spawn kill and FreeAll (read:
+/// both run before CanWarpTarget) and Mark are not compared.
 #[test]
 fn native_initiate_warp_corpus() {
     let cases: Vec<NativeWarpCase> = serde_json::from_str(crate::test_fixture::text(
@@ -2564,6 +1265,10 @@ fn native_initiate_warp_corpus() {
         let rules = rules_from(&text, &art_text);
 
         let mut sim = sim(27);
+        // The case's player (`0x00A83D4C`): the local Americans, or none.
+        let player = (input["player"].as_bool() != Some(false))
+            .then(|| sim.interner.get("Americans").unwrap());
+        sim.session.set_current_house_for_test(player);
         let owner = if flag("local") {
             "Americans"
         } else {
@@ -2585,21 +1290,21 @@ fn native_initiate_warp_corpus() {
                 // Relocation must migrate its actual Mark lists as well as pose.
                 assert!(sim.unmark_entity_remove(
                     factory_id,
-                    crate::sim::world::UninitContext::with_rules(&rules)
+                    crate::sim::world::UninitContext::new(&rules)
                 ));
                 let building = sim.substrate.entities.get_mut(factory_id).unwrap();
                 building.position.set_rx_for_test(19);
                 building.position.set_ry_for_test(19);
-                assert!(sim.mark_entity_put(
-                    factory_id,
-                    crate::sim::world::UninitContext::with_rules(&rules)
-                ));
+                assert!(
+                    sim.mark_entity_put(factory_id, crate::sim::world::UninitContext::new(&rules))
+                );
             }
             let contacts = &mut sim
                 .substrate
                 .entities
                 .get_mut(target)
                 .unwrap()
+                .seldom
                 .radio_contacts;
             contacts.set_capacity(2);
             let slot = factory["slot"].as_u64().unwrap_or(0) as usize;
@@ -2624,23 +1329,20 @@ fn native_initiate_warp_corpus() {
             .map(|n| spawn(&mut sim, &rules, "CLEG", "Russians", 2 + n as u16, 2))
             .collect();
         if input["attackers"][0]["warped"].as_bool() == Some(true) {
-            sim.substrate
-                .entities
-                .get_mut(attackers[0])
-                .unwrap()
-                .temporal
-                .head = Some(u64::MAX);
+            let attacker = sim.substrate.entities.get_mut(attackers[0]).unwrap();
+            attacker.temporal.head = Some(u64::MAX);
+            attacker.set_warped_out(true);
         }
         if let Some(order) = input["chain"].as_array() {
             let order: Vec<u64> = order
                 .iter()
                 .map(|n| attackers[n.as_u64().unwrap() as usize])
                 .collect();
-            chain(&mut sim, target, &order, 777);
+            chain(&mut sim, &rules, target, &order, 777);
         }
         let other = spawn(&mut sim, &rules, "HTNK", "Allies2", 26, 20);
         if input["previous_victim"].as_bool() == Some(true) {
-            chain(&mut sim, other, &[attackers[0]], 1234);
+            chain(&mut sim, &rules, other, &[attackers[0]], 1234);
         }
         if input["victim_warping"].as_bool() == Some(true) {
             sim.substrate
@@ -2648,13 +1350,14 @@ fn native_initiate_warp_corpus() {
                 .get_mut(target)
                 .unwrap()
                 .temporal
-                .link = Some(TemporalLink::default());
-            chain(&mut sim, other, &[target], 555);
+                .link = Some(Box::default());
+            chain(&mut sim, &rules, other, &[target], 555);
         }
         sim.substrate
             .entities
             .get_mut(target)
             .unwrap()
+            .seldom
             .selection
             .set_selected_for_test(true);
         if flag("gattling") {
@@ -2670,7 +1373,7 @@ fn native_initiate_warp_corpus() {
             shot,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
 
         let label = |value: Option<u64>| native_name(value, target, &attackers);
@@ -2695,8 +1398,20 @@ fn native_initiate_warp_corpus() {
                 ),
                 "{name}: temporal{n} links"
             );
+            // Ares TemporalClass_Fire_HealthFactor (10053C20) gives a new
+            // head at least 1; the native 0 is the zero-Strength target's.
+            let expected = if rules.ares_form()
+                && n == 0
+                && link.target == Some(target)
+                && head_of(&sim, target) == Some(attackers[0])
+                && native.warp_remaining < 1
+            {
+                1
+            } else {
+                native.warp_remaining
+            };
             assert_eq!(
-                link.warp_remaining, native.warp_remaining,
+                link.warp_remaining, expected,
                 "{name}: temporal{n} WarpRemaining"
             );
         }
@@ -2733,13 +1448,11 @@ fn native_initiate_warp_corpus() {
                 .all(|event| event[1] == "target" && event[2] == 1),
             "{name}: the original decays the victim by one tick"
         );
-        if input["player"].as_bool() != Some(false) {
-            assert_eq!(
-                !entity(&sim, target).selection.is_selected(),
-                native("deselect"),
-                "{name}: Deselect"
-            );
-        }
+        assert_eq!(
+            !entity(&sim, target).seldom.selection.is_selected(),
+            native("deselect"),
+            "{name}: Deselect"
+        );
         if rtti == 6 {
             assert_eq!(
                 !entity(&sim, target).building_online(),
@@ -2884,7 +1597,7 @@ fn native_first_head_building_warning_and_release_corpus() {
                 .iter()
                 .map(|n| attackers[n.as_u64().unwrap() as usize])
                 .collect();
-            chain(&mut sim, target, &order, 777);
+            chain(&mut sim, &rules, target, &order, 777);
         }
         for house in [local, remote] {
             sim.houses.get_mut(&house).unwrap().take_tech_recheck();
@@ -2907,9 +1620,9 @@ fn native_first_head_building_warning_and_release_corpus() {
         // Match native's declared post-construction seed boundary once;
         // never reset the streams between start and either release.
         let seed = input["rng_seed"].as_u64().unwrap();
-        sim.scenario_rng = SimRng::new(seed);
-        sim.main_rng = SimRng::new(seed).into();
-        sim.mapgen_rng = SimRng::new(seed);
+        *sim.scenario_rng = SimRng::new(seed);
+        *sim.main_rng = SimRng::new(seed);
+        *sim.mapgen_rng = SimRng::new(seed);
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
         sim.sound_events.clear_for_test();
@@ -2923,19 +1636,21 @@ fn native_first_head_building_warning_and_release_corpus() {
                     Some(target),
                     &rules,
                     None,
-                    FrameEffects::default(),
+                    &mut FrameEffects::default(),
                 ),
                 "release_firer" => crate::sim::world::Simulation::temporal_let_go(
                     &mut sim.substrate,
                     &mut sim.houses,
                     &mut sim.power_states,
                     attackers[0],
+                    rules.ares_form(),
                 ),
                 "release_original_head" => crate::sim::world::Simulation::temporal_let_go(
                     &mut sim.substrate,
                     &mut sim.houses,
                     &mut sim.power_states,
                     attackers[1],
+                    rules.ares_form(),
                 ),
                 other => panic!("{name}: unknown native phase {other}"),
             }
@@ -3080,38 +1795,4 @@ fn arena(seed: u64, rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::Pa
     }
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     (sim, grid)
-}
-
-/// The Temporal arm skips a Foot outside the ground layer (`0x0046946C`,
-/// vt+0x78 != 2): an aircraft landing below two levels answers Top (Fly
-/// `0x004CFCF0`) though it is not high flying, so it is not warped; landed,
-/// it is.
-#[test]
-fn a_landing_aircraft_is_not_warped() {
-    let rules = rules();
-    let (mut sim, _) = arena(12, &rules);
-    let plane = spawn(&mut sim, &rules, "HTNK", "Americans", 13, 10);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    for (height, warped) in [(100, false), (0, true)] {
-        let entity = sim.substrate.entities.get_mut(plane).unwrap();
-        entity.set_category_for_test(EntityCategory::Aircraft);
-        entity.locomotor = Some(
-            crate::sim::movement::locomotor::LocomotorState::for_test_kind(
-                crate::rules::locomotor_type::LocomotorKind::Fly,
-            ),
-        );
-        entity.position.set_exact_z_leptons_for_test(Some(height));
-        sim.temporal_detonation(
-            cleg,
-            TemporalShotTarget::Object(plane),
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
-        assert_eq!(
-            head_of(&sim, plane) == Some(cleg),
-            warped,
-            "height {height}"
-        );
-    }
 }

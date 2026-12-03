@@ -50,42 +50,45 @@ fn map_music_action_follows_native_read_and_queue() {
             .as_bytes(),
         )
         .unwrap();
+        let mut theme = ThemeRuntime::with_entries(catalog_from_ini(&IniFile::from_str(
+            fixture["theme_ini"].as_str().unwrap(),
+        )));
         let mut sim = Simulation::with_seed(31);
-        sim.initialize_trigger_definitions(&map, &TeamAiIniRegistry::default(), None, None);
+        sim.initialize_trigger_definitions(
+            &map,
+            &TeamAiIniRegistry::default(),
+            None,
+            None,
+            theme.catalog(),
+        );
         sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
         sim.set_trigger_variable_for_test(false, 9, true);
         let effects = sim.advance_triggers(
             crate::rules::ruleset::RuleSet::empty_for_test(),
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert_eq!(effects.len(), actions.len(), "{case}");
 
         let prior = &fixture["default_prior"];
-        let theme = ThemeRuntime {
-            catalog_loaded: input["scores"].as_bool().unwrap_or(true),
-            entries: catalog_from_ini(&IniFile::from_str(fixture["theme_ini"].as_str().unwrap())),
-            slots: ThemeSlots {
-                retained: input["retained"]
-                    .as_i64()
-                    .unwrap_or(prior["slots"][1].as_i64().unwrap())
-                    as i32,
-                ..slots(&prior["slots"])
-            },
-            score_volume: input["volume"]
+        if !input["scores"].as_bool().unwrap_or(true) {
+            theme.catalog = None;
+            theme.resolved_sides.clear();
+        }
+        theme.slots = ThemeSlots {
+            retained: input["retained"]
                 .as_i64()
-                .unwrap_or(prior["volume"].as_i64().unwrap()) as i32,
-            ..ThemeRuntime::default()
+                .unwrap_or(prior["slots"][1].as_i64().unwrap()) as i32,
+            ..slots(&prior["slots"])
         };
-        let mut audio = AppAudioRuntime {
-            theme,
-            service_clock: Default::default(),
-            music_player: None,
-            sfx_player: None,
+        theme.score_volume = input["volume"]
+            .as_i64()
+            .unwrap_or(prior["volume"].as_i64().unwrap()) as i32;
+        let gates = ThemeGates {
             launcher_audio_available: input["device"].as_bool().unwrap_or(true),
-            theme_startup_suppressed: input["suppressed"].as_bool().unwrap_or(false),
-            master_groups: Default::default(),
+            startup_suppressed: input["suppressed"].as_bool().unwrap_or(false),
         };
+        let mut audio = AppAudioRuntime::without_outputs_for_test(theme, gates);
         for (index, effect) in effects.iter().enumerate() {
             let TriggerEffect::MusicTheme { request } = effect else {
                 panic!("unexpected effect {effect:?}");
@@ -100,14 +103,9 @@ fn map_music_action_follows_native_read_and_queue() {
                 // Original stream calls are transport observations. Exercise
                 // the existing device-independent Theme owner with that prior;
                 // the app cases below require no audio device or fake player.
-                let output = audio.theme.queue_song(
-                    resolved,
-                    ThemeGates {
-                        launcher_audio_available: audio.launcher_audio_available,
-                        startup_suppressed: audio.theme_startup_suppressed,
-                    },
-                    MusicOutputState::Playing,
-                );
+                let output = audio
+                    .theme
+                    .queue_song(resolved, gates, MusicOutputState::Playing);
                 assert!(output.start.is_none(), "Queue never starts a track inline");
             } else {
                 audio.queue_theme(request, wall_ms);
@@ -208,14 +206,18 @@ fn saved_theme_load_and_volume_ai_follow_native_transitions() {
         }
         let input = &case["input"];
         let name = input["name"].as_str().unwrap();
-        let mut theme = ThemeRuntime::with_entries(entries.clone());
-        theme.catalog_loaded = input["scores_present"].as_i64().unwrap() != 0;
+        let mut case_entries = entries.clone();
+        for index in input["repeat_entries"].as_array().unwrap() {
+            case_entries[index.as_u64().unwrap() as usize].repeat = true;
+        }
+        let mut theme = ThemeRuntime::with_entries(case_entries);
+        if input["scores_present"].as_i64().unwrap() == 0 {
+            theme.catalog = None;
+            theme.resolved_sides.clear();
+        }
         theme.slots = slots(&input["outgoing_slots"]);
         theme.set_volume(input["volume"].as_i64().unwrap() as i32);
         theme.global_repeat = input["global_repeat"].as_i64().unwrap() != 0;
-        for index in input["repeat_entries"].as_array().unwrap() {
-            theme.entries[index.as_u64().unwrap() as usize].repeat = true;
-        }
         theme.fading = input["fading"].as_i64().unwrap() != 0;
         let interpolating = input["interpolating"].as_bool().unwrap_or(false);
         let gates = ThemeGates {

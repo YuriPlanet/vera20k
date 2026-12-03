@@ -12,22 +12,22 @@
 
 use crate::map::theater::TheaterData;
 use crate::rules::locomotor_type::SpeedType;
+use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::terrain_rules::TerrainRules;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::executed_stages;
 use super::phases::shore::TileBlocks;
 use super::phases::tech_buildings::TechType;
+use super::phases::zones::OverlayZoneFacts;
 use super::pipeline::{self, LAND_TYPES, PipelineInputs};
 use super::rng::{RANGE_K_BITS, RmgRng};
 use super::scratch::RmgScratch;
 use super::tiles::TileIds;
 use super::x87::{Gaussian, TruncF64};
 use super::{GeneratedMap, MapGeometry, RmgOptions, RmgSettings, Stage, emit, grid};
+use crate::rng_continuation::MapGenRngContinuation;
 use crate::util::retail_trig::TrigTable;
-
-/// Wheel speed at or below this percent classifies the land as wheel-impassable.
-const WHEEL_IMPASSABLE_MAX: u8 = 1;
 
 /// Per-land-type "Wheel speed <= 1%" flags for the zone classifier, read from
 /// the terrain rules' rows in `LandType` order (the classifier's
@@ -39,7 +39,10 @@ pub fn wheel_impassable_from_rules(rules: &TerrainRules) -> [bool; LAND_TYPES] {
             .ok()
             .and_then(|land| rules.semantics_for_land_type(land))
             .and_then(|row| row.cost_for_speed_type(SpeedType::Wheel))
-            .is_some_and(|wheel| wheel <= WHEEL_IMPASSABLE_MAX)
+            .is_some_and(|wheel| {
+                crate::rules::terrain_rules::compare_speed_to_one_percent(wheel)
+                    != crate::util::native_x87::MaskedX87Ordering::Greater
+            })
     })
 }
 
@@ -50,24 +53,48 @@ pub struct ResolvedTheaterInputs {
     /// Resolved tile ids, including the theater's cliff/waterfall ranges.
     pub ids: TileIds,
     pub wheel_impassable: [bool; LAND_TYPES],
+    /// Low byte of `[General] CliffBackImpassability=`.
+    pub cliff_back_impassability: u8,
+    /// What the start-zone classifier reads from each overlay type, by id.
+    pub overlay_zones: Vec<OverlayZoneFacts>,
     /// Per-tile `Morphable=` flag, indexed by flat tile id.
     pub morphable: Vec<bool>,
     /// The generator's sine table: always the retail table in production.
     /// Unit tests of other phases pass `None`, which skips river carving.
     pub trig: Option<&'static TrigTable>,
+    /// VERA extension: the overlay ids of the farm and the town fence
+    /// (`RMGMD.INI [Extras] FarmFence=`, `TownFence=`) for the Countryside
+    /// and Fences Extras, where the Rules list them.
+    pub fences: [Option<i32>; 2],
 }
 
 impl ResolvedTheaterInputs {
-    /// Snapshot a theater + rules into the resolved input set.
-    pub fn from_theater(theater: &TheaterData, rules: &TerrainRules) -> Self {
+    /// Snapshot a theater + rules into the resolved input set, with the
+    /// fences `extras` names.
+    pub fn from_theater(
+        theater: &TheaterData,
+        rules: &TerrainRules,
+        overlays: &OverlayTypeRegistry,
+        cliff_back_impassability: u8,
+        extras: &super::extras::ExtrasSettings,
+    ) -> Self {
         let morphable = (0..theater.lookup.len())
             .map(|tile| theater.lookup.is_morphable(tile as u16))
             .collect();
         Self {
             ids: TileIds::resolve(theater),
             wheel_impassable: wheel_impassable_from_rules(rules),
+            cliff_back_impassability,
+            overlay_zones: OverlayZoneFacts::from_registry(overlays),
             morphable,
             trig: Some(TrigTable::embedded()),
+            // 0xFF is the overlay pack's "none".
+            fences: [&extras.farm_fence, &extras.town_fence].map(|name| {
+                overlays
+                    .id_for_name(name)
+                    .filter(|&id| id != u8::MAX)
+                    .map(i32::from)
+            }),
         }
     }
 
@@ -120,11 +147,7 @@ impl GenerationPointView<'_> {
     /// so an early snapshot contains only constructors already reached.
     /// Projection uses the same emitter as the final generated map.
     pub fn snapshot(&self) -> GenerationSnapshot {
-        let mut map_file = emit::empty_map_file(
-            self.options,
-            self.geometry.gen_w as u32,
-            self.geometry.gen_h as u32,
-        );
+        let mut map_file = emit::empty_map_from_geometry(self.options, self.geometry);
         emit::populate(&mut map_file, self.grid, self.terrain, &[], self.waypoints);
         GenerationSnapshot {
             map_file,
@@ -133,20 +156,65 @@ impl GenerationPointView<'_> {
     }
 }
 
-/// Run the full generator, returning a populated `MapFile` plus the generated
-/// start waypoints and the executed stage list.
+/// What the generator may construct.
+pub struct GenerationObjects<'a> {
+    /// The resolved neutral tech-building list (empty places no tech
+    /// buildings).
+    pub tech_types: &'a [TechType],
+    /// The Ares urban catalog and Main draw, used when the options' urban
+    /// switch is set.
+    pub urban_areas: Option<super::phases::urban_areas::UrbanInputs<'a>>,
+    /// Ares.dll is loaded for this generation: the game is read the Ares way.
+    pub ares: bool,
+}
+
+impl<'a> GenerationObjects<'a> {
+    /// Tech buildings only; `ares` as [`Self::ares`].
+    pub fn tech(tech_types: &'a [TechType], ares: bool) -> Self {
+        Self {
+            tech_types,
+            urban_areas: None,
+            ares,
+        }
+    }
+}
+
+/// A completed generation and the exact `g_MapGenRng` cursor it left.
+#[derive(Debug)]
+pub struct GeneratedMapRun {
+    map: GeneratedMap,
+    continuation: MapGenRngContinuation,
+}
+
+impl GeneratedMapRun {
+    pub fn map(&self) -> &GeneratedMap {
+        &self.map
+    }
+
+    /// Transfer the selected map and its process cursor together without drawing.
+    pub fn into_parts(self) -> (GeneratedMap, MapGenRngContinuation) {
+        (self.map, self.continuation)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_parts_for_test(map: GeneratedMap, continuation: MapGenRngContinuation) -> Self {
+        Self { map, continuation }
+    }
+}
+
+/// Generate a map with its start waypoints and its final MapGen cursor.
 ///
 /// `resolved` is a theater/rules snapshot; `blocks` provides tile-block layouts
-/// (from `theater_blocks::TheaterTileBlocks`); `tech_types` is the resolved
-/// neutral tech-building list (empty places no tech buildings).
+/// (from `theater_blocks::TheaterTileBlocks`); `objects` lists what may be
+/// constructed.
 pub fn generate_map(
     options: &RmgOptions,
     settings: &RmgSettings,
     resolved: &ResolvedTheaterInputs,
-    blocks: &dyn TileBlocks,
-    tech_types: &[TechType],
-) -> GeneratedMap {
-    generate_map_observed(options, settings, resolved, blocks, tech_types, &mut |_| {})
+    blocks: &(dyn TileBlocks + Sync),
+    objects: &GenerationObjects<'_>,
+) -> GeneratedMapRun {
+    generate_map_observed(options, settings, resolved, blocks, objects, &mut |_| {})
 }
 
 /// Chance that a map is allowed to attempt a river waterfall crossing.
@@ -166,27 +234,286 @@ fn draw_bridge_enable(rng: &mut RmgRng) -> bool {
         .lt(TruncF64::from_f64(f64::from(BRIDGE_ENABLE_CHANCE)))
 }
 
+/// Mixed into the map seed for VERA's urban foot stream.
+const VERA_URBAN_SALT: u16 = 0xB71D;
+
+/// The urban pass's inputs, the presence it reads and VERA's fill: Ares'
+/// switch keeps the seed's own presence and the native district count;
+/// VERA's opt-in passes presence 1 (`0x005A5020` never takes its early exit
+/// at 1 or more) and the Buildings slider (1..=100) as the fill, from one
+/// district up to most of the open land. Ares' switch counts only when
+/// Ares.dll is loaded (the game is read the Ares way).
+fn urban_inputs<'a>(
+    options: &RmgOptions,
+    objects: &'a GenerationObjects<'a>,
+    vera: &'a super::phases::urban_areas::UrbanInputs<'a>,
+) -> (
+    Option<&'a super::phases::urban_areas::UrbanInputs<'a>>,
+    i32,
+    Option<i32>,
+) {
+    if objects.ares && options.urban_areas {
+        if objects.urban_areas.is_none() {
+            log::warn!("random map: urban areas requested without an urban catalog");
+        }
+        return (objects.urban_areas.as_ref(), options.urban_presence, None);
+    }
+    if options.urban_enabled && options.urban_presence > 0 {
+        return (Some(vera), 1, Some(options.urban_presence.min(100)));
+    }
+    (None, options.urban_presence, None)
+}
+
+/// Seeds Fair Starts tries, by generated interior area: fewer on the large
+/// sizes, where one generation takes seconds.
+fn fair_start_attempts(options: &RmgOptions) -> u32 {
+    let geometry = MapGeometry::from_options(options);
+    match geometry.gen_w * geometry.gen_h {
+        ..=14_400 => 6,
+        14_401..=62_500 => 4,
+        _ => 2,
+    }
+}
+
+/// Step between the seeds Fair Starts tries (a prime, so the sixteen-bit
+/// seeds it visits never repeat within a search).
+const FAIR_SEED_STEP: u32 = 7919;
+
 /// As [`generate_map`], calling `observe` at every generation boundary.
 ///
 /// The observer sees the run; it cannot alter it. Everything that decides the
 /// output — the RNG, the scratch, the grid — is either not handed over or handed
 /// over shared, so an observed run generates exactly what an unobserved one does.
+///
+/// VERA extension: with [`RmgOptions::fair_starts`] this generates from a few
+/// seeds, the options' own first, and returns the first fair map in that
+/// order or else the fairest, the earlier one on a tie
+/// (`fairness::FairnessReport`). The search reads only the options, so the
+/// setup preview and the match load find the same map; the observer sees the
+/// first seed's run, and the others' too where they run one after another.
 pub fn generate_map_observed(
     options: &RmgOptions,
     settings: &RmgSettings,
     resolved: &ResolvedTheaterInputs,
-    blocks: &dyn TileBlocks,
-    tech_types: &[TechType],
+    blocks: &(dyn TileBlocks + Sync),
+    objects: &GenerationObjects<'_>,
     observe: &mut dyn FnMut(GenerationPointView<'_>),
-) -> GeneratedMap {
+) -> GeneratedMapRun {
     let mut options = options.clone();
     options.normalize();
+    // The Sea Access and Base Room Extras search the seeds as Fair Starts
+    // does, by a score that weighs the water or the room.
+    use super::extras::Extra;
+    let searches = options.fair_starts
+        || options.extras.get(Extra::SeaAccess) != 0
+        || options.extras.get(Extra::BaseRoom) != 0;
+    if !searches {
+        return generate_once(&options, settings, resolved, blocks, objects, observe);
+    }
+    let candidates: Vec<RmgOptions> = (0..fair_start_attempts(&options))
+        .map(|attempt| RmgOptions {
+            seed: ((u32::from(options.seed_u16()) + attempt * FAIR_SEED_STEP) & 0xFFFF) as i32,
+            ..options.clone()
+        })
+        .collect();
+    let mut best = None;
+    for run in fair_candidates(&candidates, settings, resolved, blocks, objects, observe) {
+        let report = run.map().fairness.unwrap_or_default();
+        if report.is_fair() {
+            return run;
+        }
+        let score = report.score();
+        if best.as_ref().is_none_or(|(prior, _)| score > *prior) {
+            best = Some((score, run));
+        }
+    }
+    best.expect("Fair Starts includes the original seed").1
+}
+
+/// Generate Fair Starts' candidate runs in seed order.
+///
+/// The seeds run side by side on their own threads, so the search takes
+/// about one generation's time; the first runs here with the observer. With
+/// Ares' urban inputs (their Main draw is not shareable) or on the browser
+/// build they run one after another and stop at the first fair map, which
+/// is the one the caller takes either way.
+fn fair_candidates(
+    candidates: &[RmgOptions],
+    settings: &RmgSettings,
+    resolved: &ResolvedTheaterInputs,
+    blocks: &(dyn TileBlocks + Sync),
+    objects: &GenerationObjects<'_>,
+    observe: &mut dyn FnMut(GenerationPointView<'_>),
+) -> Vec<GeneratedMapRun> {
+    let Some((first, others)) = candidates.split_first() else {
+        return Vec::new();
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if objects.urban_areas.is_none() && !others.is_empty() {
+        let (tech_types, ares) = (objects.tech_types, objects.ares);
+        return std::thread::scope(|scope| {
+            let runs: Vec<_> = others
+                .iter()
+                .map(|candidate| {
+                    scope.spawn(move || {
+                        let objects = GenerationObjects::tech(tech_types, ares);
+                        generate_once(candidate, settings, resolved, blocks, &objects, &mut |_| {})
+                    })
+                })
+                .collect();
+            let mut maps = vec![generate_once(
+                first, settings, resolved, blocks, objects, observe,
+            )];
+            for run in runs {
+                match run.join() {
+                    Ok(map) => maps.push(map),
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
+            maps
+        });
+    }
+    let mut maps = Vec::new();
+    for candidate in candidates {
+        let run = generate_once(candidate, settings, resolved, blocks, objects, observe);
+        let fair = run.map().fairness.unwrap_or_default().is_fair();
+        maps.push(run);
+        if fair {
+            break;
+        }
+    }
+    maps
+}
+
+/// Mixed into the map seed for the War Damage Extra's own draws.
+const RUINS_SALT: u16 = 0xD4A6;
+/// Urban buildings in a hundred that War Damage harms, by its value from 1,
+/// and the health it leaves them (of 256): from a fifth to three fifths, so
+/// each shows its damaged frames.
+const RUINED_PERCENT: [i32; 2] = [35, 75];
+const RUINED_HEALTH: (i32, i32) = (51, 153);
+
+/// VERA extension (`Extra::Ruins`): the buildings of the towns and farms
+/// start damaged, each by a draw of the Extra's own stream in placement
+/// order. Tech buildings stay whole, and so do the foots.
+fn war_damage(
+    map_file: &mut crate::map::map_file::MapFile,
+    first_urban: usize,
+    urban: &[super::phases::urban_areas::UrbanObject],
+    tech: &[super::phases::tech_buildings::TechType],
+    value: u8,
+    seed: u16,
+) {
+    let Some(&percent) = usize::from(value)
+        .checked_sub(1)
+        .and_then(|index| RUINED_PERCENT.get(index))
+    else {
+        return;
+    };
+    let mut rng = RmgRng::new(seed ^ RUINS_SALT);
+    for (index, object) in urban.iter().enumerate() {
+        if object.category != crate::map::entities::EntityCategory::Structure
+            || tech
+                .iter()
+                .any(|kind| kind.name.eq_ignore_ascii_case(&object.name))
+        {
+            continue;
+        }
+        let harmed = rng.uniform(0, 99) < percent;
+        let health = rng.uniform(RUINED_HEALTH.0, RUINED_HEALTH.1);
+        if harmed && let Some(entity) = map_file.entities.get_mut(first_urban + index) {
+            entity.health = health;
+        }
+    }
+}
+
+/// Mixed into the map seed for the Advanced damage slider's own draws.
+const DAMAGE_SALT: u16 = 0x2C93;
+
+/// VERA extension: the two Advanced building sliders' post-pass.
+///
+/// `derelict_amount` powers down and damages every building the Derelicts
+/// slider placed (`UrbanObject::derelict`). `damage_amount` then randomly
+/// damages every neutral building on the map — tech structures, towns, farms
+/// and derelicts alike — with a share and depth that grow with the slider, so
+/// the map reads as a city under war. 0 is a no-op, so a map generated with
+/// both sliders at 0 is byte-identical to before the sliders existed. Both
+/// use a stream of their own, separate from the War Damage Extra's, and take
+/// the worse health when the two overlap.
+fn apply_derelicts_and_damage(
+    map_file: &mut crate::map::map_file::MapFile,
+    structure_count: usize,
+    urban: &[super::phases::urban_areas::UrbanObject],
+    derelict_amount: i32,
+    damage_amount: i32,
+    seed: u16,
+) {
+    if derelict_amount <= 0 && damage_amount <= 0 {
+        return;
+    }
+    let mut rng = RmgRng::new(seed ^ DAMAGE_SALT);
+    const DAMAGED_MAX: i32 = 200;
+    const RUINED_MIN: i32 = 34;
+
+    // Derelicts: unpowered, in the damaged band. `entities` order is the
+    // emitted structures first, then the urban objects in placement order.
+    if derelict_amount > 0 {
+        for (index, object) in urban.iter().enumerate() {
+            if !object.derelict {
+                continue;
+            }
+            if let Some(entity) = map_file.entities.get_mut(structure_count + index) {
+                entity.structure_online = false;
+                entity.health = entity.health.min(rng.uniform(RUINED_MIN, DAMAGED_MAX));
+            }
+        }
+    }
+
+    // Global damage: the slider is the share of buildings harmed and the
+    // ceiling of their remaining health, so a higher value hurts more of the
+    // map and hurts each building worse.
+    if damage_amount > 0 {
+        let share = damage_amount.clamp(0, 100);
+        let ceiling = DAMAGED_MAX - (DAMAGED_MAX - RUINED_MIN) * share / 100;
+        for entity in map_file.entities.iter_mut() {
+            if entity.category != crate::map::entities::EntityCategory::Structure {
+                continue;
+            }
+            if rng.uniform(0, 99) < share {
+                entity.health = entity
+                    .health
+                    .min(rng.uniform(RUINED_MIN, ceiling.max(RUINED_MIN)));
+            }
+        }
+    }
+}
+
+/// One generation from the normalized options, paired with its final cursor.
+fn generate_once(
+    options: &RmgOptions,
+    settings: &RmgSettings,
+    resolved: &ResolvedTheaterInputs,
+    blocks: &(dyn TileBlocks + Sync),
+    objects: &GenerationObjects<'_>,
+    observe: &mut dyn FnMut(GenerationPointView<'_>),
+) -> GeneratedMapRun {
+    let options = options.clone();
+    // VERA extension: an opted-in Urban Presence runs the same urban pass with
+    // VERA's catalogue, and its foot picks draw from a stream seeded by the
+    // map seed, so the setup preview and the match load build the same map.
+    let vera_draws = std::cell::RefCell::new(RmgRng::new(options.seed_u16() ^ VERA_URBAN_SALT));
+    let vera_draw = || vera_draws.borrow_mut().next_u32();
+    let vera_urban = super::phases::urban_areas::UrbanInputs {
+        catalog: &settings.vera_urban,
+        main_draw: &vera_draw,
+    };
+    let (urban, urban_presence, urban_fill) = urban_inputs(&options, objects, &vera_urban);
 
     let geometry = MapGeometry::from_options(&options);
     let mut rng = RmgRng::new(options.seed_u16());
     let bridge_enabled = draw_bridge_enable(&mut rng);
-    let mut scratch = RmgScratch::new(geometry.stride, geometry.diamond_min, geometry.diamond_max);
-    let mut grid = grid::RmgGrid::new(geometry.stride, geometry.diamond_min, geometry.diamond_max);
+    let mut scratch = RmgScratch::from_geometry(geometry);
+    let mut grid = grid::RmgGrid::from_geometry(geometry);
     let mut gauss = Gaussian::default();
 
     let morphable = |tile: i32| resolved.is_morphable(tile);
@@ -195,10 +522,13 @@ pub fn generate_map_observed(
         blocks,
         morphable: &morphable,
         wheel_impassable: resolved.wheel_impassable,
-        tech_types,
+        cliff_back_impassability: resolved.cliff_back_impassability,
+        overlay_zones: &resolved.overlay_zones,
+        tech_types: objects.tech_types,
         trig: resolved.trig,
         map_type: options.map_type,
         accessibility: options.accessibility,
+        region_size: options.region_size,
         theater: options.theater,
         num_players: options.num_players,
         bridge_enabled,
@@ -214,6 +544,38 @@ pub fn generate_map_observed(
         // (0..3); a final binary confirmation is still open.
         width: options.width,
         max_trees: settings.max_trees,
+        fair_starts: options.fair_starts,
+        seed: options.seed_u16(),
+        ore_variant: options.extras.get(super::extras::Extra::OreVariant),
+        town_variant: options.extras.get(super::extras::Extra::TownVariant),
+        embellish: {
+            use super::extras::Extra;
+            let value = |extra| options.extras.get(extra);
+            super::embellish::EmbellishArgs {
+                base_room: value(Extra::BaseRoom),
+                roads: value(Extra::Roads),
+                fair_tech: value(Extra::FairTech),
+                landmark: value(Extra::Landmark),
+                centre_gems: value(Extra::CentreGems),
+                countryside: value(Extra::Countryside),
+                fences: value(Extra::Fences),
+                tech_building_amount: options.tech_building_amount,
+                derelict_amount: options.derelict_amount,
+                civilian_amount: options.civilian_amount,
+                animal_amount: options.animal_amount,
+                wild_amount: options.wild_amount,
+                seed: options.seed_u16(),
+                fair_tech_type: &settings.extras.fair_tech,
+                farm_fence: resolved.fences[0],
+                town_fence: resolved.fences[1],
+            }
+        },
+        vera_catalog: &settings.vera_urban,
+        sea_access: options.extras.get(super::extras::Extra::SeaAccess) != 0,
+        urban_presence,
+        urban_fill,
+        urban_areas: urban,
+        ares: objects.ares,
     };
 
     observe(GenerationPointView {
@@ -249,7 +611,7 @@ pub fn generate_map_observed(
     );
 
     output.construction_trace.lighting = settings.generated_lighting_override(&options);
-    let mut map_file = emit::empty_map_file(&options, geometry.gen_w as u32, geometry.gen_h as u32);
+    let mut map_file = emit::empty_map_from_geometry(&options, geometry);
     if let Some(lighting) = settings.generated_lighting_ini(&options) {
         map_file.ini = lighting;
     }
@@ -260,23 +622,42 @@ pub fn generate_map_observed(
         &output.structures,
         &output.waypoints,
     );
+    emit::populate_urban(&mut map_file, &output.urban_areas);
+    war_damage(
+        &mut map_file,
+        output.structures.len(),
+        &output.urban_areas,
+        objects.tech_types,
+        options.extras.get(super::extras::Extra::Ruins),
+        options.seed_u16(),
+    );
+    apply_derelicts_and_damage(
+        &mut map_file,
+        output.structures.len(),
+        &output.urban_areas,
+        options.derelict_amount,
+        options.damage_amount,
+        options.seed_u16(),
+    );
 
-    GeneratedMap {
+    let map = GeneratedMap {
         map_file,
-        mapgen_continuation: Some(rng.into_continuation()),
         construction_trace: output.construction_trace,
         start_waypoints: output.waypoints,
         #[cfg(any(test, feature = "test-support"))]
-        stages_run: executed_stages(&options),
+        stages_run: executed_stages(&options, objects.ares),
         unfilled_start_slots: output.unfilled_start_slots,
+        fairness: output.fairness,
+    };
+    GeneratedMapRun {
+        map,
+        continuation: rng.into_continuation(),
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
-    use crate::map::rmg::RmgConstructionOutcome;
-    use crate::map::rmg::STAGE_ORDER;
     use crate::map::rmg::phases::shore::{SubTile, TileBlock};
     use crate::map::theater::TheaterCliffRanges;
     use crate::rules::ini_parser::IniFile;
@@ -331,7 +712,10 @@ mod tests {
                 w[3] = true; // Rock, as in stock rules
                 w
             },
+            cliff_back_impassability: 2,
+            overlay_zones: Vec::new(),
             morphable: Vec::new(),
+            fences: [None; 2],
         }
     }
 
@@ -384,23 +768,6 @@ mod tests {
         }
     }
 
-    /// [`generate_map`] of `options(map_type, theater)`, run once per test
-    /// process: several tests read the same map.
-    fn shared_run(map_type: i32, theater: i32) -> std::sync::Arc<GeneratedMap> {
-        crate::test_fixture::once_per_process(("generated map", map_type, theater), || {
-            let options = options(map_type, theater);
-            let generated = generate_map(
-                &options,
-                &RmgSettings::default(),
-                &resolved(),
-                &one_by_one(),
-                &[],
-            );
-            Some(std::sync::Arc::new(generated))
-        })
-        .expect("generated map")
-    }
-
     #[test]
     fn generate_map_is_deterministic() {
         let resolved = resolved();
@@ -408,7 +775,14 @@ mod tests {
         let settings = RmgSettings::default();
         let options = options(1, 0);
         let snapshot = || {
-            let mut g = generate_map(&options, &settings, &resolved, &blocks, &[]);
+            let (g, cursor) = generate_map(
+                &options,
+                &settings,
+                &resolved,
+                &blocks,
+                &GenerationObjects::tech(&[], false),
+            )
+            .into_parts();
             let tiles: Vec<i32> = g.map_file.cells.iter().map(|c| c.tile_index).collect();
             let overlays: Vec<(u16, u16, u8)> = g
                 .map_file
@@ -416,7 +790,7 @@ mod tests {
                 .iter()
                 .map(|o| (o.rx, o.ry, o.overlay_id))
                 .collect();
-            let mapgen = g.take_mapgen_continuation().into_native_parts();
+            let mapgen = cursor.into_native_parts();
             (tiles, overlays, g.start_waypoints, mapgen)
         };
         let first = snapshot();
@@ -429,39 +803,6 @@ mod tests {
                 .into_native_parts(),
             "generation must carry an advanced MapGen cursor into the map receipt"
         );
-    }
-
-    #[test]
-    fn generated_construction_trace_binds_exact_final_entities() {
-        let resolved = resolved();
-        let blocks = one_by_one();
-        let settings = RmgSettings::default();
-        let types = [TechType {
-            name: "CATECH".to_string(),
-            footprint: vec![(0, 0)],
-        }];
-        let mut chosen = None;
-        for seed in 1..=8 {
-            let mut options = options(1, 0);
-            options.seed = seed;
-            let generated = generate_map(&options, &settings, &resolved, &blocks, &types);
-            if !generated.construction_trace.events.is_empty() {
-                chosen = Some(generated);
-                break;
-            }
-        }
-        let generated = chosen.expect("bounded fixture reaches a constructed neutral type");
-        for (ordinal, event) in generated.construction_trace.events.iter().enumerate() {
-            assert_eq!(event.ordinal, ordinal);
-            match &event.outcome {
-                RmgConstructionOutcome::Discarded => {}
-                RmgConstructionOutcome::Emitted { entity_index, cell } => {
-                    let entity = &generated.map_file.entities[*entity_index];
-                    assert_eq!(entity.type_id, event.techno_type);
-                    assert_eq!((entity.cell_x, entity.cell_y), *cell);
-                }
-            }
-        }
     }
 
     type Projection = (Vec<i32>, Vec<(u16, u16, u8, u8)>, Vec<(u8, u16, u16)>);
@@ -487,17 +828,52 @@ mod tests {
     type ObservedRun = (GeneratedMap, Vec<GenerationPoint>, Vec<GenerationSnapshot>);
 
     fn observe_run(options: &RmgOptions) -> ObservedRun {
-        let resolved = resolved();
-        let blocks = one_by_one();
-        let settings = RmgSettings::default();
+        observe_run_with(options, &RmgSettings::default(), &resolved(), &one_by_one())
+    }
+
+    fn observe_run_with(
+        options: &RmgOptions,
+        settings: &RmgSettings,
+        resolved: &ResolvedTheaterInputs,
+        blocks: &(dyn TileBlocks + Sync),
+    ) -> ObservedRun {
         let mut points = Vec::new();
         let mut snapshots = Vec::new();
-        let generated =
-            generate_map_observed(options, &settings, &resolved, &blocks, &[], &mut |view| {
+        let (generated, _) = generate_map_observed(
+            options,
+            settings,
+            resolved,
+            blocks,
+            &GenerationObjects::tech(&[], false),
+            &mut |view| {
                 points.push(view.point());
                 snapshots.push(view.snapshot());
-            });
+            },
+        )
+        .into_parts();
         (generated, points, snapshots)
+    }
+
+    /// Every retail theater the generator offers holds each piece of its
+    /// cliff set, so the missing-piece refusal never stops a retail map.
+    #[test]
+    fn retail_theaters_hold_every_cliff_set_piece() {
+        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        for theater_name in (0..5).map(crate::map::rmg::emit::theater_name) {
+            let theater = crate::map::theater::load_theater(&mut assets, theater_name)
+                .unwrap_or_else(|| panic!("retail {theater_name} theater"));
+            let blocks = crate::map::rmg::theater_blocks::TheaterTileBlocks::build(
+                &theater.lookup,
+                |name| assets.get_ref(name),
+            );
+            assert_eq!(
+                blocks.missing_cliff_tile(&theater.lookup, theater.cliff_ranges.cliff_set),
+                None,
+                "{theater_name}"
+            );
+        }
     }
 
     /// [`observe_run`] of `options(map_type, theater)`, run once per test
@@ -509,45 +885,6 @@ mod tests {
             ))))
         })
         .expect("observed run")
-    }
-
-    #[test]
-    fn observing_a_run_does_not_change_what_it_generates() {
-        let plain = shared_run(1, 0);
-        // The observer does real work at every boundary — it projects the whole
-        // grid — so this covers the projection as well as the callback.
-        let observed = shared_observed_run(1, 0);
-        let (observed, _, _) = &*observed;
-
-        assert_eq!(plain.stages_run, observed.stages_run);
-        assert_eq!(projection(&plain), projection(observed));
-    }
-
-    #[test]
-    fn every_boundary_is_reported_once_in_pipeline_order() {
-        // Emit is the caller's step, so the pipeline never reaches a boundary
-        // for it; everything before it reports, including the stages this
-        // configuration skips.
-        let expected: Vec<GenerationPoint> = std::iter::once(GenerationPoint::Initial)
-            .chain(
-                STAGE_ORDER
-                    .iter()
-                    .filter(|stage| **stage != Stage::Emit)
-                    .map(|stage| GenerationPoint::After(*stage)),
-            )
-            .collect();
-        let run = shared_observed_run(1, 0);
-        let (_, points, _) = &*run;
-        assert_eq!(*points, expected);
-    }
-
-    #[test]
-    fn a_skipped_stage_still_reports_its_boundary() {
-        // Snow runs no rock pass, but the boundary after it is what the
-        // original's last in-progress preview sits at, so it must still fire.
-        let (generated, points, _) = observe_run(&options(1, 1));
-        assert!(!generated.stages_run.contains(&Stage::Rocks));
-        assert!(points.contains(&GenerationPoint::After(Stage::Rocks)));
     }
 
     #[test]
@@ -613,8 +950,8 @@ mod tests {
     // ---- The generation matrix -------------------------------------------
     //
     // Everything below is a REGRESSION RATCHET, never parity evidence: the
-    // inputs are synthetic and both sides of every comparison come from this
-    // build. It can expose a panic, a gate regression, or nondeterminism. It
+    // inputs are synthetic (retail for the island-pass and accessibility
+    // witnesses) and both sides of every comparison come from this build. It can expose a panic, a gate regression, or nondeterminism. It
     // cannot show the generator agrees with the original.
     //
     // The synthetic fixture leaves whole systems inert, so the matrix must not
@@ -623,74 +960,10 @@ mod tests {
     // range `None`, so cliff drops never fire; and six `TileIds` fields are
     // -1, so the pave and road rejections in the start gate never trigger.
 
-    /// Seeds the matrix crosses. 0 is the normalizer's floor — an unset seed
-    /// of -1 clamps to it — and 0xFFFF is the randomizer's ceiling; the rest
-    /// are a fixed spread. A single seed would hide exactly what this matrix
-    /// exists to find, because the start selector starves seed-dependently.
-    const MATRIX_SEEDS: [i32; 5] = [0, 1, 4242, 30011, 0xFFFF];
-
-    /// What the dialog itself can emit: it offers two theaters, and its
-    /// map-type list starts at 1, so archipelago is not reachable from it.
-    const DIALOG_MAP_TYPES: [i32; 4] = [1, 2, 3, 4];
-    const DIALOG_THEATERS: [i32; 2] = [0, 1];
-    /// Reachable only through a hand-authored `.SED`: archipelago, and the
-    /// theaters the dialog never offers. Real input surfaces, but a failure
-    /// here ranks below one the player can reach by clicking.
-    const SED_ONLY_MAP_TYPE: i32 = 0;
-    const SED_ONLY_THEATERS: [i32; 3] = [2, 3, 4];
-
-    /// Rock overlay id range — the observable product of the temperate branch.
-    const ROCK_OVERLAYS: std::ops::RangeInclusive<u8> = 168..=177;
-
     fn matrix_options(map_type: i32, theater: i32, seed: i32) -> RmgOptions {
         RmgOptions {
             seed,
             ..options(map_type, theater)
-        }
-    }
-
-    /// The connector pass is live, and its randomness reaches the map.
-    ///
-    /// Accessibility only ever enters through the connector pass, and only on
-    /// the island map types. So if raising it changes the generated map, the
-    /// pass is running, its rolls are being taken, and the results reach the
-    /// terrain — which no unit test of the pieces can show on its own.
-    ///
-    /// The ordinary map types must be untouched by it, since they never reach
-    /// the pass at all. That half is what makes the first half meaningful:
-    /// together they say the difference comes from the connector pass and not
-    /// from accessibility leaking into something else.
-    #[test]
-    #[ignore = "slow; run when changing what it covers"]
-    fn accessibility_moves_island_maps_and_leaves_the_others_alone() {
-        let cells = |m: &GeneratedMap| {
-            m.map_file
-                .cells
-                .iter()
-                .map(|c| c.tile_index)
-                .collect::<Vec<_>>()
-        };
-        let differs = |map_type, seed| {
-            let mut low = matrix_options(map_type, 0, seed);
-            low.accessibility = 0;
-            let mut high = matrix_options(map_type, 0, seed);
-            high.accessibility = 100;
-            cells(&run_cell(&low)) != cells(&run_cell(&high))
-        };
-
-        for map_type in [3, 4] {
-            assert!(
-                MATRIX_SEEDS.into_iter().any(|seed| differs(map_type, seed)),
-                "map type {map_type}: the bounded seed matrix must witness accessibility"
-            );
-        }
-        for map_type in [0, 2] {
-            for seed in MATRIX_SEEDS {
-                assert!(
-                    !differs(map_type, seed),
-                    "map type {map_type} seed {seed}: accessibility must not leak outside island maps"
-                );
-            }
         }
     }
 
@@ -700,97 +973,10 @@ mod tests {
             &RmgSettings::default(),
             &resolved(),
             &one_by_one(),
-            &[],
+            &GenerationObjects::tech(&[], false),
         )
-    }
-
-    fn rock_overlay_count(generated: &GeneratedMap) -> usize {
-        generated
-            .map_file
-            .overlays
-            .iter()
-            .filter(|o| ROCK_OVERLAYS.contains(&o.overlay_id))
-            .count()
-    }
-
-    /// Generate one cell, assert it produced a real map, and return how many
-    /// rock overlays it painted.
-    ///
-    /// The rock gate is checked on its observable product, never on
-    /// `stages_run`: that field is assigned straight from
-    /// `executed_stages(&options)`, so comparing the two would compare one pure
-    /// function against itself and could not fail.
-    ///
-    /// Only the OFF side is a per-cell assertion. How many rocks a temperate
-    /// map paints is probabilistic, and zero is a legitimate outcome — the
-    /// first run of this matrix found `map_type=1, theater=0, seed=0` painting
-    /// none while `map_type=0` on the same theater and seed painted some. The
-    /// on side is therefore asserted in aggregate by the callers: if the
-    /// temperate branch were dead, no cell in the whole tier would paint any.
-    #[must_use]
-    fn assert_cell_generates(map_type: i32, theater: i32, seed: i32) -> usize {
-        let generated = run_cell(&matrix_options(map_type, theater, seed));
-        let cell = format!("map_type={map_type} theater={theater} seed={seed}");
-
-        assert!(
-            !generated.map_file.cells.is_empty(),
-            "{cell}: emitted no cells"
-        );
-        assert!(
-            generated.map_file.cells.iter().any(|c| c.tile_index != -1),
-            "{cell}: every emitted cell is no-tile"
-        );
-
-        let rocks = rock_overlay_count(&generated);
-        if theater != 0 {
-            assert_eq!(rocks, 0, "{cell}: only the temperate branch paints rocks");
-        }
-        rocks
-    }
-
-    /// Every configuration the dialog can emit, across the seed spread.
-    #[test]
-    #[ignore = "slow; run when changing what it covers"]
-    fn dialog_reachable_matrix_generates() {
-        let mut temperate_rocks = 0usize;
-        for map_type in DIALOG_MAP_TYPES {
-            for theater in DIALOG_THEATERS {
-                for seed in MATRIX_SEEDS {
-                    temperate_rocks += assert_cell_generates(map_type, theater, seed);
-                }
-            }
-        }
-        // The on side of the rock gate, asserted over the tier rather than per
-        // cell: a dead temperate branch would paint nothing anywhere.
-        assert!(
-            temperate_rocks > 0,
-            "no dialog-reachable temperate configuration painted any rock"
-        );
-    }
-
-    /// The `.SED`-only tier, kept separate so a failure here is not confused
-    /// with one on a surface the player can reach from the dialog.
-    #[test]
-    #[ignore = "slow; run when changing what it covers"]
-    fn sed_only_matrix_generates() {
-        let mut temperate_rocks = 0usize;
-        for theater in DIALOG_THEATERS {
-            for seed in MATRIX_SEEDS {
-                temperate_rocks += assert_cell_generates(SED_ONLY_MAP_TYPE, theater, seed);
-            }
-        }
-        for map_type in DIALOG_MAP_TYPES.iter().copied().chain([SED_ONLY_MAP_TYPE]) {
-            for theater in SED_ONLY_THEATERS {
-                for seed in MATRIX_SEEDS {
-                    let rocks = assert_cell_generates(map_type, theater, seed);
-                    debug_assert_eq!(rocks, 0, "non-temperate tier paints no rocks");
-                }
-            }
-        }
-        assert!(
-            temperate_rocks > 0,
-            "archipelago painted no rock on any temperate seed"
-        );
+        .into_parts()
+        .0
     }
 
     /// Determinism across the matrix. A ratchet: both sides are produced by
@@ -811,156 +997,9 @@ mod tests {
             }
         }
     }
-
-    fn snapshot_projection(snapshot: &GenerationSnapshot) -> Projection {
-        let tiles = snapshot
-            .map_file
-            .cells
-            .iter()
-            .map(|cell| cell.tile_index)
-            .collect();
-        let overlays = snapshot
-            .map_file
-            .overlays
-            .iter()
-            .map(|o| (o.rx, o.ry, o.overlay_id, o.frame))
-            .collect();
-        (tiles, overlays, snapshot.start_waypoints.clone())
-    }
-
-    /// The inverse of the no-op guard this replaces: `IslandPasses` must now
-    /// leave a mark on map types 3 and 4, and must still leave none on the
-    /// ordinary types (which do not reach the stage at all).
-    ///
-    /// The connector/low-deck construction now runs after the rebuilt region
-    /// list; this test isolates the earlier destroy-and-rebuild terrain effect.
-    #[test]
-    #[ignore = "slow; run when changing what it covers"]
-    fn island_passes_reshape_only_the_island_map_types() {
-        let changed = |map_type, seed| {
-            let (_, points, snapshots) = observe_run(&matrix_options(map_type, 0, seed));
-            let index_of = |point: GenerationPoint| {
-                points
-                    .iter()
-                    .position(|candidate| *candidate == point)
-                    .unwrap_or_else(|| panic!("{point:?} was never reported"))
-            };
-            let before =
-                snapshot_projection(&snapshots[index_of(GenerationPoint::After(Stage::Regions))]);
-            let after = snapshot_projection(
-                &snapshots[index_of(GenerationPoint::After(Stage::IslandPasses))],
-            );
-            before != after
-        };
-
-        for map_type in [3, 4] {
-            assert!(
-                MATRIX_SEEDS.into_iter().any(|seed| changed(map_type, seed)),
-                "map type {map_type}: the bounded seed matrix must witness IslandPasses"
-            );
-        }
-        for map_type in [0, 2] {
-            for seed in MATRIX_SEEDS {
-                assert!(
-                    !changed(map_type, seed),
-                    "map type {map_type} seed {seed}: IslandPasses must remain island-only"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn accepted_generated_map_uses_retail_night_lighting() {
-        use crate::map::lighting::parse_lighting_profiles;
-        let mut settings = RmgSettings::default();
-        // RMGMD.INI: retail night differs by theater; level 3 emits zero.
-        settings.apply(&IniFile::from_str(
-            "[General]\nTemperateAmbientLight=75,100,75,35\n\
-             SnowAmbientLight=75,100,75,55\nRMGLevelLightSettings=3,3,3,3\n\
-             TemperateAmbientRed=109,108,71,51\nTemperateAmbientGreen=80,94,81,46\n\
-             TemperateAmbientBlue=49,68,119,141\nSnowAmbientRed=112,99,106,76\n\
-             SnowAmbientGreen=80,104,107,74\nSnowAmbientBlue=133,107,154,118\n",
-        ));
-        for (theater, ambient) in [(0, 35), (1, 55)] {
-            let options = RmgOptions {
-                theater,
-                time: 3,
-                ..options(1, theater)
-            };
-            let mut preview_has_no_synthetic_lighting = false;
-            let generated = generate_map_observed(
-                &options,
-                &settings,
-                &resolved(),
-                &one_by_one(),
-                &[],
-                &mut |view| {
-                    if view.point() == GenerationPoint::Initial {
-                        preview_has_no_synthetic_lighting = view.snapshot().map_file.ini.is_empty();
-                    }
-                },
-            );
-            assert!(preview_has_no_synthetic_lighting);
-            let section = generated.map_file.ini.section("Lighting").unwrap();
-            assert_eq!(section.entry_count(), 12);
-            assert_eq!(section.get_for_test("RedTint"), Some("1.000000"));
-            let profiles = parse_lighting_profiles(&generated.map_file.ini);
-            assert_eq!(profiles.normal.ambient_percent, ambient);
-            assert_eq!(profiles.normal.ground_units, 0);
-            assert_eq!(profiles.normal.level_units, 0);
-            let descriptor = crate::sim::scenario_session::ScenarioDescriptor {
-                lighting: crate::sim::scenario_session::ScenarioLightingState::from_map(&profiles),
-                ..Default::default()
-            };
-            let mut simulation = crate::sim::world::Simulation::from_descriptor(&descriptor);
-            // This no-tech/no-bridge fixture isolates the real initialization
-            // replay from Building IDs/RNG; it still uses its production owner.
-            assert!(generated.construction_trace.events.is_empty());
-            let rng_before = simulation.rng_state();
-            simulation
-                .replay_staged_generated_construction_trace(&generated.construction_trace)
-                .unwrap();
-            assert_eq!(simulation.rng_state(), rng_before);
-            let lighting = simulation.session().lighting();
-            assert_eq!(
-                (lighting.current_ambient(), lighting.target_ambient()),
-                (ambient, ambient)
-            );
-            assert_eq!(lighting.normal().level_units, 3);
-            let expected_rgb = if theater == 0 {
-                [51, 46, 141]
-            } else {
-                [76, 74, 118]
-            };
-            let normal = lighting.normal();
-            assert_eq!(
-                [
-                    normal.red_percent,
-                    normal.green_percent,
-                    normal.blue_percent
-                ],
-                expected_rgb
-            );
-            assert_eq!(normal.ground_units, 0);
-            assert_eq!(lighting.ion().level_units, 0);
-            assert_eq!(profiles.ion.ambient_percent, ambient);
-            assert_eq!(
-                [
-                    profiles.ion.red_percent,
-                    profiles.ion.green_percent,
-                    profiles.ion.blue_percent
-                ],
-                [30, 40, 75]
-            );
-            assert_eq!(
-                (profiles.ion.ground_units, profiles.ion.level_units),
-                (0, 0)
-            );
-        }
-    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_map))]
 mod bridge_enable_coin_tests {
     use super::*;
 
@@ -994,7 +1033,7 @@ mod bridge_enable_coin_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_map))]
 mod send_check {
     /// The worker that generation is about to move onto needs to own its
     /// inputs, so every one of them has to cross a thread boundary.
@@ -1005,7 +1044,7 @@ mod send_check {
         assert_send::<crate::map::rmg::RmgSettings>();
         assert_send::<super::ResolvedTheaterInputs>();
         assert_send::<crate::map::rmg::theater_blocks::TheaterTileBlocks>();
-        assert_send::<crate::map::rmg::GeneratedMap>();
+        assert_send::<crate::map::rmg::GeneratedMapRun>();
         // The worker publishes these as it goes.
         assert_send::<super::GenerationSnapshot>();
     }

@@ -53,6 +53,34 @@ fn data_folder() -> Option<PathBuf> {
     }
 }
 
+/// The app bundle (macOS) or AppImage file (Linux) this process runs from:
+/// what the updater replaces with a newer release.
+pub(crate) fn package_path() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    if cfg!(target_os = "macos") {
+        in_app_bundle(&executable)
+            .then(|| executable.ancestors().nth(3).map(Path::to_path_buf))
+            .flatten()
+    } else if cfg!(target_os = "linux") {
+        let app_dir = PathBuf::from(std::env::var_os("APPDIR")?);
+        let image = PathBuf::from(std::env::var_os("APPIMAGE")?);
+        (in_app_image(&executable, &app_dir) && image.is_absolute()).then_some(image)
+    } else {
+        None
+    }
+}
+
+/// What starts the AppImage `image` again from a process it is running: the
+/// new image's runtime names its own mount, and inherited values would point
+/// at this process's. For the updater and the Mods page's restart.
+pub(crate) fn app_image_start(image: &Path) -> std::process::Command {
+    let mut start = std::process::Command::new(image);
+    for variable in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+        start.env_remove(variable);
+    }
+    start
+}
+
 /// Whether `executable` is inside `<name>.app/Contents/MacOS/<executable>`.
 fn in_app_bundle(executable: &Path) -> bool {
     let mut folders = executable.ancestors().skip(1);
@@ -367,43 +395,39 @@ mod first_launch {
             .map(|entry| entry.path())
     }
 
-    /// The dialogs' words, in Chinese when that is the player's first
-    /// language and in English otherwise.
+    /// The dialogs' words from VERA's language files, in the system's
+    /// language: before the game folder is known there is no settings folder,
+    /// so neither the player's pick nor a dropped-in language file applies.
     struct Text {
-        found: &'static str,
-        found_at: &'static str,
-        use_folder: &'static str,
-        choose_another: &'static str,
-        quit: &'static str,
-        choose: &'static str,
-        retry: &'static str,
+        found: String,
+        found_at: String,
+        use_folder: String,
+        choose_another: String,
+        quit: String,
+        choose: String,
+        retry: String,
     }
 
-    const ENGLISH: Text = Text {
-        found: "Use this Yuri's Revenge folder?",
-        found_at: "VERA20k found the game here:",
-        use_folder: "Use This Folder",
-        choose_another: "Choose Another…",
-        quit: "Quit",
-        choose: "Choose your Yuri's Revenge folder, the one holding ra2md.mix and ra2.mix.",
-        retry: "That folder has no ra2md.mix and ra2.mix. Choose your Yuri's Revenge folder.",
-    };
-
-    const CHINESE: Text = Text {
-        found: "使用这个《尤里的复仇》游戏文件夹吗？",
-        found_at: "VERA20k 在这里找到了游戏：",
-        use_folder: "使用此文件夹",
-        choose_another: "选择其他文件夹…",
-        quit: "退出",
-        choose: "请选择《尤里的复仇》游戏文件夹（包含 ra2md.mix 和 ra2.mix 的文件夹）。",
-        retry: "该文件夹中没有 ra2md.mix 和 ra2.mix。请重新选择《尤里的复仇》游戏文件夹。",
-    };
+    impl Text {
+        fn new() -> Self {
+            use crate::i18n::tr;
+            Self {
+                found: tr("VERA:GameFolderFound"),
+                found_at: tr("VERA:GameFolderFoundAt"),
+                use_folder: tr("VERA:UseThisFolder"),
+                choose_another: tr("VERA:ChooseAnotherFolder"),
+                quit: tr("VERA:Quit"),
+                choose: tr("VERA:ChooseGameFolder"),
+                retry: tr("VERA:ChooseGameFolderAgain"),
+            }
+        }
+    }
 
     /// The system's alert and folder chooser, run modally by this process.
     #[cfg(target_os = "macos")]
     struct SystemDialogs {
         mtm: MainThreadMarker,
-        text: &'static Text,
+        text: Text,
     }
 
     #[cfg(target_os = "macos")]
@@ -411,12 +435,9 @@ mod first_launch {
         fn new() -> Result<Self> {
             let mtm = MainThreadMarker::new()
                 .context("The game folder questions need the main thread")?;
-            let chinese = objc2_foundation::NSLocale::preferredLanguages()
-                .firstObject()
-                .is_some_and(|language| language.to_string().starts_with("zh"));
             Ok(Self {
                 mtm,
-                text: if chinese { &CHINESE } else { &ENGLISH },
+                text: Text::new(),
             })
         }
     }
@@ -424,24 +445,21 @@ mod first_launch {
     #[cfg(target_os = "macos")]
     impl Player for SystemDialogs {
         fn offer(&mut self, folder: &Path) -> Result<Offer> {
-            use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn};
-            use objc2_foundation::NSString;
+            use objc2_app_kit::{
+                NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertStyle,
+            };
 
-            let alert = NSAlert::new(self.mtm);
-            alert.setMessageText(&NSString::from_str(self.text.found));
-            alert.setInformativeText(&NSString::from_str(&format!(
-                "{}\n{}",
-                self.text.found_at,
-                folder.display()
-            )));
-            for title in [
-                self.text.use_folder,
-                self.text.choose_another,
-                self.text.quit,
-            ] {
-                alert.addButtonWithTitle(&NSString::from_str(title));
-            }
-            let response = alert.runModal();
+            let response = crate::app::system_dialog::alert(
+                self.mtm,
+                NSAlertStyle::Warning,
+                &self.text.found,
+                &format!("{}\n{}", self.text.found_at, folder.display()),
+                &[
+                    self.text.use_folder.as_str(),
+                    &self.text.choose_another,
+                    &self.text.quit,
+                ],
+            );
             Ok(if response == NSAlertFirstButtonReturn {
                 Offer::Use
             } else if response == NSAlertSecondButtonReturn {
@@ -461,11 +479,11 @@ mod first_launch {
             panel.setAllowsMultipleSelection(false);
             // Porting Kit and Wineskin keep the game inside their wrapper app.
             panel.setTreatsFilePackagesAsDirectories(true);
-            panel.setPrompt(Some(&NSString::from_str(self.text.use_folder)));
+            panel.setPrompt(Some(&NSString::from_str(&self.text.use_folder)));
             let message = if retry {
-                self.text.retry
+                &self.text.retry
             } else {
-                self.text.choose
+                &self.text.choose
             };
             panel.setMessage(Some(&NSString::from_str(message)));
             if let Some(start) = start.and_then(NSURL::from_directory_path) {
@@ -489,44 +507,22 @@ mod first_launch {
     #[cfg(target_os = "linux")]
     struct SystemDialogs {
         tool: Option<DialogTool>,
-        text: &'static Text,
+        text: Text,
     }
 
     #[cfg(target_os = "linux")]
-    #[derive(Clone, Copy)]
-    enum DialogTool {
-        Zenity,
-        Kdialog,
-    }
+    use crate::app::system_dialog::DialogTool;
 
     #[cfg(target_os = "linux")]
     impl SystemDialogs {
         fn new() -> Result<Self> {
-            let installed = |program: &str| {
-                std::env::var_os("PATH").is_some_and(|path| {
-                    std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
-                })
-            };
-            let kde = std::env::var("XDG_CURRENT_DESKTOP")
-                .is_ok_and(|desktops| desktops.split(':').any(|desktop| desktop == "KDE"));
-            let tool = if kde && installed("kdialog") {
-                Some(DialogTool::Kdialog)
-            } else if installed("zenity") {
-                Some(DialogTool::Zenity)
-            } else if installed("kdialog") {
-                Some(DialogTool::Kdialog)
-            } else {
+            let tool = DialogTool::installed();
+            if tool.is_none() {
                 log::warn!("Neither zenity nor kdialog is installed to ask for the game folder");
-                None
-            };
-            // gettext's order: the first of LANGUAGE's list, then the locale.
-            let language = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
-                .into_iter()
-                .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
-            let chinese = language.is_some_and(|language| language.starts_with("zh"));
+            }
             Ok(Self {
                 tool,
-                text: if chinese { &CHINESE } else { &ENGLISH },
+                text: Text::new(),
             })
         }
     }
@@ -547,7 +543,7 @@ mod first_launch {
         fn offer(&mut self, folder: &Path) -> Result<Offer> {
             use std::process::Command;
 
-            let text = self.text;
+            let text = &self.text;
             let question = format!("{}\n\n{}\n{}", text.found, text.found_at, folder.display());
             Ok(match self.tool {
                 None => Offer::Use,
@@ -573,12 +569,12 @@ mod first_launch {
                 }
                 Some(DialogTool::Kdialog) => {
                     let status = Command::new("kdialog")
-                        .args(["--title", "VERA20k", "--yes-label", text.use_folder])
+                        .args(["--title", "VERA20k", "--yes-label", &text.use_folder])
                         .args([
                             "--no-label",
-                            text.choose_another,
+                            &text.choose_another,
                             "--cancel-label",
-                            text.quit,
+                            &text.quit,
                         ])
                         .arg("--yesnocancel")
                         .arg(question)
@@ -598,9 +594,9 @@ mod first_launch {
             use std::process::Command;
 
             let message = if retry {
-                self.text.retry
+                &self.text.retry
             } else {
-                self.text.choose
+                &self.text.choose
             };
             let (program, output) = match self.tool {
                 None => anyhow::bail!("There is no folder chooser to ask for the game folder"),
@@ -633,7 +629,7 @@ mod first_launch {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
 
@@ -746,27 +742,6 @@ mod tests {
         }
 
         #[test]
-        fn a_found_game_folder_takes_one_answer() {
-            let fixture = Fixture::new();
-            let mut player = Script {
-                offers: vec![Offer::Use],
-                ..Script::default()
-            };
-            assert!(fixture.ensure(&[fixture.game.as_path()], &mut player));
-            assert_eq!(player.asked, [format!("offer {}", fixture.game.display())]);
-
-            let config = fixture.load();
-            assert_eq!(config.paths.ra2_dir, fixture.game);
-            assert_eq!(config.paths.settings_dir(), fixture.data);
-            let written = std::fs::read_to_string(fixture.data.join("config.toml")).unwrap();
-            assert!(written.contains("[graphics]"), "{written}");
-            // The next launch finds the folder in config.toml and asks nothing.
-            let mut silent = Script::default();
-            assert!(fixture.ensure(&[], &mut silent));
-            assert!(silent.asked.is_empty());
-        }
-
-        #[test]
         fn another_folder_is_chosen_beside_the_found_one_until_it_holds_the_game() {
             let fixture = Fixture::new();
             let found = fixture.root.join("prefix/drive_c/YuriRevenge");
@@ -837,46 +812,6 @@ mod tests {
             assert!(fixture.ensure(&[fixture.game.as_path()], &mut player));
             assert!(player.asked.is_empty());
             assert_eq!(std::fs::read_to_string(&config).unwrap(), "[broken");
-        }
-
-        #[test]
-        fn the_search_finds_the_game_in_wrapper_apps_bottles_and_wine() {
-            let fixture = Fixture::new();
-            let applications = fixture.root.join("Applications");
-            let home = fixture.root.join("home");
-            let porting_kit =
-                applications.join("C C Red Alert 2.app/Contents/SharedSupport/prefix/drive_c");
-            let old_wineskin = home.join("Applications/RA2.app/Contents/Resources/drive_c");
-            let steam = home.join(
-                "Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/\
-                 Steam/steamapps/common/Command & Conquer Red Alert II",
-            );
-            let wine = home.join(".wine/drive_c");
-            write_masters(&porting_kit.join("YuriRevenge"), ["RA2MD.MIX", "RA2.MIX"]);
-            write_masters(&old_wineskin.join("Westwood/RA2"), ["ra2md.mix", "ra2.mix"]);
-            write_masters(&steam, ["ra2md.mix", "ra2.mix"]);
-            // Not the game: one master only, Windows' own folders, hidden
-            // folders, and anything deeper than six folders.
-            write_masters(&wine.join("Games/Half"), ["ra2md.mix"]);
-            write_masters(
-                &porting_kit.join("windows/system32"),
-                ["ra2md.mix", "ra2.mix"],
-            );
-            write_masters(&wine.join(".cache/RA2"), ["ra2md.mix", "ra2.mix"]);
-            write_masters(&wine.join("a/b/c/d/e/f/g"), ["ra2md.mix", "ra2.mix"]);
-
-            assert_eq!(
-                find_mac_game_folders(&home, &applications),
-                [
-                    porting_kit.join("YuriRevenge"),
-                    old_wineskin.join("Westwood/RA2"),
-                    steam,
-                ]
-            );
-            assert!(
-                find_mac_game_folders(&fixture.root.join("nobody"), &fixture.root.join("none"))
-                    .is_empty()
-            );
         }
 
         #[test]

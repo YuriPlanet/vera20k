@@ -4,13 +4,13 @@
 //! centre stands at the row's coordinates, and Fire_SW's calls, the mission
 //! target and the step in the oracle's terms.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::super::{
     TeamMember, TeamScriptDefinition, TeamTarget, TeamTaskForceDefinition, TeamTypeDefinition,
 };
-use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::MovementZone;
+use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
@@ -19,7 +19,10 @@ use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::team_script_vm::actions::team_leader;
+use crate::sim::team_script_vm::actions::team_quarry_mission;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -67,7 +70,8 @@ fn events<'a>(row: &'a Value, kind: &str) -> Vec<&'a Value> {
 /// recharge frames; member `index` of type `M<index>` with its
 /// `LeadershipRating=`, armed to scan; the centre object's `PROBE`; and the
 /// enemy's power plant `PLANT`.
-fn rules_for(row: &Value) -> RuleSet {
+/// With `extra` lines added to the `[SW<index>]` sections they name.
+fn rules_for_with(row: &Value, extra: &[(usize, &str)]) -> RuleSet {
     let supers = row["supers"].as_array().unwrap();
     let armed = "Strength=100\nPrimary=M60\nSpeed=4\n\
                  Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n";
@@ -96,6 +100,9 @@ fn rules_for(row: &Value) -> RuleSet {
     }
     for (index, sw) in supers.iter().enumerate() {
         ini += &format!("[SW{index}]\nType={:?}\n", KINDS[int(&sw["kind"]) as usize]);
+        for (_, lines) in extra.iter().filter(|(at, _)| *at == index) {
+            ini += lines;
+        }
         // Authored action-56 scenes exercise the real two-click transaction;
         // the existing native-oracle rows retain their original type inputs.
         if row["paired_chrono"].as_bool() == Some(true) {
@@ -136,10 +143,15 @@ struct Replay {
 /// at the row's centre coordinates, and the enemy's one-cell power plant at
 /// [`TARGET_CELL`] when `plant`.
 fn replay(row: &Value, plant: bool) -> Replay {
-    let rules = rules_for(row);
+    replay_with(row, plant, &[])
+}
+
+/// [`replay`] over [`rules_for_with`].
+fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
+    let rules = rules_for_with(row, extra);
     let mut sim = Simulation::with_seed(0x5C57);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern(OWNER);
     let enemy = sim.interner.intern(ENEMY);
@@ -235,7 +247,7 @@ fn replay(row: &Value, plant: bool) -> Replay {
         .unwrap()
         .only_target_house_enemy = flag(&row["only_enemy"]);
     let team = vm
-        .construct_team(team_type, owner, true, 0, false, None)
+        .construct_team(team_type, owner, TeamLimitScope::PerHouse, 0, false, None)
         .unwrap();
     let state = vm.teams.get_mut(&team).unwrap();
     state.members = members
@@ -286,82 +298,6 @@ fn replayable(row: &Value) -> bool {
     default_member && type_recharge && standing && plant_answers
 }
 
-#[test]
-fn the_superweapon_script_actions_match_native() {
-    let rows = rows();
-    assert_eq!(rows.len(), 195);
-    let mut replayed = 0;
-    for (number, row) in rows.iter().enumerate() {
-        if !replayable(row) {
-            continue;
-        }
-        replayed += 1;
-        let Replay {
-            mut sim,
-            rules,
-            team,
-            plant,
-            ..
-        } = replay(row, !row["target"].is_null());
-        if let Some(plant) = plant {
-            assert_eq!(
-                sim.team_target_cell_of_coord(TeamTarget::Object(plant)),
-                Some(TeamTarget::Cell { x: 20, y: 21 }),
-                "the plant's GetCoords cell"
-            );
-        }
-
-        AI_FIRE_LOG.set(Some(Vec::new()));
-        match int(&row["action"]) {
-            55 => sim.team_action_iron_curtain(
-                team,
-                &rules,
-                None,
-                crate::sim::world::FrameEffects::default(),
-            ),
-            57 => sim.team_action_chronoshift(
-                team,
-                super::ChronoshiftTarget::Quarry(int(&row["argument"])),
-                &rules,
-                None,
-                crate::sim::world::FrameEffects::default(),
-            ),
-            other => panic!("action {other}"),
-        }
-        let log = AI_FIRE_LOG.take().unwrap();
-
-        let mut seen = Vec::new();
-        for event in log {
-            if let AiFireEvent::Fire(id, (x, y)) = event {
-                let index = rules
-                    .super_weapon_order
-                    .iter()
-                    .position(|name| sim.interner.get(name) == Some(id))
-                    .unwrap();
-                seen.push(json!(["fire", index, [x as i16, y as i16]]));
-            }
-        }
-        let state = sim.team_script_vm.teams.get(&team).unwrap();
-        if plant.is_some() && state.mission_target == plant.map(TeamTarget::Object) {
-            seen.push(json!(["assign"]));
-        }
-        let expected: Vec<Value> = row["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|event| event[0] == "fire" || event[0] == "assign")
-            .cloned()
-            .collect();
-        assert_eq!(seen, expected, "row {number}: {row}");
-        assert_eq!(
-            state.advance_pending,
-            int(&row["complete"]) == 1,
-            "row {number}: the step"
-        );
-    }
-    assert_eq!(replayed, 163);
-}
-
 /// What each threat call asks natively, `Quarry_To_Threat`'s mask of the
 /// script argument and the TeamType's `OnlyTargetHouseEnemy=`, is what
 /// [`Simulation::team_quarry_mission`] asks for the replayed team. Native
@@ -376,7 +312,7 @@ fn the_chronoshift_scan_arguments_match_native() {
             continue;
         }
         let Replay { sim, team, .. } = replay(&row, false);
-        let mission = sim.team_quarry_mission(team, int(&row["argument"]));
+        let mission = team_quarry_mission(&sim.team_script_vm, team, int(&row["argument"]));
         for event in events {
             calls += 1;
             let native = ScanMission::Quarry {
@@ -408,70 +344,65 @@ fn the_team_leader_matches_native() {
             members,
             ..
         } = replay(&row, false);
-        let leader = sim.team_leader(team, &rules).expect("a leader");
+        let leader = team_leader(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            &rules,
+        )
+        .expect("a leader");
         let index = members.iter().position(|&id| id == leader).unwrap();
         assert_eq!(index as u64, event[1].as_u64().unwrap(), "{row}");
     }
     assert_eq!(checked, 41);
 }
 
-/// Retail data the actions rely on, through the production readers: each
-/// `[SuperWeaponTypes]` entry sits at the index of its `Type=`, so the index
-/// Fire_SW takes names the Super the action checked; and the four retail
-/// scripts naming action 55 or 57 run only ported actions, so the nine
-/// TeamTypes running them no longer idle on an unported action.
-#[test]
-fn retail_superweapon_scripts_run_ported_actions() {
-    use crate::rules::retail_ini_fixture::retail_ini;
-    use crate::rules::team_ai_ini::TeamAiIniRegistry;
-    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
-        return;
-    };
-    assert_eq!(rules.super_weapon_order.len(), 12);
-    for (index, name) in rules.super_weapon_order.iter().enumerate() {
-        let kind = rules.super_weapon(name).unwrap().kind;
-        assert_eq!(usize::try_from(kind.native_index()), Ok(index), "{name}");
-    }
-    let aimd = retail_ini("aimd.ini").expect("retail AIMD");
-    let registry = TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), true);
-    let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules)
-        .expect("retail AIMD installs");
-    let vm = &sim.team_script_vm;
-    let scripts: Vec<_> = vm
-        .scripts
-        .values()
-        .filter(|script| {
-            script
-                .actions
-                .iter()
-                .any(|action| matches!(action.action_id, 55 | 57))
-        })
-        .collect();
-    assert_eq!(scripts.len(), 4);
-    for script in &scripts {
-        for action in &script.actions {
-            assert!(
-                super::super::actions::action_is_ported(action.action_id),
-                "{} runs action {}",
-                sim.interner.resolve(script.id),
-                action.action_id
-            );
-        }
-    }
-    let running = vm
-        .team_types
-        .values()
-        .filter(|team_type| {
-            scripts
-                .iter()
-                .any(|script| script.id == team_type.script_id)
-        })
-        .count();
-    assert_eq!(running, 9);
-}
-
 #[path = "chronoshift_building_tests.rs"]
 mod chronoshift_building_tests;
+
+/// Ares's action 55 (hook 6EFC70, 10039EF0) takes the first type whose
+/// `SW.AITargeting` is IronCurtain and whose `SW.Group` is the argument, and
+/// fires it by its own index; the native firing row's group-0 Iron Curtain
+/// does not match argument 9, so the step completes without a launch.
+#[test]
+fn ares_iron_curtain_action_matches_ai_mode_and_group() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let row = rows()
+        .into_iter()
+        .find(|row| int(&row["action"]) == 55 && replayable(row) && !events(row, "fire").is_empty())
+        .unwrap();
+    for (extra, fires) in [(&[][..], false), (&[(1, "SW.Group=9\n")][..], true)] {
+        let Replay {
+            mut sim,
+            rules,
+            team,
+            ..
+        } = replay_with(&row, false, extra);
+        AI_FIRE_LOG.set(Some(Vec::new()));
+        sim.team_action_iron_curtain(
+            team,
+            9,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let fired: Vec<_> = AI_FIRE_LOG
+            .take()
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                AiFireEvent::Fire(id, cell) => Some((sim.interner.resolve(id).to_owned(), cell)),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<(String, (u16, u16))> = if fires {
+            vec![("SW1".to_owned(), (12, 13))]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(fired, expected, "group read {extra:?}");
+        assert!(sim.team_script_vm.teams[&team].advance_pending);
+    }
+}

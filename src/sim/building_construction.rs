@@ -52,11 +52,30 @@ impl BuildingBodyMode {
 /// Native Building+534/+538 and a derived immutable type-control cache. The
 /// cache is bound by the shared type initializer (or explicit oracle fixture);
 /// it is not an animation clock or a second mission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BuildingBody {
     state: i32,
     queued: i32,
     construction_control: [i32; 3],
+    /// Ares `SellFrameDuration` (BuildingTypeExt `+0x228`), bound with the
+    /// control (`rules::buildup_asset_catalog`) in a game read the Ares way.
+    /// `None`, any other game, leaves a sale at its mode's own rate.
+    #[serde(default)]
+    sell_rate: Option<i32>,
+}
+
+/// The stock fields in their order; the sale rate folds once bound, so a
+/// game without it hashes as before.
+impl std::hash::Hash for BuildingBody {
+    fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        self.state.hash(hasher);
+        self.queued.hash(hasher);
+        self.construction_control.hash(hasher);
+        if let Some(rate) = self.sell_rate {
+            b"ares-building-sell-rate-v1".hash(hasher);
+            rate.hash(hasher);
+        }
+    }
 }
 
 impl Default for BuildingBody {
@@ -65,6 +84,7 @@ impl Default for BuildingBody {
             state: -1,
             queued: -1,
             construction_control: crate::rules::buildup_asset_catalog::NO_BUILDUP,
+            sell_rate: None,
         }
     }
 }
@@ -72,6 +92,16 @@ impl Default for BuildingBody {
 impl BuildingBody {
     pub(crate) fn bind_control(&mut self, control: [i32; 3]) {
         self.construction_control = control;
+        // Ares: without a bound SellTime the sale runs at the control's own
+        // rate (`1000F450` with `SellTime` unset); `bind_sell_rate` follows.
+        // Only a body that already holds a sale rate is Ares'.
+        if self.sell_rate.is_some() {
+            self.sell_rate = Some(control[2]);
+        }
+    }
+    /// Called only in a game read the Ares way (`RuleSet::ares_form`).
+    pub(crate) fn bind_sell_rate(&mut self, rate: i32) {
+        self.sell_rate = Some(rate);
     }
     pub(crate) const fn construction_control(&self) -> [i32; 3] {
         self.construction_control
@@ -79,8 +109,18 @@ impl BuildingBody {
     pub(crate) const fn state(&self) -> i32 {
         self.state
     }
+
+    /// Pin the construction state for tests (state 0 = constructing).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_state_for_test(&mut self, state: i32) {
+        self.state = state;
+    }
     pub(crate) const fn queued(&self) -> i32 {
         self.queued
+    }
+    /// Whether a mode is queued, which [`Self::apply_queued`] applies or clears.
+    pub(crate) const fn is_queued(&self) -> bool {
+        self.queued != -1
     }
     fn control(&self) -> [i32; 3] {
         if self.state == 0 {
@@ -92,23 +132,36 @@ impl BuildingBody {
 
     ///447794 always publishes the request;44779A..4477BC applies an initial
     /// mode or Construction immediately. Map initialization uses its explicit
-    /// scenario-init path below.
-    pub(crate) fn begin(&mut self, mode: BuildingBodyMode, stage: &mut StageClass, now: i32) {
+    /// scenario-init path below. `selling` is the building's current mission
+    /// (`+0xAC`) being Selling, which only the Ares rate reads.
+    pub(crate) fn begin(
+        &mut self,
+        mode: BuildingBodyMode,
+        stage: &mut StageClass,
+        now: i32,
+        selling: bool,
+    ) {
         self.queued = mode.raw();
         if self.state == -1 || mode == BuildingBodyMode::Construction {
-            self.apply(stage, now, false, &GameOptions::default());
+            self.apply(stage, now, false, &GameOptions::default(), selling);
         }
     }
     pub(crate) fn initialize_idle(&mut self, stage: &mut StageClass, now: i32) {
         self.queued = 1;
-        self.apply(stage, now, false, &GameOptions::default());
+        self.apply(stage, now, false, &GameOptions::default(), false);
     }
     ///43FFB4..440042: an identical queued mode only clears the request.
     /// Different stock modes restart through SpeedNormalize, even mode0.
-    pub(crate) fn apply_queued(&mut self, stage: &mut StageClass, now: i32, options: &GameOptions) {
-        if self.queued != -1 {
+    pub(crate) fn apply_queued(
+        &mut self,
+        stage: &mut StageClass,
+        now: i32,
+        options: &GameOptions,
+        selling: bool,
+    ) {
+        if self.is_queued() {
             if self.queued != self.state {
-                self.apply(stage, now, true, options);
+                self.apply(stage, now, true, options, selling);
             } else {
                 self.queued = -1;
             }
@@ -120,10 +173,17 @@ impl BuildingBody {
         now: i32,
         queued_tail: bool,
         options: &GameOptions,
+        selling: bool,
     ) {
         self.state = self.queued;
         self.queued = -1;
         let [start, _, mut rate] = self.control();
+        // Ares 3.0 100144E0 (hook 0x447A63): while the current mission is
+        // Selling, any mode starts at the type's SellFrameDuration instead
+        // of its own rate; the normalization below still applies.
+        if selling && let Some(sell_rate) = self.sell_rate {
+            rate = sell_rate;
+        }
         if queued_tail {
             rate = options.speed_normalize(rate);
         }
@@ -147,7 +207,7 @@ impl BuildingBody {
             return false;
         }
         if !stepped {
-            return self.state == -1 || stage.rate() == 0;
+            return self.ready_unstepped(stage);
         }
         let [start, count, control_rate] = self.control();
         let end = start.wrapping_add(count);
@@ -157,6 +217,11 @@ impl BuildingBody {
             stage.restart(start, now, options.speed_normalize(control_rate));
         }
         done
+    }
+    /// [`Self::update`]'s answer when `stage` does not step: ready while the
+    /// body is unset or its clock stands still.
+    pub(crate) fn ready_unstepped(&self, stage: &StageClass) -> bool {
+        self.state == -1 || stage.rate() == 0
     }
 }
 
@@ -188,7 +253,7 @@ enum ConstructionEntry {
 }
 
 /// Test fixture: the state a placement route leaves a building in once its
-/// Unlimbo queued Construction (`Simulation::building_enter_idle_mode`) —
+/// Unlimbo queued Construction (`crate::sim::world::world_spawn::building_enter_idle_mode`) —
 /// still queued after a player's PLACE, commenced by a computer yard's exit
 /// (`0x00445329..0x0044533F`), or queued with the ready byte set by a deploy
 /// (`0x0073984E`) — composed from the production verbs.
@@ -254,9 +319,21 @@ impl BuildingUp {
 }
 
 /// Sale route bookkeeping; body, ready and mission state stay with their owners.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BuildingDown {
     undeploy_order: bool,
+    // The admitted order may repack its AI-owned yard across later mission visits.
+    delegated_owner: Option<crate::sim::intern::InternedId>,
+}
+
+impl std::hash::Hash for BuildingDown {
+    fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        self.undeploy_order.hash(hasher);
+        if let Some(owner) = self.delegated_owner {
+            b"delegated-redeploy".hash(hasher);
+            owner.hash(hasher);
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PackUpFrame {
@@ -267,7 +344,20 @@ pub(crate) enum PackUpFrame {
 }
 impl BuildingDown {
     pub(crate) const fn commenced(_now: i32, undeploy_order: bool) -> Self {
-        Self { undeploy_order }
+        Self {
+            undeploy_order,
+            delegated_owner: None,
+        }
+    }
+    pub(crate) const fn with_delegated_owner(
+        mut self,
+        owner: crate::sim::intern::InternedId,
+    ) -> Self {
+        self.delegated_owner = Some(owner);
+        self
+    }
+    pub(crate) const fn delegated_owner(self) -> Option<crate::sim::intern::InternedId> {
+        self.delegated_owner
     }
     pub(crate) const fn undeploy_order(self) -> bool {
         self.undeploy_order
@@ -292,28 +382,9 @@ impl BuildingDown {
 /// Test support: the native construction `route` rows
 /// (`tools/spatial_oracle/building_construction.json`) and one visited frame's
 /// comparison, shared by the route test and the production placement tests.
-#[cfg(test)]
+#[cfg(test)] // shared by test groups
 pub(crate) mod native_route {
     use serde_json::Value;
-
-    /// The rows of one entry route (`player`, `computer`, `deploy`, `sale`).
-    pub(crate) fn rows(route: &str) -> Vec<Value> {
-        let corpus: Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/building_construction.json",
-        ))
-        .unwrap();
-        corpus["route"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["input"]["route"] == route)
-            .cloned()
-            .collect()
-    }
-
-    pub(crate) fn control(row: &Value) -> [i32; 3] {
-        serde_json::from_value(row["input"]["control"].clone()).unwrap()
-    }
 
     /// Compare the building after one frame's visit with that frame's row.
     /// Answers whether it has opened.
@@ -366,7 +437,7 @@ pub(crate) mod native_route {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_a_b))]
 mod tests {
     use super::*;
     use crate::map::entities::EntityCategory;
@@ -431,7 +502,7 @@ mod tests {
             let mut body = BuildingBody::default();
             body.bind_control(control(input));
             let mut stage = StageClass::constructed(origin);
-            body.begin(BuildingBodyMode::Construction, &mut stage, origin);
+            body.begin(BuildingBodyMode::Construction, &mut stage, origin, false);
             let mut done = false;
             for frame in frames.iter().skip(1) {
                 let now = origin + frame["frame"].as_i64().unwrap() as i32;

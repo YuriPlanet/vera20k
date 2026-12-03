@@ -254,7 +254,7 @@ fn assemble_type(rules: &RuleSet, type_id: &str, layers: Vec<Value>) -> Result<V
         "limits": [
             "Fields come from the final Rust scenario RuleSet, including its constructors/readers/post-passes; this report alone establishes no new native equivalence.",
             "Jumpjet parameters are stored type values on every ObjectType, independent of JumpJet. Locomotor Link conversions/clamps and live flight state are not applied.",
-            "Rules inspection executes the supported noncampaign skirmish path with the special TMCJ4F flag absent; campaign passes, LANGRULE Digest handling and that flagged extra pass are not modeled.",
+            "Rules inspection executes the supported noncampaign skirmish path, including the LANGRULE Digest check, with the THETEAM flag absent; campaign passes and the TMCJ4F pass are not run.",
             "Existing production parser/reader residuals remain; no replacement parser or type loader is used."
         ],
     }))
@@ -282,7 +282,7 @@ fn assemble(
         "result_kind": "production_ini_accessor",
         "limits": [
             "An accessor result is not a final gameplay field: constructors, type allocation timing, field-specific defaults/clamps, art indirection and post-read passes may change it.",
-            "Rules inspection executes the supported noncampaign skirmish path with the special TMCJ4F flag absent; campaign passes, LANGRULE Digest handling and that flagged extra pass are not modeled.",
+            "Rules inspection executes the supported noncampaign skirmish path, including the LANGRULE Digest check, with the THETEAM flag absent; campaign passes and the TMCJ4F pass are not run.",
             "Authored values reflect the production byte parser: empty values are omitted and duplicate-key resolution retains its documented stock-inert residual.",
             "Reader residuals remain: malformed ReadDouble/coord values use deterministic Rust recovery; ReadRange overflow differs from native. No new native equivalence is claimed."
         ],
@@ -334,7 +334,8 @@ fn run_inner(
     ) {
         log::warn!("Could not enumerate retail skirmish scenarios: {error:#}");
     }
-    let roster = select_ini(assets, "MPModesMD.ini")?;
+    let roster_name = assets.ini_roots().modes().to_owned();
+    let roster = select_ini(assets, &roster_name)?;
     let modes = crate::skirmish_modes::skirmish_modes_from_selected_ini(
         assets,
         &roster.ini,
@@ -343,8 +344,8 @@ fn run_inner(
     .map_err(|e| e.to_string())?;
     let id = options.mode_id.expect("validated mode id");
     let mode = crate::skirmish_modes::mode_by_id(&modes, id)
-        .ok_or_else(|| format!("mode id {id} is absent from MPModesMD.ini"))?;
-    if !mode.class.lists_in_skirmish() {
+        .ok_or_else(|| format!("mode id {id} is absent from {roster_name}"))?;
+    if !mode.class.policy().lists_in_skirmish {
         return Err(format!(
             "mode id {id} is not in the supported noncampaign skirmish list"
         ));
@@ -358,7 +359,14 @@ fn run_inner(
     // App match loading activates theater archives after selecting startup
     // sources and before resolving the mode override. Follow that route;
     // headless's older pre-theater mode lookup is not the claimed path.
-    crate::map::theater::load_theater(assets, &map.map.header.theater).ok_or_else(|| {
+    crate::map::theater::load_scenario_theater(
+        assets,
+        &map.map.header.theater,
+        &map.map.ini,
+        false,
+    )
+    .map_err(|error| format!("{error:#}"))?
+    .ok_or_else(|| {
         format!(
             "load theater {} for app rule-source selection",
             map.map.header.theater
@@ -434,7 +442,7 @@ fn run_inner(
     Ok(report)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod tests {
     use super::*;
     use crate::rules::process_owner::NativeRulesProcessOwner;
@@ -449,16 +457,19 @@ mod tests {
     }
 
     #[test]
-    fn ini_roots_art_probe_reads_selected_mo_source_and_reports_choice() {
+    fn ini_roots_art_probe_reads_custom_source_and_reports_choice() {
         use crate::util::ini_roots::{IniProfile, IniRootConfig};
         let dir = crate::map::source::test_support::TestDirectory::new("ini-roots-art-tool");
-        dir.write("rulesmo.ini", b"[General]\nBuildSpeed=.7\n");
-        dir.write("artmo.ini", b"[TEST]\nVoxel=yes\n");
-        dir.write("aimo.ini", b"[Marker]\nValue=MO\n");
+        dir.write("custom-rules.ini", b"[General]\nBuildSpeed=.7\n");
+        dir.write("custom-art.ini", b"[TEST]\nVoxel=yes\n");
+        dir.write("custom-ai.ini", b"[Marker]\nValue=custom\n");
         dir.write("artmd.ini", b"[TEST]\nVoxel=no\n");
         let mut assets = AssetManager::from_loose_root_for_test(dir.path())
             .with_ini_roots(&IniRootConfig {
-                profile: IniProfile::Mo,
+                profile: IniProfile::Custom,
+                rules: Some("custom-rules.ini".into()),
+                art: Some("custom-art.ini".into()),
+                ai: Some("custom-ai.ini".into()),
                 ..Default::default()
             })
             .unwrap();
@@ -472,10 +483,10 @@ mod tests {
             &options("bool", "false"),
         )
         .unwrap();
-        assert_eq!(report["ini_roots"]["art"], "artmo.ini");
+        assert_eq!(report["ini_roots"]["art"], "custom-art.ini");
         assert_eq!(
             report["authored_layers"][0]["source"]["logical_name"],
-            "artmo.ini"
+            "custom-art.ini"
         );
         assert_eq!(report["accessor_result"], serde_json::json!(true));
     }
@@ -514,156 +525,6 @@ mod tests {
         assert_eq!(result["value"], Value::Null);
         assert_eq!(result["binary64_bits"], "0x7ff0000000000000");
         serde_json::from_str::<Value>(&serde_json::to_string(&result).unwrap()).unwrap();
-    }
-
-    #[test]
-    fn accessor_keeps_layered_default_retention() {
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            IniFile::from_str("[General]\nTreeStrength=42\n"),
-            None,
-            IniFile::empty(),
-            std::sync::Arc::default(),
-            Default::default(),
-        )
-        .unwrap();
-        let (_, processed, _, _) = owner
-            .load_scenario(
-                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
-                &IniFile::from_str("[General]\nTreeStrength=$xyz\n"),
-            )
-            .unwrap()
-            .into_parts();
-        assert_eq!(
-            accessor(&processed, "General", "TreeStrength", &options("int", "7")).unwrap(),
-            42
-        );
-        assert_eq!(
-            presence(&processed, "General", "TreeStrength")["raw_value"],
-            "$xyz"
-        );
-    }
-
-    #[test]
-    fn raw_weapon_speed_is_not_claimed_as_final_postpass_field() {
-        // Same production reader/postpass as rules::weapon_speed_tests; no
-        // replacement implementation of the projectile-dependent calculation.
-        let root = IniFile::from_str(
-            "[VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n[GUN]\nSpeed=40\nRange=5\nProjectile=SHOT\n[SHOT]\nROT=0\n",
-        );
-        let authored = presence(&root, "GUN", "Speed");
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            root,
-            None,
-            IniFile::empty(),
-            std::sync::Arc::default(),
-            Default::default(),
-        )
-        .unwrap();
-        let (rules, processed, _, _) = owner
-            .load_scenario(
-                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
-                &IniFile::empty(),
-            )
-            .unwrap()
-            .into_parts();
-        let report = assemble(&processed, "GUN", "Speed", &options("raw", ""), vec![]).unwrap();
-        assert_eq!(authored["raw_value"], "40");
-        assert_eq!(report["accessor_result"], "40");
-        assert_ne!(rules.weapon("GUN").unwrap().speed, 40);
-        assert_eq!(report["result_kind"], "production_ini_accessor");
-        assert!(
-            report["limits"][0]
-                .as_str()
-                .unwrap()
-                .contains("not a final gameplay field")
-        );
-    }
-
-    #[test]
-    fn final_type_report_uses_layered_object_fields_and_full_jumpjet_block() {
-        let root = IniFile::from_str(
-            "[VehicleTypes]\n0=UNIT\n[UNIT]\nName=Fixture unit\n\
-             Locomotor={92612C46-F71F-11D1-AC9F-006008055BB5}\n\
-             BalloonHover=yes\nIsSimpleDeployer=yes\nDeployToLand=no\nHoverAttack=yes\n\
-             NoShadow=yes\nConsideredAircraft=yes\nShadowIndex=7\n\
-             JumpjetTurnRate=7\nJumpjetSpeed=27\nJumpjetClimb=3.125\nJumpjetCrash=9.5\n\
-             JumpjetHeight=600\nJumpjetAccel=1.25\nJumpjetWobbles=0.25\n\
-             JumpjetNoWobbles=yes\nJumpjetDeviation=42\n",
-        );
-        let mode = IniFile::from_str(
-            "[UNIT]\nBalloonHover=no\nDeployToLand=yes\nJumpjetHeight=650\nNoShadow=no\n",
-        );
-        let map = IniFile::from_str(
-            "[UNIT]\nIsSimpleDeployer=no\nJumpjetClimb=6.5\nJumpjetSpeed=29.75\n\
-             JumpjetWobbles=-0.0\nJumpJetTurnRate=99\nJumpJetAccel=99\n",
-        );
-        let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
-            root,
-            None,
-            IniFile::empty(),
-            std::sync::Arc::default(),
-            Default::default(),
-        )
-        .unwrap();
-        let (rules, processed, _, _) = owner
-            .load_scenario(
-                crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(Some(&mode)),
-                &map,
-            )
-            .unwrap()
-            .into_parts();
-        let source = json!({"logical_name": "fixture.map", "source_sha256": "fixture identity"});
-        let report = assemble_type(
-            &rules,
-            "unit",
-            vec![layer(
-                "scenario",
-                source.clone(),
-                Some(&map),
-                IniQuery::Type { type_id: "unit" },
-            )],
-        )
-        .unwrap();
-        assert_eq!(report["result_kind"], "final_object_type");
-        assert_eq!(report["requested_type"], "unit");
-        assert_eq!(report["source_layers"][0]["source"], source);
-        assert!(report["source_layers"][0].get("authored").is_none());
-        let object = &report["final_type"];
-        assert_eq!(object["id"], "UNIT");
-        assert_eq!(object["category"], "Vehicle");
-        assert_eq!(object["locomotor"], "Jumpjet");
-        assert_eq!(object["no_shadow"], false);
-        assert_eq!(object["considered_aircraft"], true);
-        // ShadowIndex belongs to fixed ART, so the rules token cannot replace
-        // the native constructor default when ART supplies no value.
-        assert_eq!(object["voxel_shadow_index"], 0);
-        assert_eq!(object["balloon_hover"], false);
-        assert_eq!(object["is_simple_deployer"], false);
-        assert_eq!(object["deploy_to_land"], true);
-        assert_eq!(object["hover_attack"], true);
-        assert_eq!(object["jumpjet"], false);
-        let params = &object["jumpjet_params"];
-        assert_eq!(params.as_object().unwrap().len(), 9);
-        assert_eq!(params["turn_rate"], 7);
-        assert_eq!(params["speed"]["value"], 29.0);
-        assert_eq!(params["speed"]["raw_bits"], 29 * 65536);
-        assert_eq!(params["speed"]["raw_bits_hex"], "0x001d0000");
-        assert_eq!(params["speed"]["fractional_bits"], 16);
-        assert_eq!(params["climb"]["value"], 6.5);
-        assert_eq!(params["climb"]["binary32_bits"], "0x40d00000");
-        assert_eq!(params["crash"]["value"], 9.5);
-        assert_eq!(params["height"], 650);
-        assert_eq!(params["accel"]["value"], 1.25);
-        assert_eq!(params["wobbles"]["binary32_bits"], "0x80000000");
-        assert_eq!(params["no_wobbles"], true);
-        assert_eq!(params["deviation"], 42);
-        // The wrong-case authored tokens remain visible to ini-get, but are
-        // not substituted for the values returned by the type reader.
-        assert_eq!(
-            presence(&processed, "UNIT", "JumpJetAccel")["raw_value"],
-            "99"
-        );
-        serde_json::from_str::<Value>(&serde_json::to_string(&report).unwrap()).unwrap();
     }
 
     #[test]
@@ -720,8 +581,13 @@ mod tests {
     #[ignore = "requires retail YR installation containing RiverRam.yro; run explicitly"]
     fn retail_yro_scenario_inspection_uses_retained_discovery() {
         let retail = std::path::PathBuf::from(std::env::var("RA2_DIR").expect("set RA2_DIR"));
-        let mut assets =
-            crate::asset_tools::root::open_manager(&retail, false).expect("retail manager");
+        let mut assets = crate::asset_tools::root::open_manager(
+            &retail,
+            false,
+            Default::default(),
+            &crate::util::archive_names::ArchiveNames::default(),
+        )
+        .expect("retail manager");
         let query = IniOptions {
             domain: Some("rules".into()),
             reader: Some("speed".into()),

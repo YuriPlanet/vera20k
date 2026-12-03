@@ -8,6 +8,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::aircraft::aircraft_may_leave_map;
 use crate::sim::ammo::TechnoAmmo;
 use crate::sim::combat::{Health, TargetKind};
 use crate::sim::components::{DriveCoord, NavTargetRef};
@@ -20,7 +21,16 @@ use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::fly_orders::fly_stop_order;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
 use crate::sim::world::lifecycle_tests::{insert_entity, install_common_raw_terrain};
+use crate::sim::world::sim_map_services::set_input_delay_ticks;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -46,8 +56,8 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
         base: 64,
         ..crate::sim::arena_fixture::OPEN_PLAYFIELD
     }));
-    sim.set_playfield_size_height_for_test(Some(64));
-    sim.set_input_delay_ticks(0);
+    set_playfield_size_height_for_test(&mut sim.playfield_size_height, Some(64));
+    set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
     for (kind, house, cell) in [
         ("GAPOWR", "Americans", (40, 48)),
         ("NAPOWR", "Russians", (90, 80)),
@@ -78,7 +88,7 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
     for _ in 0..160 {
         let frame = sim.session.binary_frame();
         let before = sim.entities().get(plane).unwrap();
-        let before_xyz = ground_pose::object_location(before, sim.resolved_terrain.as_ref());
+        let before_xyz = ground_pose::object_location(before, sim.map.resolved_terrain.as_ref());
         let before_facing = before.body_facing.current(frame);
         let before_fly = before.locomotor.as_ref().unwrap().fly_runtime().unwrap();
         let before_paid = crate::sim::movement::air_movement::current_fly_speed(
@@ -96,24 +106,24 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
                 physical_step + 1
             );
         }
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.map.path_grid);
         sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
         if let Some(restored) = restored.as_mut() {
             let restored: &mut Simulation = restored;
-            let grid = restored.path_grid_snapshot();
+            let grid = path_grid_snapshot(&restored.map.path_grid);
             restored.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
             let continued = sim.entities().get(plane).unwrap();
             let loaded = restored.entities().get(plane).unwrap();
             assert_eq!(
-                ground_pose::object_location(loaded, restored.resolved_terrain.as_ref()),
-                ground_pose::object_location(continued, sim.resolved_terrain.as_ref())
+                ground_pose::object_location(loaded, restored.map.resolved_terrain.as_ref()),
+                ground_pose::object_location(continued, sim.map.resolved_terrain.as_ref())
             );
             assert_eq!(
                 loaded.locomotor.as_ref().unwrap().fly_runtime(),
                 continued.locomotor.as_ref().unwrap().fly_runtime()
             );
         }
-        commands = sim.take_due_commands();
+        commands = take_due_commands(&sim.session, &mut sim.pending_commands);
         let plane = sim.entities().get(plane).expect("moving Harrier survives");
         if before_paid > 0 {
             // Motion pays the retained pre-tick current before the late ramp.
@@ -124,7 +134,7 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
                 before_facing,
                 native_paid[physical_step],
             );
-            let actual = ground_pose::object_location(plane, sim.resolved_terrain.as_ref());
+            let actual = ground_pose::object_location(plane, sim.map.resolved_terrain.as_ref());
             assert_eq!(
                 [actual.x, actual.y],
                 expected,
@@ -152,14 +162,21 @@ fn retail_harrier_move_preserves_native_acceleration_across_save() {
             // Save the live, non-dyadic acceleration state without changing it.
             let bytes = GameSnapshot::save(&sim, 0, 0, "Fly acceleration", 0);
             let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
-            loaded
-                .retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-            loaded.resolved_terrain = sim.resolved_terrain.clone();
+            retain_process_state_for_load(
+                &mut loaded.substrate.raw_cell_occupation,
+                &mut loaded.session,
+                &mut loaded.main_rng,
+                &mut loaded.mapgen_rng,
+                &mut loaded.map.resolved_terrain,
+                &mut loaded.map.shared_cell_dummy,
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+            );
+            *loaded.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
             loaded.restore_after_snapshot_load().unwrap();
             let loaded_plane = loaded.entities().get(plane.stable_id()).unwrap();
             assert_eq!(
-                ground_pose::object_location(loaded_plane, loaded.resolved_terrain.as_ref()),
-                ground_pose::object_location(plane, sim.resolved_terrain.as_ref())
+                ground_pose::object_location(loaded_plane, loaded.map.resolved_terrain.as_ref()),
+                ground_pose::object_location(plane, sim.map.resolved_terrain.as_ref())
             );
             assert_eq!(
                 loaded
@@ -277,17 +294,17 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     sim.session.set_map_width_for_test(128);
     sim.session.set_map_height_for_test(128);
     let [left, top, local_width, local_height] = ints(&input["local"], [0, 0, 64, 64]);
-    sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
+    *sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
         64,
         left,
         top,
         local_width,
         local_height,
     ));
-    sim.playfield_size_height = Some(64);
+    *sim.playfield_size_height = Some(64);
     install_common_raw_terrain(&mut sim, 128, 128, 0, None);
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
-    sim.scenario_rng = SimRng::new(31);
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(128, 128));
+    *sim.scenario_rng = SimRng::new(31);
     sim.session.set_binary_frame_for_test(frame);
     let [x, y] = ints(&input["cell"], [60, 64]);
     assert_eq!(sim.substrate.allocate_stable_id(), AIRCRAFT);
@@ -335,7 +352,7 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
             _ => None,
         });
     if flag(input, "loaner", false) {
-        entity.mission_only.mark();
+        entity.seldom.mission_only.mark();
     }
     entity.set_in_playfield(flag(input, "in_playfield", true));
     entity
@@ -377,9 +394,8 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
     sim.add_entity_occupancy(AIRCRAFT);
     Simulation::submit_entity_display(
         &sim.interner,
-        &sim.terrain_objects,
         &mut sim.substrate,
-        &sim.resolved_terrain,
+        &sim.map.resolved_terrain,
         AIRCRAFT,
         &rules,
         None,
@@ -432,18 +448,24 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         );
         building.lifecycle.set_object_alive_for_test(true);
         building
+            .seldom
             .type_facts
             .set_foundation_for_test(format!("{width}x{height}").into());
         building.position.set_exact_z_leptons_for_test(Some(0));
         building
+            .seldom
             .radio_contacts
             .set_capacity(dock_offsets(dock).len());
         if let Some(slot) = dock["slot"].as_u64() {
-            building.radio_contacts.set_slot(slot as usize, AIRCRAFT);
+            building
+                .seldom
+                .radio_contacts
+                .set_slot(slot as usize, AIRCRAFT);
             sim.substrate
                 .entities
                 .get_mut(AIRCRAFT)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .insert(DOCK);
         }
@@ -551,6 +573,7 @@ fn stop_fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         );
         structure.lifecycle.set_object_alive_for_test(true);
         structure
+            .seldom
             .type_facts
             .set_foundation_for_test(format!("{width}x{height}").into());
         structure.position.set_exact_z_leptons_for_test(Some(0));
@@ -586,7 +609,7 @@ fn frame_mismatch(
 ) -> Option<String> {
     let entity = sim.substrate.entities.get(AIRCRAFT)?;
     let fly = entity.locomotor.as_ref()?.fly_runtime()?;
-    let xyz = ground_pose::object_location(entity, sim.resolved_terrain.as_ref());
+    let xyz = ground_pose::object_location(entity, sim.map.resolved_terrain.as_ref());
     let secondary = entity.barrel_facing.as_ref()?;
     let destination = fly.destination();
     let actual = serde_json::json!({
@@ -642,6 +665,7 @@ fn frame_mismatch(
 /// moving byte, phase flags, cruise mode, mission, lock, playfield latch and
 /// Begin_Landing's refusal, and the Scenario RNG after the last frame.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fly_process_matches_native_frames() {
     let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/fly_process.json",
@@ -653,6 +677,14 @@ fn fly_process_matches_native_frames() {
     for row in rows {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
+        // The oracle is stock gamemd. Under Ares a `HunterSeeker=` Fly takes
+        // the Ares flight instead: Process (1004D7A0, hook 0x4CCB84),
+        // UpdateTarget (1004DA90, hook 0x4CD9C8), Horizontal_Step (1004DC30,
+        // hook 0x4CF3D0) and the climb (1004D930/1004DA20, hooks 0x4CDE64/
+        // 0x4CDF54), which `sim::hunter_seeker` and `fly_height` test.
+        if crate::rules::ares_switch::ares_way() && flag(input, "hunter_seeker", false) {
+            continue;
+        }
         let (mut sim, rules) = fixture(input);
         let start = sim.session.binary_frame();
         let frames = row["frames"].as_array().unwrap();
@@ -665,7 +697,7 @@ fn fly_process_matches_native_frames() {
                     AIRCRAFT,
                     &rules,
                     None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             });
@@ -777,7 +809,7 @@ fn fly_map_edge_gate_matches_native_rows() {
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
         if flag(input, "mission_only", true) {
-            entity.mission_only.mark();
+            entity.seldom.mission_only.mark();
         }
         entity.set_in_playfield(flag(input, "in_playfield", true));
         if flag(input, "target", false) {
@@ -802,7 +834,15 @@ fn fly_map_edge_gate_matches_native_rows() {
             sim.substrate.entities.insert(target);
         }
         assert_eq!(
-            sim.aircraft_may_leave_map(AIRCRAFT),
+            aircraft_may_leave_map(
+                sim.playfield_bounds(),
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.team_script_vm,
+                sim.map.resolved_terrain.as_ref(),
+                AIRCRAFT
+            ),
             native,
             "{}",
             input["name"]
@@ -818,6 +858,7 @@ fn fly_map_edge_gate_matches_native_rows() {
 /// it. The airfield search's zone calls all ask MovementZone Normal without
 /// bridge resolution, as VERA's does.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn fly_stop_matches_native_rows() {
     use crate::sim::world::fly_orders::FlyStopOrder;
     let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -842,7 +883,27 @@ fn fly_stop_matches_native_rows() {
             );
         }
         let (mut sim, rules) = stop_fixture(input);
-        let order = sim.fly_stop_order(AIRCRAFT, &rules);
+        let order = fly_stop_order(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            sim.object_placement_scope.depth(),
+            &mut sim.scenario_rng,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            AIRCRAFT,
+            &rules,
+        );
         let native = row["calls"].as_array().unwrap();
         let expected = match native.first() {
             None => None,
@@ -903,11 +964,8 @@ fn fly_death_stun_matches_native_rows() {
                 .attack_target
                 .set_for_test(Some(TargetKind::Entity(10 + n)));
         }
-        sim.clear_lifecycle_test_events_for_test();
-        sim.techno_death_stun(
-            AIRCRAFT,
-            crate::sim::world::UninitContext::new(&rules, None),
-        );
+        clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
+        sim.stun(AIRCRAFT, crate::sim::world::UninitContext::new(&rules));
         let orders: Vec<_> = sim
             .lifecycle_test_events_for_test()
             .iter()
@@ -934,4 +992,119 @@ fn fly_death_stun_matches_native_rows() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Fly's Power_Off (`0x004CFD20`) through Deactivate, as Ares EMP reaches
+/// it on an aircraft at height 0: a Harrier given a destination spins at a
+/// SpinRate of 20 to 30 either way. Unpowered, each Process's spin step
+/// (`0x004CE5A0`) turns its PrimaryFacing by `SpinRate << 8` and steps
+/// SpinRate one toward 0; once Reactivate powers it on, the next Process
+/// ends the spin.
+#[test]
+fn a_harrier_powered_off_while_moving_spins_until_power_returns() {
+    use crate::sim::world::FrameEffects;
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 17, 128);
+    let plane = sim
+        .spawn_object("ORCA", "Americans", 50, 64, 0, &rules)
+        .unwrap();
+    sim.assign_aircraft_destination(
+        plane,
+        Some(NavTargetRef::Cell { rx: 100, ry: 64 }),
+        &rules,
+        &mut FrameEffects::default(),
+    );
+    sim.techno_deactivate(plane, &rules, &mut FrameEffects::default());
+    let spin = |sim: &Simulation| {
+        let entity = sim.entities().get(plane).unwrap();
+        entity
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .fly_runtime()
+            .unwrap()
+            .spin()
+    };
+    let facing = |sim: &Simulation| {
+        let frame = sim.session.binary_frame();
+        sim.entities()
+            .get(plane)
+            .unwrap()
+            .body_facing
+            .current(frame)
+    };
+    let step = |sim: &mut Simulation| {
+        let grid = path_grid_snapshot(&sim.map.path_grid);
+        sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 33);
+    };
+    let rate = spin(&sim).expect("a moving Fly spins");
+    assert!((20..=30).contains(&rate.abs()), "{rate}");
+    for turned in [rate, rate - rate.signum()] {
+        let before = facing(&sim);
+        step(&mut sim);
+        assert_eq!(facing(&sim), before.wrapping_add((turned << 8) as u16));
+        assert_eq!(spin(&sim), Some(turned - turned.signum()));
+    }
+    sim.techno_reactivate(plane, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
+    step(&mut sim);
+    assert_eq!(spin(&sim), None);
+}
+
+/// Reactivate (`0x0070FBE0`) resets orders to Guard before Power_On, so the
+/// re-target its null destination makes through Fly's Stop_Moving
+/// (`0x004CCFD0`) reaches Move_To while the Fly is still unpowered, and
+/// Move_To refuses it (`0x004CCD35`): a Fly heading elsewhere keeps its
+/// destination.
+#[test]
+fn a_fly_reactivated_while_heading_elsewhere_keeps_its_destination() {
+    use crate::sim::world::FrameEffects;
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 17, 128);
+    let plane = sim
+        .spawn_object("ORCA", "Americans", 50, 64, 0, &rules)
+        .unwrap();
+    sim.assign_aircraft_destination(
+        plane,
+        Some(NavTargetRef::Cell { rx: 100, ry: 64 }),
+        &rules,
+        &mut FrameEffects::default(),
+    );
+    let destination = |sim: &Simulation| {
+        sim.entities()
+            .get(plane)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .fly_runtime()
+            .unwrap()
+            .destination()
+    };
+    let heading_for = destination(&sim);
+    // Unpowered while it heads there: the base's flag (`0x0055A910`).
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .power_off();
+    sim.techno_reactivate(plane, &rules);
+    sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
+    assert_eq!(destination(&sim), heading_for);
+    assert!(
+        sim.entities()
+            .get(plane)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .is_powered()
+    );
 }

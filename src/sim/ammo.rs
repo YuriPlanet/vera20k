@@ -65,10 +65,23 @@ impl TechnoAmmo {
         self.current
     }
 
-    /// The type's `Ammo=`; only the rearm reads it in production.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn max(&self) -> i32 {
+    /// The type's `Ammo=`, copied at construction.
+    pub const fn max(&self) -> i32 {
         self.max
+    }
+
+    /// Whether the count is exactly zero, which
+    /// [`Self::refill_empty_from_type`] refills.
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.current == 0
+    }
+
+    /// Installed Ares conversion100437A0..100437B3 keeps the lesser signed
+    /// count. Dock/release state and the Techno reload clock are preserved;
+    /// InitialAmmo belongs only to construction.
+    pub(crate) fn change_type_capacity(&mut self, maximum: i32) {
+        self.current = self.current.min(maximum);
+        self.max = maximum;
     }
 
     /// `AircraftClass::Drop_Payload @ 0x00415C60`'s Ammo writes: one round
@@ -83,9 +96,11 @@ impl TechnoAmmo {
 
     /// TechnoClass::DecreaseAmmo70D670, virtual+390: only positive counts
     /// debit. Aircraft overrides the slot with RET41B900 at the caller.
-    pub(crate) fn decrease(&mut self) {
-        if self.current > 0 {
-            self.current = self.current.wrapping_sub(1);
+    /// Ares100441F0 calls the same DecreaseAmmo slot once per positive
+    /// weapon Ammo. Its closed form preserves negative/unlimited counts.
+    pub(crate) fn decrease_by(&mut self, amount: i32) {
+        if self.current > 0 && amount > 0 {
+            self.current -= amount.min(self.current);
         }
     }
 
@@ -110,10 +125,30 @@ impl TechnoAmmo {
         self.current = X::ftol_i32_low_masked(X::sub(X::load_i32(self.current), reduction)).max(0);
     }
 
+    /// A Wasm module's `Ammo` write and `AddAmmo` action (RFC 0001 appendix
+    /// 5.3, 7.1; VERA's own, no native body): the count, clamped to
+    /// `0..=maximum` (the type's `Ammo=`). False, writing nothing, for a type
+    /// without a positive `Ammo=`.
+    pub(crate) fn set_clamped(&mut self, count: i64, maximum: i32) -> bool {
+        if maximum <= 0 {
+            return false;
+        }
+        self.current = count.clamp(0, i64::from(maximum)) as i32;
+        true
+    }
+
     /// RELOAD, radio `0x1F` (`0x006F4C9C`): one round more. The receiver has
     /// already refused a full aircraft.
     pub(crate) fn reload_round(&mut self) {
         self.current = self.current.wrapping_add(1);
+    }
+
+    /// Ares TechnoClass_Reload_ReloadAmount (Ares.dll 10047A70, hook
+    /// 0x6FB05B) in place of Reload's one round: add `amount` (negative
+    /// removes), then a negative count is zero and the type's `Ammo=` caps it.
+    pub(crate) fn reload_rounds(&mut self, amount: i32, type_ammo: i32) {
+        let ammo = self.current.wrapping_add(amount);
+        self.current = if ammo < 0 { 0 } else { ammo.min(type_ammo) };
     }
 
     /// The SpawnManager's case-6 rearm (`0x006B788F..0x006B78AA`): Ammo from
@@ -122,10 +157,11 @@ impl TechnoAmmo {
         self.current = self.max;
     }
 
-    /// BuildingClass::Update43FE8E..43FEB8 copies the current type's Ammo
-    /// when this count is exactly zero. Its caller owns Hospital/Armory gates.
+    /// BuildingClass::Update43FE8E..43FEB8 and Infantry fear5200E1..520105
+    /// copy the current type's Ammo when this count is exactly zero. Each
+    /// caller owns its Hospital/Armory or fear-expiry/IsArmed gates.
     pub(crate) fn refill_empty_from_type(&mut self, type_ammo: i32) {
-        if self.current == 0 {
+        if self.is_empty() {
             self.current = type_ammo;
         }
     }
@@ -154,7 +190,7 @@ impl TechnoAmmo {
     }
 
     /// The `+0x6CC` writers and PointerExpired's clear.
-    pub(crate) fn set_dock(&mut self, dock: Option<u64>) {
+    pub(crate) fn set_dock(&mut self, dock: Option<u64>, _: crate::sim::game_entity::NameNote) {
         self.dock = dock;
     }
 
@@ -181,7 +217,7 @@ impl TechnoAmmo {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_a_b))]
 mod tests {
     use super::*;
 

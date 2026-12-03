@@ -1,5 +1,9 @@
 //! Two executed native histories plus one ordinary Bullet/HP/scan chain.
 use crate::rules::ruleset::{CountryDifficultyBiases, RuleSet};
+use crate::sim::game_entity::attach_effect::receiver::limbo_ares_attach_effects;
+use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
+use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{
     combat::{ScanMission, TargetKind, world_fire::FireVisit},
     components::DriveCoord,
@@ -28,7 +32,7 @@ fn scene(discard: bool, veteran: bool) -> (Simulation, RuleSet, u64, u64, u64) {
     ));
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let firer = sim
         .spawn_object("FIRER", "Russians", 10, 10, 0, &rules)
         .unwrap();
@@ -48,7 +52,7 @@ fn scene(discard: bool, veteran: bool) -> (Simulation, RuleSet, u64, u64, u64) {
         HouseDifficulty::Normal,
         &general,
         CountryDifficultyBiases::default(),
-        false,
+        crate::rules::rule_policy::RulePolicy::stock_campaign(),
         0,
         0,
     );
@@ -90,7 +94,7 @@ fn shoot(sim: &mut Simulation, rules: &RuleSet, firer: u64, target: u64, weapon_
         },
         rules,
         None,
-        FrameEffects::empty(),
+        &mut FrameEffects::empty(),
     );
     let ids: Vec<_> = sim
         .projectiles
@@ -123,6 +127,7 @@ fn firepower_crate(sim: &mut Simulation, rules: &RuleSet, firer: u64) -> bool {
 
 #[test]
 fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/rules_oracle/ares_attach_firepower.json",
     ))
@@ -146,7 +151,9 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
         // the native fixture's ordinary Unit type has no weapon installed.
         assert_eq!(
             crate::sim::crates::multiplayer_eligible_slot(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
                 &rules,
                 dummy,
                 crate::rules::terrain_rules::LandType::Clear.as_index(),
@@ -165,16 +172,96 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                 "ordered_second_factor" | "cumulative_third_entry" => {
                     hit(&mut sim, &rules, firer, emitter, "FACTOR_B")
                 }
-                "tick_1" => sim.update_ares_attach_effects(firer, &rules),
+                "tick_1" => update_ares_attach_effects(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    firer,
+                    &rules,
+                ),
                 "four_visits_expire" | "four_visits_expire_first" => {
                     for _ in 0..4 {
-                        sim.update_ares_attach_effects(firer, &rules);
+                        update_ares_attach_effects(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &sim.building_upgrade_art_names,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.fog,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            &mut sim.expiry_listeners,
+                            &mut sim.map.resolved_terrain,
+                            &sim.map.shared_cell_dummy,
+                            &mut sim.map.overlay_grid,
+                            &mut sim.map.smudge_grid,
+                            &mut sim.dirty_cells,
+                            &sim.power_states,
+                            &mut sim.alpha_shapes,
+                            firer,
+                            &rules,
+                        );
                     }
                 }
-                "discard_removes_second_and_third" => sim.limbo_ares_attach_effects(firer, &rules),
+                "discard_removes_second_and_third" => limbo_ares_attach_effects(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    firer,
+                    &rules,
+                ),
                 "crate_during_effect" | "duplicate_crate_rejected" | "crate_before_effect" => {
                     let slot = crate::sim::crates::multiplayer_eligible_slot(
-                        &sim,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.houses,
                         &rules,
                         firer,
                         crate::rules::terrain_rules::LandType::Clear.as_index(),
@@ -198,18 +285,20 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
             );
             let actor = sim.entities().get(firer).unwrap();
             assert_eq!(
-                actor.crate_multipliers.crate_firepower(),
+                actor.seldom.crate_multipliers.crate_firepower(),
                 bits(&step["base_bits_le"]),
                 "{action}"
             );
             assert_eq!(
-                actor.crate_multipliers.firepower(),
+                actor.firepower_multiplier(),
                 bits(&step["derived_bits_le"]),
                 "{action}"
             );
             assert_eq!(
                 serde_json::json!(
                     actor
+                        .seldom
+                        .ares
                         .attach_effects
                         .entries
                         .iter()
@@ -219,11 +308,26 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                 step["effects"]["remaining"],
                 "{action}"
             );
-            sim.validate_attached_stats_after_restore(&rules).unwrap();
+            validate_attached_stats_after_restore(
+                &sim.substrate.entities,
+                &sim.substrate.pending_delete,
+                &sim.interner,
+                &rules,
+            )
+            .unwrap();
             let negative = action == "negative_damage_bypasses_factor";
             let weapon = rules.weapon(if negative { "HEAL" } else { "GUN" }).unwrap();
             assert_eq!(
-                crate::sim::combat::estimated_damage_on(&sim, &rules, firer, dummy, weapon),
+                crate::sim::combat::estimated_damage_on(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &rules,
+                    firer,
+                    dummy,
+                    weapon
+                ),
                 step["combat"]["estimated_damage"].as_i64().unwrap() as i32,
                 "{action}"
             );
@@ -239,29 +343,35 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
 
 #[test]
 fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (mut sim, rules, firer, emitter, dummy) = scene(true, false);
     let parent = shoot(&mut sim, &rules, emitter, firer, 0);
-    sim.object_ai_visit_one(parent, Some(&rules), ObjectAiCtx::default());
+    sim.object_ai_visit_one(parent, Some(&rules), &mut ObjectAiCtx::default());
     assert_eq!(
         sim.entities()
             .get(firer)
             .unwrap()
+            .seldom
+            .ares
             .attach_effects
             .entries
             .len(),
         1
     );
     // Remove the producer from Logic without deleting the real attachment.
-    sim.techno_limbo_with_rules(emitter, &rules, None);
+    sim.techno_limbo_with_rules(emitter, &rules);
     let estimate = crate::sim::combat::estimated_damage_on(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
         &rules,
         firer,
         dummy,
         rules.weapon("GUN").unwrap(),
     );
     assert_eq!(estimate, 25, "first-hit native damage/estimate golden");
-    sim.assign_target_represented(firer, None, &rules, None, FrameEffects::empty())
+    sim.assign_target_represented(firer, None, &rules, &mut FrameEffects::empty())
         .unwrap();
     let estimated_before = sim.entities().get(dummy).unwrap().estimated_health.get();
     assert!(crate::sim::world::retaliate_and_scan(
@@ -269,7 +379,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
         firer,
         &rules,
         ScanMission::Guard,
-        ObjectAiCtx::default(),
+        &mut ObjectAiCtx::default(),
         None
     ));
     assert_eq!(
@@ -282,7 +392,7 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
         sim.projectiles.get(bullet).unwrap().payload().base_damage,
         estimate
     );
-    sim.object_ai_visit_one(bullet, Some(&rules), ObjectAiCtx::default());
+    sim.object_ai_visit_one(bullet, Some(&rules), &mut ObjectAiCtx::default());
     assert_eq!(
         sim.entities().get(dummy).unwrap().health.current(),
         hp - estimate
@@ -292,12 +402,21 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
         .unwrap()
         .sim;
     loaded.restore_after_snapshot_load().unwrap();
-    loaded
-        .validate_attached_stats_after_restore(&rules)
-        .unwrap();
+    validate_attached_stats_after_restore(
+        &loaded.substrate.entities,
+        &loaded.substrate.pending_delete,
+        &loaded.interner,
+        &rules,
+    )
+    .unwrap();
     assert_eq!(
-        loaded.entities().get(firer).unwrap().crate_multipliers,
-        sim.entities().get(firer).unwrap().crate_multipliers
+        loaded
+            .entities()
+            .get(firer)
+            .unwrap()
+            .seldom
+            .crate_multipliers,
+        sim.entities().get(firer).unwrap().seldom.crate_multipliers
     );
     let hash = loaded.state_hash();
     loaded
@@ -305,19 +424,51 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
         .entities
         .get_mut(firer)
         .unwrap()
-        .crate_multipliers
         .set_attached_firepower(NativeF64Bits::ONE);
     assert_ne!(loaded.state_hash(), hash);
     assert!(
-        loaded
-            .validate_attached_stats_after_restore(&rules)
-            .is_err()
+        validate_attached_stats_after_restore(
+            &loaded.substrate.entities,
+            &loaded.substrate.pending_delete,
+            &loaded.interner,
+            &rules
+        )
+        .is_err()
     );
     assert!(firepower_crate(&mut sim, &rules, firer));
-    sim.limbo_ares_attach_effects(firer, &rules);
+    limbo_ares_attach_effects(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        firer,
+        &rules,
+    );
     assert_eq!(
         crate::sim::combat::estimated_damage_on(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
             &rules,
             firer,
             dummy,
@@ -328,17 +479,40 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
     );
     hit(&mut sim, &rules, firer, emitter, "FACTOR_A");
     for _ in 0..4 {
-        sim.update_ares_attach_effects(firer, &rules);
+        update_ares_attach_effects(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            firer,
+            &rules,
+        );
     }
     assert_eq!(
+        sim.entities().get(firer).unwrap().firepower_multiplier(),
         sim.entities()
             .get(firer)
             .unwrap()
-            .crate_multipliers
-            .firepower(),
-        sim.entities()
-            .get(firer)
-            .unwrap()
+            .seldom
             .crate_multipliers
             .crate_firepower()
     );

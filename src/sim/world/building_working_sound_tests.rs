@@ -10,6 +10,10 @@ use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundRegistry;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::looping_sound_owner_coord;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 const TICK_MS: u32 = 67;
 
@@ -22,7 +26,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
 
     use crate::sim::anim_class::AnimWorldCoord;
     use crate::sim::command::Command;
-    use crate::sim::world::{FrameEffects, SoundBoundary, TickLane};
+    use crate::sim::world::{ClientWorld, FrameEffects, SoundBoundary, TickLane};
 
     struct Heard {
         owner: u64,
@@ -30,7 +34,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
         calls: RefCell<Vec<(&'static str, Option<AnimWorldCoord>)>>,
     }
     impl SoundBoundary for Heard {
-        fn consume(&self, _: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, _: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 let kind = match event {
                     SimSoundEvent::ObjectSoundDetached { owner } if *owner == self.owner => {
@@ -38,7 +42,9 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
                     }
                     SimSoundEvent::AnimationStarted {
                         anim_id, sound_id, ..
-                    } if *anim_id == self.owner && sound_id == "PowerOn" => "PowerOn",
+                    } if *anim_id == self.owner && sound_id.name_in(rules) == "PowerOn" => {
+                        "PowerOn"
+                    }
                     SimSoundEvent::ObjectSoundReleased { owner } if *owner == self.owner => {
                         "release"
                     }
@@ -51,7 +57,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
         fn delivered(&self) -> usize {
             self.delivered.get()
         }
-        fn update_looping_sound(&self, _: &Simulation, owner: u64, world: AnimWorldCoord) {
+        fn update_looping_sound(&mut self, _: ClientWorld<'_>, owner: u64, world: AnimWorldCoord) {
             if owner == self.owner {
                 self.calls.borrow_mut().push(("position", Some(world)));
             }
@@ -77,8 +83,8 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x43fc34);
     assert!(sim.session.apply_in_game_speed(4));
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.spawn_object("GAPOWR", "Americans", 4, 4, 0, &rules)
         .unwrap();
     sim.spawn_object("NAPOWR", "Russians", 24, 24, 0, &rules)
@@ -89,7 +95,7 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
     let tanya = sim
         .spawn_object("TANY", "Americans", 7, 10, 0, &rules)
         .unwrap();
-    let heard = Heard {
+    let mut heard = Heard {
         owner: working_sound_owner(patriot),
         delivered: Cell::new(0),
         calls: RefCell::default(),
@@ -101,13 +107,12 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
             .advance_app_frame(
                 &[],
                 &rules,
-                None,
                 64,
                 TickLane::Ordinary,
-                FrameEffects::for_sound(&heard),
+                &mut FrameEffects::for_sound(&mut heard),
             )
             .unwrap();
-        heard.consume(&sim, &rules, &output.sound_events);
+        heard.consume(sim.client_world(), &rules, &output.sound_events);
         heard
             .calls
             .borrow()
@@ -138,19 +143,18 @@ fn retail_patriot_updates_its_working_sound_before_c4_destructor_release() {
             .advance_app_frame(
                 &[],
                 &rules,
-                None,
                 64,
                 TickLane::Ordinary,
-                FrameEffects::for_sound(&heard),
+                &mut FrameEffects::for_sound(&mut heard),
             )
             .unwrap();
         // Destructors publish the undelivered suffix after their owner is
         // removed; consume it at the same boundary as the app.
-        heard.consume(&sim, &rules, &output.sound_events);
+        heard.consume(sim.client_world(), &rules, &output.sound_events);
         planted |= sim
             .entities()
             .get(patriot)
-            .is_some_and(|entity| entity.pending_c4_detonation.pending().is_some());
+            .is_some_and(|entity| entity.building.pending_c4_detonation.pending().is_some());
         heard
             .calls
             .borrow()
@@ -205,7 +209,17 @@ fn world(size: u16) -> Simulation {
     let mut sim = Simulation::new();
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(size));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        test_flat_ground_grid(size),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -226,7 +240,7 @@ fn scene(rules: &RuleSet, type_name: &str) -> (Simulation, u64, u64) {
 }
 
 /// The ordered effects this building's `+0x6B4` handle received.
-fn working_events(sim: &Simulation, id: u64) -> Vec<String> {
+fn working_events(rules: &RuleSet, sim: &Simulation, id: u64) -> Vec<String> {
     let owner = working_sound_owner(id);
     sim.sound_events
         .iter()
@@ -236,7 +250,7 @@ fn working_events(sim: &Simulation, id: u64) -> Vec<String> {
             }
             SimSoundEvent::AnimationStarted {
                 anim_id, sound_id, ..
-            } if *anim_id == owner => Some(format!("start {sound_id}")),
+            } if *anim_id == owner => Some(format!("start {}", sound_id.name_in(rules))),
             SimSoundEvent::ObjectSoundReleased { owner: held } if *held == owner => {
                 Some("release".to_string())
             }
@@ -254,7 +268,7 @@ fn tick(sim: &mut Simulation, rules: &RuleSet) {
 fn next_edge(sim: &mut Simulation, rules: &RuleSet, id: u64, frames: usize) -> Vec<String> {
     for _ in 0..frames {
         tick(sim, rules);
-        let events = working_events(sim, id);
+        let events = working_events(&rules, sim, id);
         if !events.is_empty() {
             return events;
         }
@@ -285,18 +299,25 @@ fn limbo_keeps_the_handle_and_the_destructor_releases_it() {
     sim.sound_events.clear_for_test();
     sim.uninit_with_rules(id, &rules);
     assert!(
-        working_events(&sim, id).is_empty(),
+        working_events(&rules, &sim, id).is_empty(),
         "Limbo leaves +0x6B4 alone"
     );
     sim.process_pending_delete_with(
         &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
         1,
         sim.session.started(),
     );
-    assert_eq!(working_events(&sim, id), ["release"]);
-    assert_eq!(sim.looping_sound_owner_coord(working_sound_owner(id)), None);
+    assert_eq!(working_events(&rules, &sim, id), ["release"]);
+    assert_eq!(
+        looping_sound_owner_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.map.resolved_terrain.as_ref(),
+            working_sound_owner(id)
+        ),
+        None
+    );
 }
 
 /// Retail `[NASAM]` (Patriot) through the production rules owner, powered by

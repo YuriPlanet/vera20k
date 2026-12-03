@@ -42,7 +42,18 @@
 use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::cheat_flags;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::trainer_available;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::trainer_owner;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::trainer_power_forced;
+#[cfg(feature = "debug-tools")]
+use crate::sim::cheats::trainer_unavailable_reason;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::path_batch::path_batch_stats;
 use crate::sim::production::PRODUCTION_STEPS;
 use crate::sim::world::Simulation;
 
@@ -73,7 +84,15 @@ use crate::sim::world::Simulation;
 /// v29: `session` — which match a stream belongs to: map name, `GameMode`, the
 /// game speed the pacer uses, the local player and its accepted result, and the
 /// running binary's version stamp.
-pub const TELEMETRY_SCHEMA_VERSION: u32 = 29;
+/// v30: `network` — an online relay match's backlog, catch-up state, skipped
+/// draws and relay slowdown.
+/// v31: `render` splits the old catch-all `other_ms` into combat lights, effect
+/// lines, draw calls and handing the frame to the driver; `other_ms` keeps the
+/// remainder.
+/// v32: `profile.phases_ms` splits the object pass into unit AI, pathfinding,
+/// targeting, movement, firing, buildings, bullets and effects, and drops four
+/// slots no step ever filled.
+pub const TELEMETRY_SCHEMA_VERSION: u32 = 32;
 
 /// One house row of a [`ReportPoint`]: just what the report's party table and
 /// pie captions read.
@@ -142,7 +161,7 @@ pub const TELEMETRY_MAX_BASE_PLAN: usize = 32;
 /// Byte limit, shortened only at UTF-8 character boundaries.
 pub const TELEMETRY_MAX_NAME_BYTES: usize = 64;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 #[path = "telemetry_tests.rs"]
 mod tests;
 
@@ -288,6 +307,19 @@ pub struct TerrainGrid {
     /// carries no raised deck, which includes low, ground-level bridges). The
     /// dashboard lifts those cells' tops by this much and draws their sides.
     pub deck_rises: String,
+}
+
+/// An online relay match's delivery state, measured by the app.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NetworkSample {
+    /// Frames the relay has sealed past the local simulation.
+    pub backlog_frames: u32,
+    /// The playout pacer is running buffered frames to catch up.
+    pub catching_up: bool,
+    /// Draws skipped while catching up, this match.
+    pub skipped_draws: u64,
+    /// The relay seals slower than the match's own rate for a slow player.
+    pub relay_slowed: bool,
 }
 
 /// Frame-timing sample, filled by the app layer (the simulation never
@@ -480,7 +512,15 @@ pub struct RenderTimingReport {
     pub sidebar_ms: f32,
     /// Phase 6 — instance upload to the GPU buffer pool.
     pub upload_ms: f32,
-    /// Prep before phase 1 and everything after phase 6.
+    /// Combat lights and spotlights.
+    pub lights_ms: f32,
+    /// Effect lines and rings, and ion blasts.
+    pub effects_ms: f32,
+    /// Phase 7 — recording the render passes.
+    pub draw_calls_ms: f32,
+    /// Encoding, submitting and presenting the frame.
+    pub handoff_ms: f32,
+    /// Prep before phase 1 and between the lights and the effects.
     pub other_ms: f32,
 }
 
@@ -672,6 +712,8 @@ pub struct TelemetrySnapshot {
     pub render: Option<RenderTimingReport>,
     /// App-filled log records since the previous snapshot.
     pub logs: Option<LogBatch>,
+    /// App-filled online relay match delivery state; `None` otherwise.
+    pub network: Option<NetworkSample>,
     #[cfg(feature = "debug-tools")]
     pub debug_tools: DebugToolsReport,
 }
@@ -894,35 +936,45 @@ impl Simulation {
             debug: None,
             process: None,
             profile: self.frame_profile().report(),
-            path_batch: self.path_batch_stats(),
+            path_batch: path_batch_stats(self.path_batch.as_ref()),
             history: None,
             report_points: None,
             report_point: None,
             render: None,
             logs: None,
+            network: None,
             #[cfg(feature = "debug-tools")]
             debug_tools: {
-                let flags = self.cheat_flags();
+                let flags = cheat_flags(&self.debug_tools);
                 DebugToolsReport {
-                    enabled: self.trainer_available(),
-                    unavailable_reason: self.trainer_unavailable_reason().map(str::to_owned),
+                    enabled: trainer_available(&self.session, &self.debug_tools, &self.houses),
+                    unavailable_reason: trainer_unavailable_reason(
+                        &self.session,
+                        &self.debug_tools,
+                        &self.houses,
+                    )
+                    .map(str::to_owned),
                     session: None,
-                    cheats: self.trainer_available().then(|| CheatReport {
-                        infinite_money: flags.infinite_money,
-                        money_target: flags.money_target,
-                        infinite_power: flags.infinite_power,
-                        instant_build: flags.instant_build,
-                        invincible: flags.invincible,
-                        damage_scale: flags.damage_scale,
-                        reveal_map: flags.reveal_map,
-                        tech_all: flags.tech_all,
-                        tech_boost: flags.tech_boost,
-                        build_anywhere: flags.build_anywhere,
-                        owner: self
-                            .trainer_owner()
-                            .map(|owner| bounded_name(self.interner.resolve(owner))),
-                        power_forced: self.trainer_power_forced(),
-                    }),
+                    cheats: trainer_available(&self.session, &self.debug_tools, &self.houses).then(
+                        || CheatReport {
+                            infinite_money: flags.infinite_money,
+                            money_target: flags.money_target,
+                            infinite_power: flags.infinite_power,
+                            instant_build: flags.instant_build,
+                            invincible: flags.invincible,
+                            damage_scale: flags.damage_scale,
+                            reveal_map: flags.reveal_map,
+                            tech_all: flags.tech_all,
+                            tech_boost: flags.tech_boost,
+                            build_anywhere: flags.build_anywhere,
+                            owner: trainer_owner(&self.debug_tools)
+                                .map(|owner| bounded_name(self.interner.resolve(owner))),
+                            power_forced: trainer_power_forced(
+                                &self.debug_tools,
+                                &self.power_states,
+                            ),
+                        },
+                    ),
                 }
             },
         }
@@ -971,7 +1023,7 @@ impl Simulation {
             timing: None,
             profile: self.frame_profile().report(),
             render: None,
-            path_batch: self.path_batch_stats(),
+            path_batch: path_batch_stats(self.path_batch.as_ref()),
         }
     }
 }

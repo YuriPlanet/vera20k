@@ -22,14 +22,20 @@
 //! same way).
 //!
 
-use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::CellRef;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
-use crate::sim::world::FrameEffects;
-use crate::sim::world::Simulation;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::rng::SimRng;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::WorldMap;
+use crate::sim::world::aircraft_edge_cell;
+use crate::sim::world::aircraft_house_waypoint_edge;
 use crate::sim::world::edge_cell::Edge;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_a_b))]
 #[path = "retreat_mission_tests.rs"]
 mod tests;
 
@@ -74,14 +80,20 @@ fn retreat_visit(
 }
 
 /// One visit of aircraft `id`: `AircraftClass::Mission_Retreat`
-/// (`0x00415A50`), which reads the NavCom (`+0x5A4`) first.
+/// (`0x00415A50`), which reads the NavCom (`+0x5A4`) first. Its
+/// Assign_Destination is its last act
+/// ([`CallFollowUp::AircraftDestination`]), which the caller applies right
+/// after the visit.
 pub(super) fn retreat(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    rng: &mut SimRng,
+    houses: &Houses,
+    map: &WorldMap,
     id: u64,
-    rules: &RuleSet,
-    frame_effects: FrameEffects<'_>,
 ) -> i32 {
-    let entity = sim.substrate.entities.get(id).expect("aircraft dispatch");
+    let entity = entities.get(id).expect("aircraft dispatch");
     let nav_com = match entity.navigation.nav_com() {
         None => RetreatNavCom::None,
         Some(nav_com) => {
@@ -89,7 +101,7 @@ pub(super) fn retreat(
             // cell no NavCom is.
             let here = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
             let own = crate::sim::cell_rect::get_cellclass_fallback_leptons(
-                sim.resolved_terrain.as_ref(),
+                map.resolved_terrain.as_ref(),
                 here.x,
                 here.y,
             );
@@ -103,9 +115,8 @@ pub(super) fn retreat(
             }
         }
     };
-    let waypoint_edge = sim.aircraft_house_waypoint_edge(id);
-    let house_edge = sim
-        .houses
+    let waypoint_edge = aircraft_house_waypoint_edge(entities, houses, id);
+    let house_edge = houses
         .get(&entity.owner())
         .map_or(-1, |house| house.authored_edge());
     retreat_visit(
@@ -113,32 +124,38 @@ pub(super) fn retreat(
         house_edge,
         waypoint_edge,
         &mut WorldRetreat {
-            sim,
+            playfield_bounds,
+            call_follow_ups,
+            rng,
+            map,
             id,
-            rules,
-            frame_effects,
         },
     )
 }
 
 struct WorldRetreat<'a> {
-    sim: &'a mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    call_follow_ups: &'a mut CallFollowUps,
+    rng: &'a mut SimRng,
+    map: &'a WorldMap,
     id: u64,
-    rules: &'a RuleSet,
-    frame_effects: FrameEffects<'a>,
 }
 
 impl RetreatHost for WorldRetreat<'_> {
     fn edge_cell(&mut self, edge: Edge) -> Option<(u16, u16)> {
-        self.sim.aircraft_edge_cell(edge)
+        aircraft_edge_cell(
+            self.playfield_bounds,
+            self.rng,
+            self.map.resolved_terrain.as_ref(),
+            edge,
+        )
     }
 
     fn assign_destination(&mut self, cell: Option<(u16, u16)>) {
-        self.sim.assign_aircraft_destination(
-            self.id,
-            cell.map(|(rx, ry)| NavTargetRef::cell(rx, ry)),
-            self.rules,
-            self.frame_effects,
-        );
+        self.call_follow_ups
+            .push(CallFollowUp::AircraftDestination {
+                id: self.id,
+                target: cell.map(|(rx, ry)| NavTargetRef::cell(rx, ry)),
+            });
     }
 }

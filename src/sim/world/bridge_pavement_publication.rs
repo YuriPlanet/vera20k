@@ -29,6 +29,7 @@ impl PavementHost for LivePavement<'_, '_> {
     fn write_flags(&mut self, cell: Cell, flags: u32) {
         self.live
             .sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()

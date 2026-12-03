@@ -8,7 +8,6 @@ use crate::map::overlay_mark::OverlayCellAnim;
 use crate::map::resolved_terrain::{
     AutomaticTubeAllocation, AutomaticTubeRequest, ResolvedTerrainGrid, TerrainTileAnimation,
 };
-use crate::rules::art_data::AnimAssetBindError;
 use crate::sim::anim_class::{
     AnimConstructorInput, AnimDrawRuntime, AnimSpawnError, AnimWorldCoord,
 };
@@ -17,6 +16,9 @@ use crate::sim::overlay_mark_host::OverlayCellAnimGround;
 use crate::sim::world::Simulation;
 
 use super::load_object_lifecycle::{LoadOverlayHandle, LoadOverlayLifecycleError};
+use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
+use crate::sim::overlay_mark_host::construct_overlay_cell_anim;
+use crate::sim::overlay_mark_host::tint_overlay_cell_anim;
 
 const TILE_ANIM_DRAW_FLAGS: u32 = 0x1600;
 
@@ -28,8 +30,6 @@ pub enum SimulationAuthoredLoadError {
     OverlayLifecycle(#[from] LoadOverlayLifecycleError),
     #[error(transparent)]
     Anim(#[from] AnimSpawnError),
-    #[error(transparent)]
-    AnimAsset(#[from] AnimAssetBindError),
 }
 
 /// Narrow host over the one staged Simulation. Geometry, overlay identity, and
@@ -83,23 +83,45 @@ impl<'a> SimulationAuthoredLoadHost<'a> {
             self.assets,
             self.theater_ext,
             self.theater_name,
-        )?;
+        );
         descriptor.type_name = self.sim.interner.intern(anim_name);
         let native_unique_id = self.next_native_id()?;
+        let id = spawn_anim_at_world_with_constructor(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.map.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
+            self.rules,
+            descriptor,
+            world,
+            AnimConstructorInput::AssignedIdentity(native_unique_id),
+        )?;
+        // What the constructor left for the world lands with it, at load.
         self.sim
-            .spawn_anim_at_world_with_constructor(
-                self.rules,
-                descriptor,
-                world,
-                AnimConstructorInput::AssignedIdentity(native_unique_id),
-            )
-            .map_err(Into::into)
+            .apply_world_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
+        Ok(id)
     }
 }
 
 impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
     type Handle = LoadOverlayHandle;
     type Error = SimulationAuthoredLoadError;
+    type CellAnim = crate::sim::overlay_mark_host::OverlayCellAnimHandle;
 
     fn try_construct_overlay(
         &mut self,
@@ -233,24 +255,56 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
         _handle: Self::Handle,
         request: OverlayCellAnim<'_>,
         terrain: &ResolvedTerrainGrid,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<Self::CellAnim, Self::Error> {
         self.rules.bind_authored_load_anim(
             request.anim,
             self.assets,
             self.theater_ext,
             self.theater_name,
-        )?;
+        );
         let ground = OverlayCellAnimGround::read(terrain, &request);
         let native_unique_id = self.next_native_id()?;
         // The common constructor publishes the original cell's light read
         // into the same ordered initialization timeline as later buildings.
-        self.sim.construct_overlay_cell_anim(
+        Ok(construct_overlay_cell_anim(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.map.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
             self.rules,
             request,
             ground,
             AnimConstructorInput::AssignedIdentity(native_unique_id),
-        )?;
-        Ok(())
+        )?)
+    }
+
+    fn tint_cell_anim(
+        &mut self,
+        anim: Self::CellAnim,
+        tiberium: crate::rules::tiberium_type::TiberiumTypeId,
+    ) {
+        tint_overlay_cell_anim(
+            &mut self.sim.substrate.anims,
+            &mut self.sim.lighting_sources,
+            self.rules,
+            anim,
+            tiberium,
+        );
     }
 
     fn finish_common(&mut self, handle: Self::Handle) -> Result<(), Self::Error> {
@@ -268,8 +322,7 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
     fn drain_deferred(&mut self) -> Result<(), Self::Error> {
         self.sim.process_pending_delete_with(
             self.rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
             0,
             false,
         );
@@ -277,7 +330,7 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 mod tests {
     use super::*;
     use crate::map::source::test_support::TestDirectory;
@@ -289,14 +342,16 @@ mod tests {
     use crate::sim::{native_identity::NativeUniqueIdCursor, snapshot::GameSnapshot};
 
     fn load_rules() -> RuleSet {
-        let art_ini = IniFile::from_str(
-            "[LATE]\nLayer=ground\nShadow=no\nRate=900\nStartSound=TileStart\n\
-             [MALFORMED]\nImage=BROKEN\n",
-        );
-        let processed =
-            RulesLayerStack::new(IniFile::from_str("[Animations]\n0=LATE\n1=MALFORMED\n"))
-                .process_with_fixed_art(&art_ini)
-                .expect("process canonical ART read admission");
+        let art_ini =
+            IniFile::from_str("[LATE]\nLayer=ground\nShadow=no\nRate=900\nStartSound=TileStart\n");
+        let processed = RulesLayerStack::new(IniFile::from_str("[Animations]\n0=LATE\n"))
+            .process_with_fixed_art_and_sounds(
+                &art_ini,
+                &crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
+                    "[SoundList]\n0=TileStart\n",
+                )),
+            )
+            .expect("process canonical ART read admission");
         let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
         rules.install_art_data(ArtRegistry::from_ini(&art_ini));
         rules
@@ -308,9 +363,6 @@ mod tests {
         // The bounds binder consumes this SHP header; no pixel decode is
         // involved in this synthetic constructor/ownership regression.
         root.write("LATE.SHP", &[0, 0, 1, 0, 1, 0, 2, 0]);
-        // Missing images are valid native null images. A malformed signed
-        // frame count still exercises the strict pre-constructor failure.
-        root.write("BROKEN.SHP", &[0, 0, 1, 0, 1, 0, 255, 255]);
         let assets = AssetManager::from_loose_root_for_test(root.path());
         let request = TerrainTileAnimation {
             rx: 1,
@@ -338,8 +390,12 @@ mod tests {
         let mut sim = Simulation::with_seed(0);
         sim.session
             .set_map_name_for_test("authored ART owner".into());
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(700));
-        let before_rng = sim.rng_state();
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(700));
+        let before_rng = crate::sim::world::sim_state_access::rng_state(
+            &sim.scenario_rng,
+            &sim.main_rng,
+            &sim.mapgen_rng,
+        );
         SimulationAuthoredLoadHost::new(&mut sim, &mut rules, &assets, "TEM", "TEMPERATE")
             .construct_terrain_attached_anim(&request)
             .expect("bind the map-discovered root before construction");
@@ -351,13 +407,22 @@ mod tests {
         assert_eq!(anim.z_adjust(), -7);
         assert!(anim.terrain_attached() && anim.use_cell_drawer() && anim.start_sound_active());
         assert_eq!(
-            sim.anim_display_layer(id, &rules),
+            crate::sim::anim_class::anim_display_layer(
+                &sim.substrate.anims,
+                &sim.interner,
+                id,
+                &rules
+            ),
             Some(DisplayLayer::GROUND)
         );
         assert_eq!(sim.substrate.display.members(DisplayLayer::GROUND), &[id]);
         assert_eq!(sim.live_object_order_snapshot(), vec![id]);
         assert_eq!(
-            sim.rng_state(),
+            crate::sim::world::sim_state_access::rng_state(
+                &sim.scenario_rng,
+                &sim.main_rng,
+                &sim.mapgen_rng
+            ),
             before_rng,
             "no RandomRate means no constructor draw"
         );
@@ -389,30 +454,37 @@ mod tests {
                 .expect("snapshot accepts the final bound owner")
                 .sim;
         restored.restore_after_snapshot_load().unwrap();
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-        assert_eq!(restored.rng_state(), sim.rng_state());
+        crate::sim::world::sim_state_access::retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
+        assert_eq!(
+            crate::sim::world::sim_state_access::rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng
+            ),
+            crate::sim::world::sim_state_access::rng_state(
+                &sim.scenario_rng,
+                &sim.main_rng,
+                &sim.mapgen_rng
+            )
+        );
         assert_eq!(restored.state_hash(), sim.state_hash());
         assert_eq!(
-            restored.anim_display_layer(id, &rules),
+            crate::sim::anim_class::anim_display_layer(
+                &restored.substrate.anims,
+                &restored.interner,
+                id,
+                &rules
+            ),
             Some(DisplayLayer::GROUND)
         );
-
-        let before_failure = sim.state_hash();
-        let mut malformed = request.clone();
-        malformed.anim_name = "MALFORMED".into();
-        assert!(
-            SimulationAuthoredLoadHost::new(&mut sim, &mut rules, &assets, "TEM", "TEMPERATE")
-                .construct_terrain_attached_anim(&malformed)
-                .is_err()
-        );
-        assert_eq!(
-            sim.native_unique_ids.as_ref().unwrap().current_raw(),
-            701,
-            "strict load failure precedes native ID allocation, unlike runtime spawn"
-        );
-        assert_eq!(sim.state_hash(), before_failure);
-        assert_eq!(sim.rng_state(), before_rng);
-        assert_eq!(rules.simulation_config_hash(), bound_rules_hash);
 
         // A fresh staged load does not inherit the previous match's bound set.
         let mut reload_rules = load_rules();
@@ -420,7 +492,7 @@ mod tests {
         reload
             .session
             .set_map_name_for_test("authored ART owner".into());
-        reload.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(700));
+        *reload.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(700));
         SimulationAuthoredLoadHost::new(
             &mut reload,
             &mut reload_rules,

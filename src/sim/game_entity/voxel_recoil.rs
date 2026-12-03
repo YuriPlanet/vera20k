@@ -76,7 +76,7 @@ impl Recoil {
     }
 }
 
-/// Allocated only for types enabling TurretRecoil. The two native components
+/// Stored inline only for types enabling TurretRecoil. The two native components
 /// have one entity-owned lifetime; despawning the entity drops them together.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct VoxelRecoil {
@@ -85,10 +85,8 @@ pub(super) struct VoxelRecoil {
 
 impl GameEntity {
     pub(crate) fn initialize_voxel_recoil(&mut self, config: RecoilConfig) {
-        self.voxel_recoil = config.enabled().then(|| {
-            Box::new(VoxelRecoil {
-                parts: config.controls().map(Recoil::new),
-            })
+        self.voxel_recoil = config.enabled().then(|| VoxelRecoil {
+            parts: config.controls().map(Recoil::new),
         });
     }
 
@@ -98,6 +96,14 @@ impl GameEntity {
                 part.fire();
             }
         }
+    }
+
+    /// Whether [`Self::update_voxel_recoil`] moves a part: one is recoiling.
+    /// A part at rest (state 0) keeps its values.
+    pub(crate) fn voxel_recoil_moves(&self) -> bool {
+        self.voxel_recoil
+            .as_ref()
+            .is_some_and(|recoil| recoil.parts.iter().any(|part| part.state != 0))
     }
 
     pub(crate) fn update_voxel_recoil(&mut self) {
@@ -121,6 +127,6 @@ impl GameEntity {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_c_g))]
 #[path = "voxel_recoil_tests.rs"]
 mod tests;

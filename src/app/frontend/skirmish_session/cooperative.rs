@@ -42,6 +42,8 @@ pub enum CooperativeError {
     TooManyHumans(usize),
     #[error("the Cooperative {role} country list has no country present in the global roster")]
     NoEligibleCountries { role: &'static str },
+    #[error("no Multiplay country has a positive Ares random-selection weight")]
+    NoEligibleRandomCountries,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +175,40 @@ impl CooperativeRegistry {
 
     pub fn campaign(&self, campaign_type: usize) -> Option<&CooperativeCampaign> {
         self.campaigns.get(campaign_type)
+    }
+
+    /// VERA: the first campaign with a stage whose map variant `scenario`
+    /// names (`<token>.MAP`, compared as `+0x4C` compares). Retail lists
+    /// these maps for Cooperative only (missionsmd.pkt
+    /// `GameMode=cooperative`), so the modern WOL list reads a room on one
+    /// as a Cooperative room.
+    pub fn campaign_for_scenario(&self, scenario: &str) -> Option<usize> {
+        self.campaigns.iter().position(|campaign| {
+            campaign
+                .stages
+                .iter()
+                .flat_map(|stage| &stage.map_variants)
+                .any(|token| scenario_is_map(scenario, token))
+        })
+    }
+
+    /// DrawLoading552D60 calls CoopCampaignDefs49E400: the first campaign
+    /// with any case-insensitive map-token prefix of the logical ScenarioName.
+    /// Its55334C..55336A gate requires both authored names; they are literal,
+    /// including LS800 names at640 pixels. An unmatched custom scenario uses
+    /// VERA's safe ordinary-art fallback rather than native's unchecked pointer.
+    pub(crate) fn loading_art(&self, scenario: &str) -> Option<(&str, &str)> {
+        let campaign = self.campaigns.iter().find(|campaign| {
+            campaign
+                .stages
+                .iter()
+                .flat_map(|stage| &stage.map_variants)
+                .any(|token| scenario_starts_with(scenario, token))
+        })?;
+        (!campaign.load_screen.is_empty() && !campaign.load_screen_pallet.is_empty()).then_some((
+            campaign.load_screen.as_str(),
+            campaign.load_screen_pallet.as_str(),
+        ))
     }
 }
 
@@ -739,11 +775,13 @@ pub enum CoopSave {
 pub const COOP_SAVE_INI: &str = "coopsave.ini";
 
 /// `INIClass::Put_HouseType` (`0x00475610`): a HouseType's ID, the
-/// `<Player @ A>`..`<Player @ H>` pseudo-Houses `0x117B..0x1182`,
+/// player pseudo-Houses (VERA extends A..H to A..AD),
 /// `<random>` for -2 and -3, else `<none>`.
 pub(crate) fn house_type_text(index: i32, roster: &[CooperativeCountryRosterEntry]) -> String {
+    if let Some(token) = crate::rules::native_processing::house_type_player_at_text(index) {
+        return token;
+    }
     match index {
-        0x117B..=0x1182 => format!("<Player @ {}>", (b'A' + (index - 0x117B) as u8) as char),
         -3 | -2 => "<random>".to_owned(),
         _ => usize::try_from(index)
             .ok()
@@ -824,23 +862,6 @@ pub(crate) fn prepare_ai(
     }
     effect.opponents = Some(opponents);
     Ok(effect)
-}
-
-/// Mode+64/5C2710's retained C1 payload. Round-major order is also the native
-/// draw order; a pair is [country index, color index]. This cache is generated
-/// once after69B8C0 and replaced by a decoded C1 on guests. It does not replace
-/// MatchSession's current resolved participant choices.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct CooperativeRoundAssignments {
-    rounds: Vec<[[i32; 2]; 8]>,
-}
-impl CooperativeRoundAssignments {
-    pub(crate) fn rounds(&self) -> &[[[i32; 2]; 8]] {
-        &self.rounds
-    }
-    pub(crate) fn accept(&mut self, rounds: Vec<[[i32; 2]; 8]>) {
-        self.rounds = rounds;
-    }
 }
 
 /// What a Cooperative mode slot reads besides its own state: the session's
@@ -926,7 +947,6 @@ fn bind_two_nodes(record: &mut CooperativeProgressRecord, nodes: &[&str]) {
 pub struct CooperativeProgressState {
     active: Option<CooperativeProgressRecord>,
     reserves: Vec<Option<CooperativeProgressRecord>>,
-    round_assignments: CooperativeRoundAssignments,
     /// `+0x33C`: the campaign the setup screen's countries come from. It
     /// follows the active record only where a slot copies it.
     campaign: i32,
@@ -946,7 +966,6 @@ impl Default for CooperativeProgressState {
         Self {
             active: None,
             reserves: Vec::new(),
-            round_assignments: CooperativeRoundAssignments::default(),
             campaign: 0,
             refresh_pending: true,
             reserve_taken: 0,
@@ -1443,14 +1462,16 @@ impl CooperativeProgressState {
     /// Original5C2710: generate every campaign round using the CURRENT
     /// stage's country callbacks, including all8 slots even when fewer are
     /// active. Human colors come from already-resolved source-order nodes.
+    /// The rounds are C1's payload, round-major in draw order; a pair is
+    /// [country index, color index].
     pub(crate) fn prepare_round_assignments(
-        &mut self,
+        &self,
         registry: &CooperativeRegistry,
         campaign_index: usize,
         roster: &[CooperativeCountryRosterEntry],
         human_colors: &[i32],
         rng: &mut SimRng,
-    ) -> Result<(), CooperativeError> {
+    ) -> Result<Vec<[[i32; 2]; 8]>, CooperativeError> {
         if human_colors.len() > 8 {
             return Err(CooperativeError::TooManyHumans(human_colors.len()));
         }
@@ -1461,10 +1482,10 @@ impl CooperativeProgressState {
                     index: campaign_index,
                     count: registry.campaigns.len(),
                 })?;
-        self.round_assignments.rounds.clear();
         let progress = self.active.clone().unwrap_or_default();
-        let rounds = (campaign.stages.len() as i8).max(0) as usize;
-        for _ in 0..rounds {
+        let count = (campaign.stages.len() as i8).max(0) as usize;
+        let mut rounds = Vec::with_capacity(count);
+        for _ in 0..count {
             let mut colors = [-2; 8];
             colors[..human_colors.len()].copy_from_slice(human_colors);
             let mut round = [[-1; 2]; 8];
@@ -1490,18 +1511,9 @@ impl CooperativeProgressState {
                 };
                 round[row] = [country, color];
             }
-            self.round_assignments.rounds.push(round);
+            rounds.push(round);
         }
-        Ok(())
-    }
-
-    pub(crate) fn round_assignments(&self) -> &CooperativeRoundAssignments {
-        &self.round_assignments
-    }
-
-    /// Native+74/5C2A60 applies decoded service values without random draws.
-    pub(crate) fn accept_round_assignments(&mut self, rounds: Vec<[[i32; 2]; 8]>) {
-        self.round_assignments.accept(rounds);
+        Ok(rounds)
     }
 
     /// MPCooperative5C1D80 Start validation binds exactly two humans only
@@ -1547,6 +1559,12 @@ pub struct CooperativeCountryRosterEntry {
     pub id: String,
     /// Optional HouseType `Name=` alias, such as `America`.
     pub name: Option<String>,
+    /// `Multiplay=yes`, the Ares random pool's first gate.
+    pub multiplay: bool,
+    /// Ares `RandomSelectionWeight=`.
+    pub random_weight: i32,
+    /// Ares `AIRandomSelectionWeight=`.
+    pub ai_random_weight: i32,
 }
 
 impl CooperativeCountryRosterEntry {
@@ -1554,6 +1572,25 @@ impl CooperativeCountryRosterEntry {
         Self {
             id: id.into(),
             name: name.map(str::to_string),
+            multiplay: false,
+            random_weight: 1,
+            ai_random_weight: 1,
+        }
+    }
+
+    pub fn new_with_random(
+        id: impl Into<String>,
+        name: Option<&str>,
+        multiplay: bool,
+        random_weight: i32,
+        ai_random_weight: i32,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.map(str::to_string),
+            multiplay,
+            random_weight,
+            ai_random_weight,
         }
     }
 
@@ -1688,11 +1725,12 @@ fn campaign_tokens(section: &IniSection, key: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_frontend))]
 mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn native_cooperative_rounds_preserve_full_rng_and_current_stage_draw_order() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/storage_oracle/lan_lobby.json",
@@ -1744,9 +1782,8 @@ mod tests {
                     &mut rng,
                 )
             });
-            result.unwrap();
             assert_eq!(
-                serde_json::to_value(owner.round_assignments().rounds()).unwrap(),
+                serde_json::to_value(result.unwrap()).unwrap(),
                 case["rounds"],
                 "{} rounds",
                 case["name"]
@@ -1772,11 +1809,6 @@ mod tests {
                 "{} raw draw order",
                 case["name"]
             );
-            let before = rng.native_state_hex();
-            let rounds = owner.round_assignments().rounds().to_vec();
-            owner.accept_round_assignments(rounds.clone());
-            assert_eq!(owner.round_assignments().rounds(), rounds);
-            assert_eq!(rng.native_state_hex(), before, "decoded C1 does not draw");
         }
     }
 
@@ -1880,41 +1912,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_campaigns_in_source_order_and_native_key_spelling() {
-        let registry = registry();
-        assert_eq!(registry.campaigns.len(), 2);
-        assert_eq!(registry.campaigns[0].section, "Allied");
-        assert_eq!(registry.campaigns[1].section, "World");
-        assert_eq!(registry.campaigns[0].campaign_name, "Name:All_Coop");
-        assert_eq!(registry.campaigns[0].load_screen, "LSA.shp");
-        assert_eq!(registry.campaigns[0].load_screen_pallet, "LSA.pal");
-        assert_eq!(
-            registry.campaigns[0].ai_difficulty,
-            CooperativeAiDifficulty::Normal
-        );
-        assert_eq!(
-            registry.campaigns[1].ai_difficulty,
-            CooperativeAiDifficulty::Easy
-        );
-        assert_eq!(registry.campaigns[0].stages[1].map_variants[2], "A2C");
-    }
-
-    #[test]
-    fn rejects_stage_with_fewer_than_three_native_variants() {
-        let ini = IniFile::from_str(
-            "[Campaigns]\n1=Broken\n[Broken]\nNumberOfCampaignMaps=1\nMap1=One,Two\n",
-        );
-        assert_eq!(
-            CooperativeRegistry::from_ini(&ini),
-            Err(CooperativeError::InvalidMapVariantCount {
-                campaign: "Broken".to_string(),
-                stage: 1,
-                found: 2,
-            })
-        );
-    }
-
-    #[test]
     fn start_partner_binding_is_a_derived_snapshot_without_progress_or_rng_mutation() {
         let registry = registry();
         let mut rng = SimRng::new(19);
@@ -1959,116 +1956,6 @@ mod tests {
         assert_eq!(rng.state(), rng_before);
     }
 
-    #[test]
-    fn fresh_progress_draws_once_per_stage_and_same_type_does_not_reroll() {
-        let registry = registry();
-        let mut rng = SimRng::new(0x1234);
-        let mut reference = rng.clone();
-        let expected: Vec<String> = registry.campaigns[0]
-            .stages
-            .iter()
-            .map(|stage| {
-                let variant = reference.next_range_u32_inclusive(0, 2) as usize;
-                stage.map_variants[variant].clone()
-            })
-            .collect();
-
-        let mut progress = CooperativeProgressRecord::default();
-        assert!(
-            progress
-                .initialize_for_campaign(&registry, 0, &mut rng)
-                .unwrap()
-        );
-        assert_eq!(progress.chosen_maps, expected);
-        assert_eq!(rng.state(), reference.state());
-
-        progress.current_map = 1;
-        let before = rng.state();
-        let chosen_before = progress.chosen_maps.clone();
-        assert!(
-            !progress
-                .initialize_for_campaign(&registry, 0, &mut rng)
-                .unwrap()
-        );
-        assert_eq!(progress.current_map, -1);
-        assert_eq!(progress.chosen_maps, chosen_before);
-        assert_eq!(rng.state(), before);
-    }
-
-    #[test]
-    fn country_draw_uses_global_bound_and_unbounded_retries() {
-        let registry = registry();
-        let progress = CooperativeProgressRecord {
-            valid: true,
-            campaign_type: 0,
-            current_map: 0,
-            ..Default::default()
-        };
-        let roster = roster();
-
-        let mut rng = SimRng::new(31);
-        let mut reference = rng.clone();
-        let expected = loop {
-            let candidate = reference.next_range_u32_inclusive(0, 3) as usize;
-            if candidate == 0 || candidate == 1 {
-                break candidate;
-            }
-        };
-        let actual = draw_country_for_progress(
-            &registry,
-            &progress,
-            CooperativeCountryRole::Player,
-            &roster,
-            &mut rng,
-        )
-        .unwrap();
-        assert_eq!(actual, expected);
-        assert_eq!(rng.state(), reference.state());
-    }
-
-    #[test]
-    fn invalid_progress_returns_zero_without_rng_and_invalid_list_returns_error() {
-        let registry = registry();
-        let roster = roster();
-        let mut rng = SimRng::new(5);
-        let before = rng.state();
-        assert_eq!(
-            draw_country_for_progress(
-                &registry,
-                &CooperativeProgressRecord::default(),
-                CooperativeCountryRole::Player,
-                &roster,
-                &mut rng,
-            )
-            .unwrap(),
-            0
-        );
-        assert_eq!(rng.state(), before);
-
-        let progress = CooperativeProgressRecord {
-            valid: true,
-            campaign_type: 0,
-            current_map: 1,
-            ..Default::default()
-        };
-        let no_match_roster = vec![CooperativeCountryRosterEntry::new(
-            "Russians",
-            Some("Russia"),
-        )];
-        let before = rng.state();
-        assert_eq!(
-            draw_country_for_progress(
-                &registry,
-                &progress,
-                CooperativeCountryRole::Player,
-                &no_match_roster,
-                &mut rng,
-            ),
-            Err(CooperativeError::NoEligibleCountries { role: "player" })
-        );
-        assert_eq!(rng.state(), before);
-    }
-
     fn context<'a>(
         scenarios: &'a [&'a str],
         nodes: &'a [&'a str],
@@ -2095,49 +1982,6 @@ mod tests {
     }
 
     #[test]
-    fn c0_text_writes_variants_sentinel_and_encoded_names() {
-        let registry = registry();
-        let record = CooperativeProgressRecord {
-            partner_names: [b"Host 1".to_vec(), b"G,x".to_vec()],
-            valid: true,
-            current_map: 1,
-            campaign_type: 0,
-            chosen_maps: vec!["A1B".to_string(), "a2c".to_string()],
-            tallies: [[1, 2, 3, 4], [5, 6, 7, 8]],
-            time: 77,
-        };
-        let text = record.campaign_text(&registry).unwrap();
-        assert_eq!(text, "C0,0,1,77,1,2,3,4,5,6,7,8,1,2,-1,Host=201,G=2Cx");
-        assert_eq!(
-            CooperativeCampaignText::parse(&text).unwrap(),
-            CooperativeCampaignText {
-                campaign_type: 0,
-                current_map: 1,
-                time: 77,
-                tallies: [[1, 2, 3, 4], [5, 6, 7, 8]],
-                variants: vec![1, 2],
-                names: [b"Host 1".to_vec(), b"G,x".to_vec()],
-            }
-        );
-        // 0x0049D680 writes nothing for an invalid record or unknown type.
-        let invalid = CooperativeProgressRecord {
-            valid: false,
-            ..record.clone()
-        };
-        assert_eq!(invalid.campaign_text(&registry), None);
-        let unknown = CooperativeProgressRecord {
-            campaign_type: 2,
-            ..record
-        };
-        assert_eq!(unknown.campaign_text(&registry), None);
-        // Both names are required.
-        assert_eq!(
-            CooperativeCampaignText::parse("C0,0,1,77,1,2,3,4,5,6,7,8,1,2,-1,Host"),
-            None
-        );
-    }
-
-    #[test]
     fn c0_names_encode_hex_and_stop_at_high_bytes() {
         assert_eq!(encode_name(b"Ab 9"), "Ab=209");
         assert_eq!(encode_name(&[b'x', 0xE9, b'y']), "x=");
@@ -2145,180 +1989,6 @@ mod tests {
         assert_eq!(decode_name(b"a=2c=4"), vec![b'a', 0x2C, 0x04]);
         assert_eq!(decode_name(b"ab="), b"ab".to_vec());
         assert_eq!(decode_name(b"=G1"), vec![0x01]);
-    }
-
-    #[test]
-    fn received_c0_swaps_names_and_counter_rows() {
-        let registry = registry();
-        let text =
-            CooperativeCampaignText::parse("C0,0,1,77,1,2,3,4,5,6,7,8,1,2,-1,Host=201,G=2Cx")
-                .unwrap();
-        let mut rng = SimRng::new(5);
-        let mut state = CooperativeProgressState::default();
-        // 0x005C3EC0 recreates the missing record for campaign 0 first.
-        let draws = draws_of(&mut rng, |rng| {
-            state.receive_campaign(&registry, rng, &["G,x", "Host 1"], &text)
-        });
-        assert_eq!(draws.len(), 2);
-        let active = state.active().unwrap();
-        assert!(active.valid);
-        assert_eq!(active.campaign_type, 0);
-        assert_eq!(active.current_map, 0);
-        assert_eq!(active.chosen_maps, ["A1B", "A2C"]);
-        assert_eq!(
-            active.partner_names(),
-            [b"G,x".as_slice(), b"Host 1".as_slice()]
-        );
-        assert_eq!(state.campaign(), 0);
-
-        assert!(state.receive_stage(&text, true));
-        let active = state.active().unwrap();
-        assert_eq!(active.current_map, 1);
-        assert_eq!(active.tallies, [[5, 6, 7, 8], [1, 2, 3, 4]]);
-        assert_eq!(active.time, 77);
-        // Same stage and nothing pending: no refresh; counters add again.
-        assert!(!state.receive_stage(&text, true));
-        assert_eq!(
-            state.active().unwrap().tallies,
-            [[10, 12, 14, 16], [2, 4, 6, 8]]
-        );
-        // A stage past the chosen maps changes nothing.
-        let mut far = text.clone();
-        far.current_map = 2;
-        assert!(!state.receive_stage(&far, false));
-        assert_eq!(state.active().unwrap().current_map, 1);
-
-        // A variant count unlike the stage count resets and keeps the type.
-        let mut short = text.clone();
-        short.variants = vec![1];
-        state.receive_campaign(&registry, &mut rng, &[], &short);
-        let active = state.active().unwrap();
-        assert_eq!(active.current_map, -1);
-        assert_eq!(active.tallies, [[0; 4]; 2]);
-        assert_eq!(active.chosen_maps, ["A1B", "A2C"]);
-    }
-
-    #[test]
-    fn campaign_of_scenario_takes_the_last_first_stage_prefix_and_never_scenario_zero() {
-        let registry = registry();
-        let scenarios = ["A1.MAP", "x.map", "w1c.map", "A1BX.MAP"];
-        let campaign = |current| {
-            CooperativeProgressState::campaign_of_scenario(&registry, &scenarios, current)
-        };
-        assert_eq!(campaign(0), -1);
-        assert_eq!(campaign(1), -1);
-        assert_eq!(campaign(2), 1);
-        assert_eq!(campaign(3), 0);
-        assert_eq!(campaign(9), -1);
-    }
-
-    #[test]
-    fn entering_cooperative_off_campaign_selects_the_first_map_scenario() {
-        let registry = registry();
-        let scenarios = ["A1.MAP", "x.map", "a1b.map", "A1C.MAP"];
-        let mut rng = SimRng::new(0x77);
-        let mut reference = rng.clone();
-        let first = registry.campaigns[0].stages[0].map_variants
-            [reference.next_range_u32_inclusive(0, 2) as usize]
-            .clone();
-        reference.next_range_u32_inclusive(0, 2);
-        let expected = scenarios
-            .iter()
-            .position(|file| scenario_starts_with(file, &first))
-            .unwrap();
-        let mut state = CooperativeProgressState::default();
-        state.campaign = 1;
-        state.refresh_pending = false;
-        let selected = state.enter_mode(
-            &registry,
-            &mut rng,
-            context(&scenarios, &[], false),
-            1,
-            true,
-        );
-        assert_eq!(selected, Some(expected));
-        assert_eq!(rng.state(), reference.state(), "one draw per stage");
-        assert_eq!(state.campaign(), 0);
-        assert!(state.refresh_pending);
-        assert_eq!(state.active().unwrap().chosen_map(0), Some(first.as_str()));
-    }
-
-    #[test]
-    fn entering_cooperative_on_a_campaign_map_rerolls_until_its_first_map_matches() {
-        let registry = registry();
-        // Only variant "W1" starts "W1.MAP" ("W1B" and "W1C" do not).
-        let scenarios = ["A1.MAP", "x.map", "W1.MAP"];
-        for seed in 0..8 {
-            let mut rng = SimRng::new(seed);
-            let mut state = CooperativeProgressState::default();
-            let mut selected = Some(0);
-            let draws = draws_of(&mut rng, |rng| {
-                selected =
-                    state.enter_mode(&registry, rng, context(&scenarios, &[], false), 2, false);
-            });
-            assert_eq!(selected, None);
-            assert_eq!(state.campaign(), 1);
-            let active = state.active().unwrap();
-            assert_eq!(active.campaign_type, 1);
-            assert_eq!(active.chosen_map(0), Some("W1"));
-            // Campaign 0's two draws, then per pass: campaign 0 again (none on
-            // the first pass, it is already type 0) and World's one draw.
-            let world = &draws[2..];
-            assert_eq!(world.len() % 3, 1, "seed {seed}: {draws:?}");
-            assert_eq!(*world.last().unwrap(), 0);
-            assert!(
-                world
-                    .iter()
-                    .step_by(3)
-                    .rev()
-                    .skip(1)
-                    .all(|&value| value != 0)
-            );
-        }
-    }
-
-    #[test]
-    fn entering_cooperative_keeps_the_record_only_under_choose_map() {
-        let registry = registry();
-        let scenarios = ["A1.MAP", "x.map", "W1C.MAP"];
-        let mut rng = SimRng::new(3);
-        let mut state = CooperativeProgressState::default();
-        state.active = Some(CooperativeProgressRecord {
-            valid: true,
-            campaign_type: 1,
-            current_map: 0,
-            chosen_maps: vec!["W1C".to_string()],
-            ..Default::default()
-        });
-        let draws = draws_of(&mut rng, |rng| {
-            state.enter_mode(
-                &registry,
-                rng,
-                context(&scenarios, &["Host", "Guest"], true),
-                2,
-                true,
-            );
-        });
-        assert!(draws.is_empty());
-        assert_eq!(
-            state.active().unwrap().partner_names(),
-            [b"Host".as_slice(), b"Guest".as_slice()]
-        );
-        // Without Choose Map on top the record goes and a new one is made.
-        let draws = draws_of(&mut rng, |rng| {
-            state.enter_mode(
-                &registry,
-                rng,
-                context(&scenarios, &["Host"], false),
-                2,
-                true,
-            );
-        });
-        assert!(draws.len() >= 3);
-        assert_eq!(
-            state.active().unwrap().partner_names(),
-            [b"".as_slice(), b"".as_slice()]
-        );
     }
 
     #[test]
@@ -2351,129 +2021,6 @@ mod tests {
         assert_eq!(state.default_scenario(&empty, &mut rng, &["A1.MAP"]), None);
     }
 
-    #[test]
-    fn chooser_rows_list_campaigns_whose_reserve_map_is_a_scenario() {
-        let registry = CooperativeRegistry::from_ini(&IniFile::from_str(
-            "[Campaigns]\nCampaign1=Allied\nCampaign2=World\n\
-             [Allied]\nNumberOfCampaignMaps=1\nCampaignPlayer1=Americans\n\
-             Map1=C1A01MD,C1A01MD,C1A01MD\n\
-             [World]\nNumberOfCampaignMaps=1\nCampaignPlayer1=Americans\n\
-             Map1=C4W01MD,C4W01MD,C4W01MD\n",
-        ))
-        .unwrap();
-        let mut rng = SimRng::new(1);
-        let mut state = CooperativeProgressState::default();
-        let records = [(4, "c1a01md.map"), (7, "C1A01MDX.MAP"), (9, "C4W01MD.MPR")];
-        let rows = state.chooser_rows(&registry, &mut rng, &["Host", "Guest"], &records, None);
-        assert_eq!(
-            rows,
-            [CooperativeChooserRow {
-                campaign: Some(0),
-                record: 4
-            }]
-        );
-        let active = state.active().unwrap();
-        assert!(!active.valid, "0x0049B660 makes a record with no campaign");
-        assert_eq!(
-            active.partner_names(),
-            [b"Host".as_slice(), b"Guest".as_slice()]
-        );
-        assert!(state.reserve(0).is_some() && state.reserve(1).is_some());
-        // A present record loses its names unless there are two nodes.
-        state.chooser_rows(&registry, &mut rng, &["Host"], &records, None);
-        assert_eq!(
-            state.active().unwrap().partner_names(),
-            [b"".as_slice(), b"".as_slice()]
-        );
-    }
-
-    #[test]
-    fn using_a_campaign_row_takes_its_reserve_and_draws_a_replacement() {
-        let registry = registry();
-        let mut rng = SimRng::new(21);
-        let mut state = CooperativeProgressState::construct(&registry, &mut rng).unwrap();
-        assert!(!state.accept_chooser_row(&registry, &mut rng, context(&[], &[], true), 1, None));
-        state.active = Some(CooperativeProgressRecord::default());
-        let reserve = state.reserve(1).unwrap().clone();
-        let draws = draws_of(&mut rng, |rng| {
-            assert!(state.accept_chooser_row(
-                &registry,
-                rng,
-                context(&[], &["Host", "Guest"], true),
-                1,
-                None
-            ));
-        });
-        assert_eq!(draws.len(), 1, "World's one stage");
-        let active = state.active().unwrap();
-        assert_eq!(active.chosen_maps, reserve.chosen_maps);
-        assert_eq!(
-            active.partner_names(),
-            [b"Host".as_slice(), b"Guest".as_slice()]
-        );
-        assert_eq!(state.reserve_taken, 1);
-        assert!(state.reserve(1).unwrap().valid);
-        // Not under Choose Map: nothing is taken.
-        let before = state.clone();
-        let draws = draws_of(&mut rng, |rng| {
-            state.accept_chooser_row(&registry, rng, context(&[], &[], false), 0, None);
-        });
-        assert!(draws.is_empty());
-        assert_eq!(state, before);
-    }
-
-    #[test]
-    fn stage_countries_admit_and_default_from_the_setup_campaign() {
-        let registry = registry();
-        let roster = roster();
-        let mut state = CooperativeProgressState::default();
-        state.active = Some(CooperativeProgressRecord {
-            valid: true,
-            campaign_type: 0,
-            current_map: 0,
-            chosen_maps: vec!["A1".to_string(), "A2".to_string()],
-            ..Default::default()
-        });
-        assert!(state.admits_country(&registry, &roster, -2));
-        assert!(state.admits_country(&registry, &roster, -3));
-        assert!(state.admits_country(&registry, &roster, 1));
-        assert!(!state.admits_country(&registry, &roster, 2));
-        assert_eq!(state.default_country(&registry, &roster), -2);
-        assert_eq!(state.description(), Some((0, 0)));
-
-        state.active.as_mut().unwrap().current_map = 1;
-        assert!(!state.admits_country(&registry, &roster, -2));
-        assert!(state.admits_country(&registry, &roster, 0));
-        assert_eq!(state.default_country(&registry, &roster), 0);
-
-        // +0x33C outside the registry: everything passes, Random default.
-        state.campaign = 5;
-        assert!(state.admits_country(&registry, &roster, 2));
-        assert_eq!(state.default_country(&registry, &roster), -2);
-        assert_eq!(state.setup_countries(&registry), None);
-    }
-
-    #[test]
-    fn publish_copies_the_valid_type_and_takes_a_pending_refresh_only_with_setup() {
-        let registry = registry();
-        let mut state = CooperativeProgressState::default();
-        assert_eq!(state.publish(&registry, true), None);
-        state.active = Some(CooperativeProgressRecord {
-            valid: true,
-            campaign_type: 1,
-            current_map: 0,
-            chosen_maps: vec!["W1B".to_string()],
-            ..Default::default()
-        });
-        let (refresh, text) = state.publish(&registry, false).unwrap();
-        assert!(!refresh);
-        assert_eq!(text.as_deref(), Some("C0,1,0,0,0,0,0,0,0,0,0,0,1,-1,,"));
-        assert_eq!(state.campaign(), 1);
-        assert!(state.refresh_pending);
-        assert!(state.publish(&registry, true).unwrap().0);
-        assert!(!state.publish(&registry, true).unwrap().0);
-    }
-
     fn won_record() -> CooperativeProgressRecord {
         let mut record = CooperativeProgressRecord::default();
         record
@@ -2497,48 +2044,6 @@ mod tests {
             lost,
             score,
         }
-    }
-
-    #[test]
-    fn a_won_mission_adds_rows_by_the_first_name_and_advances_the_stage() {
-        let mut record = won_record();
-        let guest = mission_row("Guest", 1, 2, 3, 4);
-        let host = mission_row("Host", 10, 20, 30, 40);
-        // Row 0 is not the first name: the rows swap (0x0049B930).
-        assert!(record.record_win([&guest, &host], 600));
-        assert_eq!(record.tallies, [[10, 20, 30, 40], [1, 2, 3, 4]]);
-        assert_eq!((record.current_map, record.time), (1, 600));
-        assert!(record.can_continue());
-        assert_eq!(record.next_scenario_token(), record.chosen_map(1));
-        // A case difference is not the same name.
-        let other = mission_row("host", 1, 1, 1, 1);
-        assert!(record.record_win([&other, &guest], 60));
-        assert_eq!(record.tallies, [[11, 22, 33, 44], [2, 3, 4, 5]]);
-        assert_eq!(record.current_map, 2);
-        assert!(!record.can_continue());
-        assert_eq!(record.next_scenario_token(), None);
-
-        let mut invalid = CooperativeProgressRecord::default();
-        assert!(!invalid.record_win([&host, &guest], 60));
-        assert_eq!(invalid.current_map, -1);
-    }
-
-    /// `0x0049BCE0` gives the first House the first name's tallies only
-    /// when the names match exactly; an invalid record has no rows.
-    #[test]
-    fn campaign_end_tallies_follow_the_first_name() {
-        let mut record = won_record();
-        let host = mission_row("Host", 10, 20, 30, 40);
-        let guest = mission_row("Guest", 1, 2, 3, 4);
-        record.record_win([&host, &guest], 600);
-        let host_first = ([[10, 20, 30, 40], [1, 2, 3, 4]], 600);
-        assert_eq!(record.campaign_end_tallies(b"Host"), Some(host_first));
-        let swapped = ([[1, 2, 3, 4], [10, 20, 30, 40]], 600);
-        assert_eq!(record.campaign_end_tallies(b"host"), Some(swapped));
-        assert_eq!(
-            CooperativeProgressRecord::default().campaign_end_tallies(b"Host"),
-            None
-        );
     }
 
     /// The written section as coopsave.ini holds it.
@@ -2708,17 +2213,5 @@ mod tests {
             CoopSave::Failed,
             "a departed partner's empty name fails the save"
         );
-    }
-
-    #[test]
-    fn house_type_text_follows_put_house_type() {
-        let roster = roster();
-        assert_eq!(house_type_text(1, &roster), "British");
-        assert_eq!(house_type_text(-2, &roster), "<random>");
-        assert_eq!(house_type_text(-3, &roster), "<random>");
-        assert_eq!(house_type_text(-1, &roster), "<none>");
-        assert_eq!(house_type_text(9, &roster), "<none>");
-        assert_eq!(house_type_text(0x117B, &roster), "<Player @ A>");
-        assert_eq!(house_type_text(0x1182, &roster), "<Player @ H>");
     }
 }

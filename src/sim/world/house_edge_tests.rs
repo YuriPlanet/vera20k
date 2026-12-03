@@ -6,6 +6,9 @@ use super::*;
 use crate::map::playfield::PlayfieldBounds;
 use crate::sim::command::Command;
 use crate::sim::house_state::determine_waypoint_edge;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_bounds_for_test;
 
 const NORTH: u8 = 0;
 const EAST: u8 = 1;
@@ -43,9 +46,9 @@ fn new_heights() -> Option<NewHeights> {
 /// computer) with the map's playfield bounds.
 fn arena(fixture: &NewHeights) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&fixture.rules, 0x50DB00, 96);
-    sim.intern_rule_type_ids(&fixture.rules);
-    sim.resolve_type_handles(&fixture.rules);
-    sim.set_playfield_bounds_for_test(Some(fixture.bounds));
+    intern_rule_type_ids(&mut sim.interner, &fixture.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &fixture.rules);
+    set_playfield_bounds_for_test(&mut sim.playfield_bounds, Some(fixture.bounds));
     sim
 }
 
@@ -74,6 +77,7 @@ fn toggle(sim: &mut Simulation, rules: &RuleSet, entity_id: u64) {
 /// North reference, but its foundation centre, two cells further south-east,
 /// is nearest West. The House starts North (constructor) and takes West.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_deployed_yard_takes_the_edge_nearest_its_foundation_centre() {
     let Some(fixture) = new_heights() else {
         return;
@@ -87,7 +91,7 @@ fn a_deployed_yard_takes_the_edge_nearest_its_foundation_centre() {
         .unwrap();
     assert_eq!(edge(&sim, "Americans"), NORTH);
 
-    assert!(sim.deploy_mcv(mcv, rules, None, FrameEffects::default()));
+    assert!(sim.deploy_mcv(mcv, rules, None, &mut FrameEffects::default()));
 
     let yard = sim
         .substrate
@@ -113,6 +117,7 @@ fn a_deployed_yard_takes_the_edge_nearest_its_foundation_centre() {
 /// Making the second yard primary moves the edge to it; clearing its flag
 /// does not call DetermineEdge (`0x00448189` jumps to `0x00448246`).
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_second_yard_moves_the_edge_only_while_made_primary() {
     let Some(fixture) = new_heights() else {
         return;
@@ -145,6 +150,7 @@ fn a_second_yard_moves_the_edge_only_while_made_primary() {
 /// yard makes the captured yard primary and measures from its centre. The old
 /// owner's edge stays as it was.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_captured_yard_moves_only_a_yardless_captors_edge() {
     let Some(fixture) = new_heights() else {
         return;
@@ -163,7 +169,7 @@ fn a_captured_yard_moves_only_a_yardless_captors_edge() {
         americans,
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(sim.production.is_primary_factory(american_yard));
     assert!(!sim.production.is_primary_factory(russian_yard));
@@ -175,7 +181,7 @@ fn a_captured_yard_moves_only_a_yardless_captors_edge() {
         russians,
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(sim.production.is_primary_factory(american_yard));
     assert_eq!(edge(&sim, "Russians"), WEST);
@@ -207,6 +213,7 @@ fn every_stock_building_factory_is_a_construction_yard() {
 /// not reach: with no primary yard it keeps the last live yard; with no live
 /// yard, the first other live Building; with neither, the edge stays.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn the_house_walk_falls_back_to_the_last_yard_then_the_first_building() {
     let Some(fixture) = new_heights() else {
         return;
@@ -229,15 +236,42 @@ fn the_house_walk_falls_back_to_the_last_yard_then_the_first_building() {
     assert_eq!(edge(&sim, "Americans"), NORTH);
 
     sim.production.clear_primary_factory(north);
-    sim.determine_house_edge(owner, south, rules);
+    determine_house_edge(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &mut sim.houses,
+        owner,
+        south,
+        rules,
+    );
     assert_eq!(edge(&sim, "Americans"), SOUTH);
 
-    sim.techno_limbo_with_rules(north, rules, None);
-    sim.techno_limbo_with_rules(south, rules, None);
-    sim.determine_house_edge(owner, south, rules);
+    sim.techno_limbo_with_rules(north, rules);
+    sim.techno_limbo_with_rules(south, rules);
+    determine_house_edge(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &mut sim.houses,
+        owner,
+        south,
+        rules,
+    );
     assert_eq!(edge(&sim, "Americans"), EAST);
 
-    sim.techno_limbo_with_rules(plant, rules, None);
-    sim.determine_house_edge(owner, south, rules);
+    sim.techno_limbo_with_rules(plant, rules);
+    determine_house_edge(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &mut sim.houses,
+        owner,
+        south,
+        rules,
+    );
     assert_eq!(edge(&sim, "Americans"), EAST);
 }

@@ -2,13 +2,21 @@
 //! Original body/caller/data and executed controls:
 //! tools/input_oracle/selection_navigation.{py,json,meta.json,md}.
 
-use super::{AppState, SelectionMutation};
+use super::SelectionMutation;
+use crate::app::PlatformState;
+use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::renderer_state::RendererState;
+use crate::app::strings::Strings;
 use crate::app::types::CategoryNavigationKind;
+use crate::app::ui_sound::UiSounds;
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::health_category;
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_input_d_z))]
 #[path = "selection_navigation_tests.rs"]
 mod object_tests;
 
@@ -20,6 +28,10 @@ pub(super) enum ObjectDirection {
 
 /// Display4AA2B0/4AA380 walk retained Ground/Air/Top vectors, reversing
 /// both the layer and member order for Previous. No navigation cache or sort.
+/// Sim-scale deviation: the simulation keeps Ground unordered
+/// (`DisplayLayers::submit`), so the walk visits Ground in that set's order
+/// (submission order until a removal swaps a member) rather than gamemd's
+/// roughly GetYSort-sorted vector.
 fn next_object(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -34,18 +46,22 @@ fn next_object(
         .chain(layers.members(DisplayLayer::AIR))
         .chain(layers.members(DisplayLayer::TOP))
         .copied();
+    let control = sim.control_projection();
     let eligible = |id| {
         let Some(entity) = sim.entities().get(id) else {
             return false;
         };
-        crate::app::input::entity_pick::is_local_player_selectable_object(sim, rules, entity)
-            && crate::app::input::entity_pick::selection_dynamic_prefix(
-                entity,
-                sim.entities(),
-                rules,
-                Some(sim.interner()),
-            )
-            && rules.is_some_and(|rules| sim.object_is_selectable(id, rules))
+        crate::app::input::entity_pick::is_local_player_selectable_object(
+            sim.interner(),
+            &control,
+            rules,
+            entity,
+        ) && crate::app::input::entity_pick::selection_dynamic_prefix(
+            entity,
+            sim.entities(),
+            rules,
+            Some(sim.interner()),
+        ) && rules.is_some_and(|rules| sim.object_is_selectable(id, rules))
     };
     match direction {
         ObjectDirection::Next => after_anchor(ids, anchor, eligible),
@@ -74,44 +90,75 @@ fn after_anchor(
     first
 }
 
-pub(super) fn execute_object_navigation(state: &mut AppState, direction: ObjectDirection) {
-    let placement = state.armed_building_type().is_some();
-    state
-        .match_state
+pub(super) fn execute_object_navigation(
+    platform: &PlatformState,
+    renderer: &mut RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    direction: ObjectDirection,
+) {
+    // Next/Previous Object (0x00536610/0x00536A80) first call
+    // SetTogglePowerMode(0) (0x00536617/0x00536A87), then SetWaypointMode,
+    // SetRepairMode(0) and SetSellMode(0).
+    crate::app::input::power_mode::disable(match_state);
+    let placement = match_state.input.armed_building_type().is_some();
+    match_state
         .match_presentation
         .sidebar_gadget_state
         .disable_selection_modes(placement);
-    let Some(sim) = state
-        .match_state
-        .sim_runtime
-        .as_ref()
-        .map(|rt| &rt.simulation)
-    else {
+    let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
         return;
     };
     let current = super::selected_stable_ids_in_order(
         Some(sim),
-        state.rules(),
-        &state.match_state.input.selection_order,
-        state.match_state.input.selection_order_pending,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        &match_state.input.selection_order,
+        match_state.input.selection_order_pending,
     );
-    let Some(id) = next_object(sim, state.rules(), current.first().copied(), direction) else {
+    let Some(id) = next_object(
+        sim,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        current.first().copied(),
+        direction,
+    ) else {
         return;
     };
     // UnselectAll is unconditional after a found candidate, including a
     // singleton wrap. Select may refuse (e.g. pending building placement).
     super::apply_selection_mutation(
-        state,
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         SelectionMutation {
             clear: true,
             select: vec![id],
             ..Default::default()
         },
-        true,
         super::SelectionVoicePolicy::EveryAdded,
     );
-    crate::app::input::camera::center_view_on_selection(state);
-    state.platform.window.request_redraw();
+    crate::app::input::camera::center_view_on_selection(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+    );
+    platform.window.request_redraw();
     // No selected-action-line timer start, Scenario draw or Detach in this path.
 }
 
@@ -124,23 +171,8 @@ struct CombatantSelection {
 /// House4FC1B0..4FC205 sets it only for PlayerPtr; session52DA94 and
 /// cooperative setup5C38A8..5C3ABE clear it. The House defeat owner supplies
 /// this state; input keeps no competing defeat flag.
-fn selection_navigation_allowed(sim: &crate::sim::world::Simulation) -> bool {
+pub(super) fn selection_navigation_allowed(sim: &crate::sim::world::Simulation) -> bool {
     !sim.local_player_defeated()
-}
-
-/// Shared owner arm of the P732580 and Health/Y7335F0 source predicates.
-/// Campaign reads only House+1ED; otherwise use the existing50B6F0 port.
-fn navigation_owner_controlled(
-    sim: &crate::sim::world::Simulation,
-    owner: crate::sim::intern::InternedId,
-) -> bool {
-    if sim.session().game_mode_nonzero() {
-        sim.house_is_human_player(owner)
-    } else {
-        sim.houses()
-            .get(&owner)
-            .is_some_and(|house| house.player_control())
-    }
 }
 
 /// P732280's local/alive collection precedes its combatant/dynamic screen
@@ -159,7 +191,8 @@ fn combatant_selection(
         clear: replace,
         ..Default::default()
     };
-    let player_owned = |owner| navigation_owner_controlled(sim, owner);
+    let control = sim.control_projection();
+    let player_owned = |owner| control.can_select(owner);
     // Tactical6DA770 drops a lone non-player-controlled selection before
     // testing the shared mode. Deselect clears Follow but retains that mode.
     let dropped = selected.first().copied().filter(|id| {
@@ -220,63 +253,78 @@ fn combatant_selection(
     }
 }
 
-pub(super) fn execute_combatant_selection(state: &mut AppState) {
-    if state
-        .match_state
+pub(super) fn execute_combatant_selection(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+) {
+    if match_state
         .sim_runtime
-        .as_ref()
+        .runtime()
         .is_none_or(|rt| !selection_navigation_allowed(&rt.simulation))
     {
         return;
     }
-    state
-        .match_state
-        .input
-        .type_select
-        .prepare_combatant_scope();
+    match_state.input.type_select.prepare_combatant_scope();
     let result = {
-        let Some(sim) = state
-            .match_state
-            .sim_runtime
-            .as_ref()
-            .map(|rt| &rt.simulation)
-        else {
+        let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
             return;
         };
-        let Some(rules) = state.rules() else {
+        let Some(rules) = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        ) else {
             return;
         };
         let selected = super::selected_stable_ids_in_order(
             Some(sim),
             Some(rules),
-            &state.match_state.input.selection_order,
-            state.match_state.input.selection_order_pending,
+            &match_state.input.selection_order,
+            match_state.input.selection_order_pending,
         );
         combatant_selection(
             sim,
             rules,
-            &crate::app::presentation::instances::tactical_screen_entity_encounter_order(state),
+            &crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+                platform,
+                renderer,
+                &frontend.screen,
+                match_state,
+                settings,
+            ),
             &super::map_entity_creation_order(sim.entities()),
             &selected,
-            !state.match_state.input.hotkey_modifiers.shift_key(),
-            state.match_state.input.type_select.across_map,
+            !match_state.input.hotkey_modifiers.shift_key(),
+            match_state.input.type_select.across_map,
         )
     };
     super::apply_selection_mutation(
-        state,
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         result.mutation,
-        false,
         super::SelectionVoicePolicy::EveryAdded,
     );
     let selected = super::selected_stable_ids_in_order(
-        state
-            .match_state
-            .sim_runtime
-            .as_ref()
-            .map(|rt| &rt.simulation),
-        state.rules(),
-        &state.match_state.input.selection_order,
-        state.match_state.input.selection_order_pending,
+        match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        &match_state.input.selection_order,
+        match_state.input.selection_order_pending,
     );
     let outcome = if selected.is_empty() {
         crate::app::types::TypeSelectOutcome::Empty
@@ -285,13 +333,26 @@ pub(super) fn execute_combatant_selection(state: &mut AppState) {
     } else {
         crate::app::types::TypeSelectOutcome::Screen
     };
-    state
-        .match_state
+    match_state
         .input
         .type_select
         .finish_combatant_selection(outcome, result.across_map);
-    crate::app::input::messages::post_type_select_feedback(state, outcome.csf_key());
-    super::apply_selection_action_line_policy(state, super::SelectionActionLinePolicy::Preserve);
+    crate::app::input::messages::post_type_select_feedback(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
+        outcome.csf_key(),
+    );
+    super::apply_selection_action_line_policy(
+        match_state,
+        super::SelectionActionLinePolicy::Preserve,
+    );
 }
 
 #[derive(Debug, Default)]
@@ -374,6 +435,8 @@ pub(crate) fn reset_for_world_replacement(input: &mut crate::app::input::state::
     input.category_navigation.candidates.clear();
     input.selection_order.clear();
     input.selection_order_pending = false;
+    // The committed ledger named the outgoing world's objects.
+    input.selection_committed = None;
 }
 
 fn category_key(kind: CategoryNavigationKind, category: u8) -> &'static str {
@@ -438,6 +501,7 @@ fn category_selection(
         .into_iter()
         .filter(|id| sim.entities().contains(*id))
         .collect();
+    let control = sim.control_projection();
     let visible = if !continuing && selected.is_empty() {
         screen_order
             .iter()
@@ -446,7 +510,7 @@ fn category_selection(
                 sim.entities().get(*id).is_some_and(|entity| {
                     entity.lifecycle.object_alive()
                         && entity.category() != EntityCategory::Structure
-                        && navigation_owner_controlled(sim, entity.owner())
+                        && control.can_select(entity.owner())
                 })
             })
             .collect()
@@ -472,41 +536,56 @@ fn category_selection(
     })
 }
 
-pub(super) fn execute_category_navigation(state: &mut AppState, kind: CategoryNavigationKind) {
+pub(super) fn execute_category_navigation(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    kind: CategoryNavigationKind,
+) {
     // Reject before asking the presentation owner for its tactical array.
-    if state
-        .match_state
+    if match_state
         .sim_runtime
-        .as_ref()
+        .runtime()
         .is_none_or(|rt| !selection_navigation_allowed(&rt.simulation))
     {
         return;
     }
     let current = super::selected_stable_ids_in_order(
-        state
-            .match_state
+        match_state
             .sim_runtime
-            .as_ref()
+            .runtime()
             .map(|runtime| &runtime.simulation),
-        state.rules(),
-        &state.match_state.input.selection_order,
-        state.match_state.input.selection_order_pending,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        &match_state.input.selection_order,
+        match_state.input.selection_order_pending,
     );
-    let screen = if !state
-        .match_state
+    let screen = if !match_state
         .input
         .type_select
         .category_navigation_continues(kind)
         && current.is_empty()
     {
-        crate::app::presentation::instances::tactical_screen_entity_encounter_order(state)
+        crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            settings,
+        )
     } else {
         Vec::new()
     };
     let result = {
-        let runtime = state.match_state.sim_runtime.as_ref().unwrap();
+        let runtime = match_state.sim_runtime.runtime().unwrap();
         let rules = &runtime.resources.rules;
-        let input = &mut state.match_state.input;
+        let input = &mut match_state.input;
         category_selection(
             &runtime.simulation,
             rules,
@@ -522,44 +601,54 @@ pub(super) fn execute_category_navigation(state: &mut AppState, kind: CategoryNa
         return;
     };
     super::apply_selection_mutation(
-        state,
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
         result.mutation,
-        false,
         super::SelectionVoicePolicy::EveryAdded,
     );
     // The native direct Select calls do not start the mouse action-line timer.
-    super::apply_selection_action_line_policy(state, super::SelectionActionLinePolicy::Preserve);
-    let selected = super::selected_stable_ids_in_order(
-        state
-            .match_state
-            .sim_runtime
-            .as_ref()
-            .map(|rt| &rt.simulation),
-        state.rules(),
-        &state.match_state.input.selection_order,
-        state.match_state.input.selection_order_pending,
+    super::apply_selection_action_line_policy(
+        match_state,
+        super::SelectionActionLinePolicy::Preserve,
     );
-    let sim = &state.match_state.sim_runtime.as_ref().unwrap().simulation;
-    let rules = state.rules().unwrap();
+    let selected = super::selected_stable_ids_in_order(
+        match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        &match_state.input.selection_order,
+        match_state.input.selection_order_pending,
+    );
+    let sim = &match_state.sim_runtime.runtime().unwrap().simulation;
+    let rules =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .unwrap();
     let mixed = selected.iter().any(|id| {
         entity_navigation_category(sim, rules, *id, kind)
             .is_some_and(|category| category != result.category)
     });
-    let label = localized(
-        state,
-        if mixed {
-            "MSG:Mixed"
-        } else {
-            category_key(kind, result.category)
-        },
-    );
+    let label = strings.text(if mixed {
+        "MSG:Mixed"
+    } else {
+        category_key(kind, result.category)
+    });
     // Native731E29 sums each object's Cost_Of for its own house
     // (`0x00731E2B..0x00731E42`).
     let worth = selected
         .iter()
         .filter_map(|id| sim.entities().get(*id))
         .filter_map(|entity| {
-            let rules = state.rules()?;
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            )?;
             let object = sim.interner().object_type(entity.type_ref(), rules)?;
             Some(sim.cost_of(entity.owner(), object, rules))
         })
@@ -569,26 +658,28 @@ pub(super) fn execute_category_navigation(state: &mut AppState, kind: CategoryNa
         selected.len(),
         worth,
         &label,
-        &localized(state, "MSG:NavEmpty"),
-        &localized(state, "MSG:NoUnitsSel"),
-        &localized(state, "MSG:UnitsWorth"),
+        &strings.text("MSG:NavEmpty"),
+        &strings.text("MSG:NoUnitsSel"),
+        &strings.text("MSG:UnitsWorth"),
     );
-    crate::app::input::messages::post_selection_navigation_text(state, &text);
-    let input = &mut state.match_state.input;
+    crate::app::input::messages::post_selection_navigation_text(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+        &text,
+    );
+    let input = &mut match_state.input;
     input
         .category_navigation
         .record_category(kind, result.category);
     input
         .type_select
         .finish_category_navigation(kind, result.has_candidates);
-}
-
-fn localized(state: &AppState, key: &str) -> String {
-    state
-        .process_assets
-        .csf
-        .as_ref()
-        .map_or_else(|| key.to_owned(), |csf| csf.text(key).into_owned())
 }
 
 fn navigation_feedback(
@@ -619,7 +710,7 @@ fn navigation_feedback(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
 
@@ -760,10 +851,9 @@ mod tests {
             sim.advance_app_frame(
                 &[],
                 crate::rules::ruleset::RuleSet::empty_for_test(),
-                None,
                 67,
                 TickLane::Ordinary,
-                FrameEffects::empty(),
+                &mut FrameEffects::empty(),
             )
             .unwrap();
             let mut input = crate::app::input::state::MatchInputState::new(Default::default());
@@ -785,9 +875,9 @@ mod tests {
             input.type_select.across_map = true;
             input.selection_order = vec![20];
             // Deselect and its normal app reconciliation have no expiry fact.
-            sim.entities_mut_for_test()
-                .get_mut(20)
+            sim.entity_mut_for_test(20)
                 .unwrap()
+                .seldom
                 .selection
                 .set_selected_for_test(false);
             super::super::reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
@@ -796,17 +886,16 @@ mod tests {
             if conceal {
                 assert_eq!(sim.object_conceal(20), ConcealOutcome::Concealed);
             } else {
-                sim.detach_all_pointer_expired(20, &rules, None, FrameEffects::empty());
+                sim.detach_all_pointer_expired(20, &rules, &mut FrameEffects::empty());
             }
             assert!(sim.entities().get(20).unwrap().is_object_alive());
             let frame = sim
                 .advance_app_frame(
                     &[],
                     crate::rules::ruleset::RuleSet::empty_for_test(),
-                    None,
                     67,
                     TickLane::Ordinary,
-                    FrameEffects::empty(),
+                    &mut FrameEffects::empty(),
                 )
                 .unwrap();
             assert_eq!(
@@ -834,14 +923,18 @@ mod tests {
                         )
                     })
                     .unwrap();
-                let display = frame
+                // Conceal detaches the attached anims once Display let go.
+                let detach = frame
                     .lifecycle_outputs
                     .iter()
                     .position(|output| {
-                        matches!(output, LifecycleOutput::DisplayRemove { stable_id: 20 })
+                        matches!(
+                            output,
+                            LifecycleOutput::DetachAttachedAnims { stable_id: 20 }
+                        )
                     })
                     .unwrap();
-                assert!(expiry < display);
+                assert!(expiry < detach);
             }
             // Consume actual lifecycle producer facts through the same owner
             // sim_tick calls, without constructing a windowed AppState. This
@@ -864,10 +957,9 @@ mod tests {
                 .advance_app_frame(
                     &[],
                     crate::rules::ruleset::RuleSet::empty_for_test(),
-                    None,
                     67,
                     TickLane::Ordinary,
-                    FrameEffects::empty(),
+                    &mut FrameEffects::empty(),
                 )
                 .unwrap();
             assert!(

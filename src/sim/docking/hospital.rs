@@ -5,9 +5,11 @@
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::radio::{self, RadioMessage, RadioResponse};
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87, MaskedX87Ordering as Ordering, NativeF64Bits,
@@ -18,7 +20,7 @@ pub(super) fn mission_repair(
     rules: &RuleSet,
     hospital: u64,
     registry: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let now = sim.session.binary_frame();
     //44BA44 reads the live BuildingType+684 Ammo, not an instance cache.
@@ -72,23 +74,24 @@ pub(super) fn mission_repair(
         ) {
             if response == RadioResponse::RepairComplete
                 && let Some(building) = sim.substrate.entities.get(hospital)
-                && sim.house_is_human_player(building.owner())
+                && house_is_human_player(&sim.session, &sim.houses, building.owner())
             {
                 //44B939/50B6F0: player-house gate covers radar/EVA AND HealCrateSound;
                 //EVA itself is further gated by the app's radar admission.
                 sim.sound_events.emit(SimSoundEvent::UnitRepaired {
                     owner: building.owner(),
+                    owner_admitted: true,
                     radar: crate::sim::radar::RadarEventRequest::new(
                         crate::sim::radar::RadarEventType::UnitRepaired,
                         building.position.rx(),
                         building.position.ry(),
                     ),
                 });
-                if let Some(sound_id) = rules.crate_rules.heal_crate_sound.clone() {
+                if let Some(sound_id) = rules.crate_rules.heal_crate_sound.as_deref() {
                     let coordinate =
                         crate::sim::movement::ground_pose::position_world_coord(&building.position);
                     sim.sound_events.emit(SimSoundEvent::voc_at_world_coord(
-                        sound_id,
+                        rules.sound_name(sound_id),
                         crate::sim::anim_class::AnimWorldCoord {
                             x: coordinate.x,
                             y: coordinate.y,
@@ -96,16 +99,18 @@ pub(super) fn mission_repair(
                         },
                     ));
                 }
+                // MissionRepair44B9A3 plays after radar/EVA and before the
+                // patient is removed from cargo at44B9B7.
+                effects.flush_sound(|| sim.client_world(), rules);
             }
             //44B9A8/44B9E0: pop first, call the existing443C60 exit,
             //ignore its return. A blocked exit is not an absorber retry.
             let _ = depart_cargo_head(
                 sim,
                 rules,
-                registry,
                 hospital,
                 DepartureRoute::Hospital,
-                |sim, patient| {
+                |sim, patient, effects| {
                     let _ = crate::sim::production::exit_produced_object(
                         sim,
                         rules,
@@ -120,7 +125,13 @@ pub(super) fn mission_repair(
                 effects,
             );
             if response != RadioResponse::InsufficientFunds {
-                let _ = sim.mission_queue_exact(
+                let _ = mission_queue_exact(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
                     hospital,
                     MissionId::from_known(MissionType::Guard),
                     0,

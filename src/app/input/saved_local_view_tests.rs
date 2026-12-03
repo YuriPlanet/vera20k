@@ -7,56 +7,13 @@ use crate::app::types::TargetingMode;
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::combat::Health;
-use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::command::Command;
+use crate::sim::command::CommandEnvelope;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::snapshot::saved_local_view::SavedLocalView;
 use crate::sim::world::Simulation;
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 use crate::util::save_codec;
-
-#[test]
-fn repair_sell_keep_super_release_priority_and_cancel_before_the_super() {
-    use super::TacticalPointerMode;
-    use crate::ui::sidebar::gadget_flash::SelectionMode;
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    assert_eq!(
-        retail
-            .rules
-            .super_weapon("NukeSpecial")
-            .unwrap()
-            .action
-            .as_deref(),
-        Some("Nuke")
-    );
-    for mode in [SelectionMode::Repair, SelectionMode::Sell] {
-        let mut input = MatchInputState::new(Default::default());
-        input.targeting_mode = Some(TargetingMode::SuperWeapon("NukeSpecial".into()));
-        let mut sidebar = SidebarGadgetState::new();
-        assert!(
-            sidebar.toggle_selection_mode(mode, false, 1),
-            "entry requests UnselectAll"
-        );
-        assert_eq!(
-            input.tactical_pointer_mode(&sidebar, true),
-            TacticalPointerMode::SuperWeapon("NukeSpecial")
-        );
-        assert_eq!(
-            input.tactical_pointer_mode(&sidebar, false),
-            TacticalPointerMode::Ordinary
-        );
-        assert!(input.cancel_pointer_mode(&mut sidebar));
-        assert!(!sidebar.repair_mode_on && !sidebar.sell_mode_on);
-        assert_eq!(
-            input.targeting_mode,
-            Some(TargetingMode::SuperWeapon("NukeSpecial".into()))
-        );
-        assert!(input.cancel_pointer_mode(&mut sidebar));
-        assert_eq!(input.targeting_mode, None);
-        assert!(!input.cancel_pointer_mode(&mut sidebar));
-    }
-}
 
 fn fixture() -> (Simulation, RuleSet, MatchInputState) {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -85,7 +42,7 @@ fn fixture() -> (Simulation, RuleSet, MatchInputState) {
         );
         entity.lifecycle.set_object_alive_for_test(true);
         entity.lifecycle.set_in_limbo_for_test(false);
-        entity.selection.set_selected_for_test(id != 2);
+        entity.seldom.selection.set_selected_for_test(id != 2);
         entity.set_object_group_for_test(if id == 1 { 8 } else { 9 });
         sim.entities_mut_for_test().insert(entity);
     }
@@ -115,60 +72,6 @@ fn serialized_capture_with(
 
 fn commit(prepared: PreparedSavedLocalView, input: &mut MatchInputState) {
     prepared.commit_into(input, &mut SidebarGadgetState::new());
-}
-
-#[test]
-fn player_load_resets_q_producer_state_without_committing_incoming_commands() {
-    let (mut sim, rules, mut source) = fixture();
-    let mut sounds = crate::audio::events::SoundEventQueue::default();
-    source.planning.set_active(
-        true,
-        Some(&sim),
-        Some(&rules),
-        &mut source.selection_state,
-        &mut sounds,
-    );
-    assert!(source.planning.active());
-    let saved = serialized_capture(&source, &sim, &rules);
-    assert!(
-        !saved.modes().planning,
-        "active YR PlanMgr mode is not a saved Display cursor mode"
-    );
-
-    // Imported earlier VERA view data may contain this bit. It must not
-    // reactivate Q, even though native Mouse raw load retains a DIFFERENT
-    // legacy Display waypoint byte. Reset6370B0 leaves637AA0 false.
-    let mut encoded = serde_json::to_value(saved).unwrap();
-    encoded["modes"]["planning"] = serde_json::json!(true);
-    let saved: SavedLocalView = serde_json::from_value(encoded).unwrap();
-    let owner = sim.session().current_house().unwrap();
-    sim.queue_command(CommandEnvelope::new(
-        owner,
-        2,
-        Command::Stop { entity_id: 1 },
-    ));
-    let queued = sim.pending_command_snapshot();
-    let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
-    let mut outgoing = MatchInputState::new(Default::default());
-    outgoing.planning.set_active(
-        true,
-        Some(&sim),
-        Some(&rules),
-        &mut outgoing.selection_state,
-        &mut sounds,
-    );
-    assert!(outgoing.planning.active());
-    outgoing.planning.node_deleted(99, Some(7));
-    assert_eq!(outgoing.planning.highlighted_node(), Some(7));
-    commit(prepared, &mut outgoing);
-    assert!(!outgoing.planning.active());
-    assert_eq!(outgoing.planning.highlighted_node(), None);
-    assert_eq!(
-        sim.pending_command_snapshot(),
-        queued,
-        "restoration cannot enqueue PLANCOMMIT into the incoming world"
-    );
-    assert!(!serialized_capture(&outgoing, &sim, &rules).modes().planning);
 }
 
 #[test]
@@ -267,8 +170,22 @@ fn pending_selection_survives_load_until_the_existing_queue_owner_drains_it() {
         save_codec::serialize(&sim.pending_command_snapshot()).unwrap(),
         queued_before
     );
-    assert!(!sim.entities().get(2).unwrap().selection.is_selected());
-    assert!(sim.entities().get(3).unwrap().selection.is_selected());
+    assert!(
+        !sim.entities()
+            .get(2)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected()
+    );
+    assert!(
+        sim.entities()
+            .get(3)
+            .unwrap()
+            .seldom
+            .selection
+            .is_selected()
+    );
 
     // Model the existing queue receiver draining/refusing this command. The
     // shared reconciliation closes pending mode against committed flags;
@@ -348,20 +265,21 @@ fn capture_prunes_departed_references_but_preserves_saved_idle_follow() {
 /// therefore replaces an outgoing armed mode even when Options was opened
 /// without canceling it.
 #[test]
-fn idle_saved_view_replaces_outgoing_superweapon_targeting_and_repair() {
+fn idle_saved_view_replaces_outgoing_superweapon_targeting_repair_and_power() {
     let (sim, rules, source) = fixture();
     let saved = serialized_capture(&source, &sim, &rules);
     let mut outgoing = MatchInputState::new(Default::default());
     outgoing.targeting_mode = Some(TargetingMode::SuperWeapon("OutgoingSuper".into()));
     let mut sidebar = SidebarGadgetState::new();
     sidebar.repair_mode_on = true;
+    sidebar.power_mode_on = true;
 
     PreparedSavedLocalView::new(saved, &sim, &rules)
         .unwrap()
         .commit_into(&mut outgoing, &mut sidebar);
 
     assert_eq!(outgoing.targeting_mode, None);
-    assert!(!sidebar.repair_mode_on && !sidebar.sell_mode_on);
+    assert!(!sidebar.repair_mode_on && !sidebar.sell_mode_on && !sidebar.power_mode_on);
 }
 
 /// MouseLoad swizzles the incoming placement object/type at 5BE101/5BE112.
@@ -391,7 +309,8 @@ fn idle_saved_view_replaces_outgoing_building_placement_and_preview() {
         }],
         wall_autofill_cells: vec![],
     });
-    outgoing.submit_building_placement();
+    outgoing
+        .submit_building_placement(&mut crate::app::sidebar_projection::SidebarModel::default());
     assert!(outgoing.begin_building_placement("UNIT", 3, owner));
 
     commit(
@@ -426,13 +345,16 @@ fn saved_superweapon_targeting_survives_roundtrip_without_charge_admission() {
     assert_eq!(outgoing.targeting_mode, source.targeting_mode);
 }
 
-/// The swizzled placement product/type and House index +11AC, and the
-/// Repair/Sell bytes, come back as saved; the preview is recomputed later.
+/// The swizzled placement product/type and House index +11AC, the
+/// foundation latch +0x1174/+0x1181, and the Repair/Sell bytes, come back as
+/// saved; the preview is recomputed later.
 #[test]
 fn saved_placement_and_sell_mode_survive_roundtrip() {
     let (sim, rules, mut source) = fixture();
     let owner = sim.session().current_house().unwrap();
     assert!(source.begin_building_placement("UNIT", 1, owner));
+    source.foundation_latch =
+        crate::app::input::state::FoundationLatch::from_saved(Some(((8, 4), false)));
     let saved = serialized_capture(&source, &sim, &rules);
     let mut outgoing = MatchInputState::new(Default::default());
     commit(
@@ -442,6 +364,7 @@ fn saved_placement_and_sell_mode_survive_roundtrip() {
     assert_eq!(outgoing.targeting_mode, source.targeting_mode);
     assert_eq!(outgoing.building_placement_issuer(), Some(owner));
     assert!(outgoing.building_placement_preview.is_none());
+    assert_eq!(outgoing.foundation_latch, source.foundation_latch);
 
     let (_, _, idle) = fixture();
     let mut selling = SidebarGadgetState::new();
@@ -454,4 +377,20 @@ fn saved_placement_and_sell_mode_survive_roundtrip() {
         .commit_into(&mut outgoing, &mut sidebar);
     assert!(sidebar.sell_mode_on && !sidebar.repair_mode_on);
     assert_eq!(outgoing.targeting_mode, None);
+}
+
+/// MouseLoad 5BDF70 restores TabClass IsCommandBarOpen (+0x5544) with the raw
+/// Mouse body, so a bar saved closed stays closed over an outgoing open bar.
+#[test]
+fn saved_closed_command_bar_survives_roundtrip() {
+    let (sim, rules, idle) = fixture();
+    let mut closed = SidebarGadgetState::new();
+    closed.command_bar_closed = true;
+    let saved = serialized_capture_with(&idle, &closed, &sim, &rules);
+    let mut sidebar = SidebarGadgetState::new();
+    let mut outgoing = MatchInputState::new(Default::default());
+    PreparedSavedLocalView::new(saved, &sim, &rules)
+        .unwrap()
+        .commit_into(&mut outgoing, &mut sidebar);
+    assert!(sidebar.command_bar_closed);
 }

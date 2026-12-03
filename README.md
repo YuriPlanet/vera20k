@@ -1,62 +1,44 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K hero image" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <strong>English</strong>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <strong>English</strong>
 </p>
 <p align="center" dir="ltr">
-  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/macos.yml?query=branch%3Amain" title="Latest macOS library test run (run manually)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/macos.yml/badge.svg?branch=main" alt="macOS library tests" height="23" align="middle"></a>
-  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Latest Linux library test run (run manually)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux library tests" height="23" align="middle"></a>
-  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Latest Windows library test run (run manually)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows library tests" height="23" align="middle"></a>
-  <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat&amp;logo=discord&amp;logoColor=white" alt="Join Discord" height="23" align="middle"></a>
-  <img src="https://img.shields.io/badge/QQ_group-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ group" height="23" align="middle">
+  <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Join Discord" height="23" align="middle"></a>
+  <img src="https://img.shields.io/badge/VERA20K_QQ-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ group (VERA20K)" height="23" align="middle">
+  <img src="https://img.shields.io/badge/RA20K.com_QQ-319832195-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ group (RA20K.com)" height="23" align="middle">
+  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-00A1D6?style=flat&amp;logo=bilibili&amp;logoColor=white" alt="VERA20K on Bilibili" height="23" align="middle"></a>
 </p>
 
 <!-- Keep all translated READMEs in sync when changing the text below. -->
 
 # VERA20K
 
-VERA20K is a community-led rewrite of the original engine, `gamemd.exe`. It uses the original
-game files, so you'll need your own copy of Red Alert 2: Yuri's Revenge.
+VERA20K is a new engine for Red Alert 2: Yuri's Revenge. It plays like the original, with the same
+units, maps and look, and runs on Windows, macOS and Linux. It supports battles with up to
+20,000 units on one map. Offline Skirmish has up to 120 player slots. LAN and online matches have up to 30.
 
 VERA20K is made by gamers, for gamers, and gamers have the final say in where it goes.
 
 <img src="docs/images/vera20k-screenshots.png" alt="VERA20K skirmish setup screen and in-game view" width="100%">
 
-## Project goals
-
-1. Keep the gameplay, visuals and atmosphere of the original Red Alert 2: Yuri's Revenge.
-2. Support bigger battles: up to **30 players** and **20,000 units** on 500×500 maps.
-3. Incorporate known RTS features and some never seen before.
-4. Integrated multiplayer client
-
-## Current status
-
-**In active development.**
-
-- **Skirmish:** Playable on Windows, Linux and macOS, with original and random maps,
-  base building, harvesting, combat and save/load.
-- **Campaigns:** Missions can launch; support remains incomplete.
-- **AI:** Parts of the original AI handle base building and scripted attacks.
-- **Ongoing work:** Gameplay accuracy, visuals and performance.
-- **Multiplayer:** LAN and online play are available in current source builds on
-  macOS and Linux.
-- **Scale:** Two consecutive online matches passed functional validation with
-  30 independent client processes and more than 20,000 active mobile units per match.
-  Linux clients shared VMs; this does not establish smooth, real-time performance.
-
 ## Download and play
 
-Download the installer for Windows, macOS or Linux from the
-[releases page](https://github.com/YuriPlanet/vera20k/releases). It finds your copy of
-Yuri's Revenge and sets up VERA20K in a new folder.
+1. Install Red Alert 2: Yuri's Revenge from Steam or the EA app.
+2. Download VERA20K for your system from the [releases page](https://github.com/YuriPlanet/vera20k/releases).
+3. Open the file you downloaded. It finds your game and sets up VERA20K in its own folder.
 
-To launch single-player YR skirmishes or campaigns from a CnCNet client, see the
-[offline client setup](integrations/cncnet/README.md).
+Stuck? See the [help page](https://vera20k.org/help).
+
+On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chumenzuoguai/vera20k-switch/releases) by chumenzuoguai.
+
+## Status
+
+Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
 
 ## Contributing
 
-Help is welcome. You can write code, refactor the engine, test the game, share ideas, or play
-it next to the original and tell us what feels wrong. Open a PR and we'll take it from there.
+**Valued PRs** — refactoring, performance, pathfinding, UI/UX, random map generator.
 
 Contributors can take responsibility for engine areas, with broad freedom to make changes that
 move VERA20K forward.
@@ -64,37 +46,16 @@ move VERA20K forward.
 Maintainers will help with review, integration and merging. You'll keep full credit for your
 contribution.
 
+Admins: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+
 Discussion is on [Discord](https://discord.gg/kmjRUn5m5F) and in the QQ group (1097193563).
-
-## Settings
-
-Use **Options** for sound and controls, and **Vera Options** for VERA-specific features.
-Player preferences, keyboard shortcuts and lobby choices are saved in `VERA.INI`:
-
-- **Windows installer:** beside `vera20k.exe`.
-- **macOS:** `~/Library/Application Support/VERA20k/VERA.INI`.
-- **Linux:** `~/.local/share/VERA20k/VERA.INI`, or your XDG data folder.
-
-`config.toml` sets the game folder and can select another settings folder.
-
-Enable **Mouse Wheel Zoom** in **Vera Options**, or set `[VERA] MouseWheelZoom=yes`
-in `VERA.INI` (default `no`).
-
-If `VERA.INI` is missing, VERA creates it and imports existing preferences once. With no
-old settings, it starts empty and VERA uses built-in defaults until settings are saved.
-The original `RA2MD.INI` and `KeyboardMD.ini` are only read for import, never overwritten.
-
-`VERARULES.INI`, in the same folder, contains optional gameplay changes. It starts with
-commented examples and leaves mission/map rules in control. See [personal rules](docs/personal-rules.md)
-for editing and overriding them.
 
 ## Architecture
 
 The engine has three main parts:
 
 - **Simulation:** Owns gameplay state and logic.
-- **Rendering:** An absolutely new GPU rendering pipeline using the original game assets, built
-  to preserve the original look.
+- **Rendering:** Draws terrain, units and buildings on the GPU using the original game's art.
 - **Application:** Handles input, menus, audio, and platform integration, connecting the systems.
 
 This separation supports deterministic gameplay.
@@ -105,6 +66,11 @@ Arrows show data flow:
 
 ## Build and run
 
+<p dir="ltr">
+  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml?query=branch%3Amain" title="Latest Linux library test run (run manually)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux library tests" height="23" align="middle"></a>
+  <a href="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml?query=branch%3Amain" title="Latest Windows library test run (run manually)"><img src="https://github.com/YuriPlanet/vera20k/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows library tests" height="23" align="middle"></a>
+</p>
+
 You need:
 
 - **Rust and Git:** [Rust](https://rustup.rs/) 1.97 or later, installed with rustup, and
@@ -112,8 +78,6 @@ You need:
 - **Build tools:** on Windows, the Visual Studio C++ build tools, which the Rust installer offers
   to install; on macOS, `xcode-select --install`; on Debian and Ubuntu,
   `sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config`.
-
-VERA20K has been played on Windows, Linux and macOS.
 
 ```sh
 git clone https://github.com/YuriPlanet/vera20k.git
@@ -123,6 +87,8 @@ cp config.toml.example config.toml
 cargo run --release --bin vera20k
 ```
 
+The game should now start up. Have fun developing and testing!
+
 ## How we work
 
 Most of the code is written by AI coding agents. They use Ghidra to study the original
@@ -131,15 +97,26 @@ and playtesting. Agents follow [AGENTS.md](AGENTS.md).
 
 ## Customization
 
-VERA20K plays like the original game by default. Every new feature, including extensions from
-mods such as Ares, must stay off until it is turned on with one of:
+You can add your own mods, maps, music and more. They go in the VERA20K folder: the install
+folder on Windows, `~/Library/Application Support/VERA20k` on macOS and `~/.local/share/VERA20k`
+on Linux.
 
-- **A VERA player option**, in **Options → Vera Options**, saved under `[VERA]` in `VERA.INI`.
-- **A build option**, such as `--features ares` for the supported [Ares extensions](docs/ares.md).
-- **An INI key**, set by a mod or a map.
+VERA20K uses the original Yuri's Revenge rules by default. In **Options**, you can change
+sound, graphics and controls or turn on VERA features. The game saves your preferences in
+`VERA.INI`, with VERA-specific options under `[VERA]`.
 
-Sound, graphics and controls are saved in `VERA.INI`. Gameplay rules come from lobby
-settings, mods or maps.
+- **Mods:** in **Options → Mods**, **Add Mod** installs a mod you downloaded and **New Mod** starts your own. Each mod gets its own folder in `Mods`.
+- **Maps:** put `.map`, `.mpr` or `.yrm` files in `Maps` to play them in Skirmish. Maps you download online are saved there too.
+- **Music:** put WAV or AUD files in `musics` and add a `music.ini` there with `enable=yes` under `[Music]`. Your songs then play in matches alongside the game's music; `ExclusiveMode=yes` plays only yours.
+- **HD art:** an [HD art pack](docs/hd-art.md) is installed and picked like a mod. Then turn on **HD art** in **Options**.
+- **Languages:** a `vera20k.<language>.ini` file adds a language or changes the game's text. See [translating](src/i18n/README.md).
+
+Lobby settings, mods and maps can change the rules for a match. Mods and maps can enable supported
+[Ares](docs/ares.md), [Phobos](docs/phobos.md) and [Kratos](docs/kratos.md) features through their
+INI files. A mod can also enable Ares by including `ares.mix`. Some Phobos features are not in the
+game yet: they still wait to be ported.
+
+To create a mod, start with the [modding guide](docs/modding.md).
 
 ## Support
 
@@ -152,22 +129,69 @@ Payouts to contributors:
 
 <p><img src="https://img.shields.io/badge/PayPal-003087?style=flat&amp;logo=paypal&amp;logoColor=white" alt="PayPal" height="23"> <img src="https://img.shields.io/badge/China_UnionPay-E21836?style=flat&amp;logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii02IC02IDI2OCAxNzIiPjxwYXRoIGQ9Ik01MC4wNDE2MzEsMC4wMDA2Njc1NjMzMDUgTDExMy44MjAyMTEsMC4wMDA2Njc1NjMzMDUgQzEyMi43MjMxMjcsMC4wMDA2Njc1NjMzMDUgMTI4LjI2MDQzOCw3LjI1NzMxMzQ1IDEyNi4xODM1NTgsMTYuMTg5NzY1NyBMOTYuNDkwMDcxNSwxNDMuNjc1NDE2IEM5NC4zOTQ1MzY1LDE1Mi41NzY3NzcgODUuNDgwNzM5LDE1OS44Mzk2NDEgNzYuNTcxNjA1LDE1OS44Mzk2NDEgTDEyLjc5OTI0MzMsMTU5LjgzOTY0MSBDMy45MDg3NjQsMTU5LjgzOTY0MSAtMS42NDA5ODQ0NCwxNTIuNTc2Nzc3IDAuNDM1ODk2MjA4LDE0My42NzU0MTYgTDMwLjE0MTgxODYsMTYuMTg5NzY1NyBDMzIuMjE4Njk5Myw3LjI1NzMxMzQ1IDQxLjEyNzgzMzMsMC4wMDA2Njc1NjMzMDUgNTAuMDQxNjMxLDAuMDAwNjY3NTYzMzA1IiBmaWxsPSIjRTIxODM2IiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Ik0xMDguNTEzMjgzLDAuMDAwNjY3NTYzMzA1IEwxODEuODU3MDE4LDAuMDAwNjY3NTYzMzA1IEMxOTAuNzU4Mzc4LDAuMDAwNjY3NTYzMzA1IDE4Ni43NDQ1MjcsNy4yNTczMTM0NSAxODQuNjUwNTQ2LDE2LjE4OTc2NTcgTDE1NC45NjE3MjQsMTQzLjY3NTQxNiBDMTUyLjg3ODYyNSwxNTIuNTc2Nzc3IDE1My41Mjg0MjcsMTU5LjgzOTY0MSAxNDQuNjA4NDExLDE1OS44Mzk2NDEgTDcxLjI2NDY3NzUsMTU5LjgzOTY0MSBDNjIuMzQ0NjYxNSwxNTkuODM5NjQxIDU2LjgyNDQ0OTUsMTUyLjU3Njc3NyA1OC45MTk5ODUsMTQzLjY3NTQxNiBMODguNjA3MjUyNSwxNi4xODk3NjU3IEM5MC43MTUyMjQsNy4yNTczMTM0NSA5OS42MDU3MDM1LDAuMDAwNjY3NTYzMzA1IDEwOC41MTMyODMsMC4wMDA2Njc1NjMzMDUiIGZpbGw9IiMwMDQ0N0MiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI4IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8%2BPHBhdGggZD0iTTE3OC45NDc4MywwLjAwMDY2NzU2MzMwNSBMMjQyLjcyNjQwOSwwLjAwMDY2NzU2MzMwNSBDMjUxLjY0MTc2MiwwLjAwMDY2NzU2MzMwNSAyNTcuMTc5MDc0LDcuMjU3MzEzNDUgMjU1LjA4NTA5MywxNi4xODk3NjU3IEwyMjUuMzk2MjcxLDE0My42NzU0MTYgQzIyMy4zMDA3MzYsMTUyLjU3Njc3NyAyMTQuMzgwNzE5LDE1OS44Mzk2NDEgMjA1LjQ2NjkyMiwxNTkuODM5NjQxIEwxNDEuNzE3ODc5LDE1OS44Mzk2NDEgQzEzMi43OTc4NjMsMTU5LjgzOTY0MSAxMjcuMjY1MjE1LDE1Mi41NzY3NzcgMTI5LjM1NDUzMiwxNDMuNjc1NDE2IEwxNTkuMDQ4MDE3LDE2LjE4OTc2NTcgQzE2MS4xMjQ4OTksNy4yNTczMTM0NSAxNzAuMDI3ODE0LDAuMDAwNjY3NTYzMzA1IDE3OC45NDc4MywwLjAwMDY2NzU2MzMwNSIgZmlsbD0iIzAwN0I4NCIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjgiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48L3N2Zz4%3D" alt="China UnionPay" height="23"> <img src="https://img.shields.io/badge/Alipay-1677FF?style=flat&amp;logo=alipay&amp;logoColor=white" alt="Alipay" height="23"> <img src="https://img.shields.io/badge/Vipps-FF5B24?style=flat&amp;logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjQzLjUgMjEuNSAyNyAyNyI%2BPHBhdGggZD0iTTU3LjMsNDAuNmMzLjcsMCw1LjgtMS44LDcuOC00LjRjMS4xLTEuNCwyLjUtMS43LDMuNS0wLjlzMS4xLDIuMywwLDMuN2MtMi45LDMuOC02LjYsNi4xLTExLjMsNi4xIGMtNS4xLDAtOS42LTIuOC0xMi43LTcuN2MtMC45LTEuMy0wLjctMi43LDAuMy0zLjRzMi41LTAuNCwzLjQsMUM1MC41LDM4LjMsNTMuNSw0MC42LDU3LjMsNDAuNnogTTY0LjIsMjguM2MwLDEuOC0xLjQsMy0zLDMgcy0zLTEuMi0zLTNzMS40LTMsMy0zQzYyLjgsMjUuMyw2NC4yLDI2LjYsNjQuMiwyOC4zeiIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg%3D%3D" alt="Vipps" height="23"> <img src="https://img.shields.io/badge/SEPA-2D4B9A?style=flat&amp;logo=sepa&amp;logoColor=white" alt="SEPA" height="23"> <img src="https://img.shields.io/badge/Bitcoin-F7931A?style=flat&amp;logo=bitcoin&amp;logoColor=white" alt="Bitcoin" height="23"></p>
 
+## Media
+
+<p>
+  <a href="https://www.youtube.com/@cncvietnam-huydeptrai"><img src="docs/images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)"></a>
+  VERA20K is featured on <a href="https://www.youtube.com/@cncvietnam-huydeptrai">Command &amp; Conquer Vietnam</a>.<br>
+  <a href="https://www.youtube.com/watch?v=njpQRCTZ_MY">1 vs 29 Brutal AI on Arctic Circle 30</a><br>
+  <a href="https://www.youtube.com/watch?v=7r_z_7w0InA&amp;t=1440s">Survival Fortress 5.0</a><br clear="all">
+</p>
+
+<p>
+  <a href="https://www.youtube.com/@haojunyang2337"><img src="docs/images/haojun0823.webp" width="64" height="64" align="left" alt="HaoJun Yang"></a>
+  VERA20K is featured on <a href="https://www.youtube.com/@haojunyang2337">HaoJun Yang</a>.<br>
+  <a href="https://www.youtube.com/watch?v=ucz-EiMeW88">Red Alert 2 in VERA20K 0.41</a><br clear="all">
+</p>
+
+## Map editors
+
+<p>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
+  <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
+  Create Yuri’s Revenge maps and playtest them in VERA20K.<br clear="all">
+</p>
+
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> by THAI RA2 LOVERS<br>
+  Make Yuri’s Revenge maps in your browser with your own game files.<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> by handama<br>
+  Make Yuri’s Revenge maps on Windows, with many extra tools and fixes.<br clear="all">
+</p>
+
 ## Credits and legal
 
 Thanks to OpenRA, XCC Mixer, the ModEnc wiki, Project Perfect Mod, EA's GPL source release of
 Command & Conquer and Red Alert, World-Altering Editor, Final Alert, YRpp, Ares, Phobos and
 many others.
 
-Licensed under the [GPLv3](LICENSE-GPL). This repository contains no game files. Command &
+Copyright © 2026 Halvor Nikolai Rusten and VERA20K contributors.
+Licensed under the [GPLv3](LICENSE-GPL) with [additional terms](LEGAL.md#additional-terms).
+Players supply their own Yuri's Revenge game files. Command &
 Conquer and Red Alert are trademarks of Electronic Arts Inc., and the screenshots and the app
 icon, Red Alert 2's red star, show game art owned by Electronic Arts. VERA20K is not affiliated
 with or endorsed by Electronic Arts.
 
+This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
+
+This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+
+This product includes software developed by the [Kratos Authors](docs/kratos.md#original-project-and-authors).
+
+**Read the [legal notice](LEGAL.md) before you share, sell or fork VERA20K.**
+
 ## Documentation
 
-- [Build and run](#build-and-run): requirements and building from source.
+- [WebAssembly preview](docs/wasm.md): an opt-in single-player build that runs in a browser.
+- [Modding guide](docs/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
 - [INI profiles](docs/ini-roots.md): choosing rules, art and AI files.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md) and [NPatch](docs/npatch.md): extension support and limitations.
+- [Ares](docs/ares.md), [Phobos](docs/phobos.md), [Kratos](docs/kratos.md),
+  [NPatch](docs/npatch.md) and [VeraX](docs/verax.md): extension support and limitations.
 - [Engine overview](docs/index.md): code layout and how the engine fits together.
 - [Developer tools](tools/README.md): builds, tests and asset inspection.
 - [Map testing](tools/map_observation.md): scripted scenarios, screenshots and match observations.

@@ -1,9 +1,10 @@
-//! Lossless BGRA8 readback for an already-composited GPU frame.
+//! Lossless readback of an already-composed GPU texture: a BGRA8 frame or a
+//! rectangle of the R8 tactical A plane.
 //!
-//! This module never renders a replacement frame. The app gives it the actual
-//! swapchain texture after every production draw has been encoded, and it adds
-//! one copy into a CPU-mappable buffer. Readback is synchronous by design and
-//! is used only by the explicit one-shot shell-capture mode.
+//! This module never renders a replacement. The app gives it the actual
+//! texture after the production draws have been encoded, and it adds one copy
+//! into a CPU-mappable buffer. Readback is synchronous by design and is used
+//! only by explicit captures, diagnostics and tests.
 
 use thiserror::Error;
 
@@ -11,9 +12,12 @@ const BGRA8_BYTES_PER_PIXEL: u32 = 4;
 
 #[derive(Debug, Error)]
 pub enum FrameReadbackError {
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[error("synchronous GPU capture is unavailable in the browser")]
+    BrowserCaptureUnsupported,
     #[error("frame readback requires non-zero dimensions, got {width}x{height}")]
     EmptyExtent { width: u32, height: u32 },
-    #[error("frame readback only supports BGRA8 surfaces, got {0:?}")]
+    #[error("frame readback does not support {0:?} here")]
     UnsupportedFormat(wgpu::TextureFormat),
     #[error("frame readback row-size arithmetic overflowed for width {0}")]
     RowSizeOverflow(u32),
@@ -21,6 +25,8 @@ pub enum FrameReadbackError {
     BufferSizeOverflow { width: u32, height: u32 },
     #[error("frame readback map callback was dropped: {0}")]
     MapCallbackDropped(#[from] std::sync::mpsc::RecvError),
+    #[error("frame readback mapped range failed: {0}")]
+    MapRange(#[from] wgpu::MapRangeError),
     #[error("frame readback map failed: {0}")]
     MapFailed(#[from] wgpu::BufferAsyncError),
     #[error("frame readback device poll failed: {0}")]
@@ -30,16 +36,20 @@ pub enum FrameReadbackError {
 }
 
 /// One encoded texture-to-buffer copy awaiting queue submission and mapping.
-pub struct PendingBgra8Readback {
+pub struct PendingTextureReadback {
     buffer: wgpu::Buffer,
     width: u32,
     height: u32,
     tight_bytes_per_row: u32,
     padded_bytes_per_row: u32,
+    /// The texture was RGBA, whose bytes are swapped to the BGRA the callers
+    /// read (Android's surface is RGBA, the desktop's BGRA).
+    swizzle_rgba: bool,
 }
 
-impl PendingBgra8Readback {
-    /// Encode a copy from the final production texture into a mappable buffer.
+impl PendingTextureReadback {
+    /// Encode a copy from the final production BGRA8 texture into a mappable
+    /// buffer.
     ///
     /// The caller must submit `encoder` before calling [`Self::finish`].
     pub fn encode(
@@ -50,18 +60,53 @@ impl PendingBgra8Readback {
         width: u32,
         height: u32,
     ) -> Result<Self, FrameReadbackError> {
+        let swizzle_rgba = match format {
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => false,
+            // Android configures the surface as RGBA; its red and blue bytes
+            // are swapped below so every caller keeps reading BGRA.
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => true,
+            other => return Err(FrameReadbackError::UnsupportedFormat(other)),
+        };
+        Self::encode_rect(
+            device,
+            encoder,
+            texture,
+            [0, 0],
+            [width, height],
+            BGRA8_BYTES_PER_PIXEL,
+            swizzle_rgba,
+        )
+    }
+
+    /// Encode a copy of one rectangle of a one-byte-per-texel texture, such
+    /// as the tactical A plane. The same submission rule applies.
+    pub fn encode_r8(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        origin: [u32; 2],
+        size: [u32; 2],
+    ) -> Result<Self, FrameReadbackError> {
+        if texture.format().block_copy_size(None) != Some(1) {
+            return Err(FrameReadbackError::UnsupportedFormat(texture.format()));
+        }
+        Self::encode_rect(device, encoder, texture, origin, size, 1, false)
+    }
+
+    fn encode_rect(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        origin: [u32; 2],
+        [width, height]: [u32; 2],
+        bytes_per_texel: u32,
+        swizzle_rgba: bool,
+    ) -> Result<Self, FrameReadbackError> {
         if width == 0 || height == 0 {
             return Err(FrameReadbackError::EmptyExtent { width, height });
         }
-        if !matches!(
-            format,
-            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-        ) {
-            return Err(FrameReadbackError::UnsupportedFormat(format));
-        }
-
         let tight_bytes_per_row = width
-            .checked_mul(BGRA8_BYTES_PER_PIXEL)
+            .checked_mul(bytes_per_texel)
             .ok_or(FrameReadbackError::RowSizeOverflow(width))?;
         let padded_bytes_per_row =
             align_up(tight_bytes_per_row, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
@@ -71,7 +116,7 @@ impl PendingBgra8Readback {
             .ok_or(FrameReadbackError::BufferSizeOverflow { width, height })?;
 
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Shell Capture BGRA8 Readback"),
+            label: Some("Texture Readback"),
             size: buffer_size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -81,7 +126,11 @@ impl PendingBgra8Readback {
             wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d {
+                    x: origin[0],
+                    y: origin[1],
+                    z: 0,
+                },
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
@@ -105,39 +154,53 @@ impl PendingBgra8Readback {
             height,
             tight_bytes_per_row,
             padded_bytes_per_row,
+            swizzle_rgba,
         })
     }
 
     /// Wait for the submitted copy, remove GPU row padding, and return tight
-    /// top-left BGRA8 pixels.
+    /// top-left texels.
     pub fn finish(
         self,
         device: &wgpu::Device,
         submission_index: wgpu::SubmissionIndex,
         timeout: std::time::Duration,
     ) -> Result<Vec<u8>, FrameReadbackError> {
-        let slice = self.buffer.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-        device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission_index),
-            timeout: Some(timeout),
-        })?;
-        rx.recv()??;
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            let _ = (device, submission_index, timeout);
+            Err(FrameReadbackError::BrowserCaptureUnsupported)
+        }
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let slice = self.buffer.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
+            device.poll(wgpu::PollType::Wait {
+                submission_index: Some(submission_index),
+                timeout: Some(timeout),
+            })?;
+            rx.recv()??;
 
-        let mapped = slice.get_mapped_range();
-        let tight = strip_row_padding(
-            &mapped,
-            self.width,
-            self.height,
-            self.tight_bytes_per_row,
-            self.padded_bytes_per_row,
-        )?;
-        drop(mapped);
-        self.buffer.unmap();
-        Ok(tight)
+            let mapped = slice.get_mapped_range()?;
+            let mut tight = strip_row_padding(
+                &mapped,
+                self.width,
+                self.height,
+                self.tight_bytes_per_row,
+                self.padded_bytes_per_row,
+            )?;
+            drop(mapped);
+            self.buffer.unmap();
+            if self.swizzle_rgba {
+                for texel in tight.chunks_exact_mut(4) {
+                    texel.swap(0, 2);
+                }
+            }
+            Ok(tight)
+        }
     }
 }
 
@@ -184,7 +247,7 @@ fn strip_row_padding(
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
 

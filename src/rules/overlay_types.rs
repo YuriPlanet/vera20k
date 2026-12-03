@@ -19,13 +19,6 @@ use crate::rules::object_image::ObjectImageState;
 
 #[cfg(any(test, feature = "test-support"))]
 const STOCK_FLAT_RIPARIUS_VARIANT_COUNT: usize = 12;
-const TIBERIUM_FLAT_VARIANT_COUNT: usize = 12;
-const NATIVE_TIBERIUM_PRIMARY_IMAGE_COUNT: usize = 12;
-const NATIVE_TIBERIUM_EXTRA_IMAGE_COUNT: usize = 8;
-const NATIVE_CRUENTUS_OVERLAY_BASE: usize = 27;
-const NATIVE_RIPARIUS_OVERLAY_BASE: usize = 102;
-const NATIVE_VINIFERA_OVERLAY_BASE: usize = 127;
-const NATIVE_ABOREUS_OVERLAY_BASE: usize = 147;
 
 /// Per-overlay-type vertical draw bias, in screen pixels.
 ///
@@ -33,56 +26,27 @@ const NATIVE_ABOREUS_OVERLAY_BASE: usize = 147;
 /// overlays; every other overlay type gets 0.
 const OVERLAY_TYPE_Y_DRAW_BIAS_PX: f32 = -12.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct NativeTiberiumOverlayRange {
-    base: usize,
-    primary_count: usize,
-    extra_count: usize,
-}
-
-impl NativeTiberiumOverlayRange {
-    const fn new(base: usize, primary_count: usize, extra_count: usize) -> Self {
-        Self {
-            base,
-            primary_count,
-            extra_count,
-        }
-    }
-
-    fn contains(self, overlay_id: usize) -> bool {
-        let primary_end = self.base + self.primary_count;
-        (self.base..primary_end).contains(&overlay_id)
-            || (primary_end..primary_end + self.extra_count).contains(&overlay_id)
-    }
-}
-
-/// Cold-read projection of TiberiumClass::ReadINI721C5C..721CD6.
-/// Native Image2 leaves the previous extra count intact: Image1 then Image2
-/// retains8, whereas constructor then Image2 has0. The existing rules model
-/// retains only the final Image, so layered reread history is not represented.
-fn native_tiberium_overlay_range(image: u8) -> NativeTiberiumOverlayRange {
-    match image {
-        2 => NativeTiberiumOverlayRange::new(
-            NATIVE_CRUENTUS_OVERLAY_BASE,
-            NATIVE_TIBERIUM_PRIMARY_IMAGE_COUNT,
-            0,
-        ),
-        3 => NativeTiberiumOverlayRange::new(
-            NATIVE_VINIFERA_OVERLAY_BASE,
-            NATIVE_TIBERIUM_PRIMARY_IMAGE_COUNT,
-            NATIVE_TIBERIUM_EXTRA_IMAGE_COUNT,
-        ),
-        4 => NativeTiberiumOverlayRange::new(
-            NATIVE_ABOREUS_OVERLAY_BASE,
-            NATIVE_TIBERIUM_PRIMARY_IMAGE_COUNT,
-            NATIVE_TIBERIUM_EXTRA_IMAGE_COUNT,
-        ),
-        _ => NativeTiberiumOverlayRange::new(
-            NATIVE_RIPARIUS_OVERLAY_BASE,
-            NATIVE_TIBERIUM_PRIMARY_IMAGE_COUNT,
-            NATIVE_TIBERIUM_EXTRA_IMAGE_COUNT,
-        ),
-    }
+/// A reached native array access or division that has no defined result.
+/// A `[Tiberiums]` entry without a usable `Image=` is not one of these: the
+/// rules owner marks it inert (`TiberiumType::is_inert`) and the lookups below
+/// find no Tiberium there, so rules data alone cannot raise these in a frame.
+/// Presentation owners report an error and omit the draw.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TiberiumImageError {
+    #[error("Tiberium slot {0:?} does not exist")]
+    MissingType(TiberiumTypeId),
+    #[error("Tiberium slot {0:?} has no bound Image overlay")]
+    UnboundImage(TiberiumTypeId),
+    #[error("Tiberium image refers to absent Overlay slot {0}")]
+    MissingOverlay(i32),
+    #[error("Tiberium slot {tiberium:?} has invalid {field} divisor {value}")]
+    InvalidDivisor {
+        tiberium: TiberiumTypeId,
+        field: &'static str,
+        value: i32,
+    },
+    #[error("Tiberium slot {tiberium:?} cannot draw slope {slope}")]
+    InvalidSlope { tiberium: TiberiumTypeId, slope: u8 },
 }
 
 /// Overlay id bands whose radar colour comes back with green and blue swapped.
@@ -193,8 +157,6 @@ pub struct OverlayTypeFlags {
     /// packed value exceeds5. Other overlay previews prefer the SHP header;
     /// in-match Cell radar has its own Tiberium/CellAnim selection.
     pub radar_color: Option<[u8; 3]>,
-    /// Railroad track overlay (TRACKS01..TRACKS16). FA2 renders these +15px lower.
-    pub track: bool,
     /// Canonical Land= value. Constructor default is Clear.
     pub land: LandType,
     /// Whether CellClass retains the overlay's land instead of restoring tile land.
@@ -246,7 +208,6 @@ impl Default for OverlayTypeFlags {
             is_a_rock: false,
             land_wheel_speed_zero: false,
             bridge_deck: false,
-            track: false,
             land: LandType::Clear,
             no_use_tile_land_type: true,
             land_speed_costs: None,
@@ -261,22 +222,27 @@ impl Default for OverlayTypeFlags {
 impl OverlayTypeFlags {
     /// Y pixel offset applied before the sprite is centred on its cell.
     ///
-    /// The active YR overlay draw path biases Tiberium, Wall and Crate overlays
-    /// by -12px and leaves everything else at 0. It is NOT the 15px half-cell
-    /// height: the half-cell shift is already carried by the cell-centre term
-    /// the caller adds, and both engines apply it identically, so this constant
-    /// is the whole remaining vertical delta. `IsVeins=` is deliberately absent
-    /// — it is not in the binary's predicate (and is TS-legacy dead data in YR).
+    /// `OverlayIndex__GetDrawOffset @ 0x005FDCC0`, the only offset
+    /// `CellClass__Get_Draw_Offset @ 0x00480110` adds for the body and the
+    /// shadow: -12px for Tiberium, Wall and Crate overlays (`0x005FDCD2..
+    /// 0x005FDCF9`), then -1px for `Land=Railroad` (`0x005FDCFE..0x005FDD07`),
+    /// which every retail TRACKS overlay sets. It is NOT the 15px half-cell
+    /// height: the caller's cell-centre term carries that, the same in both
+    /// engines, and gamemd adds no track-specific shift. `IsVeins=` is
+    /// deliberately absent — it is not in the binary's predicate.
     ///
-    /// Not modelled: the `-1` the binary adds for `Land=Railroad` overlays and
-    /// for one specific overlay slot. The railroad case is entangled with a
-    /// separate FA2-sourced track offset in the instance builder; see the
-    /// GSI-13.05 report.
+    /// Not modelled: the ordinal-0x7E test (`0x005FDCE6` -12, `0x005FDD08` -1),
+    /// which in retail names only `DUMMYOLD`, an overlay no map places.
     pub fn y_draw_offset(&self) -> f32 {
-        if self.tiberium || self.wall || self.crate_type {
+        let bias = if self.tiberium || self.wall || self.crate_type {
             OVERLAY_TYPE_Y_DRAW_BIAS_PX
         } else {
             0.0
+        };
+        if self.land == LandType::Railroad {
+            bias - 1.0
+        } else {
+            bias
         }
     }
 }
@@ -313,6 +279,13 @@ pub struct OverlayTypeRegistry {
     alpha_images: Vec<String>,
     /// Immutable projection; ProcessedType remains the mutable reader owner.
     images: Vec<ObjectImageState>,
+    /// The scenario's `[General] CliffBackImpassability=` byte
+    /// (`read_cliff_back_impassability`): `CellClass::RecalcAttributes`
+    /// (`0x0047D2B0`) reads a cell's CliffBack neighbours unless it is 0.
+    cliff_back_impassability: u8,
+    /// The Rock row when that byte is 2, which the Recalc then writes on an
+    /// overlay cell behind a cliff (`0x0047D53E`).
+    cliff_back_rock: Option<crate::rules::terrain_rules::LandTypeSemantics>,
 }
 
 impl OverlayTypeRegistry {
@@ -326,21 +299,30 @@ impl OverlayTypeRegistry {
     /// loads project their already processed owner with from_processed_rules.
     pub fn from_ini(ini: &IniFile, art_ini: Option<&IniFile>) -> Self {
         let empty_art = IniFile::empty();
-        let processed = crate::rules::native_processing::RulesLayerStack::new(ini.clone())
+        let processed = match crate::rules::native_processing::RulesLayerStack::new(ini.clone())
             .process_with_fixed_art_and_registry_state_recovering(
                 art_ini.unwrap_or(&empty_art),
                 crate::rules::native_processing::NativeRulesRegistryState::default(),
-                crate::rules::native_processing::RulesProcessContext::ScenarioReset(
-                    crate::rules::object_image::ImageTheater::from_map(ini),
-                ),
+                crate::rules::native_processing::RulesProcessContext::ScenarioReset {
+                    theater: crate::rules::object_image::ImageTheater::from_map(ini),
+                    skip_root_color_add_and_mode: false,
+                },
                 &crate::rules::sound_ini::EvaRegistry::default(),
-            )
-            .unwrap_or_else(|failure| {
-                panic!(
-                    "Overlay fixture must satisfy native Rules processing: {}",
+                &crate::rules::sound_ini::SoundRegistry::default(),
+            ) {
+            Ok(processed) => processed,
+            Err(failure) => {
+                // The game's own loads project their processed rules through
+                // `from_processed_rules` and have refused this input already;
+                // this fresh read serves the shell's drive distances and the
+                // tests, and a refused rules file gets an empty registry.
+                log::error!(
+                    "Overlay types: the rules did not process: {}",
                     failure.into_parts().0
-                )
-            });
+                );
+                return Self::from_ini(&IniFile::empty(), None);
+            }
+        };
         Self::from_processed_rules(&processed)
     }
 
@@ -349,51 +331,39 @@ impl OverlayTypeRegistry {
     pub fn from_processed_rules(
         processed: &crate::rules::native_processing::ProcessedRulesLayers,
     ) -> Self {
-        let mut registry = Self::from_projected_ini(processed.ini());
-        for (index, (_, damage_levels, explodes, cell_anim, image)) in
-            processed.overlay_type_states().enumerate()
+        let states = processed.overlay_type_states().collect::<Vec<_>>();
+        let names = states.iter().map(|state| state.0.to_owned()).collect();
+        let mut registry =
+            Self::from_projected_ini(processed.ini(), processed.terrain_rules(), names);
+        for (flags, (_, damage_levels, explodes, cell_anim, image, crush_sound)) in
+            registry.flags.iter_mut().zip(states)
         {
-            registry.flags[index].damage_levels = damage_levels;
-            registry.flags[index].explodes = explodes;
-            registry.flags[index].cell_anim = cell_anim.map(str::to_ascii_uppercase);
+            flags.damage_levels = damage_levels;
+            flags.explodes = explodes;
+            flags.cell_anim = cell_anim.map(str::to_ascii_uppercase);
+            flags.crush_sound = crush_sound.map(str::to_owned);
             registry.images.push(image.clone());
         }
-        assert_eq!(registry.names.len(), registry.images.len());
         registry
     }
 
-    fn from_projected_ini(ini: &IniFile) -> Self {
-        let section = match ini.section("OverlayTypes") {
-            Some(s) => s,
-            None => {
-                log::warn!("[OverlayTypes] section not found in rules.ini");
-                return OverlayTypeRegistry {
-                    names: Vec::new(),
-                    flags: Vec::new(),
-                    alpha_images: Vec::new(),
-                    images: Vec::new(),
-                };
-            }
-        };
-
-        let names: Vec<String> = section
-            .registry_ids()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+    /// `names` are the processed Overlay family in allocation order, the
+    /// array a map's overlay byte indexes. The raw `[OverlayTypes]` entries
+    /// are not that list: a repeated name, or a map pass, allocates
+    /// differently from the merged text.
+    fn from_projected_ini(ini: &IniFile, terrain_rules: &TerrainRules, names: Vec<String>) -> Self {
+        let cliff_back_impassability =
+            crate::rules::ruleset::read_cliff_back_impassability(ini.section("General"));
         if names.is_empty() {
-            log::warn!("[OverlayTypes] present but empty");
+            log::warn!("[OverlayTypes] lists no overlay types");
             return OverlayTypeRegistry {
-                names: Vec::new(),
-                flags: Vec::new(),
-                alpha_images: Vec::new(),
-                images: Vec::new(),
+                cliff_back_impassability,
+                ..Self::empty()
             };
         }
 
-        // Native registry allocation follows declaration order; numeric key
-        // text is not a sorting authority.
-        let terrain_rules = TerrainRules::from_ini(ini);
+        // Land is a retained global table, not a re-read of merged INI keys.
+        // RecalcAttributes47D2B0 and RecalcZoneType483C80 use that same table.
         let clear_semantics = terrain_rules.semantics_for_land_type(LandType::Clear.as_index());
         let clear_speed_costs = clear_semantics.map(|semantics| semantics.speed_costs);
         let clear_ground_blocked =
@@ -401,11 +371,9 @@ impl OverlayTypeRegistry {
         let mut flags: Vec<OverlayTypeFlags> = Vec::with_capacity(names.len());
         let mut alpha_images: Vec<String> = Vec::with_capacity(names.len());
         for (idx, name) in names.iter().enumerate() {
-            let upper_name = name.to_ascii_uppercase();
             // Bridge overlays are identified by hardcoded index position in
             // [OverlayTypes], matching the original engine's direct index checks.
             let bridge_deck = is_bridge_overlay_index(idx as u8);
-            let track = upper_name.starts_with("TRACKS");
             if let Some(type_section) = ini.section(name) {
                 alpha_images.push(type_section.read_object_alpha_image(""));
                 let tiberium = type_section.read_bool("Tiberium", false);
@@ -421,8 +389,9 @@ impl OverlayTypeRegistry {
                 let land_speed_costs = land_semantics.map(|semantics| semantics.speed_costs);
                 let land_ground_blocked =
                     land_semantics.is_some_and(|semantics| semantics.ground_blocked);
-                let land_wheel_speed_zero =
-                    land_speed_costs.is_some_and(|speed_costs| speed_costs.wheel == Some(0));
+                let land_wheel_speed_zero = land_speed_costs.is_some_and(|speed_costs| {
+                    speed_costs.wheel.is_some_and(|speed| speed.is_zero())
+                });
                 // OverlayTypeClass::ReadINI5FE7B1..5FE7DA stores all of EAX,
                 // with no clamp. The retained pass reader uses current values.
                 let strength = type_section.read_int("Strength", 1);
@@ -437,10 +406,8 @@ impl OverlayTypeRegistry {
                     // The retained reader below supplies this, never flattened text.
                     explodes: false,
                     wall: type_section.read_bool("Wall", false),
-                    // ObjectType ReadString 0x80 (`0x005F93A8`).
-                    crush_sound: type_section
-                        .read_name("CrushSound", 0x80)
-                        .map(str::to_string),
+                    // Project the retained ObjectType+1F0 binding above.
+                    crush_sound: None,
                     draw_flat: type_section.read_bool("DrawFlat", true),
                     armor_is_wood: type_section
                         .read_name("Armor", 0x80)
@@ -460,7 +427,6 @@ impl OverlayTypeRegistry {
                     is_a_rock: type_section.read_bool("IsARock", false),
                     land_wheel_speed_zero,
                     bridge_deck,
-                    track,
                     land,
                     no_use_tile_land_type: type_section.read_bool("NoUseTileLandType", true),
                     land_speed_costs,
@@ -473,11 +439,11 @@ impl OverlayTypeRegistry {
                 alpha_images.push(String::new());
                 flags.push(OverlayTypeFlags {
                     bridge_deck,
-                    track,
                     land_speed_costs: clear_speed_costs,
                     land_ground_blocked: clear_ground_blocked,
-                    land_wheel_speed_zero: clear_speed_costs
-                        .is_some_and(|speed_costs| speed_costs.wheel == Some(0)),
+                    land_wheel_speed_zero: clear_speed_costs.is_some_and(|speed_costs| {
+                        speed_costs.wheel.is_some_and(|speed| speed.is_zero())
+                    }),
                     ..OverlayTypeFlags::default()
                 });
             }
@@ -494,6 +460,9 @@ impl OverlayTypeRegistry {
             flags,
             alpha_images,
             images: Vec::new(),
+            cliff_back_impassability,
+            cliff_back_rock: (cliff_back_impassability == 2)
+                .then(|| *terrain_rules.row(LandType::Rock)),
         }
     }
 
@@ -517,6 +486,7 @@ impl OverlayTypeRegistry {
         self.images.hash(state);
         for flags in &self.flags {
             flags.damage_levels.hash(state);
+            flags.crush_sound.hash(state);
         }
         if self.flags.iter().any(|flags| flags.explodes) {
             b"overlay-explodes-v1".hash(state);
@@ -539,7 +509,23 @@ impl OverlayTypeRegistry {
             flags: Vec::new(),
             alpha_images: Vec::new(),
             images: Vec::new(),
+            cliff_back_impassability: 0,
+            cliff_back_rock: None,
         }
+    }
+
+    /// The scenario's `CliffBackImpassability=` byte, which gates the
+    /// CliffBack neighbour reads of every RecalcAttributes.
+    pub(crate) fn cliff_back_impassability(&self) -> u8 {
+        self.cliff_back_impassability
+    }
+
+    /// The Rock row the early overlay branch of RecalcAttributes writes behind
+    /// a cliff, when `CliffBackImpassability=2`.
+    pub(crate) fn cliff_back_rock(
+        &self,
+    ) -> Option<&crate::rules::terrain_rules::LandTypeSemantics> {
+        self.cliff_back_rock.as_ref()
     }
 
     /// AlphaImage strings retained by the allocated OverlayType entries.
@@ -566,6 +552,23 @@ impl OverlayTypeRegistry {
             .iter()
             .position(|n| n == name)
             .and_then(|i| self.flags.get(i))
+    }
+
+    /// VERA-only, experimental (`docs/picture-model-art.md`): the art section
+    /// overlay type `name` reads its image through (its rules `Image=`, else
+    /// its own name) and that section's `Picture=`, when it declares one. Such
+    /// an overlay's frames are the picture's and its SHP is never opened.
+    pub fn declared_picture<'a>(
+        &self,
+        name: &str,
+        art: &'a crate::rules::art_data::ArtRegistry,
+    ) -> Option<(&'a str, &'a crate::rules::art_data::PictureDecl)> {
+        let index = self
+            .names
+            .iter()
+            .position(|id| id.eq_ignore_ascii_case(name))?;
+        let image = self.images.get(index).map_or("", |image| image.image());
+        art.resolve_declared_picture(&self.names[index], image)
     }
 
     /// Look up overlay_id by name (case-insensitive). Returns None if not found.
@@ -605,60 +608,101 @@ impl OverlayTypeRegistry {
         ids.try_into().ok()
     }
 
-    /// Flat overlay variants for one parsed tiberium type image family.
-    pub fn flat_tiberium_variant_ids(&self, ty: &TiberiumType) -> Option<[u8; 12]> {
-        let mut ids: Vec<u8> = Vec::with_capacity(TIBERIUM_FLAT_VARIANT_COUNT);
-        for variant in 1..=TIBERIUM_FLAT_VARIANT_COUNT {
-            let name = tiberium_flat_overlay_name(ty.image, variant as u8)?;
-            let id = self.id_for_name(&name)?;
-            if !self.flags(id).is_some_and(|flags| flags.tiberium) {
-                return None;
-            }
-            ids.push(id);
-        }
-        ids.try_into().ok()
+    /// The pointer retained by TiberiumRead721C5C..721CD6 names the Overlay
+    /// object's constructor ordinal (+294), not its name or current flags.
+    fn tiberium_image_base(&self, ty: &TiberiumType) -> Result<i32, TiberiumImageError> {
+        let base = ty
+            .image()
+            .base_overlay()
+            .ok_or(TiberiumImageError::UnboundImage(ty.id))? as i32;
+        self.tiberium_image_slot(base)?;
+        Ok(base)
     }
 
-    /// Reproduce the native overlay flag gate and ordered tiberium range lookup.
+    fn tiberium_image_slot(&self, ordinal: i32) -> Result<u8, TiberiumImageError> {
+        let id = u8::try_from(ordinal).map_err(|_| TiberiumImageError::MissingOverlay(ordinal))?;
+        self.name(id)
+            .ok_or(TiberiumImageError::MissingOverlay(ordinal))?;
+        Ok(id)
+    }
+
+    /// PlaceTiberium48725C..487286: select exactly one physical slot after
+    /// the caller draws RandomRanged(0,11). Neither name nor Tiberium flag is
+    /// tested. Do not eagerly validate the other eleven possible selections.
+    pub fn tiberium_placement_overlay_id(
+        &self,
+        ty: &TiberiumType,
+        variant: u32,
+    ) -> Result<u8, TiberiumImageError> {
+        let base = self.tiberium_image_base(ty)?;
+        self.tiberium_image_slot(base.wrapping_add(variant as i32))
+    }
+
+    /// Fixture convenience only. Runtime selects and checks one slot after
+    /// its RNG draw, never eagerly validates the twelve possible outcomes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn flat_tiberium_variant_ids(
+        &self,
+        ty: &TiberiumType,
+    ) -> Result<[u8; 12], TiberiumImageError> {
+        let mut slots = [0; 12];
+        for (variant, slot) in slots.iter_mut().enumerate() {
+            *slot = self.tiberium_placement_overlay_id(ty, variant as u32)?;
+        }
+        Ok(slots)
+    }
+
+    /// OverlayToTiberiumIndex5FDD20: flag gate, then ordered pointer/range
+    /// reads. Flagged misses return slot0. gamemd faults on a reached null
+    /// Image (`[pImage+0x294]`); an inert entry is skipped instead, and a miss
+    /// whose slot0 is inert or absent is no Tiberium at all.
     pub fn tiberium_type_for_overlay(
         &self,
         tiberium_types: &TiberiumTypeRegistry,
         overlay_id: u8,
-    ) -> Option<TiberiumTypeId> {
-        if !self.flags(overlay_id).is_some_and(|flags| flags.tiberium) {
-            return None;
+    ) -> Result<Option<TiberiumTypeId>, TiberiumImageError> {
+        let flags = self
+            .flags(overlay_id)
+            .ok_or(TiberiumImageError::MissingOverlay(i32::from(overlay_id)))?;
+        if !flags.tiberium {
+            return Ok(None);
         }
-
+        let ordinal = i32::from(overlay_id);
         for ty in tiberium_types.types() {
-            if native_tiberium_overlay_range(ty.image).contains(usize::from(overlay_id)) {
-                return Some(ty.id);
+            if ty.is_inert() {
+                continue;
+            }
+            let base = self.tiberium_image_base(ty)?;
+            let primary_end = base.wrapping_add(ty.image().primary_count());
+            let extra_end = primary_end.wrapping_add(ty.image().slope_count());
+            if (base..primary_end).contains(&ordinal) || (primary_end..extra_end).contains(&ordinal)
+            {
+                return Ok(Some(ty.id));
             }
         }
-
-        tiberium_types.types().first().map(|ty| ty.id)
+        Ok(tiberium_types.live(TiberiumTypeId(0)).map(|ty| ty.id))
     }
 
-    /// Registered image slots the native resource display can select.
-    /// ReadINI721C5C..721CD6 installs12 primary slots and8 extras, except
-    /// a cold Cruentus (Image2) read, which has no extras. This shares the range owner
-    /// used by OverlayToTiberiumIndex5FDD20 rather than inferring filenames.
-    pub fn tiberium_display_variant_ids(&self, ty: &TiberiumType) -> std::ops::Range<u8> {
-        let range = native_tiberium_overlay_range(ty.image);
-        range.base as u8
-            ..(range.base + range.primary_count + range.extra_count).min(self.names.len()) as u8
+    /// Speculative atlas prefetch, not a native read. Only return available
+    /// slots; an unused null or truncated possible range must not reject a map.
+    /// Actual placement/drawing checks its single reached slot separately.
+    pub fn tiberium_display_variant_ids(&self, ty: &TiberiumType) -> std::ops::Range<usize> {
+        let Some(base) = ty.image().base_overlay().map(|base| base as usize) else {
+            return 0..0;
+        };
+        let limit = self.names.len().min(256);
+        let count = ty
+            .image()
+            .primary_count()
+            .saturating_add(ty.image().slope_count())
+            .max(0) as usize;
+        base.min(limit)..base.saturating_add(count).min(limit)
     }
 
-    /// Resolve the resource image selected for one rendered cell.
-    ///
-    /// The stored overlay identity remains authoritative for resource type and
-    /// density. This returns only the display identity; callers keep the Cell
-    /// overlay-data byte as the SHP frame.
-    ///
-    /// Active YR `CellClass__DrawOverlay_Body @ 0x0047F6A0` selects the parsed
-    /// TiberiumClass from the stored overlay. Flat47F8D7 uses product%12;
-    /// slope47F888 uses2 extras per slope for the green families. Preserve
-    /// signed coordinate products/remainders before validating the final ID.
-    /// Invalid slopes and cold Cruentus slopes have no valid native draw.
+    /// DrawOverlay47F860..47F8FD: classify the stored overlay, then use the
+    /// retained primary/extra counts and signed cell-product remainder. The
+    /// cell's density stays the SHP frame. Invalid native divisions/slots are
+    /// explicit errors, never a fallback to the stored overlay's image.
     pub fn tiberium_display_overlay_id(
         &self,
         tiberium_types: &TiberiumTypeRegistry,
@@ -666,27 +710,48 @@ impl OverlayTypeRegistry {
         rx: u16,
         ry: u16,
         slope: u8,
-    ) -> Option<u8> {
-        let ty = self
-            .tiberium_type_for_overlay(tiberium_types, overlay_id)
-            .and_then(|id| tiberium_types.get(id))?;
-        let range = native_tiberium_overlay_range(ty.image);
-        let signed_rx = i32::from(rx as i16);
-        let signed_ry = i32::from(ry as i16);
-        let product = signed_rx.wrapping_mul(signed_ry);
-        let display_ordinal = if slope == 0 {
-            (range.base as i32).wrapping_add(product % range.primary_count as i32)
-        } else {
-            let per_slope = range.extra_count as i32 / 4;
-            if slope > 4 || per_slope == 0 {
-                return None;
-            }
-            (range.base as i32 + range.primary_count as i32)
-                .wrapping_add((i32::from(slope) - 1) * per_slope)
-                .wrapping_add(product % per_slope)
+    ) -> Result<Option<u8>, TiberiumImageError> {
+        let Some(type_id) = self.tiberium_type_for_overlay(tiberium_types, overlay_id)? else {
+            return Ok(None);
         };
-        let display_id = u8::try_from(display_ordinal).ok()?;
-        self.name(display_id).map(|_| display_id)
+        let ty = tiberium_types
+            .get(type_id)
+            .ok_or(TiberiumImageError::MissingType(type_id))?;
+        let product = i32::from(rx as i16).wrapping_mul(i32::from(ry as i16));
+        let offset = if slope == 0 {
+            let divisor = ty.image().primary_count();
+            if divisor <= 0 {
+                return Err(TiberiumImageError::InvalidDivisor {
+                    tiberium: ty.id,
+                    field: "primary image",
+                    value: divisor,
+                });
+            }
+            product % divisor
+        } else {
+            // Keep the existing safety bound on malformed slope inputs.
+            if slope > 4 {
+                return Err(TiberiumImageError::InvalidSlope {
+                    tiberium: ty.id,
+                    slope,
+                });
+            }
+            let divisor = ty.image().slope_count() / 4;
+            if divisor <= 0 {
+                return Err(TiberiumImageError::InvalidDivisor {
+                    tiberium: ty.id,
+                    field: "slope image",
+                    value: divisor,
+                });
+            }
+            ty.image()
+                .primary_count()
+                .wrapping_add((i32::from(slope) - 1).wrapping_mul(divisor))
+                .wrapping_add(product % divisor)
+        };
+        let base = self.tiberium_image_base(ty)?;
+        self.tiberium_image_slot(base.wrapping_add(offset))
+            .map(Some)
     }
 
     /// Total number of registered overlay types.
@@ -714,19 +779,6 @@ fn stock_flat_riparius_variant_index(name: &str) -> Option<usize> {
     (1..=STOCK_FLAT_RIPARIUS_VARIANT_COUNT)
         .contains(&variant)
         .then_some(variant - 1)
-}
-
-fn tiberium_flat_overlay_name(image: u8, variant: u8) -> Option<String> {
-    if variant == 0 || variant as usize > TIBERIUM_FLAT_VARIANT_COUNT {
-        return None;
-    }
-    match image {
-        1 => Some(format!("TIB{:02}", variant)),
-        2 => Some(format!("GEM{:02}", variant)),
-        image => image
-            .checked_sub(1)
-            .map(|suffix| format!("TIB{}_{:02}", suffix, variant)),
-    }
 }
 
 fn parse_land_type(value: &str) -> Option<LandType> {
@@ -758,133 +810,9 @@ pub(crate) fn retained_overlay_land(flags: &OverlayTypeFlags, slope_type: u8) ->
     (uses_early_branch || flags.tiberium).then_some(flags.land)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn retail_wall_image_override_retains_damage_stages_through_a_hit() {
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
-            &IniFile::from_str("[Map]\nTheater=SNOW\n[GAWALL]\nImage=TIB01\n"),
-        ) else {
-            return;
-        };
-        let registry = retail.rules.overlay_registry();
-        let wall = registry.id_for_name("GAWALL").unwrap();
-        // OverlayRead5FE8A6..5FE8C3 uses the retained dword as default:
-        // ART[TIB01]'s missing key keeps ART[GAWALL]'s prior three stages.
-        assert_eq!(registry.flags(wall).unwrap().damage_levels, 3);
-        let mut grid = crate::sim::overlay_grid::OverlayGrid::from_overlay_entries(
-            &[crate::map::overlay::OverlayEntry {
-                rx: 2,
-                ry: 2,
-                overlay_id: wall,
-                frame: 0,
-            }],
-            5,
-            5,
-        );
-        let mut rng = crate::sim::rng::SimRng::new(123);
-        let before = rng.native_state_hex();
-        let result =
-            crate::sim::overlay_grid::damage_wall_overlay(&mut grid, registry, 2, 2, 300, &mut rng);
-        // DestroyOverlay480EDD compares stage1 against retained3 before
-        // its penultimate/connection check. This hit needs no RNG draw.
-        assert!(result.destroyed_cells.is_empty());
-        assert_eq!(grid.cell(2, 2).overlay_id, Some(wall));
-        assert_eq!(grid.cell(2, 2).overlay_data, 0x10);
-        assert_eq!(rng.native_state_hex(), before);
-    }
-
-    #[test]
-    fn retail_wide_wall_strength_keeps_the_damage_rng_gate() {
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
-            &IniFile::from_str("[GAWALL]\nStrength=65536\n"),
-        ) else {
-            return;
-        };
-        let registry = retail.rules.overlay_registry();
-        let wall = registry.id_for_name("GAWALL").unwrap();
-        // OverlayTypeRead5FE7B1..5FE7DA retains the whole signed ReadInt.
-        assert_eq!(i64::from(registry.flags(wall).unwrap().strength), 65536);
-        let mut grid = crate::sim::overlay_grid::OverlayGrid::new(5, 5);
-        grid.place_overlay(2, 2, wall, 0);
-        let mut rng = crate::sim::rng::SimRng::new(1);
-        let before = rng.native_state_hex();
-        let result =
-            crate::sim::overlay_grid::damage_wall_overlay(&mut grid, registry, 2, 2, 65, &mut rng);
-        // DestroyOverlay480CEF..480D18 must reach the shared ranged owner.
-        // Original RandomRanged65C7E0 on seed1 over0..65536 returns21713,
-        // so this ordinary AP-sized hit is rejected before any wall write.
-        assert!(result.destroyed_cells.is_empty());
-        assert_eq!(grid.cell(2, 2).overlay_id, Some(wall));
-        assert_eq!(grid.cell(2, 2).overlay_data, 0);
-        assert_ne!(rng.native_state_hex(), before);
-    }
-
-    #[test]
-    fn negative_wall_strength_uses_signed_damage_admission() {
-        let registry = OverlayTypeRegistry::from_ini(
-            &IniFile::from_str("[OverlayTypes]\n0=WALL\n[WALL]\nWall=yes\nStrength=-2147483648\n"),
-            Some(&IniFile::from_str("[WALL]\nDamageLevels=3\n")),
-        );
-        assert_eq!(
-            i64::from(registry.flags(0).unwrap().strength),
-            i64::from(i32::MIN)
-        );
-        let mut grid = crate::sim::overlay_grid::OverlayGrid::new(5, 5);
-        grid.place_overlay(2, 2, 0, 0);
-        let mut rng = crate::sim::rng::SimRng::new(1);
-        let before = rng.native_state_hex();
-        // DestroyOverlay480CEF signed JGE admits damage0 over MIN without
-        // a random call. Narrowing Strength to1 would reject this instead.
-        crate::sim::overlay_grid::damage_wall_overlay(&mut grid, &registry, 2, 2, 0, &mut rng);
-        assert_eq!(grid.cell(2, 2).overlay_data, 0x10);
-        assert_eq!(rng.native_state_hex(), before);
-    }
-
-    #[test]
-    fn signed_damage_stages_keep_native_width_and_removal_order() {
-        let rules =
-            IniFile::from_str("[OverlayTypes]\n0=MIN\n1=WIDE\n[MIN]\nWall=yes\n[WIDE]\nWall=yes\n");
-        let art =
-            IniFile::from_str("[MIN]\nDamageLevels=-2147483648\n[WIDE]\nDamageLevels=65537\n");
-        let registry = OverlayTypeRegistry::from_ini(&rules, Some(&art));
-        assert_eq!(registry.flags(0).unwrap().damage_levels, i32::MIN);
-        assert_eq!(registry.flags(1).unwrap().damage_levels, 65537);
-        let mut grid = crate::sim::overlay_grid::OverlayGrid::new(5, 5);
-        grid.place_overlay(1, 2, 0, 0);
-        grid.place_overlay(3, 2, 1, 0);
-        let mut rng = crate::sim::rng::SimRng::new(123);
-        let before = rng.native_state_hex();
-        // DestroyOverlay480EDD signed JGE precedes DEC480EE1. The MIN
-        // value removes despite wrapping(levels-1); WIDE must not narrow to1.
-        crate::sim::overlay_grid::damage_wall_overlay(&mut grid, &registry, 1, 2, 1, &mut rng);
-        crate::sim::overlay_grid::damage_wall_overlay(&mut grid, &registry, 3, 2, 1, &mut rng);
-        assert_eq!(grid.cell(1, 2).overlay_id, None);
-        assert_eq!(
-            (grid.cell(3, 2).overlay_id, grid.cell(3, 2).overlay_data),
-            (Some(1), 0x10)
-        );
-        assert_eq!(rng.native_state_hex(), before);
-    }
-
-    #[test]
-    fn mark_data_tests_land_five_not_road() {
-        // OverlayClass::Mark @ 0x005FD0D9 compares OverlayType+0x298 with 5.
-        let reg = OverlayTypeRegistry::from_ini(
-            &IniFile::from_str(
-                "[OverlayTypes]\n0=ROADBOX\n1=TIBBOX\n2=TIBCRATE\n\
-                 [ROADBOX]\nLand=Road\n[TIBBOX]\nLand=Tiberium\n\
-                 [TIBCRATE]\nLand=Tiberium\nCrate=yes\n",
-            ),
-            None,
-        );
-        let data = |id| native_mark_overlay_data(reg.flags(id).unwrap());
-        assert_eq!(data(0), 0, "Land=Road keeps the ordinary zero");
-        assert_eq!(data(1), 1, "Land=Tiberium stores one");
-        assert_eq!(data(2), u8::MAX, "Crate=yes overwrites last");
-    }
 
     #[test]
     fn test_sparse_overlay_types() {
@@ -944,37 +872,6 @@ IsRubble=yes
     }
 
     #[test]
-    fn gsi_04_04_overlay_land_defaults_and_exact_names() {
-        let mut text = String::from("[OverlayTypes]\n0=MISSING_SECTION\n");
-        for (index, _land) in LandType::ALL.into_iter().enumerate() {
-            text.push_str(&format!("{}=LAND_{index}\n", index + 1));
-        }
-        text.push_str("13=LOWERCASE\n");
-        for (index, land) in LandType::ALL.into_iter().enumerate() {
-            text.push_str(&format!(
-                "[LAND_{index}]\nLand={}\nNoUseTileLandType=no\n",
-                land.section_name()
-            ));
-        }
-        text.push_str("[LOWERCASE]\nLand=road\n");
-
-        let ini = IniFile::from_str(&text);
-        let reg = OverlayTypeRegistry::from_ini(&ini, None);
-
-        let missing = reg.flags(0).expect("missing-section defaults");
-        assert_eq!(missing.land, LandType::Clear);
-        assert!(missing.no_use_tile_land_type);
-        for (index, expected) in LandType::ALL.into_iter().enumerate() {
-            let flags = reg.flags((index + 1) as u8).expect("canonical land flags");
-            assert_eq!(flags.land, expected, "{}", expected.section_name());
-            assert!(!flags.no_use_tile_land_type);
-        }
-        let lowercase = reg.flags(13).expect("lowercase land flags");
-        assert_eq!(lowercase.land, LandType::Road);
-        assert!(lowercase.no_use_tile_land_type);
-    }
-
-    #[test]
     fn gsi_04_04_tiberium_forces_land_before_final_wheel_lookup() {
         let ini = IniFile::from_str(
             "\
@@ -999,7 +896,7 @@ NoUseTileLandType=no
         assert!(flags.land_wheel_speed_zero);
         assert_eq!(
             flags.land_speed_costs.expect("Tiberium speed row").wheel,
-            Some(0)
+            Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO)
         );
     }
 
@@ -1064,345 +961,43 @@ NoUseTileLandType=no
         }
     }
 
-    #[test]
-    fn stock_flat_riparius_variant_ids_use_registry_order() {
-        let text = "\
-[OverlayTypes]
-1=GASAND
-2=TIB01
-3=TIB02
-4=TIB03
-5=TIB04
-6=TIB05
-7=TIB06
-8=TIB07
-9=TIB08
-10=TIB09
-11=TIB10
-12=TIB11
-13=TIB12
-";
-        let mut sections = String::from(text);
-        for i in 1..=12 {
-            sections.push_str(&format!("[TIB{:02}]\nTiberium=yes\n", i));
-        }
-        let ini = IniFile::from_str(&sections);
-        let reg = OverlayTypeRegistry::from_ini(&ini, None);
-
-        assert_eq!(
-            reg.stock_flat_riparius_variant_ids(),
-            Some([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
-        );
-    }
-
-    #[test]
-    fn stock_flat_riparius_variant_ids_require_tiberium_flag() {
-        let mut text = String::from("[OverlayTypes]\n");
-        for i in 1..=12 {
-            text.push_str(&format!("{}=TIB{:02}\n", i, i));
-        }
-        for i in 1..=11 {
-            text.push_str(&format!("[TIB{:02}]\nTiberium=yes\n", i));
-        }
-        text.push_str("[TIB12]\nTiberium=no\n");
-
-        let ini = IniFile::from_str(&text);
-        let reg = OverlayTypeRegistry::from_ini(&ini, None);
-
-        assert_eq!(reg.stock_flat_riparius_variant_ids(), None);
-    }
-
-    fn stock_shaped_tiberium_ini(false_flag_name: Option<&str>) -> IniFile {
-        let mut text = String::from(
-            "\
-[Tiberiums]
-0=Riparius
-1=Cruentus
-2=Vinifera
-3=Aboreus
-
-[Riparius]
-Image=1
-[Cruentus]
-Image=2
-[Vinifera]
-Image=3
-[Aboreus]
-Image=4
-
-[OverlayTypes]
-",
-        );
-
-        let mut names = Vec::new();
-        for raw_key in (1..=170).filter(|key| *key != 40 && *key != 41) {
-            let name = match raw_key {
-                28..=39 => format!("GEM{:02}", raw_key - 27),
-                105..=124 => format!("TIB{:02}", raw_key - 104),
-                130..=149 => format!("TIB2_{:02}", raw_key - 129),
-                150..=169 => format!("TIB3_{:02}", raw_key - 149),
-                170 => "STRAY".to_owned(),
-                _ => format!("FILL{raw_key:03}"),
-            };
-            text.push_str(&format!("{raw_key}={name}\n"));
-            names.push(name);
-        }
-        for name in names {
-            let enabled = false_flag_name != Some(name.as_str());
-            text.push_str(&format!(
-                "[{name}]\nTiberium={}\n",
-                if enabled { "yes" } else { "no" }
-            ));
-        }
-
-        IniFile::from_str(&text)
-    }
-
-    fn stock_shaped_tiberium_registries(
-        false_flag_name: Option<&str>,
-    ) -> (OverlayTypeRegistry, TiberiumTypeRegistry) {
-        let ini = stock_shaped_tiberium_ini(false_flag_name);
-        (
-            OverlayTypeRegistry::from_ini(&ini, None),
-            TiberiumTypeRegistry::from_ini(&ini),
-        )
-    }
-
-    #[test]
-    fn native_tiberium_overlay_range_covers_every_u8_selector() {
-        let cruentus = NativeTiberiumOverlayRange::new(27, 12, 0);
-        let riparius = NativeTiberiumOverlayRange::new(102, 12, 8);
-        let vinifera = NativeTiberiumOverlayRange::new(127, 12, 8);
-        let aboreus = NativeTiberiumOverlayRange::new(147, 12, 8);
-
-        for image in u8::MIN..=u8::MAX {
-            let expected = match image {
-                2 => cruentus,
-                3 => vinifera,
-                4 => aboreus,
-                _ => riparius,
-            };
-            assert_eq!(native_tiberium_overlay_range(image), expected);
-        }
-        for image in [0, 1, 5, 255] {
-            assert_eq!(native_tiberium_overlay_range(image), riparius);
-        }
-    }
-
-    #[test]
-    fn overlay_to_tiberium_index_covers_stock_primary_and_extra_boundaries() {
-        let (overlays, tiberiums) = stock_shaped_tiberium_registries(None);
-        let cases = [
-            ("GEM01", 27, 1),
-            ("GEM12", 38, 1),
-            ("TIB01", 102, 0),
-            ("TIB12", 113, 0),
-            ("TIB13", 114, 0),
-            ("TIB20", 121, 0),
-            ("TIB2_01", 127, 2),
-            ("TIB2_12", 138, 2),
-            ("TIB2_13", 139, 2),
-            ("TIB2_20", 146, 2),
-            ("TIB3_01", 147, 3),
-            ("TIB3_12", 158, 3),
-            ("TIB3_13", 159, 3),
-            ("TIB3_20", 166, 3),
-        ];
-
-        for (name, expected_overlay_id, expected_type_id) in cases {
-            let overlay_id = overlays
-                .id_for_name(name)
-                .unwrap_or_else(|| panic!("{name} id"));
-            assert_eq!(overlay_id, expected_overlay_id, "{name} compact id");
-            assert_eq!(
-                overlays.tiberium_type_for_overlay(&tiberiums, overlay_id),
-                Some(TiberiumTypeId(expected_type_id)),
-                "{name} type"
-            );
-        }
-
-        let after_gem = overlays.id_for_name("FILL042").expect("flagged slot 39");
-        assert_eq!(after_gem, 39);
-        assert_eq!(
-            overlays.tiberium_type_for_overlay(&tiberiums, after_gem),
-            Some(TiberiumTypeId(0)),
-            "Cruentus has no extra range; a flagged miss falls back to type zero"
-        );
-    }
-
     /// Retail rulesmd `[OverlayTypes]` puts each resource family exactly at
     /// the compact slots the native ranges hard-code, so a retail overlay
     /// resolves to the Tiberium whose `Image=` selects its range. Overlay 168,
     /// which Dustbowl places, is the rock SROCK01, not ore.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_overlay_types_fill_the_native_tiberium_ranges() {
         let Some(rules) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
             return;
         };
         let overlays = OverlayTypeRegistry::from_ini(&rules, None);
         let tiberiums = TiberiumTypeRegistry::from_ini(&rules);
-        for (image, first, last) in [
-            (1, "TIB01", "TIB20"),
-            (2, "GEM01", "GEM12"),
-            (3, "TIB2_01", "TIB2_20"),
-            (4, "TIB3_01", "TIB3_20"),
+        for (slot, first, last) in [
+            (0, "TIB01", "TIB20"),
+            (1, "GEM01", "GEM12"),
+            (2, "TIB2_01", "TIB2_20"),
+            (3, "TIB3_01", "TIB3_20"),
         ] {
-            let range = native_tiberium_overlay_range(image);
-            let last_id = range.base + range.primary_count + range.extra_count - 1;
-            for (overlay_id, name) in [(range.base, first), (last_id, last)] {
+            let ty = tiberiums.get(TiberiumTypeId(slot)).unwrap();
+            let first_id = ty.image().base_overlay().unwrap();
+            let last_id =
+                first_id + (ty.image().primary_count() + ty.image().slope_count()) as u32 - 1;
+            for (overlay_id, name) in [(first_id, first), (last_id, last)] {
                 let overlay_id = u8::try_from(overlay_id).unwrap();
-                assert_eq!(overlays.name(overlay_id), Some(name), "image {image}");
-                let ty = overlays
-                    .tiberium_type_for_overlay(&tiberiums, overlay_id)
-                    .and_then(|id| tiberiums.get(id))
-                    .unwrap_or_else(|| panic!("{name} resolves to a Tiberium"));
-                assert_eq!(ty.image, image, "{name}");
+                assert_eq!(overlays.name(overlay_id), Some(name), "slot {slot}");
+                assert_eq!(
+                    overlays
+                        .tiberium_type_for_overlay(&tiberiums, overlay_id)
+                        .unwrap(),
+                    Some(ty.id)
+                );
             }
         }
         assert_eq!(overlays.name(168), Some("SROCK01"));
-        assert_eq!(overlays.tiberium_type_for_overlay(&tiberiums, 168), None);
-    }
-
-    #[test]
-    fn overlay_to_tiberium_index_rejects_false_flag_before_range_lookup() {
-        let (overlays, tiberiums) = stock_shaped_tiberium_registries(Some("TIB2_01"));
-        let overlay_id = overlays.id_for_name("TIB2_01").expect("TIB2_01 id");
         assert_eq!(
-            overlays.tiberium_type_for_overlay(&tiberiums, overlay_id),
-            None
-        );
-    }
-
-    #[test]
-    fn overlay_to_tiberium_index_flagged_range_miss_falls_back_to_type_zero() {
-        let (overlays, tiberiums) = stock_shaped_tiberium_registries(None);
-        let stray_id = overlays.id_for_name("STRAY").expect("STRAY id");
-        assert_eq!(stray_id, 167);
-        assert_eq!(
-            overlays.tiberium_type_for_overlay(&tiberiums, stray_id),
-            Some(TiberiumTypeId(0))
-        );
-
-        let (unflagged, tiberiums) = stock_shaped_tiberium_registries(Some("STRAY"));
-        let stray_id = unflagged.id_for_name("STRAY").expect("STRAY id");
-        assert_eq!(
-            unflagged.tiberium_type_for_overlay(&tiberiums, stray_id),
-            None
-        );
-    }
-
-    #[test]
-    fn overlay_to_tiberium_index_overlapping_ranges_keep_first_tiberium_order() {
-        let mut text = String::from(
-            "\
-[Tiberiums]
-0=Nonmatching
-1=FirstDefault
-2=SecondDefault
-
-[Nonmatching]
-Image=2
-[FirstDefault]
-Image=1
-[SecondDefault]
-Image=5
-
-[OverlayTypes]
-",
-        );
-        for key in 0..=102 {
-            let name = if key == 102 {
-                "TARGET".to_owned()
-            } else {
-                format!("FILL{key:03}")
-            };
-            text.push_str(&format!("{key}={name}\n"));
-        }
-        text.push_str("[TARGET]\nTiberium=yes\n");
-        let ini = IniFile::from_str(&text);
-        let overlays = OverlayTypeRegistry::from_ini(&ini, None);
-        let tiberiums = TiberiumTypeRegistry::from_ini(&ini);
-        let target = overlays.id_for_name("TARGET").expect("TARGET id");
-
-        assert_eq!(target, 102);
-        assert_eq!(
-            overlays.tiberium_type_for_overlay(&tiberiums, target),
-            Some(TiberiumTypeId(1))
-        );
-    }
-
-    #[test]
-    fn overlay_to_tiberium_index_handles_unknown_and_empty_registries() {
-        let (overlays, tiberiums) = stock_shaped_tiberium_registries(None);
-        assert_eq!(
-            overlays.tiberium_type_for_overlay(&tiberiums, u8::MAX),
-            None
-        );
-
-        let empty_types = TiberiumTypeRegistry::from_ini(&IniFile::from_str(""));
-        let stray_id = overlays.id_for_name("STRAY").expect("STRAY id");
-        assert_eq!(
-            overlays.tiberium_type_for_overlay(&empty_types, stray_id),
-            None
-        );
-    }
-
-    #[test]
-    fn flat_tiberium_variants_remain_twelve_primary_images() {
-        let (overlays, tiberiums) = stock_shaped_tiberium_registries(None);
-        let expected = [
-            ("TIB01", "TIB12", "TIB13"),
-            ("GEM01", "GEM12", "FILL042"),
-            ("TIB2_01", "TIB2_12", "TIB2_13"),
-            ("TIB3_01", "TIB3_12", "TIB3_13"),
-        ];
-
-        for (ty, (first, last, first_extra)) in tiberiums.types().iter().zip(expected) {
-            let variants = overlays
-                .flat_tiberium_variant_ids(ty)
-                .unwrap_or_else(|| panic!("flat variants for {}", ty.section));
-            assert_eq!(variants.len(), 12);
-            assert_eq!(
-                variants[0],
-                overlays.id_for_name(first).expect("first primary")
-            );
-            assert_eq!(
-                variants[11],
-                overlays.id_for_name(last).expect("last primary")
-            );
-            assert!(
-                !variants.contains(
-                    &overlays
-                        .id_for_name(first_extra)
-                        .expect("first extra or post-family slot")
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn gsi_13_05_flat_tiberium_display_uses_signed_cell_product_and_parsed_family() {
-        let (overlays, tiberiums) = stock_shaped_tiberium_registries(None);
-        let tib12 = overlays.id_for_name("TIB12").expect("TIB12");
-        let tib01 = overlays.id_for_name("TIB01").expect("TIB01");
-        let tib05 = overlays.id_for_name("TIB05").expect("TIB05");
-        let gem12 = overlays.id_for_name("GEM12").expect("GEM12");
-        let gem01 = overlays.id_for_name("GEM01").expect("GEM01");
-
-        assert_eq!(
-            overlays.tiberium_display_overlay_id(&tiberiums, tib12, 4, 7, 0),
-            Some(tib05),
-            "4 * 7 % 12 selects the fifth Riparius flat image"
-        );
-        assert_eq!(
-            overlays.tiberium_display_overlay_id(&tiberiums, gem12, 0, 7, 0),
-            Some(gem01),
-            "the stored Cruentus identity selects the GEM flat-image family"
-        );
-        assert_eq!(
-            overlays.tiberium_display_overlay_id(&tiberiums, tib12, u16::MAX, 1, 0),
-            tib01.checked_sub(1),
-            "(short)0xffff is -1, so the signed family-base addition selects base - 1"
+            overlays.tiberium_type_for_overlay(&tiberiums, 168),
+            Ok(None)
         );
     }
 
@@ -1429,8 +1024,17 @@ Image=5
             assert_eq!(flags.y_draw_offset(), -12.0);
         }
 
-        // Bridges, tracks, rocks and the rest sit flat on the cell.
+        // Bridges, rocks and the rest sit flat on the cell; Land=Railroad
+        // tracks sit one pixel higher (0x005FDCFE).
         assert_eq!(OverlayTypeFlags::default().y_draw_offset(), 0.0);
+        assert_eq!(
+            OverlayTypeFlags {
+                land: LandType::Railroad,
+                ..OverlayTypeFlags::default()
+            }
+            .y_draw_offset(),
+            -1.0
+        );
         assert_eq!(
             OverlayTypeFlags {
                 bridge_deck: true,

@@ -7,8 +7,10 @@
 //! (`0x004B0D1B`, `0x006A03EB`), Hover `ProcessMovement` (`0x005153E9`),
 //! Teleport's arrival (`0x0071972E`), Jumpjet touchdown (`0x0054C9F6`),
 //! Drive/Ship `Process_Track` (`0x004B1DBE`, `0x006A1401`), Mech
-//! (`0x005B1894`) and Walk (`0x0075C56C`). Every site but Mech is wired
-//! (`Simulation::pickup_crate_at`); the Mech locomotor has no Rust host.
+//! (`0x005B1894`) and Walk (`0x0075C56C`). The sites the world still reaches
+//! pick it up at once (`Simulation::pickup_crate_at`); Force_Track, the
+//! finalize tail, Walk and Mech leave it for the world
+//! (`crate::sim::movement::track_host::leave_crate_pickup`, sim-scale deviation).
 //!
 //! Body, in native order:
 //! 1. `0x00481A12..0x00481A39`: null actor, `Cell+0x44 == -1`, or an
@@ -25,7 +27,7 @@
 //! 6. `0x00481D86..0x00481DB3`: `MapClass` pickup removal (`0x0056C020`),
 //!    then, outside mode 0 with the lobby Crates option, one replacement
 //!    `MapClass::PlaceCrateAtRandomCell @ 0x0056BD40`.
-//! 7. `0x00481DB8..0x00481DE0`: Squad becomes Money; the slot's magnitude is
+//! 7. `0x00481DC3..0x00481DE0`: Squad becomes Money; the slot's magnitude is
 //!    loaded; slots above 17 skip to the anim; the jump table at
 //!    `0x004833C4` selects the arm.
 //! 8. `0x004832F5..0x00483389`: the slot's `[Powerups]` anim at the cell
@@ -41,17 +43,38 @@ use super::{ForcedPostPrecheckFailure, place_one_random_crate, read_crate_mark_f
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::powerups::{
     POWERUP_ARMOR, POWERUP_COUNT, POWERUP_FIREPOWER, POWERUP_HEAL_BASE, POWERUP_MONEY,
     POWERUP_REVEAL, POWERUP_SPEED, POWERUP_SQUAD, POWERUP_UNIT, POWERUP_VETERAN,
 };
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::{DriveCoord, Position};
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameChannel, SimSoundEvent, Simulation};
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF64Bits;
@@ -60,6 +83,13 @@ use crate::util::native_x87::NativeF64Bits;
 /// shared constants: the table order is the binary's (`0x007E523C`).
 const POWERUP_CLOAK: usize = 3;
 const POWERUP_DARKNESS: usize = 7;
+/// The jump table's five residual effect slots. Retail `[Powerups]` weights
+/// them all 0, so only a map's stored selection or a mod reaches them.
+const POWERUP_EXPLOSION: usize = 4;
+const POWERUP_NAPALM: usize = 5;
+const POWERUP_ICBM: usize = 12;
+const POWERUP_GAS: usize = 16;
+const POWERUP_TIBERIUM: usize = 17;
 /// The last slot the jump table at `0x004833C4` covers (`CMP EBX,0x11`).
 const LAST_DISPATCHED_SLOT: usize = 0x11;
 /// `[General] CrateRadius=`'s MCV pre-empt credit floor (`0x00481BCC`).
@@ -93,7 +123,7 @@ pub(super) fn select_pickup_outcome(
     registry: &OverlayTypeRegistry,
     overlay_id: Option<u8>,
     stored_selection: u8,
-    multiplayer: bool,
+    policy: RulePolicy,
 ) -> PickupSelection {
     let mut powerup = usize::from(stored_selection);
     if powerup >= POWERUP_COUNT {
@@ -116,7 +146,7 @@ pub(super) fn select_pickup_outcome(
             .unwrap_or(POWERUP_COUNT);
     }
     let mut solo_money = 0;
-    if !multiplayer && stored_selection == 0 {
+    if !policy.uses_match_crates() && stored_selection == 0 {
         let crate_rules = &rules.crate_rules;
         solo_money = crate_rules.solo_crate_money;
         for (image, selection) in [
@@ -137,17 +167,18 @@ pub(super) fn select_pickup_outcome(
     }
 }
 
-/// Pickup directly centers the retained signed `Cell+0x24` words and calls
-/// `ComputeGroundHeightAtCoord @ 0x0047B3A0` with offset `(0x80, 0x80)`.
-/// The existing Cell486840/480A30 kernel owns that same arithmetic. This
-/// caller adapter preserves the receiver instead of doing another Map578080
-/// lookup from the original requested words.
-fn crate_center(
-    sim: &Simulation,
+/// CellClass481AC8's retained signed `Cell+0x24` centre, shared with the Gas
+/// arm's nine-cell walk. Pickup directly centers the retained signed
+/// `Cell+0x24` words and calls `ComputeGroundHeightAtCoord @ 0x0047B3A0` with
+/// offset `(0x80, 0x80)`. The existing Cell486840/480A30 kernel owns that same
+/// arithmetic. This caller adapter preserves the receiver instead of doing
+/// another Map578080 lookup from the original requested words.
+pub(super) fn crate_center(
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     cell: (i16, i16),
     receiver: Option<NativeCellIdentity>,
 ) -> DriveCoord {
-    if let Some((terrain, receiver)) = sim.resolved_terrain.as_ref().zip(receiver) {
+    if let Some((terrain, receiver)) = resolved_terrain.zip(receiver) {
         let cells = NativeCellQuery::canonical(terrain);
         if let Some((x, y, z)) = crate::sim::cell_kernel::native_cell_own_coords(receiver, &cells) {
             return DriveCoord {
@@ -175,26 +206,26 @@ fn crate_center(
 
 /// `CellClass+0xEC`, the land type the eligibility tests read
 /// (`0x00481C4A`, `0x00481D52`).
-fn crate_land_type(sim: &Simulation, cell: (i16, i16)) -> u8 {
+fn crate_land_type(resolved_terrain: Option<&ResolvedTerrainGrid>, cell: (i16, i16)) -> u8 {
     let (Ok(rx), Ok(ry)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
         return LandType::Clear.as_index();
     };
-    sim.resolved_terrain
-        .as_ref()
+    resolved_terrain
         .and_then(|terrain| terrain.cell(rx, ry))
         .map_or(LandType::Clear.as_index(), |terrain_cell| {
             terrain_cell.land_type
         })
 }
 
-/// `VocClass::PlayAt @ 0x007509E0` of one `[AudioVisual]` crate sound at the
+/// `VocClass::PlayAt @ 0x007509E0` of one configured crate sound at the
 /// crate centre. Every arm but Reveal plays it only when `HouseClass::
 /// IsControlledByCurrentPlayer @ 0x0050B6F0` admits the actor's house
-/// (`heard_by`): the sim cannot see the local player, so the event carries
-/// the house and the app applies that test. Reveal (`0x0048202D..0x0048203C`)
+/// (`heard_by`): the event carries the collecting house and the app applies
+/// the shared control predicate. Reveal (`0x0048202D..0x0048203C`)
 /// plays it for everyone.
 fn play_crate_sound(
     sound_events: &mut FrameChannel<SimSoundEvent>,
+    rules: &RuleSet,
     sound: Option<&str>,
     heard_by: Option<InternedId>,
     cell: (i16, i16),
@@ -215,7 +246,7 @@ fn play_crate_sound(
         SimFixed::from_num(128),
     );
     sound_events.emit(SimSoundEvent::voc_at_for(
-        sound.to_owned(),
+        rules.sound_name(sound),
         heard_by.map(|owner| [owner, owner]),
         &position,
     ));
@@ -238,45 +269,68 @@ fn announce_upgrade(
 /// `0x00481C03..0x00481D6B`: the multiplayer eligibility switch on the
 /// selected slot and the over-water test. Returns the slot the arm runs.
 pub(crate) fn multiplayer_eligible_slot(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     actor_id: u64,
     land: u8,
     powerup: usize,
 ) -> usize {
-    let Some(actor) = sim.substrate.entities.get(actor_id) else {
+    let Some(actor) = entities.get(actor_id) else {
         return powerup;
     };
-    let Some(house) = sim.houses.get(&actor.owner()) else {
+    let Some(house) = houses.get(&actor.owner()) else {
         return powerup;
     };
     let shore = land == LandType::Water.as_index() || land == LandType::Beach.as_index();
-    let object = sim.object_type(actor.type_ref(), rules);
+    let object = interner.object_type(actor.type_ref(), rules);
     let eligible = match powerup {
         // `0x00481C1E`: too many vehicles, or a shore cell.
         POWERUP_UNIT => house.tracking().vehicles() <= UNIT_CRATE_MAX_VEHICLES && !shore,
         // `0x00481C32`: too much infantry, or a shore cell.
         POWERUP_SQUAD => house.tracking().infantry() <= SQUAD_CRATE_MAX_INFANTRY && !shore,
         // `0x00481D3A`: an already cloakable actor (`Techno+0x3D2`, seeded
-        // from the type's `Cloakable=`; the Cloak crate's permanent write is
-        // this module's residual).
-        POWERUP_CLOAK => !object.is_some_and(|object| object.cloakable),
-        // `0x00481C69`: an actor already armoured.
-        POWERUP_ARMOR => actor.crate_multipliers.armor() == NativeF64Bits::ONE,
+        // from the type's `Cloakable=` or permanently granted by a crate).
+        POWERUP_CLOAK => {
+            if rules.ares_form() {
+                // Cloak1@1005F8D0 calls builtin type/rank predicate10043450,
+                // then checks permanent Ext+98 and TypeExt+1FA. Temporary
+                // attachment cloak must not hide an unclaimed crate bonus.
+                let builtin = object.is_some_and(|kind| {
+                    kind.cloakable
+                        || crate::sim::combat::veterancy::has_weapon_ability(
+                            actor.veterancy.rank_kind(),
+                            kind,
+                            crate::rules::object_type::Ability::Cloak,
+                        )
+                });
+                !builtin
+                    && !actor.stealth_ability.granted()
+                    && object.is_none_or(|kind| kind.cloak_allowed())
+            } else {
+                !actor
+                    .stealth_ability
+                    .active(object.is_some_and(|kind| kind.cloakable))
+            }
+        }
+        // Stock 481C69; Ares Armor1@1005F840 instead reads the permanent
+        // Ext+88, so an attached armor bonus does not consume the crate.
+        POWERUP_ARMOR => actor.seldom.crate_multipliers.crate_armor() == NativeF64Bits::ONE,
         // `0x00481CDE`: an actor already sped up, or an Aircraft.
         POWERUP_SPEED => {
             actor.foot_speed.crate_multiplier() == NativeF64Bits::ONE
                 // Ares Speed1@1005F9D0 returns481D52 directly after its
                 // Ext+90 check, bypassing the stock Aircraft(+2C==2) gate.
-                && (crate::rules::ARES_ENABLED || actor.category() != EntityCategory::Aircraft)
+                && (rules.ares() || actor.category() != EntityCategory::Aircraft)
         }
         // `0x00481D0B`: an actor already boosted, or unarmed (`Is_Armed`).
         POWERUP_FIREPOWER => {
-            actor.crate_multipliers.crate_firepower() == NativeF64Bits::ONE
+            actor.seldom.crate_multipliers.crate_firepower() == NativeF64Bits::ONE
                 // Installed Firepower1@1005F940 returns481D52 directly,
                 //bypassing stock Is_Armed just as Speed1 bypasses Aircraft.
-                && (crate::rules::ARES_ENABLED || object.is_some_and(|object| {
-                    crate::sim::combat::combat_weapon::is_armed(actor, object)
+                && (rules.ares() || object.is_some_and(|object| {
+                    crate::sim::combat::combat_weapon::is_armed(actor, object, entities, rules, interner)
                 }))
         }
         // `0x00481C91`: a Techno actor whose type is not `Trainable=`, or
@@ -305,9 +359,15 @@ pub(crate) fn multiplayer_eligible_slot(
 /// `0x00481BB8..0x00481BFF`: with the lobby Bases option, a house with no
 /// tracked building, more than 1500 available credits and no tracked first
 /// ownable `BaseUnit=` is forced onto the Unit slot.
-fn mcv_preempt(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
+fn mcv_preempt(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
     use crate::sim::ai_buildable::first_owner_compatible;
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return false;
     };
     if house.tracking().buildings() != 0 {
@@ -316,31 +376,59 @@ fn mcv_preempt(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
     if house.economy().available_money() <= MCV_PREEMPT_CREDITS {
         return false;
     }
-    let country_bit = rules.country_owner_mask(sim.interner.resolve(house.house_type_id()));
+    let country_bit = rules.country_owner_mask(interner.resolve(house.house_type_id()));
     let mcv_tracked = first_owner_compatible(
         rules,
         &rules.general.base_unit_types,
         crate::rules::object_type::ObjectCategory::Vehicle,
         country_bit,
     )
-    .and_then(|mcv| sim.interner.get(&mcv.id))
+    .and_then(|mcv| interner.get(&mcv.id))
     .map_or(0, |type_id| {
         house.tracking().owned_count(EntityCategory::Unit, type_id)
     });
-    mcv_tracked == 0 && sim.session.game_options().bases
+    mcv_tracked == 0 && session.game_options().bases
+}
+
+/// Whether `cell` holds a crate for `CellClass::PickupCrate @ 0x00481A00`
+/// to act on: an overlay whose OverlayType has `Crate=` (step 1,
+/// `0x00481A12..0x00481A39`). A head commit leaves its pickup for the world
+/// only then ([`crate::sim::movement::track_host::leave_crate_pickup`]); [`pickup_crate`] asks
+/// again.
+pub(crate) fn crate_pickup_due(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    registry: &OverlayTypeRegistry,
+    cell: (i16, i16),
+) -> bool {
+    let (overlay_id, _) = read_crate_mark_fields(
+        playfield_bounds,
+        playfield_size_height,
+        terrain,
+        shared_cell_dummy,
+        overlays,
+        cell,
+    );
+    overlay_id
+        .and_then(|id| registry.flags(id))
+        .is_some_and(|flags| flags.crate_type)
 }
 
 /// `CellClass::PickupCrate @ 0x00481A00` for `actor_id` committing to
 /// `cell`. Returns native AL: false only when the sprung trigger killed the
-/// actor or the Unit arm placed its vehicle (`0x00482449`); the movement
-/// hosts then drop the head they were installing.
+/// actor or the Unit arm placed its vehicle (`0x00482449`); the hosts that
+/// pick up at once then drop the head they were installing, while a head
+/// commit that left the pickup for the world keeps its head.
 pub(crate) fn pickup_crate(
     sim: &mut Simulation,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     cell: (i16, i16),
     actor_id: u64,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(actor) = sim.substrate.entities.get(actor_id) else {
         return true;
@@ -349,10 +437,18 @@ pub(crate) fn pickup_crate(
     // 481A00 retains its caller's ESI Cell through synchronous effects. Carry
     // identity, not an early coordinate: nested map misses can restamp Dummy.
     let receiver = sim
+        .map
         .resolved_terrain
         .as_ref()
         .map(|terrain| NativeCellQuery::canonical(terrain).lookup(cell));
-    let (overlay_id, _) = read_crate_mark_fields(sim, cell);
+    let (overlay_id, _) = read_crate_mark_fields(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
+        cell,
+    );
     let Some(overlay_id) = overlay_id else {
         return true;
     };
@@ -362,8 +458,8 @@ pub(crate) fn pickup_crate(
     if !flags.crate_type {
         return true;
     }
-    let multiplayer = sim.session.game_mode_nonzero();
-    if multiplayer
+    let policy = sim.session.rule_policy();
+    if policy.uses_match_crates()
         && sim
             .houses
             .get(&owner)
@@ -381,8 +477,7 @@ pub(crate) fn pickup_crate(
             49,
             Some(actor_id),
             None,
-            crate::sim::world::UninitContext::new(rules, Some(registry))
-                .with_effects(frame_effects),
+            crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
         );
         if had_tag
             && sim
@@ -394,6 +489,14 @@ pub(crate) fn pickup_crate(
             return false;
         }
         sim.trigger_runtime.mark_crate_pickup_event();
+        // Wasm module triggers on event 50 (RFC 0001 appendix 4.1), at the
+        // pickup the Scenario byte records.
+        sim.raise_module_global_stock_event(
+            50,
+            None,
+            crate::sim::trigger_runtime::StockInput::NONE,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     //481AC8/481B3D..481B90 reread Cell data/images;4824A7..4824CE
     //reread the actor's House. A synchronous Tag can change all three.
@@ -401,7 +504,14 @@ pub(crate) fn pickup_crate(
         return false;
     };
     let owner = actor.owner();
-    let (overlay_id, stored_selection) = read_crate_mark_fields(sim, cell);
+    let (overlay_id, stored_selection) = read_crate_mark_fields(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.map.overlay_grid.as_ref(),
+        cell,
+    );
     //A callback leaving no OverlayType has no supported native lookup
     //contract (solo's array[-1]); retain None as a nonmatching image rather
     //than reusing the pre-callback type. No parity claim for that invalid case.
@@ -411,24 +521,76 @@ pub(crate) fn pickup_crate(
         registry,
         overlay_id,
         stored_selection,
-        multiplayer,
+        policy,
     );
     let mut powerup = selection.powerup;
     let mut preempted = false;
-    if multiplayer {
-        if mcv_preempt(sim, rules, owner) {
+    if policy.uses_match_crates() {
+        if mcv_preempt(&sim.interner, &sim.session, &sim.houses, rules, owner) {
             powerup = POWERUP_UNIT;
             preempted = true;
         }
-        let land = crate_land_type(sim, cell);
-        powerup = multiplayer_eligible_slot(sim, rules, actor_id, land, powerup);
+        let land = crate_land_type(sim.map.resolved_terrain.as_ref(), cell);
+        powerup = multiplayer_eligible_slot(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            rules,
+            actor_id,
+            land,
+            powerup,
+        );
         // `0x00481D6B..0x00481D81`: game mode 4 counts the slot in the house's
         // statistics block (`0x00749020`). VERA runs no mode-4 session.
     }
     // `0x00481D86`: removal, then the replacement crate.
-    let _ = remove_pickup_crate(sim, rules, registry, cell);
-    if multiplayer && sim.session.game_options().crates {
-        let _ = place_one_random_crate(sim, rules, registry, ForcedPostPrecheckFailure::None);
+    let _ = remove_pickup_crate(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.session,
+        &mut sim.scenario_rng,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.crate_authority,
+        rules,
+        registry,
+        cell,
+    );
+    if policy.uses_match_crates() && sim.session.game_options().crates {
+        if let Err(error) = place_one_random_crate(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.load_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.map,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            registry,
+            ForcedPostPrecheckFailure::None,
+        ) {
+            // The bool pickup receiver has no fallible continuation. Native
+            // would fault in the replacement's invalid Image/Mark chain;
+            // refuse the remaining pickup effect while keeping prior writes.
+            log::error!("crate pickup replacement at {cell:?} stopped: {error}");
+            return false;
+        }
     }
     if powerup == POWERUP_SQUAD {
         powerup = POWERUP_MONEY;
@@ -439,7 +601,7 @@ pub(crate) fn pickup_crate(
         return true;
     }
     let magnitude = rules.powerups.magnitudes[powerup];
-    let center = crate_center(sim, cell, receiver);
+    let center = crate_center(sim.map.resolved_terrain.as_ref(), cell, receiver);
     let radius = rules.crate_rules.radius;
     let general = &rules.general;
     // The slot whose anim the tail spawns: the Unit arm's failure rewrites it
@@ -459,7 +621,31 @@ pub(crate) fn pickup_crate(
             )
             .map(|object| object.id.clone());
             let Some(type_id) = chosen else {
-                return spawn_pickup_anim(sim, rules, anim_slot, cell, receiver);
+                return spawn_pickup_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    anim_slot,
+                    cell,
+                    receiver,
+                );
             };
             match effects::place_unit_crate(
                 sim,
@@ -474,6 +660,7 @@ pub(crate) fn pickup_crate(
                 UnitCrateOutcome::Placed => {
                     play_crate_sound(
                         &mut sim.sound_events,
+                        rules,
                         general.crate_unit_sound.as_deref(),
                         Some(owner),
                         cell,
@@ -482,7 +669,31 @@ pub(crate) fn pickup_crate(
                     return false;
                 }
                 UnitCrateOutcome::NoObject => {
-                    return spawn_pickup_anim(sim, rules, anim_slot, cell, receiver);
+                    return spawn_pickup_anim(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.map.resolved_terrain,
+                        &sim.map.shared_cell_dummy,
+                        &mut sim.map.overlay_grid,
+                        &mut sim.map.smudge_grid,
+                        &mut sim.dirty_cells,
+                        &mut sim.alpha_shapes,
+                        rules,
+                        anim_slot,
+                        cell,
+                        receiver,
+                    );
                 }
                 UnitCrateOutcome::FellBackToMoney => {
                     // `0x0048245D`: only the slot copy is rewritten; the
@@ -497,19 +708,31 @@ pub(crate) fn pickup_crate(
             POWERUP_MONEY => {
                 let amount = effects::money_crate_amount(
                     &mut sim.scenario_rng,
+                    rules,
                     selection.solo_money,
                     magnitude,
                 );
-                // `0x004824B0..0x004824D4`: in game mode 0 a player-controlled
-                // actor pays `PlayerPtr`; the sim cannot see that house and
-                // pays the actor's owner. Identical whenever the controlled
-                // house is the player's own, the campaign norm.
-                crate::sim::credit_income::add_credits(&mut sim.houses, owner, amount);
+                // PickupCrate4824A7..4824D4: every Money dispatch pays
+                // PlayerPtr in mode0 when IsHumanPlayer50B6F0 admits the
+                // collector, including the random and Unit-fallback routes.
+                // Lockstep never reads the process-local PlayerPtr for payment.
+                let recipient = if !policy.uses_match_crates()
+                    && !sim.session.execution_topology().is_lockstep()
+                    && house_is_human_player(&sim.session, &sim.houses, owner)
+                {
+                    sim.session.current_house()
+                } else {
+                    Some(owner)
+                };
+                if let Some(recipient) = recipient {
+                    crate::sim::credit_income::add_credits(&mut sim.houses, recipient, amount);
+                }
                 // 4824EF..482529 samples retained ESI after amount/credits;
                 // the independent 483307..483334 animation query follows sound.
-                let center = crate_center(sim, cell, receiver);
+                let center = crate_center(sim.map.resolved_terrain.as_ref(), cell, receiver);
                 play_crate_sound(
                     &mut sim.sound_events,
+                    rules,
                     general.crate_money_sound.as_deref(),
                     Some(owner),
                     cell,
@@ -519,12 +742,27 @@ pub(crate) fn pickup_crate(
             POWERUP_HEAL_BASE => {
                 play_crate_sound(
                     &mut sim.sound_events,
+                    rules,
                     rules.crate_rules.heal_crate_sound.as_deref(),
                     Some(owner),
                     cell,
                     center,
                 );
-                effects::apply_heal_base_crate(sim, rules, Some(registry), actor_id, frame_effects);
+                // PickupCrate482C13 plays before the first healing receiver
+                // at482C8C, including that receiver's sound/RNG effects.
+                frame_effects.flush_sound(|| sim.client_world(), rules);
+                // The live Logic loop `0x00482C18..0x00482C9C`: each receiver
+                // finishes before the walk reads the next slot.
+                let mut walk = effects::HealBaseWalk::new(&mut sim.interner, rules);
+                while let Some(event) = walk.next(
+                    sim.logic_order(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    rules,
+                    actor_id,
+                ) {
+                    sim.commit_direct_damage_receiver(rules, Some(registry), event, frame_effects);
+                }
             }
             POWERUP_DARKNESS => {
                 sim.reset_shroud_for_owner(owner, rules);
@@ -534,10 +772,20 @@ pub(crate) fn pickup_crate(
                 sim.reveal_map_for_owner(owner, rules);
                 play_crate_sound(
                     &mut sim.sound_events,
+                    rules,
                     general.crate_reveal_sound.as_deref(),
                     None,
                     cell,
                     center,
+                );
+            }
+            POWERUP_CLOAK => {
+                effects::apply_cloak_crate(
+                    &mut sim.substrate,
+                    rules,
+                    &sim.interner,
+                    center,
+                    radius,
                 );
             }
             POWERUP_ARMOR => {
@@ -553,6 +801,7 @@ pub(crate) fn pickup_crate(
                 announce_upgrade(&mut sim.sound_events, &owners, "EVA_UnitArmorUpgraded");
                 play_crate_sound(
                     &mut sim.sound_events,
+                    rules,
                     general.crate_armour_sound.as_deref(),
                     Some(owner),
                     cell,
@@ -581,6 +830,7 @@ pub(crate) fn pickup_crate(
                 }
                 play_crate_sound(
                     &mut sim.sound_events,
+                    rules,
                     general.crate_speed_sound.as_deref(),
                     Some(owner),
                     cell,
@@ -600,6 +850,7 @@ pub(crate) fn pickup_crate(
                 announce_upgrade(&mut sim.sound_events, &owners, "EVA_UnitFirePowerUpgraded");
                 play_crate_sound(
                     &mut sim.sound_events,
+                    rules,
                     general.crate_fire_sound.as_deref(),
                     Some(owner),
                     cell,
@@ -617,51 +868,185 @@ pub(crate) fn pickup_crate(
                 );
                 play_crate_sound(
                     &mut sim.sound_events,
+                    rules,
                     general.crate_promote_sound.as_deref(),
                     Some(owner),
                     cell,
                     center,
                 );
             }
-            // RESIDUAL arms, each a zero weight in retail `[Powerups]` so no
+            // The residual jump-table arms. Every one jumps to the shared
+            // anim tail past the `0x004832F0` pickup sound, so none plays a
+            // crate sound here, and retail weights all five to 0 so no
             // random pickup reaches them (a map's stored selection or a mod
-            // can): Cloak (3, `0x00482840`: `Techno+0x3D2 = 1` on every Techno
-            // in the radius; VERA keeps no instance cloakable flag),
-            // Explosion (4, `0x00482565`: C4 damage on the actor and five
-            // random-offset blasts with two draws each), Napalm (5,
-            // `0x0048271E`: a fire anim and warhead damage), ICBM (12,
-            // `0x00482CA1`: grant the first ICBM super), Gas (16,
-            // `0x00481DE7`: poison gas particle systems on the nine cells)
-            // and Tiberium (17, `0x00481E99`: a random ore type and 10..20
-            // random placements, two draws each). Effect when reached: the
-            // crate is consumed with its anim and no effect, and the
-            // Explosion/Tiberium draws are not spent. Invulnerability (13),
-            // IonStorm (15) and Pod (18) have no native effect arm either.
+            // can). Invulnerability (13), IonStorm (15) and Pod (18) have no
+            // native effect arm either.
+            POWERUP_EXPLOSION => {
+                effects::apply_explosion_crate(
+                    sim,
+                    rules,
+                    Some(registry),
+                    actor_id,
+                    center,
+                    magnitude,
+                    frame_effects,
+                );
+            }
+            POWERUP_NAPALM => {
+                effects::apply_napalm_crate(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    actor_id,
+                    center,
+                    magnitude,
+                );
+                sim.apply_call_follow_ups(rules, frame_effects);
+            }
+            POWERUP_ICBM => {
+                effects::apply_icbm_crate(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &mut sim.super_weapons,
+                    rules,
+                    owner,
+                );
+            }
+            POWERUP_GAS => {
+                effects::apply_gas_crate(
+                    &mut sim.substrate.call_follow_ups,
+                    &mut sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    rules,
+                    cell,
+                    magnitude,
+                );
+                sim.apply_call_follow_ups(rules, frame_effects);
+            }
+            POWERUP_TIBERIUM => {
+                if let Err(error) = effects::apply_tiberium_crate(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.load_objects,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &sim.houses,
+                    &mut sim.map,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    registry,
+                    cell,
+                    center,
+                ) {
+                    // Native-invalid Image: stop this pickup arm after its
+                    // preceding writes, with no later placement/animation draw.
+                    log::error!("Tiberium crate failed: {error}");
+                    return false;
+                }
+            }
             _ => {}
         }
     }
-    spawn_pickup_anim(sim, rules, anim_slot, cell, receiver)
+    spawn_pickup_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        anim_slot,
+        cell,
+        receiver,
+    )
 }
 
 /// `0x004832F5..0x00483389`: the slot's `[Powerups]` anim 200 leptons above
 /// the crate centre, `AnimClass(type, coord, 0, 1, 0x600, 0, 0)`; a slot whose
-/// anim name resolved to no AnimType (`-1`) spawns nothing. Always true.
+/// retained animation index is `-1` spawns nothing. Always true.
 fn spawn_pickup_anim(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     slot: usize,
     cell: (i16, i16),
     receiver: Option<NativeCellIdentity>,
 ) -> bool {
-    let Some(anim) = rules.powerups.anims.get(slot).and_then(Option::as_deref) else {
+    // Preserve the existing bounded lookup for a saved index whose Type was
+    // deleted without a replacement. Native only checks -1 before indexing.
+    let Some(anim) = rules.anim_type_runtime_key_by_index(rules.powerups.animation_index(slot))
+    else {
         return true;
     };
     let (Ok(rx), Ok(ry)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
         return true;
     };
     // 483307..483334 rereads the retained Cell only for an admitted anim.
-    let center = crate_center(sim, cell, receiver);
-    let type_name = sim.interner.intern(anim);
+    let center = crate_center(resolved_terrain.as_ref(), cell, receiver);
+    let type_name = interner.intern(&anim);
     let mut descriptor = crate::sim::components::AnimClassSpawnDescriptor::new(
         type_name,
         rx,
@@ -675,10 +1060,29 @@ fn spawn_pickup_anim(
     descriptor.draw_flags = 0x600;
     descriptor.z_adjust = 0;
     descriptor.reverse = false;
-    // An unregistered anim name is native's `-1` index: no anim. Every other
-    // failure is a loader gap (`effect_asset_catalog::anim_class_roots` binds
-    // the `[Powerups]` names), worth a warning rather than silence.
-    if let Err(error) = sim.spawn_anim_at_world(
+    // The retained index selects the current AnimTypeArray (483371..48337E),
+    // including a reused slot after Type reset. No later name lookup admits a
+    // failed INI read. Missing bound artwork remains an asset-loader gap.
+    if let Err(error) = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
         rules,
         descriptor,
         crate::sim::anim_class::AnimWorldCoord {
@@ -695,13 +1099,13 @@ fn spawn_pickup_anim(
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_c_g))]
 #[path = "pickup_tests.rs"]
 mod pickup_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_c_g))]
 mod tests {
-    use super::super::tests::{crate_registry, crate_ruleset};
+    use super::super::tests::crate_ruleset;
     use super::*;
 
     /// Entire Scenario RNG state, not merely the chosen result: rejection draws
@@ -742,7 +1146,7 @@ mod tests {
                 rules.crate_rules.crate_img = Some("WOOD".into());
                 rules.crate_rules.water_crate_img = Some("WOOD".into());
             }
-            let registry = crate_registry();
+            let registry = rules.overlay_registry();
             let mut rng = SimRng::new(input["seed"].as_u64().unwrap_or(31));
             assert_eq!(
                 rng.native_state_hex(),
@@ -752,10 +1156,14 @@ mod tests {
             let selection = select_pickup_outcome(
                 &mut rng,
                 &rules,
-                &registry,
+                registry,
                 registry.id_for_name("WOOD"),
                 input["selection"].as_u64().unwrap_or(10) as u8,
-                input["mode"].as_i64() != Some(0),
+                if input["mode"].as_i64() == Some(0) {
+                    RulePolicy::stock_campaign()
+                } else {
+                    RulePolicy::stock_multiplayer()
+                },
             );
             assert_eq!(
                 serde_json::json!([[selection.powerup, selection.solo_money]]),

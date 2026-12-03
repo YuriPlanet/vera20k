@@ -9,10 +9,10 @@ coverage. `.github/workflows/capability-tests.yml` runs `check` daily and on dem
 
 Usage (from the checkout root, Python >= 3.12):
     python -m tools.capability_tests list
-    python -m tools.capability_tests build phobos
-    python -m tools.capability_tests test phobos
-    python -m tools.capability_tests test phobos -- --test-threads=8
-    python -m tools.capability_tests focus phobos
+    python -m tools.capability_tests build perf
+    python -m tools.capability_tests test perf
+    python -m tools.capability_tests test perf -- --test-threads=8
+    python -m tools.capability_tests focus perf
     python -m tools.capability_tests check
 
 `test <cap>` runs the whole library suite with the capability compiled in,
@@ -75,34 +75,13 @@ class Capability:
 
 # The single stated home of the capability list (see the module docstring).
 # `test=False` means no capability-specific suite exists yet: the capability is
-# compile-covered only, as `npatch` is until its first chain lands.
+# compile-covered only. Ares and NPatch are not capabilities: every build holds
+# them and a game's data switches them on (`rules::ares_switch`,
+# `rules::npatch_switch`). Phobos and VeraX are not either: the ported part of
+# Phobos is in every build behind `rules::phobos_switch`, and the code still
+# behind `cfg(feature = "phobos")` or `cfg(feature = "verax")` is unported and
+# no build compiles it.
 CAPABILITIES: tuple[Capability, ...] = (
-    Capability(
-        "ares",
-        ("ares",),
-        "Ares extension behaviour; its tests are gated per module and named "
-        "ares_* where they are dedicated.",
-        focus=("ares_",),
-    ),
-    Capability(
-        "phobos",
-        ("phobos",),
-        "Phobos extension behaviour: custom radiation types, superweapon "
-        "techno gates and the build description.",
-        focus=(
-            "phobos_radiation",
-            "phobos_techno_requirements",
-            "a_bound_radiation_type",
-            "build_text",
-        ),
-    ),
-    Capability(
-        "npatch",
-        ("npatch",),
-        "NPatch placeholder; no behaviour is compiled in yet, so compile "
-        "coverage is the whole job until the first chain lands.",
-        test=False,
-    ),
     Capability(
         "debug-tools",
         ("debug-tools",),
@@ -115,19 +94,63 @@ CAPABILITIES: tuple[Capability, ...] = (
         "The optional read-only browser dashboard on its own, without the "
         "trainer/event hooks debug-tools adds.",
     ),
+    Capability(
+        "perf",
+        ("perf",),
+        "Offline performance recording: a per-frame CSV of every SIM and "
+        "render phase and the path, process and GPU counters under perf/.",
+        focus=("perf_recorder",),
+    ),
+    Capability(
+        "video",
+        ("video",),
+        "Replay to MP4: the hidden --replay-video run, its ffmpeg encoder, "
+        "watermark and audio capture (docs/replay-video.md).",
+        focus=("replay_video",),
+    ),
+    Capability(
+        "ui-fonts",
+        ("ui-fonts",),
+        "The embedded Noto/Unifont fallback fonts on Android, where the app "
+        "library turns them on (docs/android.md#hd-map-previews); every other "
+        "build has them whatever its features, so desktop compiles it unchanged.",
+        test=False,
+    ),
+    Capability(
+        "wasm",
+        ("wasm",),
+        "Browser host support; desktop feature-isolation compilation. The "
+        "separate WebAssembly workflow builds the browser target.",
+        test=False,
+    ),
+    Capability(
+        "wasm-net",
+        ("wasm-net",),
+        "Optional browser networking; desktop feature-isolation compilation. "
+        "The separate WebAssembly workflow builds the browser target.",
+        test=False,
+    ),
+    Capability(
+        "wasm-lan",
+        ("wasm-lan",),
+        "Optional browser LAN play over WebRTC; desktop feature-isolation "
+        "compilation. The separate WebAssembly workflow builds the browser target.",
+        test=False,
+    ),
+    Capability(
+        "wasm-threads",
+        ("wasm-threads",),
+        "Browser simulation work on a Web Worker pool; desktop feature-isolation "
+        "compilation. `tools/wasm/build.py --threads` builds the browser target.",
+        test=False,
+    ),
 )
 
-# The capability mixes #2797 declares meaningful: the three extension flags are
-# orthogonal, so every pair and the triple are compiled, plus the diagnostic
-# build over the triple. Combinations are compile-covered; each capability is
+# Capability mixes to compile together. The mixes #2797 declared paired the
+# extension flags with the diagnostic build; `phobos` and `verax` are no flags
+# now, so none is declared. Combinations are compile-covered; each capability is
 # tested on its own so the matrix stays bounded.
-COMBINATIONS: tuple[tuple[str, ...], ...] = (
-    ("ares", "phobos"),
-    ("ares", "npatch"),
-    ("phobos", "npatch"),
-    ("ares", "phobos", "npatch"),
-    ("debug-tools", "ares", "phobos", "npatch"),
-)
+COMBINATIONS: tuple[tuple[str, ...], ...] = ()
 
 BY_NAME = {capability.name: capability for capability in CAPABILITIES}
 
@@ -189,22 +212,11 @@ def command_focus(capability_name: str, extra: Sequence[str]) -> int:
     if not spec.focus:
         print(f"{capability_name} has no dedicated module selectors; use `test`")
         return 0
-    status = 0
-    for package in (CORE, CLIENT):
-        current = run_cargo(
-            [
-                "test",
-                "-p",
-                package,
-                "--lib",
-                "--features",
-                spec.flag,
-                "--",
-                *spec.focus,
-                *extra,
-            ]
-        )
-        status = status or current
+    # One run over both crates: a selector may name tests in only one of them,
+    # and tools/cargo_run.py fails a run in which no test matched at all.
+    status = run_cargo(
+        ["test", "--workspace", "--lib", "--features", spec.flag, "--", *spec.focus, *extra]
+    )
     if status == 0:
         print(f"focused {capability_name} on {', '.join(spec.focus)}")
     return status

@@ -6,10 +6,21 @@
 //! `OverlayClass::Mark @ 0x005FC570` port ([`crate::map::overlay_mark`])
 //! through Building Unlimbo, which the shared world lifecycle owner keeps.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Native regular-wall visit order: north, east, south, west.
@@ -37,7 +48,18 @@ pub(crate) fn linked_overlay_id(
 /// integer conversion is the equivalent of native's signed fixed-point shift
 /// by 8.
 fn scan_autofill_direction(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    resolved_terrain_grid: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     object_type: &ObjectType,
@@ -55,8 +77,7 @@ fn scan_autofill_direction(
     if limit == 0 {
         return Vec::new();
     }
-    let (Some(grid), Some(terrain)) = (sim.overlay_grid.as_ref(), sim.resolved_terrain.as_ref())
-    else {
+    let (Some(grid), Some(terrain)) = (overlays, resolved_terrain_grid) else {
         return Vec::new();
     };
     let canonical = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -78,7 +99,18 @@ fn scan_autofill_direction(
             return gap;
         }
         if !crate::sim::build_site::is_clear_to_build(
-            sim,
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            resolved_terrain_grid,
+            overlays,
             rules,
             Some(registry),
             query.lookup((cx as i16, cy as i16)),
@@ -98,7 +130,18 @@ fn scan_autofill_direction(
 }
 
 pub(super) fn autofill_cells(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     registry: &OverlayTypeRegistry,
     object_type: &ObjectType,
@@ -110,7 +153,18 @@ pub(super) fn autofill_cells(
     let mut cells = Vec::new();
     for direction in CARDINAL_DIRECTIONS {
         cells.extend(scan_autofill_direction(
-            sim,
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            terrain,
+            overlays,
             rules,
             registry,
             object_type,
@@ -135,15 +189,25 @@ pub(crate) fn autofill_walls(
     object_type: &ObjectType,
     origin: (u16, u16),
     owner: InternedId,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     let Some(overlay_id) = linked_overlay_id(object_type, registry) else {
         return;
     };
-    let owner_name = sim.interner.resolve(owner).to_owned();
     for direction in CARDINAL_DIRECTIONS {
         let gap = scan_autofill_direction(
-            sim,
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
             rules,
             registry,
             object_type,
@@ -158,7 +222,7 @@ pub(crate) fn autofill_walls(
             //the shared constructor owns Scenario RNG, IDs and tracking.
             let Some(filler) = sim.construct_object_limbo_at_height(
                 &object_type.id,
-                &owner_name,
+                owner,
                 rx,
                 ry,
                 0,

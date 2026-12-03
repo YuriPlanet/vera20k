@@ -3,12 +3,11 @@
 //! authored-map regressions exercise the Rust production chain; they are not
 //! a comparison with an executed native movement history.
 
-use super::tests::{
-    event_ingress_fixture, event_ingress_fixture_with_rules, install_event_ingress_map,
-    spawn_event_ingress_unit,
-};
+use super::tests::event_ingress_fixture_with_rules;
+use super::tests::{event_ingress_fixture, install_event_ingress_map, spawn_event_ingress_unit};
 use super::*;
 use crate::sim::movement::PerCellReason;
+use crate::sim::world::map_size_diamond;
 
 fn install_zone_event(
     sim: &mut Simulation,
@@ -45,7 +44,7 @@ fn zone_entry_arrival_runs_same_zone_action_and_retires_one_shot_tag() {
         PerCellReason::TurnComplete,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(!sim.trigger_runtime.globals_set.contains(&7));
@@ -54,7 +53,7 @@ fn zone_entry_arrival_runs_same_zone_action_and_retires_one_shot_tag() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(
@@ -93,7 +92,7 @@ fn zone_entry_infantry_arrival_reaches_the_same_live_tag_owner() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(sim.trigger_runtime.globals_set.contains(&7));
@@ -109,7 +108,7 @@ fn zone_entry_country_predicate_rejects_another_house() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(
@@ -126,14 +125,17 @@ fn zone_entry_country_predicate_rejects_another_house() {
 /// arrival consumer from the already-tested topology producer.
 fn separate_zone(sim: &mut Simulation, cell: (u16, u16)) {
     let (x, y) = crate::sim::pathfinding::zone_build::native_zone_grid_position(
-        sim.map_size_diamond().unwrap(),
+        map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()).unwrap(),
         (cell.0 as i16, cell.1 as i16),
     )
     .unwrap();
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     let index = y as usize * 33 + x as usize;
     let topology = zones.base_topology_mut_for_test();
-    let cluster = u16::try_from(topology.raw_zone_ids_by_row()[0].len()).unwrap();
+    let cluster = crate::sim::pathfinding::zone_map::ZoneId::try_from(
+        topology.raw_zone_ids_by_row()[0].len(),
+    )
+    .unwrap();
     topology.zone_ids_mut_for_test()[index] = cluster;
     for row in topology.raw_zone_ids_by_row_mut_for_test() {
         row.push(1234);
@@ -152,7 +154,7 @@ fn zone_entry_rejects_distinct_supplied_native_zone_labels() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(
@@ -181,9 +183,9 @@ fn zone_entry_uses_tag_as_source_for_the_asymmetric_fringe_shortcut() {
     let bounds = crate::map::playfield::PlayfieldBounds::from_normalized_local_size(16, 6, 6, 4, 4);
     sim.set_playfield_bounds_for_test(Some(bounds));
     separate_zone(&mut sim, (1, 16));
-    let cells = NativeCellQuery::canonical(sim.resolved_terrain.as_ref().unwrap());
+    let cells = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap());
     let reaches = |from, to| {
-        sim.zone_grid.as_ref().unwrap().can_reach_native(
+        sim.map.zone_grid.as_ref().unwrap().can_reach_native(
             &cells,
             ZoneQueryCell::Copied(from),
             ZoneQueryCell::Copied(to),
@@ -202,7 +204,7 @@ fn zone_entry_uses_tag_as_source_for_the_asymmetric_fringe_shortcut() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(sim.trigger_runtime.globals_set.contains(&7));
@@ -235,7 +237,7 @@ fn zone_entry_uses_retained_navigation_head_instead_of_location() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(sim.trigger_runtime.globals_set.contains(&7));
@@ -259,7 +261,7 @@ fn zone_entry_live_removal_skips_shifted_tag_until_the_next_arrival() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert_eq!(sim.trigger_runtime.globals_set, BTreeSet::from([7]));
@@ -268,7 +270,7 @@ fn zone_entry_live_removal_skips_shifted_tag_until_the_next_arrival() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert_eq!(sim.trigger_runtime.globals_set, BTreeSet::from([7, 9]));
@@ -353,7 +355,7 @@ fn zone_entry_observes_destructor_changes_to_the_shared_map_cursor() {
         PerCellReason::Arrival,
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     let calls: Vec<_> = sim

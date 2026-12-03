@@ -1,5 +1,6 @@
-//! A surface drawn at its own size and shown scaled in a bigger target: the
-//! match zoom (`upscale_pass`) and the sidebar's size (`sidebar_surface`).
+//! A surface drawn at its own size and shown scaled: the active-game shells'
+//! frame and the retained composition (`upscale_pass`) and the sidebar's size
+//! (`sidebar_surface`).
 //!
 //! The surface has its own colour and depth targets, so the batch pipelines
 //! draw into it as they draw into the frame. Its copy (`scaled_copy.wgsl`)
@@ -7,8 +8,40 @@
 //! covering `scale` target pixels: a whole scale copies blocks and stays
 //! sharp, and a step between blends the two source pixels a target pixel
 //! straddles by how much of it each covers, so only the seams soften.
+//! Shrinking integrates all covered source texels after scene composition,
+//! retaining thin details without filtering palette indices or depth values.
 
 const SHADER_SRC: &str = include_str!("scaled_copy.wgsl");
+
+/// The copy's source; the WebGL2 fallback takes it as it is.
+pub(crate) fn shader_source() -> String {
+    SHADER_SRC.to_owned()
+}
+
+/// A copy's placement: source pixel (0, 0) at target pixel `origin`, each
+/// source pixel covering `scale` target pixels; `sharp` for a whole scale.
+fn create_placement_buffer(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: 16, // vec2f origin + f32 scale + f32 sharp flag
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn write_placement(
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    origin: (f32, f32),
+    scale: f32,
+    sharp: bool,
+) {
+    queue.write_buffer(
+        buffer,
+        0,
+        bytemuck::cast_slice(&[origin.0, origin.1, scale, if sharp { 1.0f32 } else { 0.0 }]),
+    );
+}
 
 /// A source surface and the draw that shows it scaled.
 pub(crate) struct ScaledSurface {
@@ -39,12 +72,7 @@ impl ScaledSurface {
     ) -> Self {
         let (color_texture, color_view) = create_color_target(device, label, format, size);
         let (depth_texture, depth_view) = create_depth_target(device, label, size);
-        let params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: 16, // vec2f origin + f32 scale + f32 sharp flag
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let params_buffer = create_placement_buffer(device, label);
         let bgl = create_bgl(device, label);
         let bind_group = create_bind_group(device, label, &bgl, &color_texture, &params_buffer);
         let pipeline = create_pipeline(device, label, format, &bgl, target_depth);
@@ -85,11 +113,7 @@ impl ScaledSurface {
     /// Put source pixel (0, 0) at target pixel `origin`, each source pixel
     /// covering `scale` target pixels; `sharp` for a whole scale.
     pub(crate) fn place(&self, queue: &wgpu::Queue, origin: (f32, f32), scale: f32, sharp: bool) {
-        queue.write_buffer(
-            &self.params_buffer,
-            0,
-            bytemuck::cast_slice(&[origin.0, origin.1, scale, if sharp { 1.0f32 } else { 0.0 }]),
-        );
+        write_placement(queue, &self.params_buffer, origin, scale, sharp);
     }
 
     pub(crate) fn color_view(&self) -> &wgpu::TextureView {
@@ -134,7 +158,7 @@ impl ScaledSurface {
     }
 }
 
-fn create_color_target(
+pub(crate) fn create_color_target(
     device: &wgpu::Device,
     label: &str,
     format: wgpu::TextureFormat,
@@ -154,11 +178,12 @@ fn create_color_target(
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST,
         // Destination-dependent native drawing snapshots encoded channel
         // bytes through the compatible linear view, before RGB565 packing.
         view_formats: if format.is_srgb() {
-            &encoded_view_formats
+            super::webgl::view_formats(device, &encoded_view_formats)
         } else {
             &[]
         },
@@ -167,7 +192,7 @@ fn create_color_target(
     (texture, view)
 }
 
-fn create_depth_target(
+pub(crate) fn create_depth_target(
     device: &wgpu::Device,
     label: &str,
     (width, height): (u32, u32),
@@ -183,21 +208,25 @@ fn create_depth_target(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
     (texture, view)
 }
 
+/// The copy's bindings: the source and its placement.
 fn create_bgl(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
+    // Whole texels are loaded, never filtered.
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
-                // Whole texels are loaded, never filtered.
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: false },
                     view_dimension: wgpu::TextureViewDimension::D2,
@@ -250,10 +279,14 @@ fn create_pipeline(
     bgl: &wgpu::BindGroupLayout,
     target_depth: Option<wgpu::TextureFormat>,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(SHADER_SRC.into()),
-    });
+    // Its box filter covers at most the frame pixels one window pixel spans.
+    let shader = super::gpu::bounded_loop_module(
+        device,
+        wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(shader_source().into()),
+        },
+    );
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
         bind_group_layouts: &[Some(bgl)],
@@ -295,20 +328,48 @@ fn create_pipeline(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
 
+    /// The shader validates and translates every entry point to WebGL2's
+    /// GLSL ES 3.00 as wgpu's GL backend does.
     #[test]
     fn scaled_copy_shader_compiles() {
-        use wgpu::naga;
-        let module =
-            naga::front::wgsl::parse_str(SHADER_SRC).expect("the scaled-copy shader parses");
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        )
-        .validate(&module)
-        .expect("the scaled-copy shader validates");
+        {
+            let module = naga::front::wgsl::parse_str(&shader_source())
+                .expect("the scaled-copy shader parses");
+            let info = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .expect("the scaled-copy shader validates");
+            for entry in &module.entry_points {
+                let options = naga::back::glsl::Options {
+                    version: naga::back::glsl::Version::Embedded {
+                        version: 300,
+                        is_webgl: true,
+                    },
+                    ..Default::default()
+                };
+                let pipeline = naga::back::glsl::PipelineOptions {
+                    shader_stage: entry.stage,
+                    entry_point: entry.name.clone(),
+                    multiview: None,
+                };
+                let mut glsl = String::new();
+                naga::back::glsl::Writer::new(
+                    &mut glsl,
+                    &module,
+                    &info,
+                    &options,
+                    &pipeline,
+                    naga::proc::BoundsCheckPolicies::default(),
+                )
+                .and_then(|mut writer| writer.write().map(drop))
+                .unwrap_or_else(|error| panic!("{}: {error}", entry.name));
+            }
+        }
     }
 }

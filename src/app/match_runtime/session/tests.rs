@@ -1,0 +1,552 @@
+use super::{MatchSession, SessionMode};
+
+pub(super) fn network_fixture() -> crate::skirmish_launch::SkirmishLaunchSession {
+    let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/map_observation.command-bar.example.json",
+    ))
+    .unwrap();
+    let mut launch: crate::skirmish_launch::SkirmishLaunchSession =
+        serde_json::from_value(profile["launch"].clone()).unwrap();
+    launch.opponents.clear();
+    launch.ai_player_count = 0;
+    let mut guest = launch.local_player().clone();
+    guest.name = "Guest".into();
+    guest.raw_slot_index = Some(1);
+    guest.slot.color_index = 2;
+    launch.humans.push(guest);
+    launch.local_player_index = 1;
+    launch
+}
+
+#[test]
+fn network_freeze_keeps_guest_identity_seed_and_return_context_through_loading() {
+    use super::NetworkReturnContext;
+    for (mode, context) in [
+        (SessionMode::Lan, NetworkReturnContext::LanLobby),
+        (SessionMode::Wol, NetworkReturnContext::Wol),
+    ] {
+        let mut session = MatchSession::default();
+        assert_eq!(
+            session.staged_tiberium(),
+            crate::sim::scenario_session::TiberiumFlags::COLD
+        );
+        session.enter_network(context);
+        session
+            .accept_network_setup(network_fixture(), false, Some(7), false)
+            .unwrap();
+        session.set_network_player_ready(0, true).unwrap();
+        session.set_network_map_status(0, 2).unwrap();
+        assert!(session.network_player_ready(0));
+        session.set_network_start_seed(0x1234abcd).unwrap();
+        session.prepare_network_timing(2, || 0).unwrap();
+        assert!(session.freeze_network_start(123, None).is_err());
+        assert_eq!(session.network_start_seed(), Some(0x1234abcd));
+        let startup = session.freeze_network_start(0x1234abcd, None).unwrap();
+        assert_eq!(startup.session_mode(), mode);
+        let crate::app::match_bootstrap::LoadingStartup::Network(prepared) = &startup else {
+            panic!("network variant");
+        };
+        session.assert_network_start(prepared);
+        assert_eq!(session.network_connected_source_indices(), &[0, 1]);
+        session.report_network_loading_progress(100);
+        assert!(
+            !session.disconnect_network_participant(1),
+            "local cannot time out itself"
+        );
+        assert!(session.disconnect_network_participant(0));
+        assert!(
+            !session.disconnect_network_participant(0),
+            "disconnect is one-shot"
+        );
+        assert_eq!(session.network_connected_source_indices(), &[1]);
+        assert_eq!(
+            prepared.launch_session().humans.len(),
+            2,
+            "historical launch stays immutable"
+        );
+        assert_eq!(session.take_network_loading_progress_reports(), [100]);
+        session.assert_network_start(prepared);
+        assert_eq!(prepared.seed.value, 0x1234abcd);
+        assert_eq!(prepared.launch_session().local_player_index, 1);
+        assert_eq!(session.local_player_name(), Some("Guest"));
+        assert!(!session.host());
+        assert!(session.set_network_player_ready(0, false).is_err());
+        assert!(
+            session
+                .accept_network_setup(network_fixture(), true, Some(7), false)
+                .is_err()
+        );
+        assert_eq!(session.return_to_network_lobby(), Some(context));
+        assert!(session.network_setup().is_none());
+        assert_eq!(session.shell_mode(), Some(mode));
+        session.leave_network();
+        assert_eq!(session.shell_mode(), Some(SessionMode::Campaign));
+        assert!(session.network_return_context().is_none());
+        session.begin_offline(SessionMode::Skirmish, None);
+        assert_eq!(
+            session.staged_tiberium(),
+            crate::sim::scenario_session::TiberiumFlags::NETWORK_PREGAME
+        );
+    }
+}
+
+#[test]
+fn host_changes_preserve_peer_ready_until_service_update_and_removal_reindexes_local() {
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(network_fixture(), true, Some(7), false)
+        .unwrap();
+    session.set_network_player_ready(0, true).unwrap();
+    session.set_network_map_status(0, 2).unwrap();
+    let mut options = session.network_setup().unwrap().options.clone();
+    options.short_game = !options.short_game;
+    session.set_network_options(options).unwrap();
+    assert!(session.network_player_ready(0));
+    assert_eq!(session.network_map_status(0), Some(2));
+    session.set_network_player_ready(0, false).unwrap();
+    assert_eq!(session.network_map_status(0), Some(2));
+    session.remove_network_participant(0).unwrap();
+    assert_eq!(session.network_setup().unwrap().local_player_index, 0);
+    assert_eq!(session.local_player_name(), Some("Guest"));
+    assert!(
+        session
+            .network_setup()
+            .unwrap()
+            .house_roster_is_consistent()
+    );
+}
+
+#[test]
+fn kick_unbinds_row_but_departure_owns_source_roster_compaction() {
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(network_fixture(), true, Some(7), false)
+        .unwrap();
+    session.set_network_player_ready(0, true).unwrap();
+    session.set_network_map_status(0, 2).unwrap();
+    let kicked = session
+        .set_network_row_kind(
+            0,
+            super::NetworkRowKind::Ai(crate::skirmish_launch::AiDifficulty::Easy),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(kicked.raw_slot_index, Some(0));
+    let setup = session.network_setup().unwrap();
+    assert_eq!(setup.humans.len(), 2);
+    assert_eq!(setup.humans[0].raw_slot_index, None);
+    assert_eq!(setup.local_player_index, 1);
+    assert_eq!(setup.required_start_count(), 3);
+    assert!(setup.house_roster_is_consistent());
+    assert!(session.network_player_ready(0));
+    assert_eq!(session.network_map_status(0), Some(2));
+    let mut rng = crate::sim::rng::SimRng::new(11);
+    let resolved = setup.resolve_shell_random_assignments(&mut rng);
+    assert_eq!(resolved.humans[0].name, kicked.name);
+    session.accept_network_assignments(resolved).unwrap();
+    session.remove_network_participant(0).unwrap();
+    let setup = session.network_setup().unwrap();
+    assert_eq!(setup.humans.len(), 1);
+    assert_eq!(setup.local_player_index, 0);
+    assert_eq!(setup.required_start_count(), 2);
+    assert!(setup.house_roster_is_consistent());
+}
+
+#[test]
+fn open_rows_and_over_capacity_follow_the_wol_slot_tests() {
+    // 0x5E9510 and 0x5E95E0 scan min(8, the options' raw capacity).
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::Wol);
+    let launch = network_fixture();
+    session
+        .accept_network_setup(launch.clone(), false, Some(7), false)
+        .unwrap();
+    // Before any options the raw capacity is 8: rows 2..7 are Open.
+    assert!(!session.network_no_open_player_row());
+    let options =
+        |session: &mut MatchSession, vacancies: [super::NetworkVacancy; 8], capacity: i32| {
+            session
+                .accept_network_host_setup(launch.clone(), vacancies, capacity, None, false)
+                .unwrap();
+            let metadata = super::NetworkMapMetadata {
+                display_name: "Map".into(),
+                player_capacity: capacity,
+                official: true,
+                byte_length: 1,
+                digest: "D".into(),
+                source_sha256: String::new(),
+                effective_digest: String::new(),
+            };
+            session
+                .accept_network_map_metadata(metadata, None, true)
+                .unwrap();
+        };
+    let open = [super::NetworkVacancy::Open; 8];
+    options(&mut session, open, 4);
+    assert!(!session.network_no_open_player_row());
+    assert!(!session.network_over_capacity());
+    // Two humans fill a two-row map: no Open row, not over-full.
+    options(&mut session, open, 2);
+    assert!(session.network_no_open_player_row());
+    assert!(!session.network_over_capacity());
+    // Closed rows are not Open.
+    let mut closed = open;
+    closed[2] = super::NetworkVacancy::Closed;
+    closed[3] = super::NetworkVacancy::Closed;
+    options(&mut session, closed, 4);
+    assert!(session.network_no_open_player_row());
+    // A third node on a two-row map is over-full.
+    options(&mut session, open, 2);
+    let mut third = session.network_setup().unwrap().humans[0].clone();
+    third.name = "Third".into();
+    third.raw_slot_index = Some(2);
+    session.add_network_participant(third).unwrap();
+    assert!(session.network_over_capacity());
+}
+
+#[test]
+fn map_metadata_has_independent_verification_gate_and_transferred_filename_authority() {
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    let launch = network_fixture();
+    session
+        .accept_network_setup(launch.clone(), false, Some(7), false)
+        .unwrap();
+    let mut metadata = super::NetworkMapMetadata {
+        display_name: "Advertised title".into(),
+        player_capacity: 8,
+        official: false,
+        byte_length: 83573,
+        digest: "CaseSensitive".into(),
+        source_sha256: String::new(),
+        effective_digest: String::new(),
+    };
+    assert!(
+        session
+            .network_map_requires_verification(&launch, &metadata)
+            .unwrap()
+    );
+    session
+        .accept_network_map_metadata(metadata.clone(), Some("Local title"), true)
+        .unwrap();
+    let mut changed_options = launch.clone();
+    changed_options.options.short_game = !changed_options.options.short_game;
+    assert!(
+        !session
+            .network_map_requires_verification(&changed_options, &metadata)
+            .unwrap(),
+        "general options do not repeat file probing/K publication"
+    );
+    let mut case_only = launch.clone();
+    let file = case_only.selected_map_file.as_mut().unwrap();
+    *file = if file.to_ascii_lowercase() == *file {
+        file.to_ascii_uppercase()
+    } else {
+        file.to_ascii_lowercase()
+    };
+    assert_ne!(case_only.selected_map_file, launch.selected_map_file);
+    assert!(
+        !session
+            .network_map_requires_verification(&case_only, &metadata)
+            .unwrap(),
+        "native filename comparison ignores case"
+    );
+    metadata.display_name = "Title-only packet".into();
+    assert!(
+        !session
+            .network_map_requires_verification(&launch, &metadata)
+            .unwrap()
+    );
+    session
+        .accept_network_map_metadata(metadata.clone(), None, false)
+        .unwrap();
+    assert_eq!(
+        session.network_map_metadata().unwrap().display_name,
+        "Local title"
+    );
+    metadata.player_capacity = 2;
+    assert!(
+        session
+            .network_map_requires_verification(&launch, &metadata)
+            .unwrap()
+    );
+    session
+        .accept_network_host_setup(
+            launch.clone(),
+            [super::NetworkVacancy::Open; 8],
+            2,
+            Some(7),
+            false,
+        )
+        .unwrap();
+    session
+        .accept_network_map_metadata(metadata.clone(), None, true)
+        .unwrap();
+    assert_eq!(
+        session.network_map_metadata().unwrap().display_name,
+        "Title-only packet"
+    );
+    assert!(
+        !session
+            .network_map_requires_verification(&launch, &metadata)
+            .unwrap()
+    );
+    assert_eq!(metadata.admission("CONTROLLED.MAP", false).status(), 2);
+    assert!(
+        metadata
+            .admission("CONTROLLED.MAP", false)
+            .accept_eligible()
+    );
+    metadata.official = true;
+    assert_eq!(metadata.admission("CONTROLLED.MAP", false).status(), 0);
+    assert!(
+        !metadata
+            .admission("CONTROLLED.MAP", false)
+            .accept_eligible()
+    );
+    assert_eq!(metadata.admission("RandMap.Sed", false).status(), 1);
+    assert_eq!(metadata.admission("CONTROLLED.MAP", true).status(), 1);
+    session
+        .accept_prepared_network_map_filename("CONTROLLED.MAP".into())
+        .unwrap();
+    session.prepare_network_timing(2, || 0).unwrap();
+    let startup = session.freeze_network_start(13, None).unwrap();
+    let crate::app::match_bootstrap::LoadingStartup::Network(prepared) = startup else {
+        panic!("network");
+    };
+    assert_eq!(
+        prepared.launch_session().selected_map_file.as_deref(),
+        Some("CONTROLLED.MAP")
+    );
+    assert!(
+        session
+            .accept_prepared_network_map_filename("OTHER.MAP".into())
+            .is_err()
+    );
+    session.return_to_network_lobby();
+    assert!(session.network_map_metadata().is_none());
+}
+
+#[test]
+fn host_packet_preserves_admission_and_rejects_source_identity_changes_atomically() {
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(network_fixture(), false, Some(7), false)
+        .unwrap();
+    session.set_network_player_ready(0, true).unwrap();
+    session.set_network_player_ready(1, true).unwrap();
+    session.set_network_map_status(0, 2).unwrap();
+    let mut incoming = session.network_setup().unwrap().clone();
+    incoming.options.short_game = !incoming.options.short_game;
+    incoming.humans[0].role = crate::skirmish_launch::LaunchHumanRole::Player { group: 2 };
+    let vacancies = [super::NetworkVacancy::Closed; 8];
+    session
+        .accept_network_host_setup(incoming, vacancies, 4, Some(7), false)
+        .unwrap();
+    assert!(session.network_player_ready(0));
+    assert!(session.network_player_ready(1));
+    assert_eq!(session.network_map_status(0), Some(2));
+    assert_eq!(session.network_setup_capacity(), Some(4));
+    assert_eq!(session.network_observer_row(), Some(7));
+    assert_eq!(
+        session.network_vacancy(7),
+        Some(super::NetworkVacancy::Closed)
+    );
+    let accepted = session.clone();
+    let mut reordered = session.network_setup().unwrap().clone();
+    reordered.humans.swap(0, 1);
+    assert!(
+        session
+            .accept_network_host_setup(reordered, vacancies, 4, Some(7), false)
+            .is_err()
+    );
+    assert_eq!(session, accepted);
+    session.set_network_player_ready(1, false).unwrap();
+    assert!(session.network_player_ready(0));
+    assert!(!session.network_player_ready(1));
+}
+
+#[test]
+fn mode_role_is_distinct_from_team_and_assignment_cannot_change_selected_start() {
+    use crate::skirmish_launch::{LaunchHumanRole, LaunchStartPosition};
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(network_fixture(), true, Some(7), false)
+        .unwrap();
+    let team = session.network_setup().unwrap().humans[0].slot.team;
+    session
+        .accept_network_human_role(0, LaunchHumanRole::Player { group: 2 })
+        .unwrap();
+    assert_eq!(session.network_setup().unwrap().humans[0].slot.team, team);
+    let mut resolved = session.network_setup().unwrap().clone();
+    resolved.humans[0].slot.start_position = LaunchStartPosition::Position(3);
+    assert!(session.accept_network_assignments(resolved).is_err());
+    session
+        .accept_network_human_role(0, LaunchHumanRole::Observer)
+        .unwrap();
+    assert!(
+        session
+            .network_setup()
+            .unwrap()
+            .house_roster_is_consistent()
+    );
+    assert!(session.network_setup().unwrap().humans[0].is_observer());
+    assert!(
+        session
+            .accept_network_human_role(0, LaunchHumanRole::Player { group: -1 })
+            .is_err()
+    );
+}
+
+#[test]
+fn multiplayer_settings_initialization_matches_native_rng_and_survives_session_changes() {
+    use crate::sim::rng::{MainRng, SimRng};
+    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/storage_oracle/network_options.json",
+    ))
+    .unwrap();
+    for case in corpus["initialization_cases"]
+        .as_array()
+        .expect("native initialization cases")
+    {
+        let main: MainRng =
+            SimRng::from_native_state_hex_for_test(case["initial_rng_hex"].as_str().unwrap())
+                .into();
+        let mut session = MatchSession::default();
+        let calls = case["calls"].as_array().unwrap();
+        assert!(calls.len() >= 2, "native first/re-entry comparison");
+        for (index, call) in calls.iter().enumerate() {
+            session.prepare_multiplayer_settings(&main.draws());
+            assert_eq!(
+                main.native_state_hex(),
+                call["rng_hex"].as_str().unwrap(),
+                "{} call {index}",
+                case["name"]
+            );
+            session.begin_offline(SessionMode::Skirmish, Some("Commander".into()));
+        }
+        // Loading another scenario does not reset the process's B07788.
+        session.restore_from_save(SessionMode::Campaign, None);
+        session.prepare_multiplayer_settings(&main.draws());
+        assert_eq!(
+            main.native_state_hex(),
+            calls.last().unwrap()["rng_hex"].as_str().unwrap()
+        );
+    }
+}
+
+#[test]
+fn process_start_is_campaign_with_no_participants() {
+    let session = MatchSession::default();
+    assert_eq!(session.shell_mode(), Some(SessionMode::Campaign));
+    assert_eq!(session.participant_count(), 0);
+    assert_eq!(session.local_player_name(), None);
+    assert!(!session.host());
+}
+
+#[test]
+fn process_start_counts_no_games_and_hands_out_correlation_one_first() {
+    let mut session = MatchSession::default();
+    assert_eq!(session.finished_games(), 0);
+    let first = session
+        .next_match_correlation()
+        .expect("zero stays reserved");
+    let second = session.next_match_correlation().expect("the next identity");
+    assert_eq!((first.get(), second.get()), (1, 2));
+    session.finish_game();
+    session.finish_game();
+    assert_eq!(session.finished_games(), 2, "the score screen's `Game: n`");
+}
+
+#[test]
+fn offline_skirmish_launch_seats_the_local_player_as_host() {
+    let mut session = MatchSession::default();
+    session.begin_offline(SessionMode::Skirmish, Some("Commander".to_owned()));
+    assert_eq!(session.shell_mode(), Some(SessionMode::Skirmish));
+    assert_eq!(session.participant_count(), 1);
+    assert_eq!(session.local_player_name(), Some("Commander"));
+    assert!(session.host());
+}
+
+#[test]
+fn saved_game_restore_hands_the_mode_to_the_restored_world() {
+    let mut session = MatchSession::default();
+    session.restore_from_save(SessionMode::Skirmish, Some("Saved"));
+    assert_eq!(session.shell_mode(), None, "the restored world holds it");
+    assert_eq!(session.local_player_name(), Some("Saved"));
+    session.restore_from_save(SessionMode::Campaign, None);
+    assert_eq!(session.shell_mode(), None);
+    assert_eq!(session.local_player_name(), None);
+}
+
+#[test]
+fn restoring_a_save_keeps_only_a_visit_of_its_own_mode() {
+    use super::NetworkReturnContext;
+    let mut session = MatchSession::default();
+    session.enter_network(NetworkReturnContext::LanLobby);
+    session.restore_from_save(SessionMode::Lan, None);
+    assert_eq!(
+        session.network_return_context(),
+        Some(NetworkReturnContext::LanLobby)
+    );
+    session.restore_from_save(SessionMode::Wol, None);
+    assert_eq!(session.network_return_context(), None);
+}
+
+#[test]
+fn network_modes_route_queue_ai_to_the_multiplayer_body() {
+    use crate::sim::world::CommandQueueRoute;
+    for (mode, route) in [
+        (SessionMode::Campaign, CommandQueueRoute::SinglePlayer),
+        (SessionMode::Skirmish, CommandQueueRoute::SinglePlayer),
+        (SessionMode::Lan, CommandQueueRoute::Multiplayer),
+        (SessionMode::Wol, CommandQueueRoute::Multiplayer),
+        (SessionMode::Other, CommandQueueRoute::SinglePlayer),
+    ] {
+        assert_eq!(
+            mode.execution_topology().command_queue_route(),
+            route,
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
+fn raw_game_mode_mapping_is_writer_proofed() {
+    assert_eq!(SessionMode::from_game_mode(0), SessionMode::Campaign);
+    assert_eq!(SessionMode::from_game_mode(3), SessionMode::Lan);
+    assert_eq!(SessionMode::from_game_mode(4), SessionMode::Wol);
+    assert_eq!(SessionMode::from_game_mode(5), SessionMode::Skirmish);
+    for raw in [1, 2, -1, 99] {
+        assert_eq!(SessionMode::from_game_mode(raw), SessionMode::Other);
+    }
+    assert!(SessionMode::Lan.is_network());
+    assert!(SessionMode::Wol.is_network());
+    assert!(!SessionMode::Campaign.is_network());
+    assert!(!SessionMode::Skirmish.is_network());
+    assert!(!SessionMode::Other.is_network());
+}
+
+/// Cooperative's +0x20 (`0x005C1A10`) clears the observer reservation
+/// whenever the mode becomes current, so a host whose restored setup is
+/// already Cooperative keeps no observer row from its first map pick.
+#[test]
+fn a_restored_cooperative_setup_keeps_no_observer_row() {
+    let mut launch = network_fixture();
+    launch.local_player_index = 0;
+    launch.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
+    let mode = launch.mode.clone();
+    let mut session = MatchSession::default();
+    session.enter_network(super::NetworkReturnContext::LanLobby);
+    session
+        .accept_network_setup(launch, true, Some(7), true)
+        .unwrap();
+    session
+        .select_network_map(mode, "COOP.MAP".into(), 2)
+        .unwrap();
+    assert_eq!(session.network_observer_row(), None);
+}

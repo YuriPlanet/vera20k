@@ -1,0 +1,295 @@
+//! Same-object Ares ConvertTechno10043650..10043960, from installed Ares
+//! instructions. The same actor, linked team membership and cargo survive;
+//! an active temporal chain is released through its normal idle owner first.
+
+use super::GameEntity;
+use crate::map::entities::EntityCategory;
+use crate::rules::locomotor_type::LocomotorKind;
+use crate::rules::object_type::{ObjectCategory, ObjectType};
+use crate::rules::ruleset::RuleSet;
+use crate::rules::superweapon_type::DeliveryType;
+use crate::sim::components::DriveCoord;
+use crate::sim::conversion_health::ConversionHealth;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::modifiers::set_body_rot;
+use crate::sim::game_entity::attach_effect::reset_self_attach_effect_for_type_change;
+use crate::sim::house_tracking::HouseTracking;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
+use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::movement::{FacingClass, ground_pose};
+use crate::sim::temporal::temporal_clear_linked_list;
+use crate::sim::world::WorldMap;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::house_added_to_game;
+use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+
+/// Only the live type store can request a fresh projection for a registered actor.
+pub(in crate::sim) struct LiveTypeStore(());
+
+/// Installed Ares TechnoClass_Update1004B320..1004B39C, hooked at6F9E50:
+/// sample Object+8C before GetCell5F6960 and Cell+EC, then reuse the one
+/// in-place conversion owner. A self pointer must not reset health,
+/// attachments, spotlight or tracking on every AI visit. Answers the Type
+/// to convert into; the caller converts ([`Simulation::convert_techno_type`]).
+#[must_use = "convert into it (convert_techno_type)"]
+pub(crate) fn ares_surface_conversion(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<DeliveryType> {
+    let actor = entities.get(id)?;
+    let source = entity_object_type(interner, actor, rules)?;
+    if source.surface_conversion(true).is_none() && source.surface_conversion(false).is_none() {
+        return None;
+    }
+    let water = if actor.on_bridge() {
+        false
+    } else {
+        // Map-less component scenes have no CellClass to sample.
+        let terrain = map.resolved_terrain.as_ref()?;
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let location = ground_pose::object_location(actor, Some(terrain));
+        let cell = ground_pose::query_object_cell(&cells, location);
+        matches!(cells.land_type(cell), 2 | 6)
+    };
+    let target = source.surface_conversion(water)?;
+    let destination = rules.object_in_category(target.category, &target.id)?;
+    (!std::ptr::eq(source, destination)).then(|| target.clone())
+}
+
+/// A bare Type store (Unit `+0x6C4`), unlike [`Self::convert_techno_type`]:
+/// team script actions 44 and 45 (`0x006E94AA`, `0x006E9511`) write
+/// nothing else, and Ares' visceroid merge
+/// (`UnitClass_UpdatePosition_Visceroid @ 1004C530`) only Health besides.
+/// The Type facts VERA caches, which native reads from the Type, follow
+/// ([`Self::replace_live_type`]), the locomotor's included; the locomotor
+/// object itself, house tracking and Health are left as native leaves
+/// them.
+pub(crate) fn store_techno_type(
+    entities: &mut EntityStore,
+    interner: &mut StringInterner,
+    id: u64,
+    destination: &ObjectType,
+    rules: &RuleSet,
+) {
+    replace_live_type(entities, interner, id, destination, rules);
+}
+
+/// Publish a registered actor's new type and refresh the facts read from
+/// it, the locomotor's type caches included
+/// ([`LocomotorState::rebind_type_caches`]).
+fn replace_live_type<'w>(
+    entities: &'w mut EntityStore,
+    interner: &'w mut StringInterner,
+    id: u64,
+    destination: &ObjectType,
+    rules: &RuleSet,
+) -> Option<&'w mut GameEntity> {
+    let new_type = interner.intern(&destination.id);
+    // The new type is a new look for the presentation's atlas check.
+    entities.note_look(id);
+    let actor = entities.get_mut(id)?;
+    actor.type_ref = new_type;
+    actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
+    actor.refresh_after_type_store(LiveTypeStore(()), destination, rules);
+    if let Some(locomotor) = actor.locomotor.as_mut() {
+        locomotor.rebind_type_caches(destination);
+    }
+    Some(actor)
+}
+
+impl Simulation {
+    pub(crate) fn convert_techno_type(
+        &mut self,
+        id: u64,
+        target: &DeliveryType,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let Some(actor) = self.substrate.entities.get(id) else {
+            return false;
+        };
+        //1004366B..100436C7 admits Infantry15/type16, Unit1/type40 and
+        //Aircraft2/type3, and rejects cross-class pointers before any writes.
+        if !matches!(
+            actor.category(),
+            EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+        ) || ObjectCategory::from(actor.category()) != target.category
+        {
+            return false;
+        }
+        let Some(destination) = rules.object_in_category(target.category, &target.id) else {
+            return false;
+        };
+        let old_type = actor.type_ref();
+        let Some(source) = entity_object_type(&self.interner, actor, rules) else {
+            return false;
+        };
+        let old_locomotor = source.locomotor;
+        if actor.temporal.is_warping_someone() {
+            temporal_clear_linked_list(&mut self.substrate, id, rules, effects);
+            self.apply_call_follow_ups(rules, effects);
+        }
+        if self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|actor| !actor.lifecycle.in_limbo())
+        {
+            self.house_removed_from_game(id, rules, effects);
+        }
+        HouseTracking::unregister_object(&mut self.substrate, &mut self.houses, id);
+
+        let Some(actor) = self.substrate.entities.get(id) else {
+            return false;
+        };
+        let health = ConversionHealth::capture_in_place(actor, source, destination);
+        let actor = replace_live_type(
+            &mut self.substrate.entities,
+            &mut self.interner,
+            id,
+            destination,
+            rules,
+        )
+        .expect("retained conversion actor");
+        // RESIDUAL: construction alone builds some Type-derived state, and
+        // nothing here refreshes it: passenger capacity (PassengerCargo from
+        // Passengers=/SizeLimit=), the SHP vehicle Animation component, the
+        // Phobos shield, the gunner weapon and voxel recoil. Trigger: an Ares
+        // Convert.Script, Convert.Water or Convert.Land between types that
+        // differ in them (retail sets none); the surface keys fire on each
+        // shoreline crossing. Effect: the object keeps the old type's values;
+        // converting a transport is the visible case, keeping its old capacity.
+        self.substrate.change_miner_type(id, destination);
+        let actor = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .expect("retained conversion actor");
+        health.apply(actor);
+        HouseTracking::register_object(&mut self.substrate, &mut self.houses, id);
+        if self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|actor| !actor.lifecycle.in_limbo())
+        {
+            house_added_to_game(
+                &mut self.substrate.entities,
+                &self.interner,
+                &mut self.houses,
+                &mut self.power_states,
+                id,
+                rules,
+            );
+        }
+        if let Some(owner) = self.substrate.entities.owner_of(id)
+            && let Some(house) = self.houses.get_mut(&owner)
+        {
+            house.request_tech_recheck();
+        }
+
+        // Ext+9D is IsOperated's no-operator fast-path cache (10045440),
+        // not Deactivated or DriverKilled. VERA has no such cache to clear.
+        reset_self_attach_effect_for_type_change(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            id,
+            old_type,
+            rules,
+        );
+        if let Some(actor) = self.substrate.entities.get_mut(id) {
+            actor.recompute_ares_attached_stats(rules, &self.interner);
+        }
+        self.destroy_spotlight_for_parent(id, UninitContext::new(rules).with_effects(effects));
+        self.construct_spotlight(id, rules);
+        let frame = self.session.binary_frame();
+        // Conversion writes both native FacingClass rates, even on Infantry;
+        // the constructor's special Infantry ROT127 does not run here. The
+        // body's goes through a module `ROTMultiplier`.
+        set_body_rot(
+            &mut self.substrate.entities,
+            &mut self.ext_modules,
+            id,
+            destination.turret_rot,
+        );
+        let Some(actor) = self.substrate.entities.get_mut(id) else {
+            return false;
+        };
+        if let Some(ammo) = actor.ammo_mut() {
+            ammo.change_type_capacity(destination.ammo);
+        }
+        // 10043839 writes +0x3B4 unconditionally, but only a turreted Unit or
+        // an Aircraft reads its Secondary. Keep construction's rule so a
+        // turretless destination aims its body, not a phantom turret.
+        if GameEntity::type_has_secondary_facing(destination, actor.category()) {
+            let seed = actor.body_facing.destination();
+            actor
+                .barrel_facing
+                .get_or_insert_with(|| FacingClass::new(seed, 0))
+                .set_rot(destination.secondary_turn_rate());
+        } else {
+            actor.barrel_facing = None;
+        }
+        if let Some(locomotor) = actor.locomotor.as_mut() {
+            locomotor.change_type_binding(old_locomotor, destination, frame);
+        } else {
+            // Legacy zero-Speed actors may lack their native Foot instance.
+            // Reuse the same constructor/link owner rather than fabricate one.
+            actor.locomotor = Some(LocomotorState::from_object_type(destination, frame));
+        }
+        let coords = ground_pose::object_get_coords(actor, self.map.resolved_terrain.as_ref());
+        if destination.balloon_hover
+            && destination.deploy_to_land
+            && destination.locomotor == LocomotorKind::Jumpjet
+            && old_locomotor != LocomotorKind::Jumpjet
+        {
+            jumpjet_move_to(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &mut self.scenario_rng,
+                &self.houses,
+                self.map.zone_grid.as_ref(),
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                self.map.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                id,
+                DriveCoord {
+                    x: coords.x,
+                    y: coords.y,
+                    z: coords.z,
+                },
+                rules,
+            );
+        }
+        true
+    }
+}

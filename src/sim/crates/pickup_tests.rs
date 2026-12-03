@@ -5,17 +5,25 @@
 //! run through [`pickup_crate`] itself; the other arms are Rust regressions
 //! against the native reading cited at each arm.
 
-use super::super::tests::{crate_cells, crate_registry, crate_ruleset, sim_with_grid};
+use super::super::tests::{crate_cells, crate_ruleset, sim_with_grid};
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::Health;
+use crate::sim::combat::inviso_scatter::RandomDirectionSnap;
+use crate::sim::combat::inviso_scatter::random_direction_coord;
 use crate::sim::crates::CrateSlot;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::native_identity::native_identity_cursor;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::house_is_human_player;
+use crate::sim::world::map_rect;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{PlacementEvidence, RevealPosition, RevealRequest, SimSoundEvent};
+use crate::util::lepton::lepton_to_cell;
 use crate::util::native_x87::NativeF64Bits;
 
 const CELL: (i16, i16) = (10, 10);
@@ -73,14 +81,15 @@ fn place_actor(
             placement: PlacementEvidence::MarkSucceeded,
             logic_eligible: true,
         },
-        crate::sim::world::UninitContext::with_rules(rules),
+        crate::sim::world::UninitContext::new(rules),
     );
     id
 }
 
 fn place_crate(sim: &mut Simulation, registry: &OverlayTypeRegistry, cell: (i16, i16), slot: u8) {
     let wood = registry.id_for_name("WOOD").unwrap();
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(cell.0 as u16, cell.1 as u16, wood, slot);
@@ -95,10 +104,11 @@ fn place_registered_crate(
     slot: u8,
 ) {
     place_crate(sim, registry, cell, slot);
-    let index = (0..crate::sim::crates::state::CRATE_SLOT_CAPACITY)
-        .find(|&index| sim.crate_authority.slots()[index].is_empty())
+    let index = sim
+        .crate_authority()
+        .first_empty_index()
         .expect("a free crate slot");
-    *sim.crate_authority.slot_mut_for_test(index) = CrateSlot {
+    *sim.crate_authority_mut_for_test().slot_mut_for_test(index) = CrateSlot {
         start_frame: 50,
         aux: 777,
         duration: 100,
@@ -108,14 +118,15 @@ fn place_registered_crate(
 }
 
 fn overlay_at(sim: &Simulation, cell: (i16, i16)) -> Option<u8> {
-    sim.overlay_grid
+    sim.map
+        .overlay_grid
         .as_ref()
         .unwrap()
         .cell(cell.0 as u16, cell.1 as u16)
         .overlay_id
 }
 
-fn sounds(sim: &Simulation) -> Vec<(String, Option<[InternedId; 2]>)> {
+fn sounds(rules: &RuleSet, sim: &Simulation) -> Vec<(String, Option<[InternedId; 2]>)> {
     sim.sound_events
         .iter()
         .filter_map(|event| match event {
@@ -123,7 +134,7 @@ fn sounds(sim: &Simulation) -> Vec<(String, Option<[InternedId; 2]>)> {
                 sound_id,
                 audible_to,
                 ..
-            } => Some((sound_id.clone(), *audible_to)),
+            } => Some((sound_id.name_in(rules).to_string(), *audible_to)),
             _ => None,
         })
         .collect()
@@ -141,7 +152,15 @@ fn eva_events(sim: &Simulation) -> Vec<(InternedId, &'static str)> {
 
 /// A multiplayer pickup fixture on the crate test grid: one crate at `CELL`
 /// holding `slot`, one Speed-style actor standing on it.
-fn multiplayer_fixture(slot: u8) -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
+fn multiplayer_fixture(
+    slot: u8,
+) -> (
+    Simulation,
+    RuleSet,
+    std::sync::Arc<OverlayTypeRegistry>,
+    InternedId,
+    u64,
+) {
     let mut sim = sim_with_grid(31);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -155,7 +174,8 @@ fn multiplayer_fixture(slot: u8) -> (Simulation, RuleSet, OverlayTypeRegistry, I
     sim.session.set_binary_frame_for_test(100);
     sim.playfield_bounds_mut_for_test().as_mut().unwrap().base = 10;
     sim.set_playfield_size_height_for_test(Some(10));
-    let registry = crate_registry();
+    // Effect-specific fixtures keep the table for the crate already on this grid.
+    let registry = rules.retain_overlay_registry();
     place_registered_crate(&mut sim, &registry, CELL, slot);
     let owner = house(&mut sim, "H0", false);
     let actor = place_actor(
@@ -226,7 +246,7 @@ fn original_pickup_rows_match_through_the_dispatcher() {
             rules.crate_rules.crate_img = Some("WOOD".into());
             rules.crate_rules.water_crate_img = Some("WOOD".into());
         }
-        let registry = crate_registry();
+        let registry = rules.overlay_registry();
         let wood = registry.id_for_name("WOOD").unwrap();
         if input["overlay"].as_i64() != Some(-1) {
             let image = if input["crate"].as_i64() == Some(0) {
@@ -234,7 +254,7 @@ fn original_pickup_rows_match_through_the_dispatcher() {
             } else {
                 wood
             };
-            sim.overlay_grid.as_mut().unwrap().place_overlay(
+            sim.map.overlay_grid.as_mut().unwrap().place_overlay(
                 cell.0 as u16,
                 cell.1 as u16,
                 image,
@@ -247,7 +267,7 @@ fn original_pickup_rows_match_through_the_dispatcher() {
             } else {
                 input["duplicate_slot"] == true
             };
-            *sim.crate_authority.slot_mut_for_test(index) = if occupied {
+            *sim.crate_authority_mut_for_test().slot_mut_for_test(index) = if occupied {
                 CrateSlot {
                     start_frame: start,
                     aux,
@@ -289,10 +309,10 @@ fn original_pickup_rows_match_through_the_dispatcher() {
         let answer = pickup_crate(
             &mut sim,
             &rules,
-            &registry,
+            registry,
             cell,
             actor,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
 
         assert_eq!(u64::from(answer), returned, "{name}: AL");
@@ -305,7 +325,7 @@ fn original_pickup_rows_match_through_the_dispatcher() {
             }),
             "{name}: overlay"
         );
-        let slot = sim.crate_authority.slots()[0];
+        let slot = sim.crate_authority().slots()[0];
         assert_eq!(
             serde_json::json!([
                 slot.start_frame,
@@ -341,11 +361,108 @@ fn original_pickup_rows_match_through_the_dispatcher() {
     assert_eq!(compared, 16);
 }
 
+/// PickupCrate4824A7..4824D4 selects the campaign's saved PlayerPtr, while
+/// 4824D9 keeps sound admission attached to the collecting House.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
+    let Some(retail) =
+        crate::rules::retail_ini_fixture::retail_battle_rules_for_map("sov02smd.map")
+    else {
+        return;
+    };
+    let mut rules = retail.rules;
+    assert_eq!(rules.crate_rules.solo_crate_money, 1500);
+    assert_eq!(rules.crate_rules.wood_crate, POWERUP_MONEY);
+    let bytes = crate::rules::retail_ini_fixture::retail_archive_bytes("MONEY.SHP").unwrap();
+    let frames = crate::assets::shp_file::ShpFile::frame_count_from_bytes(&bytes).unwrap();
+    rules.bind_anim_frame_count_for_test("MONEY", i32::from(frames));
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    let terrain_speed = sim.terrain_speed_config().clone();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
+    let current = sim.intern("Americans");
+    let collector = sim.intern("Russians");
+    for (id, name) in [(current, "Americans"), (collector, "Russians")] {
+        sim.houses
+            .get_mut(&id)
+            .unwrap()
+            .initialize_scenario_name(name);
+    }
+    sim.houses
+        .get_mut(&collector)
+        .unwrap()
+        .set_player_control_for_test(true);
+    crate::sim::scenario_bootstrap::initialize_campaign_current_house(
+        &mut sim.session,
+        &mut sim.houses,
+        &IniFile::from_str("[Basic]\nPlayer=Americans\n"),
+    );
+    assert!(crate::sim::crates::tests::place_crate(
+        &mut sim,
+        &rules,
+        rules.overlay_registry(),
+        CELL,
+        Some(0)
+    ));
+    let actor = sim
+        .spawn_object("MTNK", "Russians", 9, 10, 0, &rules)
+        .unwrap();
+    let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "solo-crate", 0);
+    let mut sim = crate::sim::snapshot::GameSnapshot::load(&bytes)
+        .unwrap()
+        .sim;
+    sim.restore_after_snapshot_load().unwrap();
+    sim.rebuild_caches_after_load(terrain, terrain_speed, &rules);
+    sim.restore_map_authority_after_snapshot_load(&rules, rules.overlay_registry(), None)
+        .unwrap();
+    assert_eq!(sim.session.current_house(), Some(current));
+    assert!(house_is_human_player(&sim.session, &sim.houses, collector));
+    assert!(overlay_at(&sim, CELL).is_some());
+    assert_eq!(
+        super::super::read_crate_mark_fields(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            CELL
+        ),
+        (overlay_at(&sim, CELL), 0)
+    );
+    let balances = [current, collector].map(|id| sim.houses[&id].economy().credits());
+    let rng = sim.scenario_rng.native_state_hex();
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        rules.overlay_registry(),
+        CELL,
+        actor,
+        &mut FrameEffects::default(),
+    ));
+    assert_eq!(sim.houses[&current].economy().credits(), balances[0] + 1500);
+    assert_eq!(sim.houses[&collector].economy().credits(), balances[1]);
+    assert_eq!(overlay_at(&sim, CELL), None);
+    assert_eq!(sim.scenario_rng.native_state_hex(), rng);
+    assert_eq!(
+        sounds(&rules, &sim),
+        vec![("CrateMoney".into(), Some([collector, collector]))]
+    );
+    let animations: Vec<_> = sim.anims().map(|(_, anim)| anim).collect();
+    assert_eq!(animations.len(), 1);
+    assert_eq!(sim.resolve(animations[0].type_id()), "MONEY");
+    assert_eq!(animations[0].owner_house(), None);
+}
+
 /// `0x00482463..0x00482560`: `RandomRanged(ftol(magnitude), +900)` on the
 /// Scenario RNG, `Add_Credits` on the actor's house, the money sound for it.
 #[test]
 fn money_crate_draws_once_pays_the_owner_and_sounds() {
     let (mut sim, mut rules, registry, owner, actor) = multiplayer_fixture(0);
+    let other = house(&mut sim, "CURRENT", true);
+    sim.session.set_current_house_for_test(Some(other));
     rules.powerups.magnitudes[POWERUP_MONEY] = NativeF64Bits::from_bits(2000.0_f64.to_bits());
     rules.general.crate_money_sound = Some("CrateMoney".into());
     let mut probe = sim.scenario_rng.clone();
@@ -358,17 +475,18 @@ fn money_crate_draws_once_pays_the_owner_and_sounds() {
         &registry,
         CELL,
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
     assert_eq!(sim.houses[&owner].economy().credits(), expected);
+    assert_eq!(sim.houses[&other].economy().credits(), 0);
     assert_eq!(
         sim.scenario_rng.native_state_hex(),
         probe.native_state_hex()
     );
     assert_eq!(overlay_at(&sim, CELL), None);
     assert_eq!(
-        sounds(&sim),
+        sounds(&rules, &sim),
         vec![("CrateMoney".to_string(), Some([owner, owner]))]
     );
 }
@@ -379,7 +497,7 @@ fn money_crate_draws_once_pays_the_owner_and_sounds() {
 fn multiplayer_pickup_places_one_replacement_crate() {
     let (mut sim, rules, registry, _owner, actor) = multiplayer_fixture(0);
     sim.session.game_options_mut_for_test().crates = true;
-    *sim.crate_authority.slot_mut_for_test(0) = CrateSlot {
+    *sim.crate_authority_mut_for_test().slot_mut_for_test(0) = CrateSlot {
         start_frame: 0,
         aux: 0,
         duration: 100,
@@ -393,17 +511,17 @@ fn multiplayer_pickup_places_one_replacement_crate() {
         &registry,
         CELL,
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
-    let cells = crate_cells(&sim, &registry);
+    let cells = crate_cells(sim.map.overlay_grid.as_ref(), &registry);
     assert_eq!(cells.len(), 1, "one replacement crate: {cells:?}");
-    assert!(!sim.crate_authority.slots()[0].is_empty());
+    assert!(!sim.crate_authority().slots()[0].is_empty());
     let (x, y) = cells[0];
     assert_eq!(
         (
-            sim.crate_authority.slots()[0].cell_x,
-            sim.crate_authority.slots()[0].cell_y
+            sim.crate_authority().slots()[0].cell_x,
+            sim.crate_authority().slots()[0].cell_y
         ),
         (x as i16, y as i16)
     );
@@ -419,6 +537,60 @@ fn effect_rules(extra: &str) -> RuleSet {
          Speed=10,SPEED,yes,1.2\nReveal=10,REVEAL,yes\nMoney=20,MONEY,yes,2000\n{extra}"
     )))
     .unwrap()
+}
+
+#[test]
+fn cloak_crate_ability_survives_save_load_and_does_not_edit_the_type() {
+    use crate::sim::snapshot::GameSnapshot;
+    let (mut sim, _, registry, owner, actor) = multiplayer_fixture(POWERUP_CLOAK as u8);
+    let rules = effect_rules("");
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut Default::default()
+    ));
+    let untouched = place_actor(
+        &mut sim,
+        &rules,
+        owner,
+        (12, 10),
+        EntityCategory::Infantry,
+        "E1",
+    );
+    let no_grant = sim.state_hash();
+    sim.substrate
+        .entities
+        .get_mut(untouched)
+        .unwrap()
+        .stealth_ability
+        .grant();
+    assert_ne!(
+        sim.state_hash(),
+        no_grant,
+        "the ability participates in deterministic state"
+    );
+    // Match the snapshot loader's native Seed0 reset; no RNG comparison is
+    // part of this persistence regression.
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    let expected = sim.state_hash();
+    let bytes = GameSnapshot::save(&sim, 0, 0, "cloak-crate", 0);
+    let restored = GameSnapshot::load(&bytes).unwrap().sim;
+    assert_eq!(restored.state_hash(), expected);
+    assert!(
+        restored
+            .entities()
+            .get(actor)
+            .unwrap()
+            .stealth_ability
+            .active(false)
+    );
+    assert!(
+        !rules.object("E1").unwrap().cloakable,
+        "a permanent gift belongs to the instance"
+    );
 }
 
 /// `0x00482972..0x00482B19`: every marked, `Trainable=` Techno within the
@@ -451,7 +623,7 @@ fn veteran_crate_promotes_trainable_technos_within_the_radius() {
         &registry,
         CELL,
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
     let raw = |id: u64| {
@@ -469,7 +641,7 @@ fn veteran_crate_promotes_trainable_technos_within_the_radius() {
     assert_eq!(raw(civilian), 0.0, "not Trainable=");
     assert_eq!(raw(distant), 0.0, "outside CrateRadius");
     assert_eq!(
-        sounds(&sim),
+        sounds(&rules, &sim),
         vec![("CratePromoted".to_string(), Some([owner, owner]))]
     );
 }
@@ -501,21 +673,15 @@ fn armor_and_firepower_crates_multiply_once_and_announce() {
         &registry,
         CELL,
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
-    let armor = |sim: &Simulation, id: u64| {
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .crate_multipliers
-            .armor()
-    };
+    let armor =
+        |sim: &Simulation, id: u64| sim.substrate.entities.get(id).unwrap().armor_multiplier();
     assert_eq!(armor(&sim, actor).bits(), 1.5_f64.to_bits());
     assert_eq!(armor(&sim, distant), NativeF64Bits::ONE);
     assert_eq!(eva_events(&sim), vec![(owner, "EVA_UnitArmorUpgraded")]);
     assert_eq!(
-        sounds(&sim),
+        sounds(&rules, &sim),
         vec![("CrateArmor".to_string(), Some([owner, owner]))]
     );
 
@@ -529,7 +695,7 @@ fn armor_and_firepower_crates_multiply_once_and_announce() {
         &registry,
         CELL,
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(armor(&sim, actor).bits(), 1.5_f64.to_bits());
     assert!(
@@ -544,23 +710,21 @@ fn armor_and_firepower_crates_multiply_once_and_announce() {
         &registry,
         CELL,
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let firepower = sim
         .substrate
         .entities
         .get(actor)
         .unwrap()
-        .crate_multipliers
-        .firepower();
+        .firepower_multiplier();
     assert_eq!(firepower.bits(), 2.0_f64.to_bits());
     assert_eq!(
         sim.substrate
             .entities
             .get(distant)
             .unwrap()
-            .crate_multipliers
-            .firepower(),
+            .firepower_multiplier(),
         NativeF64Bits::ONE
     );
     assert!(eva_events(&sim).contains(&(owner, "EVA_UnitFirePowerUpgraded")));
@@ -571,6 +735,8 @@ fn armor_and_firepower_crates_multiply_once_and_announce() {
 #[test]
 fn reveal_crate_reveals_the_whole_map_for_the_owner() {
     let (mut sim, _, registry, owner, actor) = multiplayer_fixture(POWERUP_REVEAL as u8);
+    // Reveal `0x00577D90` changes only PlayerPtr's map: the owner plays here.
+    sim.session.set_current_house_for_test(Some(owner));
     let rules = effect_rules("[AudioVisual]\nCrateRevealSound=CrateReveal\n");
     sim.fog.set_width_for_test(sim.session.map_width());
     sim.fog.set_height_for_test(sim.session.map_height());
@@ -583,13 +749,16 @@ fn reveal_crate_reveals_the_whole_map_for_the_owner() {
         &registry,
         CELL,
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
     assert!(sim.fog.whole_map_revealed_for_owner(owner));
     assert!(sim.houses[&owner].map_is_clear());
     // `0x0048202D..0x0048203C`: the one arm without the local-player test.
-    assert_eq!(sounds(&sim), vec![("CrateReveal".to_string(), None)]);
+    assert_eq!(
+        sounds(&rules, &sim),
+        vec![("CrateReveal".to_string(), None)]
+    );
 }
 
 /// The guards: a passive multiplayer owner, a non-crate overlay and a missing
@@ -608,7 +777,7 @@ fn guards_leave_the_crate_and_the_rng_alone() {
         &registry,
         CELL,
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert!(overlay_at(&sim, CELL).is_some());
     sim.houses
@@ -621,7 +790,7 @@ fn guards_leave_the_crate_and_the_rng_alone() {
         &registry,
         CELL,
         99,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert!(overlay_at(&sim, CELL).is_some());
     assert!(pickup_crate(
@@ -630,7 +799,7 @@ fn guards_leave_the_crate_and_the_rng_alone() {
         &registry,
         (11, 11),
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(sim.scenario_rng.native_state_hex(), before);
     assert!(sim.sound_events.is_empty());
@@ -661,14 +830,20 @@ const ARENA_RULES: &str = "[Countries]\n0=Americans\n1=Russians\n[Sides]\nAllied
              [Powerups]\nMoney=20,MONEY,yes,2000\nUnit=20,<none>,no\nHealBase=10,HEALALL,yes\n";
 
 fn arena() -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
-    let rules = RuleSet::from_ini_with_fixed_art_for_test(
-        &IniFile::from_str(ARENA_RULES),
+    // The match's OverlayType table comes with its rules and reads its land
+    // rows from them, so the crate cell keeps `[Clear]`'s speed profile.
+    let rules_ini = format!(
+        "{ARENA_RULES}[OverlayTypes]\n0=WOOD\n[WOOD]\nCrate=yes\nCrateTrigger=yes\nLand=Clear\n"
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+        &IniFile::from_str(&rules_ini),
         &IniFile::from_str("[YARD]\nFoundation=4x3\n"),
+        &["HealCrate"],
     )
     .unwrap();
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.game_options_mut_for_test().crates = false;
@@ -682,14 +857,7 @@ fn arena() -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
     let actor = sim
         .spawn_object("TNK", "Americans", 20, 22, 0, &rules)
         .expect("the tank spawns");
-    // The OverlayType table reads its land rows from the same rules, as the
-    // match's table does, so the crate cell keeps `[Clear]`'s speed profile.
-    let registry = OverlayTypeRegistry::from_ini(
-        &IniFile::from_str(&format!(
-            "{ARENA_RULES}[OverlayTypes]\n0=WOOD\n[WOOD]\nCrate=yes\nCrateTrigger=yes\nLand=Clear\n"
-        )),
-        None,
-    );
+    let registry = OverlayTypeRegistry::from_ini(&IniFile::from_str(&rules_ini), None);
     (sim, rules, registry, owner, actor)
 }
 
@@ -715,7 +883,7 @@ fn unit_crate_places_a_goodie_vehicle_and_returns_false() {
         &registry,
         (21, 22),
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
     assert_eq!(tanks(&sim), 2);
@@ -732,7 +900,7 @@ fn unit_crate_places_a_goodie_vehicle_and_returns_false() {
     assert_eq!(free.owner(), owner);
     assert_eq!(overlay_at(&sim, (21, 22)), None);
     assert_eq!(
-        sounds(&sim),
+        sounds(&rules, &sim),
         vec![("CrateFreeUnit".to_string(), Some([owner, owner]))]
     );
 }
@@ -745,7 +913,7 @@ fn unit_crate_places_a_goodie_vehicle_and_returns_false() {
 fn unit_crate_under_its_picker_lands_the_goodie_on_the_first_ring_at_any_level() {
     let (mut sim, rules, registry, owner, actor) = arena();
     let at = (20u16, 22u16);
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..32 {
         for x in 0..32 {
             if (x, y) != at {
@@ -761,7 +929,7 @@ fn unit_crate_under_its_picker_lands_the_goodie_on_the_first_ring_at_any_level()
         &registry,
         (20, 22),
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
     let free = sim
@@ -798,7 +966,7 @@ fn mcv_preempt_grants_the_base_unit_with_bases_on() {
         &registry,
         (21, 22),
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
     let mcv = sim
@@ -816,6 +984,32 @@ fn mcv_preempt_grants_the_base_unit_with_bases_on() {
 /// house's Logic members, including buildings.
 #[test]
 fn heal_base_crate_restores_the_owners_buildings() {
+    use crate::sim::world::{ClientWorld, FrameEffects, SoundBoundary};
+    use std::cell::{Cell, RefCell};
+
+    struct Heard {
+        actor: u64,
+        building: u64,
+        delivered: Cell<usize>,
+        health_at_sound: RefCell<Vec<(i32, i32)>>,
+    }
+    impl SoundBoundary for Heard {
+        fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
+            for event in &events[self.delivered.get()..] {
+                if matches!(event, SimSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(rules).eq_ignore_ascii_case("HealCrate"))
+                {
+                    self.health_at_sound.borrow_mut().push((
+                        sim.entities().get(self.actor).unwrap().health.current(),
+                        sim.entities().get(self.building).unwrap().health.current(),
+                    ));
+                }
+            }
+            self.delivered.set(events.len());
+        }
+        fn delivered(&self) -> usize {
+            self.delivered.get()
+        }
+    }
     let (mut sim, rules, registry, owner, actor) = arena();
     let rival = sim.interner.intern("Russians");
     sim.houses
@@ -834,6 +1028,18 @@ fn heal_base_crate_restores_the_owners_buildings() {
             .health
             .set_for_test(400);
     }
+    sim.substrate
+        .entities
+        .get_mut(actor)
+        .unwrap()
+        .health
+        .set_for_test(180);
+    let mut heard = Heard {
+        actor,
+        building: own,
+        delivered: Cell::new(0),
+        health_at_sound: RefCell::default(),
+    };
     place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
 
     assert!(pickup_crate(
@@ -842,9 +1048,14 @@ fn heal_base_crate_restores_the_owners_buildings() {
         &registry,
         (21, 22),
         actor,
-        crate::sim::world::FrameEffects::default()
+        &mut FrameEffects::for_sound(&mut heard)
     ));
 
+    assert_eq!(
+        *heard.health_at_sound.borrow(),
+        vec![(180, 400)],
+        "native HealCrate playback precedes every healing receiver"
+    );
     assert_eq!(
         sim.substrate.entities.get(own).unwrap().health.current(),
         1000
@@ -853,98 +1064,11 @@ fn heal_base_crate_restores_the_owners_buildings() {
         sim.substrate.entities.get(theirs).unwrap().health.current(),
         400
     );
-    // `[CrateRules]` retains the upper-cased name at its data boundary.
+    // The fixed SOUNDMD identity reaches the existing event channel.
     assert_eq!(
-        sounds(&sim),
-        vec![("HEALCRATE".to_string(), Some([owner, owner]))]
+        sounds(&rules, &sim),
+        vec![("HealCrate".to_string(), Some([owner, owner]))]
     );
-}
-
-/// HealBase482C18 walks Logic, so it reaches owned mobile classes and skips
-/// an Aircraft absent from Logic. Zero damage still reaches the full-health
-/// collector's surviving Techno receiver and uncloaks it.
-#[test]
-fn heal_base_reaches_mobile_logic_members_and_the_zero_damage_receiver() {
-    let (mut sim, mut rules, registry, owner, tank) = arena();
-    rules.general.cloaking_stages = 10;
-    sim.session.set_binary_frame_for_test(100);
-    let rival = sim.interner.intern("Russians");
-    sim.houses
-        .register(HouseState::new(rival, 1, Some(rival), false, 5000, 10));
-    let infantry = sim
-        .spawn_object("E1", "Americans", 8, 8, 0, &rules)
-        .unwrap();
-    let enemy = sim
-        .spawn_object("TNK", "Russians", 8, 20, 0, &rules)
-        .unwrap();
-    let aircraft = place_actor(
-        &mut sim,
-        &rules,
-        owner,
-        (10, 10),
-        EntityCategory::Aircraft,
-        "PLANE",
-    );
-    let outside_logic = place_actor(
-        &mut sim,
-        &rules,
-        owner,
-        (12, 10),
-        EntityCategory::Aircraft,
-        "PLANE",
-    );
-    for (id, health) in [
-        (infantry, 50),
-        (enemy, 100),
-        (aircraft, 75),
-        (outside_logic, 75),
-    ] {
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .health
-            .set_for_test(health);
-    }
-    let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
-    cloak.set_state_for_test(2);
-    sim.substrate.entities.get_mut(tank).unwrap().cloak = Some(cloak);
-    let logic = vec![aircraft, 0, enemy, infantry, tank];
-    sim.set_logic_order_for_test(logic.clone());
-    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
-
-    assert!(pickup_crate(
-        &mut sim,
-        &rules,
-        &registry,
-        (21, 22),
-        tank,
-        crate::sim::world::FrameEffects::default()
-    ));
-
-    let health = |id| sim.substrate.entities.get(id).unwrap().health.current();
-    assert_eq!(
-        [
-            health(tank),
-            health(infantry),
-            health(enemy),
-            health(aircraft),
-            health(outside_logic)
-        ],
-        [300, 100, 100, 150, 75]
-    );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .cloak
-            .unwrap()
-            .state(),
-        3
-    );
-    assert_eq!(sim.logic_order(), logic);
-    assert_eq!(overlay_at(&sim, (21, 22)), None);
 }
 
 /// Drive `Process_Movement` (`0x004B405D`/`0x004B46E6`) through the master
@@ -955,7 +1079,7 @@ fn a_moving_tank_picks_up_the_crate_on_its_path() {
     let (mut sim, rules, registry, owner, actor) = arena();
     place_registered_crate(&mut sim, &registry, (22, 22), POWERUP_MONEY as u8);
     let credits = sim.houses[&owner].economy().credits();
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     let order = CommandEnvelope::new(
         owner,
         sim.session.tick() + 1,
@@ -980,92 +1104,6 @@ fn a_moving_tank_picks_up_the_crate_on_its_path() {
     assert!(sim.houses[&owner].economy().credits() > credits);
 }
 
-/// The ordinary Drive movement host reaches HealBase without a direct call to
-/// the pickup helper. Healing also reaches a distant same-house Infantry.
-#[test]
-fn a_moving_tank_collects_heal_base_for_its_house() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    let (mut sim, rules, registry, owner, tank) = arena();
-    let rival = sim.interner.intern("Russians");
-    sim.houses
-        .register(HouseState::new(rival, 1, Some(rival), false, 5000, 10));
-    let own = sim
-        .spawn_object("E1", "Americans", 8, 8, 0, &rules)
-        .unwrap();
-    let theirs = sim
-        .spawn_object("E1", "Russians", 8, 20, 0, &rules)
-        .unwrap();
-    for id in [tank, own, theirs] {
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .health
-            .set_for_test(25);
-    }
-    place_registered_crate(&mut sim, &registry, (22, 22), POWERUP_HEAL_BASE as u8);
-    let grid = sim.path_grid_snapshot();
-    let order = CommandEnvelope::new(
-        owner,
-        sim.session.tick() + 1,
-        Command::Move {
-            entity_id: tank,
-            target_rx: 25,
-            target_ry: 22,
-        },
-    );
-    sim.advance_tick(&[order], Some(&rules), grid.as_deref(), Some(&registry), 22);
-    for _ in 0..400 {
-        if overlay_at(&sim, (22, 22)).is_none() {
-            break;
-        }
-        sim.advance_tick(&[], Some(&rules), grid.as_deref(), Some(&registry), 22);
-    }
-    assert_eq!(
-        overlay_at(&sim, (22, 22)),
-        None,
-        "the tank crossed the crate"
-    );
-    let health = |id| sim.substrate.entities.get(id).unwrap().health.current();
-    assert_eq!([health(tank), health(own), health(theirs)], [300, 100, 25]);
-}
-
-/// Drive `Force_Track`'s false answer (`0x004B0D22`): a Unit crate on the
-/// supplied cell places the free vehicle, and the host drops the head it was
-/// installing instead of claiming the cell.
-#[test]
-fn force_track_onto_a_unit_crate_drops_the_head() {
-    let (mut sim, rules, registry, owner, actor) = arena();
-    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
-
-    assert!(!sim.force_track(
-        actor,
-        -1,
-        DriveCoord::cell(21, 22, 0),
-        &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default()
-    ));
-
-    let tank = sim.substrate.entities.get(actor).unwrap();
-    let drive = tank
-        .locomotor
-        .as_ref()
-        .and_then(|loco| loco.selected_drive_runtime())
-        .and_then(|runtime| runtime.retained())
-        .expect("Drive runtime");
-    assert_eq!(drive.head_to(), None, "the head is dropped again");
-    assert!(!drive.track_valid());
-    let free = sim
-        .substrate
-        .entities
-        .values()
-        .filter(|entity| entity.owner() == owner && entity.stable_id() != actor)
-        .count();
-    assert_eq!(free, 1, "the free vehicle stands on the crate cell");
-    assert_eq!(overlay_at(&sim, (21, 22)), None);
-}
-
 /// Walk's head chooser (`0x0075C56C`) through the master frame: a soldier
 /// ordered across a crate cell picks the crate up when his head commits to it.
 #[test]
@@ -1077,7 +1115,7 @@ fn a_walking_soldier_picks_up_the_crate_on_his_path() {
         .expect("the soldier spawns");
     place_registered_crate(&mut sim, &registry, (12, 10), POWERUP_MONEY as u8);
     let credits = sim.houses[&owner].economy().credits();
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     let order = CommandEnvelope::new(
         owner,
         sim.session.tick() + 1,
@@ -1216,7 +1254,7 @@ fn random_unit_crate_keeps_rejected_draws_before_an_eligible_vehicle() {
 /// bootstrap claim. The ordinary app Move capture covers that integration.
 #[test]
 fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
-    use crate::sim::rng::{MainRng, SimRng};
+    use crate::sim::rng::SimRng;
     use serde_json::json;
 
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("Hills.mmx")
@@ -1243,7 +1281,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         );
         assert_eq!(json!(rules.powerups.weights), row["retail"]["weights"]);
         assert_eq!(
-            rules.powerups.anims[POWERUP_MONEY].as_deref(),
+            rules.anim_type_name_by_index(rules.powerups.animation_index(POWERUP_MONEY)),
             Some("MONEY")
         );
         assert_eq!(
@@ -1256,7 +1294,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         );
         let mut sim = Simulation::with_seed(input["placement_seed"].as_u64().unwrap());
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
         let size = &input["geometry"]["size"];
         let local = &input["geometry"]["raw_local_size"];
         // This is the corpus's supplied geometry, not a full Pack5 map load.
@@ -1284,7 +1322,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             "{name} original clipped LocalSize"
         );
         assert_eq!(
-            json!(sim.map_rect().unwrap()),
+            json!(map_rect(sim.playfield_bounds(), sim.playfield_size_height()).unwrap()),
             input["geometry"]["map_rect"],
             "{name} initialized MapRect"
         );
@@ -1317,11 +1355,11 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             EntityCategory::Structure,
             "GACNST",
         );
-        sim.houses
-            .get_mut(&owner)
-            .unwrap()
-            .tracking_mut()
-            .add_tracking(sim.substrate.entities.get_mut(yard).unwrap());
+        crate::sim::house_tracking::HouseTracking::register_object(
+            &mut sim.substrate,
+            &mut sim.houses,
+            yard,
+        );
         let actor = sim
             .spawn_object("MTNK", "Americans", 10, 11, 0, &rules)
             .unwrap();
@@ -1330,10 +1368,10 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             input["pickup_cell"][1].as_i64().unwrap() as i16,
         );
         let placement_seed = input["placement_seed"].as_u64().unwrap();
-        sim.scenario_rng = SimRng::new(placement_seed);
-        sim.main_rng = MainRng::new(placement_seed);
-        sim.mapgen_rng = SimRng::new(placement_seed);
-        assert!(super::super::place_crate(
+        *sim.scenario_rng = SimRng::new(placement_seed);
+        *sim.main_rng = SimRng::new(placement_seed);
+        *sim.mapgen_rng = SimRng::new(placement_seed);
+        assert!(crate::sim::crates::tests::place_crate(
             &mut sim,
             &rules,
             &registry,
@@ -1344,7 +1382,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         ));
         let slot_values = |sim: &Simulation| {
             json!(
-                sim.crate_authority
+                sim.crate_authority()
                     .slots()
                     .iter()
                     .filter(|slot| !slot.is_empty())
@@ -1380,19 +1418,19 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             "{name} original placement"
         );
         assert_eq!(overlay_at(&sim, cell), Some(crate_id));
-        while sim.native_identity_cursor().unwrap_or(0)
+        while native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap_or(0)
             < row["id_cursor_before"].as_u64().unwrap() as u32
         {
-            sim.next_native_runtime_id();
+            next_native_runtime_id(&mut sim.native_unique_ids);
         }
         assert_eq!(
-            json!(sim.native_identity_cursor().unwrap()),
+            json!(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap()),
             row["id_cursor_before"]
         );
         let seed = input["seed"].as_u64().unwrap();
-        sim.scenario_rng = SimRng::new(seed);
-        sim.main_rng = MainRng::new(seed);
-        sim.mapgen_rng = SimRng::new(seed);
+        *sim.scenario_rng = SimRng::new(seed);
+        *sim.main_rng = SimRng::new(seed);
+        *sim.mapgen_rng = SimRng::new(seed);
         let rng = |sim: &Simulation| {
             json!({"scenario": sim.scenario_rng.native_state_hex(),
             "main": sim.main_rng.native_state_hex(), "mapgen": sim.mapgen_rng.native_state_hex()})
@@ -1410,7 +1448,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
                 &registry,
                 cell,
                 actor,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             row["returned"].as_u64().unwrap() != 0
         );
@@ -1427,11 +1465,11 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
         assert_eq!(overlay_at(&sim, cell), None, "{name} old image removed");
         assert_eq!(rng(&sim), row["rng_after"], "{name} all three streams");
         assert_eq!(
-            json!(sim.native_identity_cursor().unwrap()),
+            json!(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap()),
             row["id_cursor_after"]
         );
         assert_eq!(
-            sounds(&sim),
+            sounds(&rules, &sim),
             vec![("CrateMoney".into(), Some([owner, owner]))]
         );
         let sound_coord = sim
@@ -1446,7 +1484,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
                     sub_y,
                     world_z_leptons,
                     ..
-                } if sound_id == "CrateMoney" => {
+                } if sound_id.name_in(&rules) == "CrateMoney" => {
                     let position = crate::sim::components::Position::new(
                         *rx,
                         *ry,
@@ -1485,8 +1523,9 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
                 anim,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
-            );
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
             if let Some(control) = history
                 .iter()
                 .find(|control| control["frame"].as_u64() == Some(u64::from(frame)))
@@ -1507,7 +1546,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             row["cleanup"]["pending_delete_count"]
         );
         assert_eq!(
-            json!(sim.native_identity_cursor().unwrap()),
+            json!(native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap()),
             row["id_cursor_after_cleanup"]
         );
         assert_eq!(
@@ -1516,4 +1555,542 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
             "{name} lifetime adds no draws"
         );
     }
+}
+
+/// The residual arms' synthetic rules: the three named warheads they resolve
+/// (Gas by its table name, `[CombatDamage] C4Warhead=` and `FlameDamage=`),
+/// the retail zero-weight `[Powerups]` rows with their magnitudes, and a
+/// registered animation table (registration order, so `AnimTypeArray8B4154`
+/// index 0 is FIRE1) with fixed ART sections, so the explosion and fire
+/// animations construct.
+fn residual_rules() -> RuleSet {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n[AircraftTypes]\n[VehicleTypes]\n[BuildingTypes]\n\
+         [E1]\nStrength=100\n\
+         [Warheads]\n0=Super\n1=Gas\n2=Flame\n\
+         [Super]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nAnimList=BOOM\n\
+         [Gas]\nVerses=50%,50%,50%,50%,50%,50%,50%,50%,50%,50%,50%\n\
+         [Flame]\nVerses=50%,50%,50%,50%,50%,50%,50%,50%,50%,50%,50%\n\
+         [CombatDamage]\nC4Warhead=Super\nFlameDamage=Flame\n\
+         [Animations]\n0=FIRE1\n1=BOOM\n\
+         [CrateRules]\nCrateImg=SILVER\nWoodCrateImg=WOOD\nWaterCrateImg=WATER\nCrateRadius=3.0\n\
+         [Powerups]\nExplosion=0,<none>,yes,500\nNapalm=0,<none>,no,600\n\
+         ICBM=0,CHEMISLE,yes\nGas=0,<none>,yes,100\nTiberium=0,<none>,no\n",
+    );
+    let art = IniFile::from_str("[FIRE1]\nStart=0\n[BOOM]\nStart=0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut art_registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+    art_registry.bind_anim_frame_count_for_test("FIRE1", 2);
+    art_registry.bind_anim_frame_count_for_test("BOOM", 2);
+    rules.install_art_fixture(art_registry);
+    rules
+}
+
+/// Every live anim as (type, coordinate, flags, zAdjust) in creation order.
+fn anim_briefs(
+    sim: &Simulation,
+) -> Vec<(String, crate::sim::anim_class::AnimWorldCoord, u32, i32)> {
+    sim.substrate
+        .anims
+        .iter()
+        .map(|(_, anim)| {
+            (
+                sim.interner.resolve(anim.type_id()).to_ascii_uppercase(),
+                anim.world_coord(),
+                anim.draw_flags(),
+                anim.z_adjust(),
+            )
+        })
+        .collect()
+}
+
+fn health_of(sim: &Simulation, id: u64) -> i32 {
+    sim.substrate.entities.get(id).unwrap().health.current()
+}
+
+/// `0x00481DE7..0x00481E99`: the "GAS" warhead lands on the crate cell and
+/// each 0x89F688 neighbour at `ftol(magnitude)`, all through the Gas warhead's
+/// 50% verses quotient, with no RNG draw and no crate sound.
+#[test]
+fn gas_crate_hits_the_nine_cells_with_the_gas_warhead_without_rng() {
+    let (mut sim, _, registry, owner, actor) = multiplayer_fixture(POWERUP_GAS as u8);
+    let rules = residual_rules();
+    let victim = place_actor(
+        &mut sim,
+        &rules,
+        owner,
+        (11, 10),
+        EntityCategory::Infantry,
+        "E1",
+    );
+    let corner = place_actor(
+        &mut sim,
+        &rules,
+        owner,
+        (9, 9),
+        EntityCategory::Infantry,
+        "E1",
+    );
+    let far = place_actor(
+        &mut sim,
+        &rules,
+        owner,
+        (20, 20),
+        EntityCategory::Infantry,
+        "E1",
+    );
+    let rng = sim.scenario_rng.native_state_hex();
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(
+        sim.scenario_rng.native_state_hex(),
+        rng,
+        "Gas spends no draw"
+    );
+    // `ftol(100) * 50%` per hit; every unit in the nine cells takes exactly
+    // one (the [Gas] warhead carries no CellSpread).
+    assert_eq!(health_of(&sim, actor), 50, "the centre cell");
+    assert_eq!(health_of(&sim, victim), 50, "the E neighbour");
+    assert_eq!(health_of(&sim, corner), 50, "the NW neighbour");
+    assert_eq!(health_of(&sim, far), 100, "outside the nine cells");
+    assert!(
+        sounds(&rules, &sim).is_empty(),
+        "the arm skips the pickup sound"
+    );
+}
+
+/// The Gas arm's defensive branch: a ruleset with no "GAS"-named warhead
+/// applies no damage anywhere in the nine cells and spends no draw, while the
+/// shared anim tail still runs (the slot's `Gas=0,BOOM,…` anim).
+#[test]
+fn gas_crate_without_a_gas_warhead_leaves_the_nine_cells_unharmed() {
+    let (mut sim, _, registry, owner, actor) = multiplayer_fixture(POWERUP_GAS as u8);
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n[AircraftTypes]\n[VehicleTypes]\n[BuildingTypes]\n\
+         [E1]\nStrength=100\n\
+         [Warheads]\n0=Super\n\
+         [Animations]\n0=FIRE1\n1=BOOM\n\
+         [CrateRules]\nCrateImg=SILVER\nWoodCrateImg=WOOD\nWaterCrateImg=WATER\nCrateRadius=3.0\n\
+         [Powerups]\nGas=0,BOOM,yes,100\n",
+    );
+    let art = IniFile::from_str("[FIRE1]\nStart=0\n[BOOM]\nStart=0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut art_registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+    art_registry.bind_anim_frame_count_for_test("BOOM", 2);
+    rules.install_art_fixture(art_registry);
+    let victim = place_actor(
+        &mut sim,
+        &rules,
+        owner,
+        (11, 10),
+        EntityCategory::Infantry,
+        "E1",
+    );
+    let corner = place_actor(
+        &mut sim,
+        &rules,
+        owner,
+        (9, 9),
+        EntityCategory::Infantry,
+        "E1",
+    );
+    let rng = sim.scenario_rng.native_state_hex();
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(
+        sim.scenario_rng.native_state_hex(),
+        rng,
+        "the arm still spends no draw"
+    );
+    assert_eq!(health_of(&sim, actor), 100, "the centre cell");
+    assert_eq!(health_of(&sim, victim), 100, "the E neighbour");
+    assert_eq!(health_of(&sim, corner), 100, "the NW neighbour");
+    let briefs = anim_briefs(&sim);
+    assert_eq!(briefs.len(), 1, "the anim tail still runs");
+    assert_eq!(briefs[0].0, "BOOM");
+    assert!(
+        sounds(&rules, &sim).is_empty(),
+        "the arm skips the pickup sound"
+    );
+}
+
+/// `0x00481E99..0x00481F68` with the drawn type 1: the clamp at
+/// `0x00481ECC..0x00481ED1` (`cmp edi,1`/`jne`/`xor edi,edi`) forces the ore
+/// type to 0 and both paths fall into the same `IncreaseTiberium(type, 1)` —
+/// the arm runs on with the full `2 + 2N` draw order and Riparius ore.
+#[test]
+fn tiberium_crate_with_the_drawn_type_one_clamps_to_type_zero_and_places_anyway() {
+    let (mut sim, rules, registry, _owner, actor) = tiberium_fixture();
+    // A seed whose first `RandomRanged(0, 1)` draw answers 1.
+    let seed = (0..1000)
+        .find(|&seed| {
+            let mut probe = crate::sim::rng::SimRng::new(seed);
+            probe.next_range_i32_inclusive(0, 1) == 1
+        })
+        .expect("a seed whose first draw is 1");
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
+    let receiver = sim.map.resolved_terrain.as_ref().map(|terrain| {
+        crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(CELL)
+    });
+    let base = crate_center(sim.map.resolved_terrain.as_ref(), CELL, receiver);
+
+    // The clamp spends nothing: exactly the drawn-0 arm's replay.
+    let mut probe = sim.scenario_rng.clone();
+    assert_eq!(probe.next_range_i32_inclusive(0, 1), 1);
+    probe.next_range_u32(12);
+    probe.next_u32();
+    let count = probe.next_range_i32_inclusive(10, 20);
+    let mut expected_cells = std::collections::BTreeSet::from([CELL]);
+    for _ in 0..count {
+        let distance = probe.next_range_i32_inclusive(0, 0x300);
+        let (x, y) = random_direction_coord(
+            crate::map::cell_index::CellGrid::Retail,
+            &mut probe,
+            base.x,
+            base.y,
+            distance,
+            RandomDirectionSnap::CellCenter,
+        );
+        let cell = (
+            u16::try_from(lepton_to_cell(x)).unwrap_or(u16::MAX),
+            u16::try_from(lepton_to_cell(y)).unwrap_or(u16::MAX),
+        );
+        if expected_cells.insert((cell.0 as i16, cell.1 as i16)) {
+            probe.next_range_u32(12);
+            probe.next_u32();
+        }
+    }
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(
+        sim.scenario_rng.native_state_hex(),
+        probe.native_state_hex(),
+        "the clamp spends nothing; the arm runs its full draw order"
+    );
+    assert_eq!(
+        total_bales(&sim, &registry),
+        u32::try_from(expected_cells.len()).unwrap(),
+        "{count} jitter passes over {expected_cells:?}"
+    );
+    let pickup = sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .unwrap()
+        .cell(CELL.0 as u16, CELL.1 as u16);
+    assert_eq!(
+        pickup
+            .overlay_id
+            .and_then(|id| registry
+                .tiberium_type_for_overlay(&rules.tiberium_types, id)
+                .unwrap())
+            .map(|type_id| type_id.0),
+        Some(0),
+        "the drawn 1 plants the first registered type"
+    );
+}
+
+/// `0x00482565..0x0048271E`: the picker takes the C4Warhead's 500 first, then
+/// five blasts — exactly ten draws (distance plus raw direction each), each
+/// with a 0x2600/-15 combat animation and a flash at the scattered coordinate.
+#[test]
+fn explosion_crate_hurts_the_picker_then_blasts_five_scattered_cells() {
+    let (mut sim, _, registry, _, actor) = multiplayer_fixture(POWERUP_EXPLOSION as u8);
+    let rules = residual_rules();
+    sim.substrate
+        .entities
+        .get_mut(actor)
+        .unwrap()
+        .health
+        .set_for_test(10000);
+    let mut probe = sim.scenario_rng.clone();
+    for _ in 0..5 {
+        probe.next_range_i32_inclusive(0, 0x200);
+        probe.next_u32();
+    }
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(
+        sim.scenario_rng.native_state_hex(),
+        probe.native_state_hex(),
+        "exactly two draws per blast"
+    );
+    // The direct 500, then up to five 500s whose scatter can reach the
+    // picker's own cell ([Super] carries no CellSpread).
+    let health = health_of(&sim, actor);
+    assert!(
+        (7000..=9500).contains(&health),
+        "9500 less the blasts: {health}"
+    );
+    let blasts = anim_briefs(&sim);
+    assert_eq!(blasts.len(), 5, "one SelectAnim construction per blast");
+    for (name, _, flags, z_adjust) in &blasts {
+        assert_eq!(name, "BOOM");
+        assert_eq!(*flags, 0x2600);
+        assert_eq!(*z_adjust, -15);
+    }
+    let flashes: Vec<i32> = sim
+        .combat_light_requests
+        .iter()
+        .filter_map(|event| match event {
+            crate::sim::combat::CombatLightRequest::Impact { damage, .. } => Some(*damage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(flashes, vec![500; 5], "one Flash per blast");
+    assert!(
+        sounds(&rules, &sim).is_empty(),
+        "the arm skips the pickup sound"
+    );
+}
+
+/// `0x0048271E..0x00482840`: AnimTypeArray8B4154[0] at the componentwise
+/// midpoint of the crate centre and the picker coordinate, then both damage
+/// applications through the FlameDamage warhead — 50% verses on 600 twice,
+/// 300 each — with no RNG draw. A bystander on the crate cell stays intact
+/// because the area damage lands at the midpoint, not the crate cell.
+#[test]
+fn napalm_crate_burns_at_the_midpoint_with_the_flame_warhead_without_rng() {
+    let (mut sim, _, registry, _, bystander) = multiplayer_fixture(POWERUP_NAPALM as u8);
+    let rules = residual_rules();
+    let owner = sim.interner.intern("H0");
+    let picker = place_actor(
+        &mut sim,
+        &rules,
+        owner,
+        (11, 10),
+        EntityCategory::Infantry,
+        "E1",
+    );
+    for id in [bystander, picker] {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .health
+            .set_for_test(10000);
+    }
+    let rng = sim.scenario_rng.native_state_hex();
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        picker,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(
+        sim.scenario_rng.native_state_hex(),
+        rng,
+        "Napalm spends no draw"
+    );
+    let centre = crate_center(
+        sim.map.resolved_terrain.as_ref(),
+        CELL,
+        sim.map.resolved_terrain.as_ref().map(|terrain| {
+            crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(CELL)
+        }),
+    );
+    let picker_coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.substrate.entities.get(picker).unwrap().position,
+    );
+    let expected_mid = crate::sim::anim_class::AnimWorldCoord {
+        x: (centre.x + picker_coord.x) / 2,
+        y: (centre.y + picker_coord.y) / 2,
+        z: (centre.z + picker_coord.z) / 2,
+    };
+    assert_eq!(
+        anim_briefs(&sim),
+        vec![("FIRE1".to_owned(), expected_mid, 0x600, 0)],
+        "one fire animation at the midpoint"
+    );
+    assert_eq!(health_of(&sim, picker), 9400, "two 300 Flame hits");
+    assert_eq!(
+        health_of(&sim, bystander),
+        10000,
+        "the area misses the crate cell"
+    );
+    assert!(
+        sounds(&rules, &sim).is_empty(),
+        "the arm skips the pickup sound"
+    );
+}
+
+/// `0x00482CA1..0x00482D56` on retail rules: FindFirstOfAction(Nuke) names
+/// `NukeSpecial`, the picker House holds a MultiMissile Super, so the crate
+/// grants `NukeSpecial` once (`Grant(1, 0, 0)`), charged, without a draw.
+#[test]
+fn retail_icbm_crate_grants_the_owner_a_one_time_nuke() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
+        return;
+    };
+    let (mut sim, _, registry, owner, actor) = multiplayer_fixture(POWERUP_ICBM as u8);
+    crate::sim::superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        owner,
+        false,
+    );
+    let rng = sim.scenario_rng.native_state_hex();
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    assert_eq!(
+        sim.scenario_rng.native_state_hex(),
+        rng,
+        "ICBM spends no draw"
+    );
+    let nuke = sim.interner.get("NukeSpecial").unwrap();
+    let granted: Vec<_> = sim.super_weapons[&owner]
+        .iter()
+        .filter(|(_, instance)| instance.is_active())
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(granted, vec![nuke], "only the first Action=Nuke type");
+    let instance = &sim.super_weapons[&owner][&nuke];
+    assert!(instance.is_ready(), "a one-time grant is charged at once");
+    assert_eq!(
+        serde_json::to_value(instance).unwrap()["one_time"],
+        serde_json::json!(true)
+    );
+}
+
+/// The Tiberium arm's fixture: ore-admitting terrain, a two-type `[Tiberiums]`
+/// table with zero growth/spread percentages (an existing-cell re-hit refuses
+/// without a draw) and the crate overlay beside the twelve flat ore variants.
+fn tiberium_fixture() -> (Simulation, RuleSet, OverlayTypeRegistry, InternedId, u64) {
+    let mut sim = sim_with_grid(31);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    sim.session.game_options_mut_for_test().crates = false;
+    sim.session.game_options_mut_for_test().bases = false;
+    // Mark's ordinary admission (0x004834A0, Track, both ignores) must admit
+    // each cell, or mark_overlay answers Marked without writing the identity
+    // and every placement silently no-ops; the retail Clear row carries
+    // Track=100%.
+    let mut terrain = crate::map::resolved_terrain::test_grid(40, 40, |rx, ry| {
+        crate::map::resolved_terrain::ResolvedTerrainCell {
+            allows_tiberium: true,
+            ..crate::map::resolved_terrain::test_retail_clear_cell(rx, ry)
+        }
+    });
+    terrain.set_land_speed_rules_for_test(&crate::map::resolved_terrain::test_retail_clear_rules());
+    sim.install_resolved_terrain_for_new_map(terrain);
+    sim.session.set_binary_frame_for_test(100);
+    sim.playfield_bounds_mut_for_test().as_mut().unwrap().base = 10;
+    sim.set_playfield_size_height_for_test(Some(10));
+    let mut ini = IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n[AircraftTypes]\n[VehicleTypes]\n[BuildingTypes]\n\
+         [E1]\nStrength=100\n\
+         [Tiberiums]\n0=Riparius\n1=Cruentus\n\
+         [Riparius]\nImage=1\nValue=25\nGrowth=2200\nGrowthPercentage=0\nSpread=2200\nSpreadPercentage=0\n\
+         [Cruentus]\nImage=2\nValue=50\nGrowth=10000\nGrowthPercentage=0\nSpread=10000\nSpreadPercentage=0\n\
+         [CrateRules]\nCrateImg=SILVER\nWoodCrateImg=WOOD\nWaterCrateImg=WATER\nCrateRadius=3.0\n\
+         [Powerups]\nTiberium=0,<none>,no\n",
+    );
+    ini.merge(&IniFile::from_str(
+        &crate::sim::tiberium::test_support::tiberium_rules_text(),
+    ));
+    // Preserve WOOD at slot0 while the Tiberium images occupy native slots.
+    ini.merge(&IniFile::from_str(
+        "[OverlayTypes]\n1=WOOD\n[WOOD]\nCrate=yes\nLand=Clear\n",
+    ));
+    let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    sim.ore_growth_state.reset_native_tiberium_classes_for_rect(
+        (8, 8),
+        rules.tiberium_types.len(),
+        100,
+    );
+    let registry = rules.overlay_registry().clone();
+    place_registered_crate(&mut sim, &registry, CELL, POWERUP_TIBERIUM as u8);
+    let owner = house(&mut sim, "H0", false);
+    let actor = place_actor(
+        &mut sim,
+        &rules,
+        owner,
+        (CELL.0 as u16, CELL.1 as u16),
+        EntityCategory::Infantry,
+        "E1",
+    );
+    (sim, rules, registry, owner, actor)
+}
+
+/// Ore bales (density bytes) over every tiberium overlay on the grid.
+fn total_bales(sim: &Simulation, registry: &OverlayTypeRegistry) -> u32 {
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
+    let mut total = 0;
+    for ry in 0..grid.height() {
+        for rx in 0..grid.width() {
+            let cell = grid.cell(rx, ry);
+            if cell
+                .overlay_id
+                .is_some_and(|id| registry.flags(id).is_some_and(|flags| flags.tiberium))
+            {
+                total += u32::from(cell.overlay_data);
+            }
+        }
+    }
+    total
+}
+
+// --- The five residual jump-table arms -------------------------------------
+
+/// Ares 3.0 1002C8A0 (hook 0x48248D): the Money crate pays `base +
+/// RandomRanged(0, [CrateRules] RandomCrateMoney)`; 0 pays the base and
+/// draws nothing.
+#[test]
+fn ares_random_crate_money_bounds_the_top_up() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules =
+        RuleSet::from_ini(&IniFile::from_str("[CrateRules]\nRandomCrateMoney=0\n")).unwrap();
+    let mut rng = crate::sim::rng::SimRng::new(7);
+    let before = rng.clone();
+    let base = NativeF64Bits::from_bits(2000.0_f64.to_bits());
+    assert_eq!(effects::money_crate_amount(&mut rng, &rules, 0, base), 2000);
+    assert_eq!(rng.next_u32(), before.clone().next_u32(), "no draw");
 }

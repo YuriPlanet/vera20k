@@ -1,9 +1,3 @@
----
-layout: default
-title: "Ares ground, airborne and building EMP"
-lang: en
----
-
 # Ares ground, airborne and building EMP
 
 Every build runs this chain when the game plays Ares ([Ares](ares.md)). Other
@@ -489,7 +483,7 @@ PenetratesBunker; the bunker itself is an ordinary building victim.
 A landed Aircraft's Deactivate reaches Fly's Power_Off override4CFD20: a
 moving one spins at Random(20, 30) either way (two Scenario draws) and stops,
 and Fly Process turns it while it stays offline (spin step4CE5A0;
-`Simulation::fly_power_off`, `fly_spin_step`).
+`sim::world::fly_orders::fly_power_off`, `fly_spin_step`).
 
 Still open: a LaserFencePost's fence sections are neither dropped by
 DisableStuff nor rebuilt by EnableStuff (4533A0), since VERA builds none

@@ -3,17 +3,14 @@
 use std::path::PathBuf;
 
 use super::{
-    SidebarSideRoute, build_gclock_cpu_atlas, is_generic_sidebar_shp_name,
-    resolve_sidebar_asset_in_order,
+    SidebarSideRoute, SidebarThemeRoute, build_gclock_cpu_atlas, resolve_sidebar_asset_in_order,
 };
-use crate::app::presentation::sidebar_build::build_gclock_instance;
 use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
 use crate::assets::mix_archive::MixArchive;
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
 use crate::render::sidebar_chrome::SidebarTheme;
-use crate::ui::sidebar::Rect;
 use crate::util::config::GameConfig;
 
 fn retail_ra2_dir() -> PathBuf {
@@ -80,117 +77,37 @@ fn side_route_prefers_md_then_base_then_neutral() {
     assert_eq!(resolved.bytes, b"neutral");
 }
 
-fn resolved_shp<'a>(route: SidebarSideRoute<'a>, name: &str) -> (&'a str, ShpFile) {
-    let resolved = route.resolve_generic_shp(name).expect(name);
-    let shp = ShpFile::from_bytes(resolved.bytes).expect(name);
-    (resolved.archive_name, shp)
-}
-
-fn atlas_cell_has_alpha(
-    atlas: &super::CpuGclockAtlas,
-    frame_index: usize,
-    cell_width: u32,
-    cell_height: u32,
-) -> bool {
-    let cell_x = (frame_index as u32 % 8) * cell_width;
-    let cell_y = (frame_index as u32 / 8) * cell_height;
-    (cell_y..cell_y + cell_height).any(|y| {
-        (cell_x..cell_x + cell_width).any(|x| {
-            let alpha = ((y * atlas.width + x) * 4 + 3) as usize;
-            atlas.rgba.get(alpha).copied().unwrap_or_default() != 0
-        })
-    })
-}
-
 #[test]
-#[ignore = "requires the configured stock retail RA2/YR install"]
-fn retail_yuri_generic_route_uses_side_two_and_builds_production_clock() {
-    let assets = AssetManager::new(&retail_ra2_dir(), MediaArchiveMode::STOCK_DIGITAL)
-        .expect("load retail asset stack");
-    let allied = SidebarSideRoute::for_theme(&assets, SidebarTheme::Allied);
-    let soviet = SidebarSideRoute::for_theme(&assets, SidebarTheme::Soviet);
-    let yuri = SidebarSideRoute::for_theme(&assets, SidebarTheme::Yuri);
+fn non_ares_clock_uses_valid_mod_art_ahead_of_the_named_side() {
+    use crate::assets::asset_manager::test_support::{
+        TestDirectory, audio_test_install, make_new_format_mix_bytes,
+    };
 
-    let (allied_tab_source, allied_tab) = resolved_shp(allied, "TAB00.SHP");
-    let (soviet_tab_source, soviet_tab) = resolved_shp(soviet, "TAB00.SHP");
-    let (yuri_tab_source, yuri_tab) = resolved_shp(yuri, "TAB00.SHP");
-    assert_eq!(allied_tab_source, "sidec01.mix");
-    assert_eq!(soviet_tab_source, "sidec02.mix");
-    assert_eq!(yuri_tab_source, "sidec02.mix");
-    assert_eq!((allied_tab.width, allied_tab.height), (28, 27));
-    assert_eq!((soviet_tab.width, soviet_tab.height), (32, 28));
-    assert_eq!((yuri_tab.width, yuri_tab.height), (32, 28));
-
-    for (name, dimensions) in [
-        ("REPAIR.SHP", (52, 32)),
-        ("SELL.SHP", (52, 32)),
-        ("R-UP.SHP", (46, 27)),
-        ("R-DN.SHP", (46, 27)),
-        ("POWERP.SHP", (16, 2)),
-    ] {
-        let (source, shp) = resolved_shp(yuri, name);
-        assert_eq!(source, "sidec02.mix", "{name}");
-        assert_eq!((shp.width, shp.height), dimensions, "{name}");
+    let install = audio_test_install("sidebar-clock-stock");
+    let addon = TestDirectory::new("sidebar-clock-mod");
+    let mut shape = [0u8; 33];
+    for offset in [2, 4, 6, 12, 14] {
+        shape[offset] = 1;
     }
+    shape[28] = 32;
+    shape[32] = 1;
+    let side = make_new_format_mix_bytes("GCLOCK2.SHP", &shape);
+    install.write_mix("ra2.mix", "sidec01.mix", &side);
+    shape[32] = 2;
+    addon.write_mix("expandmd01.mix", "GCLOCK2.SHP", &shape);
+    std::fs::write(addon.path().join("GCLOCK2.SHP"), b"bad loose SHP").unwrap();
 
-    let generic_palette_source = yuri.resolve("SIDEBAR.PAL").expect("generic palette");
-    assert_eq!(generic_palette_source.archive_name, "sidec02.mix");
-    let generic_palette = Palette::from_bytes(generic_palette_source.bytes).expect("SIDEBAR.PAL");
-
-    let yuri_theme = assets.archive("sidec02md.mix").expect("Yuri theme archive");
-    assert!(yuri_theme.get_by_name("RADARYURI.PAL").is_some());
-    assert!(yuri_theme.get_by_name("RADARY.SHP").is_some());
-    assert!(yuri_theme.get_by_name("BKGDLGY.SHP").is_some());
-    assert!(!is_generic_sidebar_shp_name("RADARY.SHP"));
-    assert!(!is_generic_sidebar_shp_name("BKGDLGY.SHP"));
-
-    let atlas = build_gclock_cpu_atlas(yuri, &generic_palette).expect("Yuri GCLOCK2 atlas");
-    assert_eq!(atlas.source_archive, "sidec02.mix");
-    assert_eq!((atlas.width, atlas.height), (480, 336));
-    assert_eq!(atlas.frames.len(), 55);
-    assert!(!atlas_cell_has_alpha(&atlas, 0, 60, 48));
-    assert!(atlas_cell_has_alpha(&atlas, 1, 60, 48));
-    assert!(atlas_cell_has_alpha(&atlas, 54, 60, 48));
-    assert_eq!(atlas.indices.len(), (atlas.width * atlas.height) as usize);
-    let (_, clock) = resolved_shp(yuri, "GCLOCK2.SHP");
-    for (i, frame) in clock.frames.iter().enumerate() {
-        let left = (i as u32 % 8) * 60;
-        let top = (i as u32 / 8) * 48;
-        for y in 0..48 {
-            for x in 0..60 {
-                let in_frame = x >= u32::from(frame.frame_x)
-                    && y >= u32::from(frame.frame_y)
-                    && x < u32::from(frame.frame_x + frame.frame_width)
-                    && y < u32::from(frame.frame_y + frame.frame_height);
-                let expected = if in_frame {
-                    frame.pixels[((y - u32::from(frame.frame_y)) * u32::from(frame.frame_width) + x
-                        - u32::from(frame.frame_x)) as usize]
-                } else {
-                    0
-                };
-                let at = ((top + y) * atlas.width + left + x) as usize;
-                assert_eq!(atlas.indices[at], expected, "frame{i} ({x},{y})");
-                assert_eq!(atlas.rgba[at * 4 + 3], if expected == 0 { 0 } else { 255 });
-            }
-        }
-    }
-
-    let instance = build_gclock_instance(
-        &atlas.frames,
-        0.5,
-        Rect {
-            x: 10.0,
-            y: 20.0,
-            w: 60.0,
-            h: 48.0,
-        },
-        [0.0, 0.0],
+    let assets = AssetManager::with_mod(
+        install.path(),
+        Some(addon.path()),
+        MediaArchiveMode::STOCK_DIGITAL,
     )
-    .expect("production GCLOCK instance");
-    assert_eq!(instance.position, [10.0, 20.0]);
-    assert_eq!(instance.size, [60.0, 48.0]);
-    assert_eq!(instance.uv_origin, atlas.frames[28].uv_origin);
-    assert_eq!(instance.uv_size, atlas.frames[28].uv_size);
+    .unwrap();
+    let route = SidebarSideRoute::for_theme(&assets, SidebarTheme::Allied);
+    let palette = Palette::from_bytes(&[0; 768]).unwrap();
+    let clock = build_gclock_cpu_atlas(route, "GCLOCK2.SHP", &palette).unwrap();
+    assert_eq!(clock.source_archive, "expandmd01.mix");
+    assert_eq!(clock.indices, [2]);
 }
 
 #[test]
@@ -285,102 +202,130 @@ fn original_n1_tables_drive_sidebar_palette_and_skip_alpha() {
     }
 }
 
+/// LoadSHPs 0x006A5AB7..0x006A5BDB finds the observer strip's pictures
+/// outside the side archives (retail LOCALMD.MIX), with their palettes.
+#[test]
+#[ignore = "requires the configured stock retail RA2/YR install"]
+fn retail_observer_art_finds_every_background_and_flag() {
+    let assets = AssetManager::new(&retail_ra2_dir(), MediaArchiveMode::STOCK_DIGITAL)
+        .expect("load retail asset stack");
+    let mix = assets.archive("sidec01.mix").expect("sidec01.mix");
+    let art = super::observer_art::load(SidebarThemeRoute {
+        assets: &assets,
+        mix,
+        mix_name: "sidec01.mix",
+        ares: false,
+    });
+    for side in 0..3 {
+        assert!(art.background(side).is_some(), "side {side}");
+    }
+    for country in (-3..=9).filter(|&country| country != -1) {
+        assert!(art.flag(country).is_some(), "flag {country}");
+    }
+    assert!(art.flag(-1).is_none());
+}
+
 #[test]
 #[ignore = "requires the configured stock retail RA2/YR install"]
 fn retail_modal_backgrounds_use_ui_palette_for_every_theme_and_size() {
-    #[cfg_attr(not(feature = "ares"), allow(unused_mut))]
     let mut assets = AssetManager::new(&retail_ra2_dir(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
-    for (theme, mix_index, archive_name, names, palette_name, old_palette_name) in [
-        (
-            SidebarTheme::Allied,
-            1,
-            "sidec01.mix",
-            ("BKGDLG.SHP", "BKGDMD.SHP", "BKGDSM.SHP"),
-            "UIBKGD.PAL",
-            "SIDEBAR.PAL",
-        ),
-        (
-            SidebarTheme::Soviet,
-            2,
-            "sidec02.mix",
-            ("BKGDLG.SHP", "BKGDMD.SHP", "BKGDSM.SHP"),
-            "UIBKGD.PAL",
-            "SIDEBAR.PAL",
-        ),
-        (
-            SidebarTheme::Yuri,
-            2,
-            "sidec02md.mix",
-            ("BKGDLGY.SHP", "BKGDMDY.SHP", "BKGDSMY.SHP"),
-            "UIBKGDY.PAL",
-            "RADARYURI.PAL",
-        ),
-    ] {
-        // An Ares build resolves sidebar palettes through the Side MIX group
-        // that scenario start registers (534FA0); install it as play does.
-        #[cfg(feature = "ares")]
-        assert!(assets.activate_sidebar_archives(mix_index).unwrap());
-        #[cfg(not(feature = "ares"))]
-        let _ = mix_index;
-        let archive = assets.archive(archive_name).unwrap();
-        let (entries, identity) = super::in_game_shell::load_backgrounds(
-            &assets,
-            archive,
-            archive_name,
-            names,
-            super::SidebarArtNames::for_yuri(theme == SidebarTheme::Yuri).background_palette,
-        )
-        .unwrap();
-        assert_eq!(identity.logical_name, palette_name);
-        #[cfg(feature = "ares")]
-        let (raw_palette, palette_source) = {
-            let resolved = assets.resolve_ref(palette_name).unwrap();
-            (resolved.bytes, resolved.source_archive)
-        };
-        #[cfg(not(feature = "ares"))]
-        let (raw_palette, palette_source) =
-            (archive.get_by_name(palette_name).unwrap(), archive_name);
-        assert_eq!(identity.source_archive.as_deref(), Some(palette_source));
-        let old_palette =
-            super::decode_sidebar_palette(archive.get_by_name(old_palette_name).unwrap()).unwrap();
-        for (name, entry) in [names.0, names.1, names.2].into_iter().zip(entries) {
-            let entry = entry.unwrap();
-            let shp = ShpFile::from_bytes(archive.get_by_name(name).unwrap()).unwrap();
-            let frame = &shp.frames[0];
-            assert_eq!((frame.frame_x, frame.frame_y), (0, 0));
-            assert_eq!(
-                (frame.frame_width, frame.frame_height),
-                (shp.width, shp.height)
-            );
-            assert_eq!(entry.rgba.len(), frame.pixels.len() * 4);
-            // Compare every production pixel to the retail palette triplet's
-            // original72ADE0 six-bit expansion and N=1 RGB565 store. The shared
-            // converter arithmetic also has native palette.json coverage above.
-            for (&index, rgba) in frame.pixels.iter().zip(entry.rgba.as_chunks::<4>().0) {
-                assert_eq!(rgba[3], if index == 0 { 0 } else { 255 });
-                if index == 0 {
-                    continue;
-                }
-                let p = &raw_palette[index as usize * 3..][..3];
-                let expected = ((u16::from(p[0]) >> 1) << 11)
-                    | (u16::from(p[1]) << 5)
-                    | (u16::from(p[2]) >> 1);
-                let actual = ((u16::from(rgba[0]) >> 3) << 11)
-                    | ((u16::from(rgba[1]) >> 2) << 5)
-                    | (u16::from(rgba[2]) >> 3);
-                assert_eq!(actual, expected, "{archive_name}/{name}, index{index}");
+    // The stock pass runs first, before any Side MIX group is registered.
+    for ares in [false, true] {
+        for (theme, mix_index, archive_name, names, palette_name, old_palette_name) in [
+            (
+                SidebarTheme::Allied,
+                1,
+                "sidec01.mix",
+                ("BKGDLG.SHP", "BKGDMD.SHP", "BKGDSM.SHP"),
+                "UIBKGD.PAL",
+                "SIDEBAR.PAL",
+            ),
+            (
+                SidebarTheme::Soviet,
+                2,
+                "sidec02.mix",
+                ("BKGDLG.SHP", "BKGDMD.SHP", "BKGDSM.SHP"),
+                "UIBKGD.PAL",
+                "SIDEBAR.PAL",
+            ),
+            (
+                SidebarTheme::Yuri,
+                2,
+                "sidec02md.mix",
+                ("BKGDLGY.SHP", "BKGDMDY.SHP", "BKGDSMY.SHP"),
+                "UIBKGDY.PAL",
+                "RADARYURI.PAL",
+            ),
+        ] {
+            // When Ares plays in the game (`RuleSet::ares`), sidebar palettes
+            // resolve through the Side MIX group that scenario start registers
+            // (534FA0); install it as play does.
+            if ares {
+                assert!(assets.activate_sidebar_archives(mix_index).unwrap());
             }
-            let old = super::render_shp(&shp, &old_palette, 0).unwrap();
-            assert_ne!(
-                entry.rgba, old.rgba,
-                "{archive_name}/{name}: old radar palette must differ"
-            );
+            let archive = assets.archive(archive_name).unwrap();
+            let (entries, _, identity) = super::in_game_shell::load_backgrounds(
+                SidebarThemeRoute {
+                    assets: &assets,
+                    mix: archive,
+                    mix_name: archive_name,
+                    ares,
+                },
+                names,
+                super::SidebarArtNames::for_yuri(theme == SidebarTheme::Yuri).background_palette,
+            )
+            .unwrap();
+            assert_eq!(identity.logical_name, palette_name);
+            let (raw_palette, palette_source) = if ares {
+                let resolved = assets.resolve_ref(palette_name).unwrap();
+                (resolved.bytes, resolved.source_archive)
+            } else {
+                (archive.get_by_name(palette_name).unwrap(), archive_name)
+            };
+            assert_eq!(identity.source_archive.as_deref(), Some(palette_source));
+            let old_palette =
+                super::decode_sidebar_palette(archive.get_by_name(old_palette_name).unwrap())
+                    .unwrap();
+            for (name, entry) in [names.0, names.1, names.2].into_iter().zip(entries) {
+                let entry = entry.unwrap();
+                let shp = ShpFile::from_bytes(archive.get_by_name(name).unwrap()).unwrap();
+                let frame = &shp.frames[0];
+                assert_eq!((frame.frame_x, frame.frame_y), (0, 0));
+                assert_eq!(
+                    (frame.frame_width, frame.frame_height),
+                    (shp.width, shp.height)
+                );
+                assert_eq!(entry.rgba.len(), frame.pixels.len() * 4);
+                // Compare every production pixel to the retail palette triplet's
+                // original72ADE0 six-bit expansion and N=1 RGB565 store. The shared
+                // converter arithmetic also has native palette.json coverage above.
+                for (&index, rgba) in frame.pixels.iter().zip(entry.rgba.as_chunks::<4>().0) {
+                    assert_eq!(rgba[3], if index == 0 { 0 } else { 255 });
+                    if index == 0 {
+                        continue;
+                    }
+                    let p = &raw_palette[index as usize * 3..][..3];
+                    let expected = ((u16::from(p[0]) >> 1) << 11)
+                        | (u16::from(p[1]) << 5)
+                        | (u16::from(p[2]) >> 1);
+                    let actual = ((u16::from(rgba[0]) >> 3) << 11)
+                        | ((u16::from(rgba[1]) >> 2) << 5)
+                        | (u16::from(rgba[2]) >> 3);
+                    assert_eq!(actual, expected, "{archive_name}/{name}, index{index}");
+                }
+                let old = super::render_shp(&shp, &old_palette, 0).unwrap();
+                assert_ne!(
+                    entry.rgba, old.rgba,
+                    "{archive_name}/{name}: old radar palette must differ"
+                );
+            }
         }
     }
 }
 
+/// The housing's GPU replay of each history, read back.
 #[test]
-#[ignore = "requires the configured original stock retail archives"]
+#[ignore = "requires the configured original stock retail archives and a wgpu adapter"]
 fn retail_radar_histories_match_original_4912b0_stores() {
     use crate::util::sha256::sha256_hex;
     use serde::Deserialize;
@@ -409,6 +354,12 @@ fn retail_radar_histories_match_original_4912b0_stores() {
     ))
     .unwrap();
     let assets = AssetManager::new(&retail_ra2_dir(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+    let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+    let batch = crate::render::batch::BatchRenderer::new_with_device(
+        &gpu.device,
+        &gpu.queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    );
     for c in packet.cases {
         let archive = assets.archive(&c.archive).unwrap();
         let raw = archive.get_by_name(&c.name).unwrap();
@@ -440,9 +391,15 @@ fn retail_radar_histories_match_original_4912b0_stores() {
             "closing overwrites minimap before first zero frame"
         );
         for seq in c.sequences {
-            let mut radar =
-                crate::render::radar::anim::RadarPresentation::new(frames.clone(), 168, 110)
-                    .unwrap();
+            let mut radar = crate::render::radar::anim::RadarAnimState::new(
+                &gpu.device,
+                &gpu.queue,
+                &batch,
+                frames.clone(),
+                168,
+                110,
+            )
+            .unwrap();
             for (step, (&frame, expected)) in
                 seq.frames.iter().zip(&seq.output_rgb565_sha256).enumerate()
             {
@@ -456,11 +413,13 @@ fn retail_radar_histories_match_original_4912b0_stores() {
                         "one native draw per history step"
                     );
                     let _ = radar.set_has_radar(frame > previous);
-                    assert!(radar.advance_draw((step as u64 - 1) * 64));
+                    radar.tick(1, (step as u64 - 1) * 64);
                 }
-                let bytes: Vec<u8> = radar
-                    .surface
-                    .rgba
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                radar.encode_paints(&gpu.device, &gpu.queue, &batch, &mut encoder);
+                let read = gpu.read(&mut encoder, radar.texture().view.texture());
+                let shown = gpu.finish(encoder, &[read], [168, 110]).remove(0);
+                let bytes: Vec<u8> = shown
                     .as_chunks::<4>()
                     .0
                     .iter()

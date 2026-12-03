@@ -18,6 +18,10 @@
 //! `fire_at_returns_null` is FireAt's refusal, which VERA meets in its own
 //! emission path, where [`ObjectSubstrate::take_support_bonus`](crate::sim::world::ObjectSubstrate::take_support_bonus) runs only for a
 //! launched bullet.
+//!
+//! A game where Ares plays replaces the stock arm (`ares_prism_forwarding`):
+//! its oracle rows run in a stock game only, and the `ares_prism_*` tests
+//! below cover the replacement with the same fixture.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,8 +36,9 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::receiver_fixture::with_building_fire_stub;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
-use crate::sim::projectile::ProjectileCoord;
+use crate::sim::projectile::{ProjectileCoord, ProjectilePayload};
 use crate::sim::timer::{CdTimer, PAUSED_START_FRAME};
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 
 /// The oracle fixture's frame (`frame0`).
@@ -62,8 +67,9 @@ fn rows<'a>(golden: &'a Value, set: &str) -> &'a [Value] {
 /// `PrismShot` of 2048 leptons, Weapon[1] `PrismSupport` of `support_range`
 /// (EliteWeapon[1] of `elite_range` when given), the SpecialAnim `GAPRIS_A`
 /// and its Damaged `GAPRIS_AD`, `DelayedFireDelay=28` and MissionControl as
-/// building_guard_attack's cadence (AARate .016).
-fn rules(support_range: i32, elite_range: Option<i32>) -> RuleSet {
+/// building_guard_attack's cadence (AARate .016). `tower_keys` extends
+/// `[TWR]`.
+fn rules(support_range: i32, elite_range: Option<i32>, tower_keys: &str) -> RuleSet {
     let cells = |leptons: i32| f64::from(leptons) / 256.0;
     let elite = elite_range.map_or(String::new(), |range| {
         format!(
@@ -80,6 +86,7 @@ fn rules(support_range: i32, elite_range: Option<i32>) -> RuleSet {
         "Image=TWRART\nStrength=600\nArmor=steel\nFoundation=1x1\nPowered=yes\nPower=-75\n\
          Primary=PrismShot\nSecondary=PrismSupport\n{elite_key}"
     );
+    let twr = format!("{tower}{tower_keys}");
     let rules_ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
         "[General]\nPrismType=TWR\nPrismSupportModifier=150%\nPrismSupportMax=8\n\
          PrismSupportDelay=45\n\
@@ -87,7 +94,7 @@ fn rules(support_range: i32, elite_range: Option<i32>) -> RuleSet {
          [Attack]\nRate=.016\nAARate=.016\n\
          [BuildingTypes]\n0=TWR\n1=OTHER\n2=SHED\n\
          [Animations]\n0=GAPRIS_A\n1=GAPRIS_AD\n\
-         [TWR]\n{tower}\
+         [TWR]\n{twr}\
          [OTHER]\n{tower}\
          [SHED]\nStrength=1000\nArmor=wood\nFoundation=1x1\n\
          [PrismShot]\nDamage=120\nROF=45\nRange=8\nProjectile=Beam\nWarhead=Prism\n\
@@ -124,7 +131,7 @@ fn mission_of(name: &str) -> MissionId {
 
 /// A delayed fire's mode (`+0x704`) and countdown (`+0x714`).
 fn delayed_fire(entity: &crate::sim::game_entity::GameEntity) -> (i64, i32) {
-    match entity.pending_building_fire.pending() {
+    match entity.building.pending_building_fire.pending() {
         None => (0, 0),
         Some(pending) => match pending.fire() {
             DelayedFire::Weapon(_) => (1, pending.remaining_ticks()),
@@ -156,9 +163,20 @@ impl Fixture {
             input["elite_support_range"]
                 .as_i64()
                 .map(|range| range as i32),
+            input["tower_keys"].as_str().unwrap_or(""),
         );
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(48));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            test_flat_ground_grid(48),
+        );
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "prism flat ground 48");
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -228,6 +246,7 @@ impl Fixture {
             });
             entity.mission_leaf.set_building_ready_latch(1);
             entity
+                .seldom
                 .rearm_timer
                 .set_for_test(CdTimer::started(FRAME - 100, 0));
         }
@@ -302,6 +321,7 @@ impl Fixture {
                 .as_i64()
                 .map_or(PAUSED_START_FRAME, |relative| FRAME + relative as i32);
             entity
+                .seldom
                 .rearm_timer
                 .set_for_test(CdTimer::started(start, rearm[1].as_i64().unwrap() as i32));
         }
@@ -309,7 +329,10 @@ impl Fixture {
             entity.drain.set_draining_me_for_test(Some(u64::MAX));
         }
         if let Some(count) = state["count"].as_i64() {
-            entity.prism_support_count.set_for_test(count as i32);
+            entity
+                .building
+                .prism_support_count
+                .set_for_test(count as i32);
         }
         if let Some(veterancy) = state["veterancy"].as_f64() {
             entity
@@ -318,9 +341,8 @@ impl Fixture {
         }
         let countdown = state["countdown"].as_i64().unwrap_or(0) as i32;
         let payload = |axis: usize| state["payload"][axis].as_i64().unwrap_or(0) as i32;
-        entity
-            .pending_building_fire
-            .set_for_test(match state["mode"].as_i64().unwrap_or(0) {
+        entity.building.pending_building_fire.set_for_test(
+            match state["mode"].as_i64().unwrap_or(0) {
                 0 if countdown == 0 => None,
                 0 => {
                     self.mode_unheld.insert(id);
@@ -344,7 +366,8 @@ impl Fixture {
                     },
                 )),
                 other => panic!("mode {other} has no VERA state"),
-            });
+            },
+        );
     }
 
     /// The target's Location `east` leptons east of [`ORIGIN`].
@@ -376,7 +399,7 @@ impl Fixture {
         let name = self.name(id);
         let (mode, countdown) = delayed_fire(entity);
         assert_eq!(
-            i64::from(entity.prism_support_count.count()),
+            i64::from(entity.building.prism_support_count.count()),
             native["count"].as_i64().unwrap(),
             "{at} {name} count"
         );
@@ -391,8 +414,8 @@ impl Fixture {
         let rearm = &native["rearm"];
         assert_eq!(
             [
-                entity.rearm_timer.start_frame(),
-                entity.rearm_timer.duration()
+                entity.seldom.rearm_timer.start_frame(),
+                entity.seldom.rearm_timer.duration()
             ],
             [0, 1].map(|index| rearm[index].as_i64().unwrap() as i32),
             "{at} {name} rearm"
@@ -436,13 +459,6 @@ fn place(sim: &mut Simulation, id: u64, offset: [i32; 3]) {
     position.set_exact_z_leptons_for_test(Some(z));
 }
 
-fn location(sim: &Simulation, id: u64) -> [i32; 3] {
-    let coord = crate::sim::movement::ground_pose::position_world_coord(
-        &sim.substrate.entities.get(id).unwrap().position,
-    );
-    [coord.x, coord.y, coord.z]
-}
-
 fn slot_anim(sim: &Simulation, id: u64, slot: usize) -> Option<String> {
     sim.substrate
         .entities
@@ -455,299 +471,6 @@ fn slot_anim(sim: &Simulation, id: u64, slot: usize) -> Option<String> {
                 .resolve(sim.anim(anim).unwrap().type_id())
                 .to_string()
         })
-}
-
-/// Every `recruit` row: Mission_Attack's arm for a GetFireError answering OK
-/// (the oracle answers SelectWeapon 0 and GetFireError 0, and `+0x6DD` is
-/// already set). Its return; the recruit, or the master's own arm; the
-/// recruit's stored point, natively the master's GetFLH call (weapon 0, base
-/// {0, 0, 0}), which the oracle answers with a sentinel: the replay checks
-/// the call and expects [`fire_coord::fire_coordinate`]'s building FLH, whose
-/// values rest on its own evidence; every building's count, delayed fire,
-/// rearm, mission and target; the one building whose Active slot empties and
-/// whose SpecialAnim (or its Damaged variant) plays in slot 10; the distance
-/// and weapon-1 range of every tower the walk measures (Sqrt_Approx and ftol,
-/// elite range when elite); and no Scenario draw.
-#[test]
-fn prism_recruitment_matches_the_original() {
-    let golden = golden();
-    let recruit = rows(&golden, "recruit");
-    assert_eq!(recruit.len(), 44);
-    for row in recruit {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        let mut fixture = Fixture::new(input, "master");
-        let master = fixture.id("master");
-        let mut master_input = serde_json::json!({"mission": "attack", "target": true});
-        if let Some(fields) = input["master"].as_object() {
-            for (key, value) in fields {
-                master_input[key] = value.clone();
-            }
-        }
-        fixture.apply(master, &master_input);
-        for tower in input["towers"].as_array().cloned().unwrap_or_default() {
-            let id = fixture.id(tower["name"].as_str().unwrap());
-            fixture.apply(id, &tower);
-        }
-        if let Some(max) = input["rules"]["max"].as_i64() {
-            fixture.rules.general.prism_support.max = max as i32;
-        }
-        let draws_before = fixture.scenario_state();
-        let pending_before: BTreeMap<u64, Option<PendingBuildingFire>> = fixture
-            .buildings
-            .values()
-            .map(|&id| {
-                let entity = fixture.sim.substrate.entities.get(id).unwrap();
-                (id, entity.pending_building_fire.pending())
-            })
-            .collect();
-        let target = TargetKind::Entity(fixture.target);
-        let returns = attack_arm(
-            &mut fixture.sim,
-            master,
-            &fixture.rules,
-            target,
-            0,
-            FireError::Ok,
-            ObjectAiCtx::default(),
-            &mut false,
-        );
-        assert_eq!(
-            i64::from(returns),
-            row["returns"].as_i64().unwrap(),
-            "{name}"
-        );
-        assert_eq!(
-            fixture.scenario_state(),
-            draws_before,
-            "{name}: no Scenario draw"
-        );
-
-        let armed_now = |id: u64| {
-            let entity = fixture.sim.substrate.entities.get(id).unwrap();
-            let pending = entity.pending_building_fire.pending();
-            pending.filter(|_| pending != pending_before[&id])
-        };
-        let recruited: Vec<&str> = fixture
-            .buildings
-            .values()
-            .filter(|&&id| {
-                id != master
-                    && armed_now(id).is_some_and(|pending| {
-                        pending.remaining_ticks == DELAY
-                            && matches!(pending.fire, DelayedFire::SupportBeam { .. })
-                    })
-            })
-            .map(|&id| fixture.name(id))
-            .collect();
-        assert_eq!(
-            recruited,
-            row["recruited"].as_str().into_iter().collect::<Vec<_>>(),
-            "{name} recruited"
-        );
-        assert_eq!(
-            armed_now(master)
-                == Some(PendingBuildingFire::new(
-                    DELAY,
-                    DelayedFire::Weapon(WeaponSlot::Primary)
-                )),
-            row["armed"].as_bool().unwrap(),
-            "{name} armed"
-        );
-        if let Some(supporter) = recruited.first().map(|supporter| fixture.id(supporter)) {
-            // `+0x708..+0x710` of a recruit: `vt+0xB0(out, 0, {0, 0, 0})`.
-            assert!(
-                row["calls"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&serde_json::json!(["flh", "master", 0, [0, 0, 0]])),
-                "{name}"
-            );
-            let master_entity = fixture.sim.substrate.entities.get(master).unwrap();
-            let flh = fire_coord::fire_coordinate(
-                &fixture.sim,
-                &fixture.rules,
-                &fire_coord::FireSource::of_entity(master_entity),
-                fixture.rules.object("TWR").unwrap(),
-                0,
-                0,
-                Default::default(),
-            )
-            .coord;
-            let supporter = fixture.sim.substrate.entities.get(supporter).unwrap();
-            assert_eq!(
-                supporter.pending_building_fire.pending().unwrap().fire,
-                DelayedFire::SupportBeam { to: flh },
-                "{name} beam point"
-            );
-        }
-
-        let at = format!("recruit {name}");
-        fixture.assert_state(master, &row["master"], &at);
-        for (tower, native) in row["towers"].as_object().unwrap() {
-            fixture.assert_state(fixture.id(tower), native, &at);
-        }
-
-        let plays: Vec<(&str, &str)> = row["calls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|call| call[0] == "play_anim")
-            .map(|call| {
-                assert_eq!(call[4], 10, "{name}: the SpecialAnim slot");
-                (call[1].as_str().unwrap(), call[2].as_str().unwrap())
-            })
-            .collect();
-        assert_eq!(plays.len(), 1, "{name}: one armed building");
-        for (building, &id) in &fixture.buildings {
-            let played = plays
-                .iter()
-                .find_map(|(armed, anim)| (armed == building).then(|| anim.to_string()));
-            assert_eq!(
-                slot_anim(&fixture.sim, id, 3),
-                None,
-                "{name} {building} Active"
-            );
-            assert_eq!(
-                slot_anim(&fixture.sim, id, 10),
-                played,
-                "{name} {building} SpecialAnim"
-            );
-        }
-
-        let obj = fixture.rules.object("TWR").unwrap();
-        for measured in row["distances"].as_array().unwrap() {
-            let tower = fixture.id(measured[0].as_str().unwrap());
-            let distance = crate::util::native_x87::distance_3d_leptons(
-                location(&fixture.sim, master),
-                location(&fixture.sim, tower),
-            );
-            assert_eq!(
-                i64::from(distance),
-                measured[1].as_i64().unwrap(),
-                "{name} distance"
-            );
-            let range = combat_weapon::weapon_range(
-                fixture.sim.substrate.entities.get(master).unwrap(),
-                obj,
-                1,
-                &fixture.sim.substrate.entities,
-                &fixture.rules,
-                &fixture.sim.interner,
-            );
-            assert_eq!(
-                i64::from(range),
-                measured[2].as_i64().unwrap(),
-                "{name} range"
-            );
-        }
-    }
-}
-
-/// Every `bonus` row VERA can hold (module doc): ProcessDelayedFire's
-/// countdown and, at its end, a request for the combat phase's FireAt only
-/// with a target and GetFireError OK, whose bullet takes
-/// [`ObjectSubstrate::take_support_bonus`](crate::sim::world::ObjectSubstrate::take_support_bonus) (the row's `bullet_multiplier`) and
-/// clears the count; otherwise the count stays. The row's GetFireError answer
-/// is made real: RANGE by the target's distance, REARM by the rearm timer,
-/// CANT by a power outage.
-#[test]
-fn prism_support_bonus_matches_the_original() {
-    let golden = golden();
-    let bonus = rows(&golden, "bonus");
-    assert_eq!(bonus.len(), 60);
-    let mut compared = 0;
-    for row in bonus {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        if matches!(name, "mode_0" | "mode_3" | "fire_at_returns_null") {
-            continue;
-        }
-        let mut fixture = Fixture::new(&serde_json::json!({}), "master");
-        let master = fixture.id("master");
-        fixture.apply(master, &input["master"]);
-        if let Some(modifier) = input["rules"]["modifier"].as_i64() {
-            fixture.rules.general.prism_support.modifier = modifier as i32;
-        }
-        match input["fire_error"][0].as_i64() {
-            None => {}
-            Some(8) => fixture.move_target(OUT_OF_RANGE),
-            Some(3) => {
-                let entity = fixture.sim.substrate.entities.get_mut(master).unwrap();
-                entity
-                    .rearm_timer
-                    .set_for_test(CdTimer::started(FRAME, ROF));
-            }
-            Some(6) => fixture.unpower(),
-            Some(other) => panic!("{name}: GetFireError {other}"),
-        }
-        let draws_before = fixture.scenario_state();
-        let (_, calls) = with_building_fire_stub(None, || {
-            process_delayed_fire(
-                &mut fixture.sim,
-                master,
-                &fixture.rules,
-                ObjectAiCtx::default(),
-                &mut false,
-            )
-        });
-        assert_eq!(
-            fixture.scenario_state(),
-            draws_before,
-            "{name}: no Scenario draw"
-        );
-        let requested = calls
-            .first()
-            .map(|(_, shot, multiplier)| (*shot, *multiplier));
-        let fire_at = row["calls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|call| call[0] == "fire_at");
-        match (requested, fire_at) {
-            (None, None) => {}
-            (Some((BuildingShot::Delayed { slot, target }, multiplier)), Some(fire_at)) => {
-                let native_slot = if fire_at[2] == 1 {
-                    WeaponSlot::Secondary
-                } else {
-                    WeaponSlot::Primary
-                };
-                assert_eq!(slot, native_slot, "{name} weapon");
-                assert_eq!(
-                    Some(target),
-                    fixture
-                        .sim
-                        .substrate
-                        .entities
-                        .get(master)
-                        .and_then(|entity| entity.attack_target.target()),
-                    "{name} target"
-                );
-                assert_eq!(
-                    Some(i64::from(multiplier)),
-                    row["bullet_multiplier"].as_i64(),
-                    "{name} multiplier"
-                );
-            }
-            (requested, fire_at) => panic!("{name}: {requested:?}, native {fire_at:?}"),
-        }
-        let entity = fixture.sim.substrate.entities.get(master).unwrap();
-        let native = &row["master"];
-        assert_eq!(
-            i64::from(entity.prism_support_count.count()),
-            native["count"].as_i64().unwrap(),
-            "{name} count"
-        );
-        let (mode, countdown) = delayed_fire(entity);
-        assert_eq!(mode, native["mode"].as_i64().unwrap(), "{name} mode");
-        assert_eq!(
-            i64::from(countdown),
-            native["countdown"].as_i64().unwrap(),
-            "{name} countdown"
-        );
-        compared += 1;
-    }
-    assert_eq!(compared, 57);
 }
 
 /// Every `damage` row: the damage DetonateAtCoord hands Apply_area_damage,
@@ -781,6 +504,8 @@ fn prism_bonus_damage_matches_the_original() {
 /// made, with no check of drain, sale or power, no request and no Scenario
 /// draw; a countdown still running only counts down.
 #[test]
+// The stock PrismType support; an Ares game replaces it
+// (`techno_ai::ares_prism_forwarding`).
 fn prism_support_beam_matches_the_original() {
     let golden = golden();
     let beam = rows(&golden, "beam");
@@ -802,7 +527,7 @@ fn prism_support_beam_matches_the_original() {
             &mut fixture.sim,
             supporter,
             &fixture.rules,
-            ObjectAiCtx::default(),
+            &mut ObjectAiCtx::default(),
             &mut false,
         );
         assert!(fixture.sim.fire_events.is_empty(), "{name}");
@@ -822,7 +547,7 @@ fn pending_fires(fixture: &Fixture) -> BTreeMap<u64, Option<PendingBuildingFire>
         .values()
         .map(|&id| {
             let entity = fixture.sim.substrate.entities.get(id).unwrap();
-            (id, entity.pending_building_fire.pending())
+            (id, entity.building.pending_building_fire.pending())
         })
         .collect()
 }
@@ -846,8 +571,7 @@ fn apply_event(fixture: &mut Fixture, action: &str, building: u64) {
                     building,
                     None,
                     &fixture.rules,
-                    None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
         }
@@ -873,6 +597,8 @@ fn apply_event(fixture: &mut Fixture, action: &str, building: u64) {
 /// supporter's Guard cadence decides when a tower with its own target turns
 /// master.
 #[test]
+// The stock PrismType support; an Ares game replaces it
+// (`techno_ai::ares_prism_forwarding`).
 fn prism_cadence_matches_the_original() {
     let golden = golden();
     let cadence = rows(&golden, "cadence");
@@ -923,7 +649,7 @@ fn prism_cadence_matches_the_original() {
                     &mut fixture.sim,
                     id,
                     &fixture.rules,
-                    ObjectAiCtx::default(),
+                    &mut ObjectAiCtx::default(),
                     &mut false,
                 );
                 let entity = fixture.sim.substrate.entities.get_mut(id).unwrap();
@@ -982,7 +708,7 @@ fn prism_cadence_matches_the_original() {
                         &mut fixture.sim,
                         id,
                         &fixture.rules,
-                        ObjectAiCtx::default(),
+                        &mut ObjectAiCtx::default(),
                         &mut false,
                     )
                 });
@@ -1036,19 +762,27 @@ fn prism_general_reader_matches_the_original() {
     let golden = golden();
     let reader = rows(&golden, "reader");
     assert_eq!(reader.len(), 22);
-    let rules_of = |native: &Value| PrismSupportRules {
-        modifier: native["modifier"].as_i64().unwrap() as i32,
-        max: native["max"].as_i64().unwrap() as i32,
-        delay: native["delay"].as_i64().unwrap() as i32,
-        duration: native["duration"].as_i64().unwrap() as i32,
+    let assert_native_fields = |rules: PrismSupportRules, native: &Value, at: &str| {
+        for (key, value) in [
+            ("modifier", rules.modifier),
+            ("max", rules.max),
+            ("delay", rules.delay),
+            ("duration", rules.duration),
+        ] {
+            assert_eq!(
+                i64::from(value),
+                native[key].as_i64().unwrap(),
+                "{at} {key}"
+            );
+        }
     };
     for row in reader {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
-        assert_eq!(
+        assert_native_fields(
             PrismSupportRules::default(),
-            rules_of(&row["defaults"]),
-            "{name} constructor"
+            &row["defaults"],
+            &format!("{name} constructor"),
         );
         let mut passes: Vec<Option<String>> = Vec::new();
         if let Some(initial) = input["initial"]["modifier"].as_i64() {
@@ -1089,7 +823,7 @@ fn prism_general_reader_matches_the_original() {
             }
             let rules = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
             let at = format!("{name} pass {index}");
-            assert_eq!(rules.general.prism_support, rules_of(native), "{at}");
+            assert_native_fields(rules.general.prism_support, native, &at);
             assert_eq!(
                 rules.general.prism_type.as_deref(),
                 native["prism_type"].as_str(),
@@ -1097,4 +831,240 @@ fn prism_general_reader_matches_the_original() {
             );
         }
     }
+}
+
+/// Ares: the building's Prism network.
+fn network(fixture: &Fixture, id: u64) -> crate::sim::world::AresPrismForwarding {
+    fixture
+        .sim
+        .substrate
+        .entities
+        .get(id)
+        .unwrap()
+        .seldom
+        .ares
+        .ares_prism
+        .clone()
+}
+
+/// Ares: Mission_Attack's OK arm for `id` at the fixture's target.
+fn ares_attack(fixture: &mut Fixture, id: u64) {
+    let target = TargetKind::Entity(fixture.target);
+    attack_arm(
+        &mut fixture.sim,
+        id,
+        &fixture.rules,
+        target,
+        0,
+        FireError::Ok,
+        &mut ObjectAiCtx::default(),
+    );
+}
+
+/// Ares: one ProcessDelayedFire visit of each building, in order.
+fn ares_visit(fixture: &mut Fixture, ids: &[u64]) {
+    for &id in ids {
+        process_delayed_fire(
+            &mut fixture.sim,
+            id,
+            &fixture.rules,
+            &mut ObjectAiCtx::default(),
+            &mut false,
+        );
+    }
+}
+
+/// Ares: the support beams born so far, as (width, supported).
+fn ares_beams(fixture: &Fixture) -> Vec<(i32, bool)> {
+    fixture
+        .sim
+        .lifecycle_outputs
+        .iter()
+        .filter_map(|output| match output {
+            crate::sim::world::LifecycleOutput::LaserCreated(birth) => {
+                Some((birth.width, birth.supported))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Ares Mi_Attack_IsPrism (100167E0): the idle PrismType tower turns master
+/// and recruits, in one visit and nearest first, every tower whose range
+/// (PrismShot's 2048 plus a cell, without a support weapon; inclusive)
+/// reaches it; `OTHER` is no forwarding tower. SetChargeDelay (10018CD0)
+/// holds the master one frame while the supporters start charging at once.
+/// Each supporter's beam (Update_Prism 100169A0) adds PrismSupportModifier
+/// to the master's reserve, which its shot takes as
+/// ((3 * 150 + 100) * 256) / 100.
+#[test]
+fn ares_prism_master_recruits_its_whole_network_in_one_visit() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let input = serde_json::json!({"towers": [
+        {"name": "far", "offset": [2304, 0, 0]},
+        {"name": "near", "offset": [512, 0, 0]},
+        {"name": "out", "offset": [2305, 0, 0]},
+        {"name": "other", "type": "other", "offset": [256, 0, 0]},
+        {"name": "mid", "offset": [0, 768, 0]},
+    ]});
+    let mut fixture = Fixture::new(&input, "master");
+    let master = fixture.id("master");
+    fixture.apply(
+        master,
+        &serde_json::json!({"mission": "attack", "target": true}),
+    );
+    let draws = fixture.scenario_state();
+    ares_attack(&mut fixture, master);
+    assert_eq!(fixture.scenario_state(), draws, "no Scenario draw");
+    let supporters = ["near", "mid", "far"].map(|name| fixture.id(name));
+    assert_eq!(network(&fixture, master).senders(), supporters);
+    assert_eq!(network(&fixture, master).charge_delay(), 1);
+    let entity = fixture.sim.substrate.entities.get(master).unwrap();
+    assert_eq!(
+        entity.building.pending_building_fire.pending(),
+        Some(PendingBuildingFire::new(
+            DELAY,
+            DelayedFire::Weapon(WeaponSlot::Primary)
+        ))
+    );
+    assert_eq!(entity.building.prism_support_count.count(), 1);
+    assert_eq!(slot_anim(&fixture.sim, master, 10), None);
+    for &id in &supporters {
+        let entity = fixture.sim.substrate.entities.get(id).unwrap();
+        assert!(
+            entity
+                .building
+                .pending_building_fire
+                .pending()
+                .is_some_and(|pending| {
+                    pending.remaining_ticks() == DELAY
+                        && matches!(pending.fire(), DelayedFire::SupportBeam { .. })
+                })
+        );
+        assert_eq!(network(&fixture, id).support_target(), Some(master));
+        assert_eq!(network(&fixture, id).charge_delay(), 0);
+        assert_eq!(slot_anim(&fixture.sim, id, 10).as_deref(), Some("GAPRIS_A"));
+    }
+    for name in ["out", "other"] {
+        let entity = fixture
+            .sim
+            .substrate
+            .entities
+            .get(fixture.id(name))
+            .unwrap();
+        assert!(
+            entity.building.pending_building_fire.pending().is_none(),
+            "{name}"
+        );
+    }
+
+    // The master's first visit ends its charge delay and starts its anim.
+    ares_visit(&mut fixture, &[master]);
+    assert_eq!(network(&fixture, master).charge_delay(), 0);
+    assert_eq!(
+        slot_anim(&fixture.sim, master, 10).as_deref(),
+        Some("GAPRIS_A")
+    );
+    for _ in 0..DELAY {
+        ares_visit(&mut fixture, &supporters);
+    }
+    assert_eq!(ares_beams(&fixture), [(3, false); 3]);
+    // The beam's downtime runs on ReloadTimer (Techno+1FC), not the rearm.
+    for &id in &supporters {
+        let entity = fixture.sim.substrate.entities.get(id).unwrap();
+        assert!(entity.building.pending_building_fire.pending().is_none());
+        let reload = entity.ammo_reload_timer();
+        assert_eq!([reload.start_frame(), reload.duration()], [FRAME, 45]);
+        assert_eq!(entity.seldom.rearm_timer.remaining(FRAME), 0);
+    }
+    assert!(network(&fixture, master).senders().is_empty());
+    assert_eq!(
+        fixture
+            .sim
+            .substrate
+            .take_support_bonus(master, &fixture.rules),
+        1408
+    );
+}
+
+/// NPatch (NPExt changelog item 18, issue #2978): a tower in body state 0
+/// (Building+534: under construction, or selling) supplies no support beam;
+/// native's supporter walk (`0x0044B357..0x0044B4BD`) never asks it. The
+/// oracle's `x_range` row recruits tower `a`; the same tower in its
+/// Construction body does not.
+#[test]
+fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
+    let row = rows(golden(), "recruit")
+        .iter()
+        .find(|row| row["input"]["name"] == "x_range")
+        .unwrap();
+    let mut fixture = Fixture::new(&row["input"], "master");
+    fixture.rules.set_npatch_for_test(true);
+    let master = fixture.id("master");
+    let tower = fixture.id("a");
+    let supporter = |fixture: &Fixture| {
+        let master_entity = fixture.sim.substrate.entities.get(master).unwrap();
+        let obj = fixture
+            .sim
+            .interner
+            .object_type(master_entity.type_ref(), &fixture.rules)
+            .unwrap();
+        super::prism_supporter(
+            &fixture.sim.substrate.entities,
+            &fixture.sim.interner,
+            &fixture.sim.houses,
+            fixture.sim.session.binary_frame(),
+            master,
+            &fixture.rules,
+            obj,
+        )
+    };
+    assert_eq!(supporter(&fixture), Some(tower));
+    fixture
+        .sim
+        .substrate
+        .entities
+        .get_mut(tower)
+        .unwrap()
+        .begin_building_body(
+            crate::sim::building_construction::BuildingBodyMode::Construction,
+            FRAME,
+        );
+    assert_eq!(supporter(&fixture), None);
+}
+
+/// NPatch (NPExt bug-fix changelog item 5, issue #2928): a `[General]` pass
+/// without `PrismSupportModifier=` keeps the retained percentage exactly —
+/// keyless mode and map layers neither compound it by another 100 nor chop
+/// it (130% is not a multiple of 25, which the Ares round trip would lose 1
+/// from per pass) — and a ruleset never naming it keeps the constructor value.
+#[cfg(not(feature = "ares"))]
+#[test]
+fn npatch_prism_modifier_stays_stable_across_keyless_general_passes() {
+    let rules_layer = || {
+        IniFile::from_str(
+            "[General]\nNPatch=yes\nPrismSupportModifier=130%\nVehicleParachute=VEHCHUTE\n",
+        )
+    };
+    let modifier = |layers: RulesLayerStack| {
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert!(rules.npatch(), "the fixture key turns NPatch on");
+        rules.prism_support_modifier()
+    };
+    let read_once = modifier(RulesLayerStack::new(rules_layer()));
+    let mut layers = RulesLayerStack::new(rules_layer());
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[General]\nName=Mode without a prism override\n"),
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nName=Map without a prism override\n"),
+    );
+    assert_eq!(modifier(layers), read_once);
+
+    let never_named = modifier(RulesLayerStack::new(IniFile::from_str(
+        "[General]\nNPatch=yes\nName=No prism key anywhere\nVehicleParachute=VEHCHUTE\n",
+    )));
+    assert_eq!(never_named, 100);
 }

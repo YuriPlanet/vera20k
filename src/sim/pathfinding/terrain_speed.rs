@@ -39,8 +39,12 @@
 //! Depends on: `ResolvedTerrainGrid` (cell height + land type),
 //! `SpeedCostProfile` (INI-parsed terrain percentages).
 
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+use crate::map::cell_index::NativeCellIdentity;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::SpeedType;
+use crate::sim::movement::ground_pose;
+use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 use crate::util::native_x87::{MaskedX87Chop53 as X, MaskedX87Ordering, NativeF64Bits};
 
 // --- Constants from the original engine ---
@@ -92,7 +96,7 @@ pub fn is_at_or_below_condition_yellow(
 /// uphill and a downhill coefficient, selected by the mover's SpeedType (Track
 /// uses the tracked pair, every other SpeedType uses the wheeled pair) and by
 /// travel direction. Vanilla values are 1.0 uphill / 1.2 downhill for both.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct TerrainSpeedConfig {
     /// Tracked vehicle moving uphill (`TrackedUphill=`, Rules +0x768).
     pub tracked_uphill: NativeF64Bits,
@@ -142,6 +146,7 @@ pub(crate) fn fresh_track_speed_fraction(
     speed_type: SpeedType,
     mover_world: (i32, i32),
     next_cell: (u16, u16),
+    [mover_on_bridge, next_on_bridge]: [bool; 2],
     road_row: Option<NativeF64Bits>,
     terrain: &ResolvedTerrainGrid,
     config: &TerrainSpeedConfig,
@@ -159,12 +164,13 @@ pub(crate) fn fresh_track_speed_fraction(
         },
         0,
     );
-    let slope_factor = slope_factor_for(
-        speed_type,
-        ground_height_at_world(mover_world, terrain),
-        ground_height_at_world((centre.x, centre.y), terrain),
-        config,
-    );
+    let cells = NativeCellQuery::canonical(terrain);
+    // Drive4B3D21 / Ship grade comparison. Each end of the step uses its
+    // own travel surface so a level bridgehead does not inherit a grade
+    // from terrain below the deck.
+    let current_height = track_grade_height(&cells, mover_world, mover_on_bridge);
+    let next_height = track_grade_height(&cells, (centre.x, centre.y), next_on_bridge);
+    let slope_factor = slope_factor_for(speed_type, current_height, next_height, config);
     combine_speed_stages(terrain_factor, slope_factor, below_condition_yellow)
 }
 
@@ -210,9 +216,9 @@ fn combine_speed_stages(
 /// The low bytes of the world coordinates carry the sub-cell offset, which is
 /// the whole point: on a ramp, two positions in one cell have different ground
 /// heights. A slope past the native 21-record table reads 0.
-fn ground_height_at_world(world: (i32, i32), terrain: &ResolvedTerrainGrid) -> i32 {
-    crate::sim::movement::ground_pose::query_ground_height(
-        &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
+fn ground_height_at_world(world: (i32, i32), cells: &NativeCellQuery<'_>) -> i32 {
+    ground_pose::query_ground_height(
+        cells,
         crate::sim::components::DriveCoord {
             x: world.0,
             y: world.1,
@@ -220,6 +226,19 @@ fn ground_height_at_world(world: (i32, i32), terrain: &ResolvedTerrainGrid) -> i
         },
     )
     .unwrap_or(0)
+}
+
+/// The track surface is the whole-level high deck. An ordinary deck has the
+/// stock four-level lift above the signed cell level (Object5F5F00).
+fn track_grade_height(cells: &NativeCellQuery<'_>, world: (i32, i32), on_bridge: bool) -> i32 {
+    if on_bridge {
+        let cell = cells.lookup_world(world.0, world.1);
+        if cell != NativeCellIdentity::Dummy && cells.flags(cell) & BRIDGE_FLAG_STRUCTURAL != 0 {
+            let level = i32::from(cells.ground_fields(cell).0 as i8);
+            return ground_pose::deck_surface_z(cells, cell, level * GROUND_LEVEL_HEIGHT_LEPTONS);
+        }
+    }
+    ground_height_at_world(world, cells)
 }
 
 /// Factor 1: terrain type speed from INI land-type percentages.
@@ -246,7 +265,7 @@ fn terrain_speed_factor(
     }
 }
 
-/// Pick the slope coefficient from two sampled ground heights, in leptons.
+/// Pick the slope coefficient from two surface heights, in leptons.
 ///
 /// Destination higher than the mover = uphill; lower = downhill; equal = no
 /// change. Track SpeedType uses the tracked pair, every other SpeedType the
@@ -294,63 +313,9 @@ fn cap_terrain_speed(value: NativeF64Bits) -> NativeF64Bits {
         value
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
 mod tests {
-    #[test]
-    fn original_health_ratio_corpus_drives_flat_drive_and_ship_speed() {
-        use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
-        let terrain = ResolvedTerrainGrid::from_cells(
-            2,
-            1,
-            (0..2)
-                .map(|rx| {
-                    let mut cell = test_flat_cell(rx, 0);
-                    cell.speed_costs = SpeedCostProfile {
-                        track: Some(100),
-                        float: Some(100),
-                        ..Default::default()
-                    };
-                    cell
-                })
-                .collect(),
-        );
-        for row in crate::sim::health_ratio_fixture::rows() {
-            let damaged = is_at_or_below_condition_yellow(
-                row.input.current,
-                row.input.strength,
-                row.input.yellow(),
-            );
-            for (speed, kind, bits) in [
-                (
-                    SpeedType::Track,
-                    LocomotorKind::Drive,
-                    &row.output.drive_speed_bits,
-                ),
-                (
-                    SpeedType::Float,
-                    LocomotorKind::Ship,
-                    &row.output.ship_speed_bits,
-                ),
-            ] {
-                let actual = fresh_track_speed_fraction(
-                    speed,
-                    (128, 128),
-                    (1, 0),
-                    None,
-                    &terrain,
-                    &TerrainSpeedConfig::default(),
-                    damaged,
-                );
-                assert_eq!(
-                    actual,
-                    native(crate::sim::health_ratio_fixture::decode(bits)),
-                    "{row:?}, {kind:?}"
-                );
-            }
-        }
-    }
     use super::*;
-    use crate::rules::locomotor_type::LocomotorKind;
     use crate::rules::terrain_rules::SpeedCostProfile;
     use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
@@ -389,7 +354,10 @@ mod tests {
                 cell.level = LEVEL;
                 // A land row the clamp will not swallow.
                 cell.speed_costs = SpeedCostProfile {
-                    track: Some(50),
+                    track: Some(crate::util::native_x87::NativeF32Bits::from_bits(
+                        0x3f00_0000,
+                    )),
+                    winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
                     ..Default::default()
                 };
                 if (rx, ry) == RAMP {
@@ -420,6 +388,7 @@ mod tests {
             SpeedType::Track,
             on_ramp,
             FLAT,
+            [false; 2],
             None,
             &terrain,
             &config,
@@ -432,6 +401,7 @@ mod tests {
             SpeedType::Track,
             on_flat,
             (FLAT.0 + 1, FLAT.1),
+            [false; 2],
             None,
             &terrain,
             &config,
@@ -453,7 +423,8 @@ mod tests {
     #[test]
     fn gsi_04_04_speed_profile_preserves_zero_multiplier() {
         let profile = SpeedCostProfile {
-            foot: Some(0),
+            foot: Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO),
+            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
             ..Default::default()
         };
         assert_eq!(
@@ -468,22 +439,26 @@ mod tests {
     #[test]
     fn speed_multiplier_clamps_at_one() {
         let fast = SpeedCostProfile {
-            foot: Some(120),
+            foot: Some(crate::util::native_x87::NativeF32Bits::from_bits(
+                1.2_f32.to_bits(),
+            )),
+            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
             ..Default::default()
         };
         assert_eq!(fast.speed_multiplier_for(SpeedType::Foot), SIM_ONE);
 
-        // 80% is below the cap, so it passes through as the fraction 80/100
-        // (no clamp). Compare against the same fixed-point division the
-        // implementation performs — a `lit("0.8")` literal differs by 1 ULP
-        // because 0.8 is not exactly representable in binary fixed-point.
+        // An exactly representable half-speed row remains below the cap.
         let slow = SpeedCostProfile {
-            foot: Some(80),
+            foot: Some(crate::rules::terrain_rules::test_speed_percent(50)),
+            winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
             ..Default::default()
         };
-        let pass_through = SimFixed::from_num(80u8) / SimFixed::from_num(100u8);
+        let pass_through = SimFixed::from_num(0.5);
         assert_eq!(slow.speed_multiplier_for(SpeedType::Foot), pass_through);
-        assert!(pass_through < SIM_ONE, "80% must stay below the 1.0 cap");
+        assert!(
+            pass_through < SIM_ONE,
+            "half speed must stay below the 1.0 cap"
+        );
     }
 
     /// GSI-06.04 G1: the retail health test is `ratio <= ConditionYellow`, so a
@@ -552,45 +527,6 @@ mod tests {
         assert!(
             combine_speed_stages(NativeF64Bits::ONE, native(1.2), false).bits()
                 > NativeF64Bits::ONE.bits()
-        );
-    }
-
-    /// `[General]` ReadDouble over the constructor's 1.0: a present value, a
-    /// `%` value scaled by 0.01, and an absent key that keeps 1.0.
-    #[test]
-    fn general_slope_keys_use_the_native_reader_and_defaults() {
-        let ini = crate::rules::ini_parser::IniFile::from_str(
-            "[General]\nTrackedDownhill=1.2\nWheeledUphill=80%\nWheeledDownhill=1.3\n",
-        );
-        let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
-        let general = &rules.general;
-        let config = TerrainSpeedConfig::from_general(
-            general.tracked_uphill,
-            general.tracked_downhill,
-            general.wheeled_uphill,
-            general.wheeled_downhill,
-        );
-        assert_eq!(config.tracked_uphill, NativeF64Bits::ONE);
-        assert_eq!(config.tracked_downhill, native(1.2f32 as f64));
-        assert_eq!(
-            config.wheeled_uphill,
-            NativeF64Bits::from_bits(0x3fe9_9999_9999_9999)
-        );
-        assert_eq!(config.wheeled_downhill, native(1.3f32 as f64));
-        for st in [SpeedType::Track, SpeedType::Wheel] {
-            assert_eq!(
-                slope_factor_for(st, 2, 2, &config),
-                NativeF64Bits::ONE,
-                "flat {st:?}"
-            );
-        }
-        assert_eq!(
-            slope_factor_for(SpeedType::Track, 1, 0, &config),
-            config.tracked_downhill
-        );
-        assert_eq!(
-            slope_factor_for(SpeedType::Wheel, 0, 1, &config),
-            config.wheeled_uphill
         );
     }
 

@@ -9,6 +9,9 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::path_grid_snapshot;
 use std::sync::Arc;
 
 /// Explicit rules prior for a synthetic clear-ground component scene.
@@ -55,6 +58,35 @@ pub fn rival_arena_with_size(rules: &RuleSet, seed: u64, size: u16) -> Simulatio
         sim.houses.register(house);
     }
     sim
+}
+
+/// The player has discovered `id` (Techno `+0x41B`), as a campaign object in
+/// explored ground is from its first AI tick (`update_techno_discovery_from_shroud`).
+/// The arena runs the campaign without a current player, so nothing is
+/// discovered there, and a human player's unit acquires only what the player
+/// owns or has discovered (Evaluate_Candidate `0x006F81BE..0x006F81F4`).
+pub fn discover(sim: &mut Simulation, id: u64) {
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .expect("discovered object")
+        .seldom
+        .discovery
+        .set_discovered_by_current_house_for_test(true);
+}
+
+/// The player owns `id` (Techno `+0x41A`), as every object of the campaign
+/// player's house does (InitManagers `0x006F3F40`): a human player's healer
+/// or repairer takes its own side's units only with it, for the reason
+/// [`discover`] gives.
+pub fn own(sim: &mut Simulation, id: u64) {
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .expect("owned object")
+        .seldom
+        .discovery
+        .set_owned_by_current_house_for_test(true);
 }
 
 /// The rival-house arena with flat Water cells and the production rules'
@@ -128,15 +160,15 @@ fn flat_ground_with_size(sim: &mut Simulation, rules: &RuleSet, size: u16) -> Pa
     sim.set_playfield_size_height_for_test(Some(20));
     install_empty_arena_navigation(
         &sim.substrate,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.resolved_terrain,
-        &sim.bridge_state,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.bridge_state,
         rules,
         size,
     );
     assert!(sim.rebuild_dynamic_navigation(rules));
-    sim.path_grid_snapshot()
+    path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .expect("navigation grid")
 }
@@ -172,12 +204,12 @@ fn install_empty_arena_navigation(
             let mut probe = Simulation::with_seed(0);
             probe.install_resolved_terrain_for_new_map(clear_ground(size));
             probe.set_playfield_bounds_for_test(Some(OPEN_PLAYFIELD));
-            let probe_dummy = probe.resolved_terrain.as_ref()?.shared_cell_dummy();
+            let probe_dummy = probe.map.resolved_terrain.as_ref()?.shared_cell_dummy();
             probe_dummy.adopt_prepared_load_state(&dummy);
             assert!(probe.rebuild_dynamic_navigation(rules));
             Some((
-                probe.zone_grid?,
-                probe.path_grid?,
+                probe.map.zone_grid.into_inner()?,
+                probe.map.path_grid.into_inner()?,
                 probe_dummy.fork_query_identity(),
             ))
         })
@@ -190,13 +222,16 @@ fn install_empty_arena_navigation(
 /// A `size` x `size` grid of clear ground cells.
 fn clear_ground(size: u16) -> crate::map::resolved_terrain::ResolvedTerrainGrid {
     let clear = crate::rules::terrain_rules::SpeedCostProfile {
-        foot: Some(100),
-        track: Some(100),
-        wheel: Some(100),
+        foot: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        track: Some(crate::util::native_x87::NativeF32Bits::ONE),
+        wheel: Some(crate::util::native_x87::NativeF32Bits::ONE),
         float: None,
-        amphibious: Some(80),
+        amphibious: Some(crate::rules::terrain_rules::test_speed_percent(80)),
         float_beach: None,
-        hover: Some(50),
+        hover: Some(crate::util::native_x87::NativeF32Bits::from_bits(
+            0x3f00_0000,
+        )),
+        winged: Some(crate::util::native_x87::NativeF32Bits::ONE),
     };
     let cell = |x, y| {
         let mut cell = crate::map::resolved_terrain::test_flat_cell(x, y);
@@ -221,27 +256,30 @@ fn clear_ground(size: u16) -> crate::map::resolved_terrain::ResolvedTerrainGrid 
 pub fn supply_native_map(sim: &mut Simulation) {
     use crate::sim::pathfinding::zone_map::ZoneGrid;
 
-    let supplies_ground = sim.resolved_terrain.is_none();
+    let supplies_ground = sim.map.resolved_terrain.is_none();
     if supplies_ground {
         // A newly supplied map also owns its saved real CellClass values.
         // Keep already installed terrain and deliberate native priors intact.
         sim.install_resolved_terrain_for_new_map(clear_ground(64));
     }
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let (width, height) = (terrain.width(), terrain.height());
     let grid = PathGrid::from_resolved_terrain(terrain);
     let size = (i32::from(width), i32::from(height));
-    if sim.zone_grid.is_none() {
+    if sim.map.zone_grid.is_none() {
         // Every supplied clear ground has the same zones; a fixture builds
         // them once per test process and installs a copy.
         static CLEAR_GROUND_ZONES: std::sync::OnceLock<ZoneGrid> = std::sync::OnceLock::new();
-        sim.zone_grid = Some(if supplies_ground {
-            CLEAR_GROUND_ZONES
-                .get_or_init(|| native_zones(&grid, terrain))
-                .clone()
-        } else {
-            native_zones(&grid, terrain)
-        });
+        *sim.map.zone_grid = Some(
+            if supplies_ground {
+                CLEAR_GROUND_ZONES
+                    .get_or_init(|| native_zones(&grid, terrain))
+                    .clone()
+            } else {
+                native_zones(&grid, terrain)
+            }
+            .into(),
+        );
     }
     if sim.playfield_bounds().is_none() {
         let span = size.0.max(size.1);
@@ -255,7 +293,7 @@ pub fn supply_native_map(sim: &mut Simulation) {
     }
     sim.playfield_size_height_mut_for_test()
         .get_or_insert(size.1);
-    sim.install_fixture_path_grid(Some(&grid));
+    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
 }
 
 /// [`supply_native_map`] for a fixture whose installed terrain is a function
@@ -263,8 +301,8 @@ pub fn supply_native_map(sim: &mut Simulation) {
 /// leaves, are built once per test process for each key and starting Dummy
 /// state.
 pub fn supply_native_map_keyed<K: Ord + Send + 'static>(sim: &mut Simulation, terrain_key: K) {
-    if sim.zone_grid.is_none()
-        && let Some(terrain) = sim.resolved_terrain.as_ref()
+    if sim.map.zone_grid.is_none()
+        && let Some(terrain) = sim.map.resolved_terrain.as_ref()
     {
         let dummy = terrain.shared_cell_dummy();
         let (zones, built) =
@@ -274,7 +312,7 @@ pub fn supply_native_map_keyed<K: Ord + Send + 'static>(sim: &mut Simulation, te
             })
             .expect("keyed fixture zones");
         dummy.adopt_prepared_load_state(&built);
-        sim.zone_grid = Some(zones);
+        *sim.map.zone_grid = Some(zones.into());
     }
     supply_native_map(sim);
 }
@@ -332,7 +370,7 @@ pub fn install_status_miner_cargo(
             .chain(std::iter::repeat_with(|| bale(1, ResourceType::Gem)).take(gems))
             .collect(),
     );
-    entity.miner = Some(miner);
+    entity.install_miner(Box::new(miner));
 }
 
 /// Explicit Foot+694 prior for an object-action consumer comparison. Actual
@@ -350,11 +388,11 @@ pub fn install_status_capture_count(
     count: u32,
 ) {
     let victims: Vec<_> = (0..count).map(|index| u64::from(index) + 10_000).collect();
-    entity.capture_manager = Some(
+    entity.install_capture_manager(Box::new(
         crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
             capacity, infinite, &victims,
         ),
-    );
+    ));
 }
 
 /// One physical retail scene shared by the flight/rearm and presentation tests.
@@ -406,6 +444,7 @@ pub fn retail_harrier_dock_scene_on_map(
         owners.push(id);
     }
     let mut cells: Vec<(u16, u16)> = sim
+        .map
         .resolved_terrain
         .iter()
         .flat_map(|terrain| terrain.iter().map(|cell| (cell.rx, cell.ry)))
@@ -431,7 +470,18 @@ pub fn retail_harrier_dock_scene_on_map(
             let site = (rx as i16, ry as i16);
             if name == "GAAIRC"
                 && !crate::sim::build_site::can_place_building_at(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
                     rules,
                     None,
                     airfield_type,
@@ -465,6 +515,8 @@ pub fn retail_harrier_dock_scene_on_map(
 /// Explicit status-consumer ammo prior. Construction, pending release/debit
 /// and rearm use their existing owner methods. These bounded transitions do
 /// not substitute for the physical Attack/return/dock production fixture.
+/// A "reloading" stage starts the reload clock at frame 0 once the count is
+/// installed (`GameEntity::start_reloading_ammo`).
 /// Returns (initialized Ammo, current Ammo, pending release).
 pub fn install_status_ammo_state(
     entity: &mut crate::sim::game_entity::GameEntity,
@@ -476,7 +528,7 @@ pub fn install_status_ammo_state(
     let ammo = entity.ammo_mut().expect("Foot ammo initialization");
     let initialized = ammo.current();
     match stage {
-        "full" => {}
+        "full" | "reloading" => {}
         "depleted" | "rearmed" => {
             ammo.begin_release();
             ammo.consume_release(false);
@@ -489,9 +541,13 @@ pub fn install_status_ammo_state(
     if let Some(current) = current {
         ammo.set_current_for_test(current);
     }
-    (initialized, ammo.current(), ammo.release_pending())
+    let installed = (initialized, ammo.current(), ammo.release_pending());
+    if stage == "reloading" {
+        entity.start_reloading_ammo(object, 0);
+    }
+    installed
 }
 /// Explicit DrawExtras consumer prior; repair lifecycle tests use ToggleRepair.
 pub fn install_status_repair(entity: &mut crate::sim::game_entity::GameEntity, repairing: bool) {
-    entity.repairing.set_for_test(repairing);
+    entity.building.repairing.set_for_test(repairing);
 }

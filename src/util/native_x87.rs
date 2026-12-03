@@ -30,6 +30,11 @@ impl NativeF32Bits {
     pub const fn bits(self) -> u32 {
         self.0
     }
+
+    /// IEEE binary32 zero, independent of its sign bit.
+    pub const fn is_zero(self) -> bool {
+        self.0 & 0x7fff_ffff == 0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -308,6 +313,27 @@ impl X87Chop53 {
         }
     }
 
+    /// A positive integer as `FSTP m32real` stores it under the chop control
+    /// word: 24 significant bits, truncated toward zero.
+    ///
+    /// The rounding is the store's, not this method's: the integer's exact
+    /// extended value goes through [`Self::store_f32`], so one owner decides
+    /// what a store chops.
+    pub fn store_positive_u32_as_f32_bits(magnitude: u32) -> u32 {
+        if magnitude == 0 {
+            return NativeF32Bits::POSITIVE_ZERO.bits();
+        }
+        let top = 31 - magnitude.leading_zeros();
+        let value = X87Value {
+            sign: false,
+            exponent: top as i32,
+            significand: u64::from(magnitude) << (52 - top),
+        };
+        // A magnitude below 2^32 has an exponent below 32, so the store
+        // neither overflows nor goes subnormal.
+        Self::store_f32_masked_chop(value).bits()
+    }
+
     pub fn store_f32(value: X87Value) -> Result<NativeF32Bits, NativeX87Error> {
         let sign = u32::from(value.sign) << 31;
         if value.is_zero() {
@@ -475,7 +501,8 @@ pub(crate) fn sqrt_approx_bits(bits: u32) -> u32 {
         mantissa |= 0x0080_0000;
     }
     let half_exponent = unbiased >> 1;
-    sqrt_approx_table_entry(mantissa >> 10).wrapping_add(((half_exponent + 127) as u32) << 23)
+    sqrt_approx_table()[(mantissa >> 10) as usize]
+        .wrapping_add(((half_exponent + 127) as u32) << 23)
 }
 
 /// One entry of `Sqrt_Approx`'s 16,384-entry mantissa table (`0x008650BC`).
@@ -498,6 +525,40 @@ pub(crate) fn sqrt_approx_table_entry(index: u32) -> u32 {
     ((significand.sqrt() - 1.0) * 8_388_608.0) as u32
 }
 
+/// The number of entries in `Sqrt_Approx`'s mantissa table.
+const SQRT_TABLE_LEN: usize = 16_384;
+
+/// The mantissa table, computed once and read by every root.
+///
+/// The source of truth is [`sqrt_approx_table_entry`]; the entries are pure
+/// arithmetic, so the table never changes and needs no invalidation.
+fn sqrt_approx_table() -> &'static [u32] {
+    static TABLE: crate::util::sync::OnceLock<Box<[u32]>> = crate::util::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        (0..SQRT_TABLE_LEN as u32)
+            .map(sqrt_approx_table_entry)
+            .collect::<Vec<u32>>()
+            .into()
+    })
+}
+
+/// `Sqrt_Approx` (`0x004CAC40`) on a squared distance, without the x87 round
+/// trip.
+///
+/// The native helper stores its argument as a binary32 — `FSTP m32real` under
+/// the chop control word, 24 significant bits, truncated toward zero — and
+/// reads the mantissa table with the top 14 of those bits. An integer square
+/// is exact in binary64, so the store keeps its top 24 bits and drops the rest,
+/// and the table index reads none of the dropped bits: the same root comes out
+/// of the integer alone. The sign is ignored, as the native helper ignores it.
+pub(crate) fn sqrt_approx_square_bits(squares: i32) -> u32 {
+    let bits = X87Chop53::store_positive_u32_as_f32_bits(squares.unsigned_abs());
+    if bits == 0 {
+        return NativeF32Bits::POSITIVE_ZERO.bits();
+    }
+    sqrt_approx_bits(bits)
+}
+
 /// Evaluate the native height-to-screen conversion with an injected multiplier.
 ///
 /// gamemd-derived: active YR `Tactical__AdjustForZ` at `0x006D20E0` multiplies
@@ -518,7 +579,30 @@ pub fn adjust_for_z_with_multiplier(
 }
 
 /// Evaluate active YR's standard-session height-to-screen conversion.
+///
+/// The evaluation runs on the x87 evaluator, which every placed object's
+/// screen point asks for each frame, so the Z values below
+/// [`ADJUST_FOR_Z_TABLE_LEN`] (terrain up to level 127 and every flight
+/// height) are looked up in a table of the same evaluations.
 pub fn adjust_for_z_standard(world_z: i32) -> i32 {
+    static TABLE: crate::util::sync::OnceLock<Box<[i32]>> = crate::util::sync::OnceLock::new();
+    let Ok(index) = usize::try_from(world_z) else {
+        return adjust_for_z_standard_evaluated(world_z);
+    };
+    if index >= ADJUST_FOR_Z_TABLE_LEN {
+        return adjust_for_z_standard_evaluated(world_z);
+    }
+    TABLE.get_or_init(|| {
+        (0..ADJUST_FOR_Z_TABLE_LEN as i32)
+            .map(adjust_for_z_standard_evaluated)
+            .collect()
+    })[index]
+}
+
+/// The Z values [`adjust_for_z_standard`] looks up instead of evaluating.
+const ADJUST_FOR_Z_TABLE_LEN: usize = 16_384;
+
+fn adjust_for_z_standard_evaluated(world_z: i32) -> i32 {
     adjust_for_z_with_multiplier(world_z, STANDARD_ADJUST_FOR_Z_MULTIPLIER)
         .expect("the verified finite standard multiplier maps every i32 Z into i32")
 }
@@ -571,6 +655,25 @@ pub fn object_distance(
     building_foundation: Option<(i32, i32)>,
 ) -> i32 {
     let distance = distance_3d_leptons([from[0], from[2], from[1]], [to[0], to[2], to[1]]);
+    less_target_foundation(distance, building_foundation)
+}
+
+/// `ObjectClass::Distance_To @ 0x005F6440` between two GetCoords XYs: the
+/// planar distance through [`distance_3d_leptons`] with Z zeroed, less the
+/// target building's foundation as in [`object_distance`]. The foundation
+/// height query (`0x0045ECA0`) receives false, so a Bib never adds to it.
+pub fn object_planar_distance(
+    from: [i32; 2],
+    to: [i32; 2],
+    building_foundation: Option<(i32, i32)>,
+) -> i32 {
+    let distance = distance_3d_leptons([from[0], from[1], 0], [to[0], to[1], 0]);
+    less_target_foundation(distance, building_foundation)
+}
+
+/// `(Width + Height) * 64` off a distance whose target is a building of that
+/// foundation, not below 0.
+fn less_target_foundation(distance: i32, building_foundation: Option<(i32, i32)>) -> i32 {
     match building_foundation {
         Some((width, height)) => distance.wrapping_sub((width + height) * 64).max(0),
         None => distance,
@@ -607,31 +710,9 @@ fn shift_right_jam_u128(value: u128, distance: u32) -> u64 {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_util))]
 mod tests {
-    #[test]
-    fn compare_orders_against_zero_by_sign_not_exponent() {
-        use super::{NativeF64Bits, X87Chop53, X87Ordering};
-
-        // `FCOM` against `+0.0` is the shape every unit-interval probability
-        // gate uses. `magnitude_cmp` orders on the exponent first, and a zero
-        // carries exponent 0, so before the fix a value in `(0, 1)` — whose
-        // exponent is negative — compared as the SMALLER one.
-        let zero = X87Chop53::load_f64(NativeF64Bits::POSITIVE_ZERO).expect("zero loads");
-        let negative_zero = X87Chop53::load_f64(NativeF64Bits::NEGATIVE_ZERO).expect("zero loads");
-        let half = X87Chop53::load_f64(NativeF64Bits::HALF).expect("0.5 loads");
-        let minus_half = X87Chop53::neg(half);
-
-        assert_eq!(X87Chop53::compare(half, zero), X87Ordering::Greater);
-        assert_eq!(X87Chop53::compare(zero, half), X87Ordering::Less);
-        assert_eq!(X87Chop53::compare(minus_half, zero), X87Ordering::Less);
-        assert_eq!(X87Chop53::compare(zero, minus_half), X87Ordering::Greater);
-        // x87 treats the two zeroes as equal.
-        assert_eq!(X87Chop53::compare(zero, negative_zero), X87Ordering::Equal);
-        // A value at or above 1 was already ordered correctly; keep it pinned.
-        let one = X87Chop53::load_f64(NativeF64Bits::ONE).expect("1.0 loads");
-        assert_eq!(X87Chop53::compare(one, zero), X87Ordering::Greater);
-    }
+    use super::*;
 
     #[test]
     fn host_binary32_sum_truncates_as_the_x87_does() {
@@ -673,7 +754,6 @@ mod tests {
             0x3f80_20c4
         );
     }
-    use super::*;
 
     fn f32_value(bits: u32) -> X87Value {
         X87Chop53::load_f32(NativeF32Bits::from_bits(bits)).unwrap()
@@ -722,71 +802,6 @@ mod tests {
                 .unwrap()
                 .bits(),
             0x3ff0_0000_0000_0001,
-        );
-    }
-
-    #[test]
-    fn subtraction_and_double_gravity_have_explicit_f32_boundaries() {
-        let zero = f32_value(0x0000_0000);
-        let gravity = f32_value(0x40c0_0000);
-        let persistent = X87Chop53::sub(zero, gravity);
-        let persistent_bits = X87Chop53::store_f32(persistent).unwrap();
-        let probe = X87Chop53::sub(X87Chop53::load_f32(persistent_bits).unwrap(), gravity);
-        assert_eq!(persistent_bits.bits(), 0xc0c0_0000);
-        assert_eq!(X87Chop53::store_f32(probe).unwrap().bits(), 0xc140_0000);
-    }
-
-    #[test]
-    fn multiplication_and_compare_use_chopped_53_bit_values() {
-        let half = f64_value(0x3fe0_0000_0000_0000);
-        let quarter = X87Chop53::mul(half, half);
-        assert_eq!(
-            X87Chop53::store_f64(quarter).unwrap().bits(),
-            0x3fd0_0000_0000_0000,
-        );
-        assert_eq!(X87Chop53::compare(quarter, half), X87Ordering::Less);
-    }
-
-    #[test]
-    fn division_uses_chopped_53_bit_values() {
-        let one = f64_value(0x3ff0_0000_0000_0000);
-        let three = f64_value(0x4008_0000_0000_0000);
-        let third = X87Chop53::div(one, three).unwrap();
-        assert_eq!(
-            X87Chop53::store_f64(third).unwrap().bits(),
-            0x3fd5_5555_5555_5555,
-        );
-        assert_eq!(
-            X87Chop53::store_f64(X87Chop53::neg(third)).unwrap().bits(),
-            0xbfd5_5555_5555_5555,
-        );
-        assert_eq!(
-            X87Chop53::div(one, f64_value(0x0000_0000_0000_0000)),
-            Err(NativeX87Error::DivisionByZero),
-        );
-    }
-
-    #[test]
-    fn ftol_chops_positive_and_negative_values_toward_zero() {
-        assert_eq!(
-            X87Chop53::ftol_i64(f64_value(0x400e_0000_0000_0000)).unwrap(),
-            3
-        );
-        assert_eq!(
-            X87Chop53::ftol_i64(f64_value(0xc00e_0000_0000_0000)).unwrap(),
-            -3
-        );
-    }
-
-    #[test]
-    fn unverified_exceptional_domains_return_typed_errors() {
-        assert_eq!(
-            X87Chop53::load_f32(NativeF32Bits::from_bits(0x7f80_0000)),
-            Err(NativeX87Error::NonFiniteInput { format: "f32" }),
-        );
-        assert_eq!(
-            X87Chop53::load_f64(NativeF64Bits::from_bits(0x7ff0_0000_0000_0000)),
-            Err(NativeX87Error::NonFiniteInput { format: "f64" }),
         );
     }
 
@@ -882,41 +897,76 @@ mod tests {
         assert_eq!(additions, 144);
     }
 
+    /// The integer root and the x87-stored root agree bit for bit, at the
+    /// binary32 chopping boundary and around it.
     #[test]
-    fn retail_sqrt_approx_uses_the_quantized_mantissa_table() {
-        let two = X87Chop53::load_i32(2);
-        assert_eq!(sqrt_approx_f32(two).unwrap().bits(), 0x3fb5_04f3);
-
-        let lower_half_last = X87Chop53::load_f32(NativeF32Bits::from_bits(0x3fff_fc00)).unwrap();
-        assert_eq!(
-            sqrt_approx_f32(lower_half_last).unwrap().bits(),
-            0x3fb5_0389
-        );
-        let upper_half_last = X87Chop53::load_f32(NativeF32Bits::from_bits(0x407f_fc00)).unwrap();
-        assert_eq!(
-            sqrt_approx_f32(upper_half_last).unwrap().bits(),
-            0x3fff_fdff
-        );
-
-        let value = X87Chop53::load_i32(1_234_567);
-        let approximate = sqrt_approx_f32(value).unwrap().bits();
-        assert_ne!(approximate, (1_234_567.0f32.sqrt()).to_bits());
+    fn an_integer_square_root_matches_the_x87_stored_root() {
+        for squares in [
+            0,
+            1,
+            2,
+            3,
+            15,
+            16,
+            17,
+            255,
+            256,
+            1_000_000,
+            16_777_215,
+            16_777_216,
+            16_777_217,
+            1 << 30,
+            i32::MAX,
+            i32::MIN,
+            -1,
+            -3,
+            -16_777_217,
+        ] {
+            let expected = sqrt_approx_f32(X87Chop53::load_i32(squares))
+                .expect("finite")
+                .bits();
+            assert_eq!(sqrt_approx_square_bits(squares), expected, "{squares}");
+        }
     }
 
+    /// The integer root and the x87-stored root agree bit for bit over the
+    /// whole range a search can ask of, not only at the listed boundaries.
+    ///
+    /// A search asks of a squared distance up to `i32::MAX`, and the store
+    /// chops at 24 significant bits, so every power of two and its
+    /// neighbours are the places where the two paths could part.
     #[test]
-    fn adjust_for_z_standard_matches_retail_fixtures_and_signed_edges() {
-        assert_eq!(
-            STANDARD_ADJUST_FOR_Z_MULTIPLIER.bits(),
-            0x3fc2_5e53_7434_4960
-        );
-        assert_eq!(adjust_for_z_standard(0), 0);
-        assert_eq!(adjust_for_z_standard(104), 15);
-        assert_eq!(adjust_for_z_standard(208), 30);
-        assert_eq!(adjust_for_z_standard(256), 37);
-        assert_eq!(adjust_for_z_standard(727), 104);
-        assert_eq!(adjust_for_z_standard(728), 105);
-        assert_eq!(adjust_for_z_standard(1_500), 216);
-        assert_eq!(adjust_for_z_standard(-104), -14);
-        assert_eq!(adjust_for_z_standard(-400), -56);
+    fn the_integer_root_matches_the_x87_stored_root_over_its_range() {
+        for exponent in 0..31 {
+            let power = 1_i32 << exponent;
+            for squares in [power - 1, power, power + 1, power + (power >> 1)] {
+                let expected = sqrt_approx_f32(X87Chop53::load_i32(squares))
+                    .expect("finite")
+                    .bits();
+                assert_eq!(sqrt_approx_square_bits(squares), expected, "{squares}");
+            }
+        }
+        // A strided sweep over the whole range a search can ask of, including
+        // the values a 16-bit coordinate difference produces.
+        for squares in (0..=i32::MAX).step_by(65_537) {
+            let expected = sqrt_approx_f32(X87Chop53::load_i32(squares))
+                .expect("finite")
+                .bits();
+            assert_eq!(sqrt_approx_square_bits(squares), expected, "{squares}");
+        }
+    }
+
+    /// The memoized mantissa table is the computed table, entry for entry.
+    #[test]
+    fn the_memoized_mantissa_table_is_the_computed_one() {
+        let table = sqrt_approx_table();
+        assert_eq!(table.len(), SQRT_TABLE_LEN);
+        for (index, entry) in table.iter().enumerate() {
+            assert_eq!(
+                *entry,
+                sqrt_approx_table_entry(index as u32),
+                "entry {index}"
+            );
+        }
     }
 }

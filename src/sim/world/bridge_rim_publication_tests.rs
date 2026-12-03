@@ -4,6 +4,22 @@
 use super::*;
 use crate::map::bridge_facts::BridgeCellFacts;
 use crate::map::bridge_rim_tiles::HighBridgeRimTiles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::cell_trigger_tag_for_test;
+use crate::sim::trigger_runtime::classify_map_triggers;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::clear_tag_dispatch_trace_for_test;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::tag_dispatch_trace_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::trigger_local_is_set_for_test;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 fn stock_world(rules: &RuleSet, input: &Value) -> Simulation {
@@ -76,31 +92,51 @@ fn stock_world(rules: &RuleSet, input: &Value) -> Simulation {
     let size: (i32, i32) = serde_json::from_value(input["size"].clone()).unwrap();
     let state = BridgeRuntimeState::from_resolved_terrain_with_map_size(&terrain, true, 1, size);
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     // Map load installs the same Size, with its LocalSize, beside the bridges.
     let local: [u32; 4] = serde_json::from_value(input["local_size"].clone()).unwrap();
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: input["theater"].as_str().unwrap().to_owned(),
-        fill: "Clear".to_owned(),
-        level: 0,
-        width: size.0 as u32,
-        height: size.1 as u32,
-        local_left: local[0],
-        local_top: local[1],
-        local_width: local[2],
-        local_height: local[3],
-    });
-    sim.install_resolved_terrain_for_new_map(terrain);
-    sim.bridge_state = Some(state);
-    sim.overlay_grid = Some(grid);
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: input["theater"].as_str().unwrap().to_owned(),
+            fill: "Clear".to_owned(),
+            level: 0,
+            width: size.0 as u32,
+            height: size.1 as u32,
+            local_left: local[0],
+            local_top: local[1],
+            local_width: local[2],
+            local_height: local[3],
+        },
+    );
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        terrain,
+    );
+    *sim.map.bridge_state = Some(state);
+    *sim.map.overlay_grid = Some(grid);
     sim
 }
 
 fn snapshot(sim: &Simulation, coord: (u16, u16)) -> Value {
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let cell = terrain.cell(coord.0, coord.1).unwrap();
-    let live = sim.overlay_grid.as_ref().unwrap().cell(coord.0, coord.1);
+    let live = sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .unwrap()
+        .cell(coord.0, coord.1);
     json!({"coord": coord, "flags": cell.bridge_facts.raw_flags,
         "state": live.overlay_data,
         "overlay": live.overlay_id.map_or(-1, i32::from),
@@ -134,7 +170,8 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
             damage.impact_z_leptons = 416
                 + 104
                     * i32::from(
-                        sim.resolved_terrain
+                        sim.map
+                            .resolved_terrain
                             .as_ref()
                             .unwrap()
                             .cell(coord.0, coord.1)
@@ -142,13 +179,7 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
                             .level,
                     );
             sim.dirty_cells.clear_radar_for_test();
-            let collapsed = apply_bridge_damage_events_with_overlay_registry(
-                &mut sim,
-                &rules,
-                &[damage],
-                None,
-                crate::sim::world::FrameEffects::default(),
-            );
+            let collapsed = apply_bridge_damage_events(&mut sim, &rules, &[damage]);
             let calls = hit["calls"].as_array().unwrap();
             assert_eq!(
                 collapsed,
@@ -188,13 +219,14 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
                 let coord: (u16, u16) =
                     serde_json::from_value(change["after"]["coord"].clone()).unwrap();
                 let terrain = sim
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(coord.0, coord.1)
                     .unwrap();
                 assert_eq!(
-                    *sim.dynamic_terrain_cells.get(&coord).unwrap(),
+                    *sim.map.dynamic_terrain_cells.get(&coord).unwrap(),
                     DynamicTerrainCellState::capture(terrain)
                 );
                 if change["before"]["flags"].as_u64().unwrap() & 0x100 != 0
@@ -209,7 +241,8 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
                             .bridge_walkable
                     );
                     assert!(
-                        !sim.resolved_terrain
+                        !sim.map
+                            .resolved_terrain
                             .as_ref()
                             .unwrap()
                             .cell(coord.0, coord.1)
@@ -231,7 +264,7 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
     .unwrap();
     let rules = rules();
     let mut sim = stock_world(&rules, &input);
-    let pristine = sim.resolved_terrain.as_ref().unwrap().clone();
+    let pristine = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let victim = sim
         .construct_object_limbo_at_height(
             "MTNK",
@@ -241,7 +274,7 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     // Supply the intended ground victim before the existing Reveal clamps Z.
@@ -264,20 +297,15 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
         damage.impact_z_leptons = 416
             + 104
                 * i32::from(
-                    sim.resolved_terrain
+                    sim.map
+                        .resolved_terrain
                         .as_ref()
                         .unwrap()
                         .cell(coord.0, coord.1)
                         .unwrap()
                         .level,
                 );
-        apply_bridge_damage_events_with_overlay_registry(
-            &mut sim,
-            &rules,
-            &[damage],
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
+        apply_bridge_damage_events(&mut sim, &rules, &[damage]);
         let alive = sim
             .substrate
             .entities
@@ -294,7 +322,18 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
         .unwrap()
         .sim;
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(pristine, Default::default(), &rules);
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
+        pristine,
+        Default::default(),
+        &rules,
+    );
     restored
         .restore_map_authority_after_snapshot_load(
             &rules,
@@ -315,6 +354,7 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
             );
             assert!(
                 !restored
+                    .map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -325,9 +365,13 @@ fn bridge_rim_middle_section_fallout_and_restored_navigation() {
             );
         }
     }
-    assert_eq!(sim.dynamic_terrain_cells, restored.dynamic_terrain_cells);
+    assert_eq!(
+        *sim.map.dynamic_terrain_cells,
+        *restored.map.dynamic_terrain_cells
+    );
     assert!(
         restored
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -370,14 +414,30 @@ fn install_event31_cell_tags(sim: &mut Simulation, rules: &RuleSet, tags: &[(u16
         .as_bytes(),
     )
     .unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
+        None,
     );
-    sim.install_authored_cell_trigger_tags(&map);
-    sim.classify_map_triggers(rules);
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.map.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &map,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        rules,
+    );
 }
 
 /// Apply one native rim hit and return the event31 Tag indices raised.
@@ -386,22 +446,17 @@ fn rim_hit_raises(sim: &mut Simulation, rules: &RuleSet, coord: (u16, u16)) -> V
     damage.impact_z_leptons = 416
         + 104
             * i32::from(
-                sim.resolved_terrain
+                sim.map
+                    .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(coord.0, coord.1)
                     .unwrap()
                     .level,
             );
-    sim.clear_tag_dispatch_trace_for_test();
-    apply_bridge_damage_events_with_overlay_registry(
-        sim,
-        rules,
-        &[damage],
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
-    sim.tag_dispatch_trace_for_test()
+    clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
+    apply_bridge_damage_events(sim, rules, &[damage]);
+    tag_dispatch_trace_for_test(&sim.trigger_runtime)
         .iter()
         .filter(|(_, kind)| *kind == 31)
         .map(|&(tag, _)| tag)
@@ -455,11 +510,12 @@ fn bridge_rim_collapse_raises_event31_on_each_tagged_span_cell() {
     );
     let tag_at = |sim: &Simulation, cell| {
         let identity = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .native_cell_identity(cell);
-        sim.cell_trigger_tag_for_test(identity).unwrap()
+        cell_trigger_tag_for_test(&sim.trigger_runtime, identity).unwrap()
     };
     let expected = [tag_at(&sim, (112, 140)), tag_at(&sim, (110, 150))];
     for (hit, raised, locals) in [(0, &[][..], &[][..]), (1, &expected[..], &[9, 11][..])] {
@@ -467,7 +523,7 @@ fn bridge_rim_collapse_raises_event31_on_each_tagged_span_cell() {
         assert_eq!(rim_hit_raises(&mut sim, &rules, coord), raised, "hit{hit}");
         for local in [9, 10, 11] {
             assert_eq!(
-                sim.trigger_local_is_set_for_test(local),
+                trigger_local_is_set_for_test(&sim.trigger_runtime, local),
                 locals.contains(&local),
                 "hit{hit} local{local}"
             );

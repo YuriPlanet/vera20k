@@ -1,152 +1,562 @@
 //! Original4545D0/4547C0/4549B0: retained Building slots and common Anim pause.
 //! Native comparisons: tools/spatial_oracle/building_slot_power*.json.
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::{art_data::BuildingAnimPowerFlags, ruleset::RuleSet};
+use crate::sim::building_art::building_anim_delayed_fire;
+use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::building_power_outage;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::{building_art::requested_damage_state, world::Simulation};
 
-impl Simulation {
-    pub(crate) fn building_anim_power_flags(
-        &self,
-        id: u64,
-        slot: u8,
-        rules: &RuleSet,
-    ) -> BuildingAnimPowerFlags {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Default::default();
-        };
-        let name = self.interner.resolve(entity.type_ref());
-        rules
-            .object(name)
-            .and_then(|object| rules.art().resolve_metadata_entry(name, &object.image))
-            .map_or_else(Default::default, |entry| {
-                entry.building_anim_power[usize::from(slot)]
-            })
-    }
+pub(crate) fn building_anim_power_flags(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    slot: u8,
+    rules: &RuleSet,
+) -> BuildingAnimPowerFlags {
+    let Some(entity) = entities.get(id) else {
+        return Default::default();
+    };
+    let name = interner.resolve(entity.type_ref());
+    rules
+        .object(name)
+        .and_then(|object| rules.art().resolve_metadata_entry(name, &object.image))
+        .map_or_else(Default::default, |entry| {
+            entry.building_anim_power[usize::from(slot)]
+        })
+}
 
-    fn create_power_slot(&mut self, id: u64, slot: u8, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let damaged = requested_damage_state(
-            entity.health,
-            object.strength,
-            rules.general.condition_yellow,
+fn create_power_slot(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    slot: u8,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let damaged = requested_damage_state(
+        entity.health,
+        object.strength,
+        rules.general.condition_yellow,
+    );
+    set_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        slot,
+        damaged,
+        false,
+        0,
+        rules,
+    );
+}
+
+/// Restore4545D0 clears SuperLowPower20 before ascending visits. Loss4547C0
+/// uses Powered/Light/Effect precedence and marks replay before scalar delete.
+pub(crate) fn apply_building_anim_power(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    restoring: bool,
+    rules: &RuleSet,
+) {
+    if restoring {
+        clear_building_anim_slot(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
+            id,
+            20,
         );
-        self.set_building_anim_slot(id, slot, damaged, false, 0, rules);
     }
-
-    /// Restore4545D0 clears SuperLowPower20 before ascending visits. Loss4547C0
-    /// uses Powered/Light/Effect precedence and marks replay before scalar delete.
-    pub(crate) fn apply_building_anim_power(&mut self, id: u64, restoring: bool, rules: &RuleSet) {
-        if restoring {
-            self.clear_building_anim_slot(id, 20);
-        }
-        for slot in 0..21u8 {
-            let flags = self.building_anim_power_flags(id, slot, rules);
-            let Some(entity) = self.substrate.entities.get(id) else {
-                return;
-            };
-            let anim = entity.building_art.anim_slots[usize::from(slot)];
-            let placed = entity.building_art.actually_placed;
-            let replay = entity.building_art.anim_effect_replay[usize::from(slot)];
-            if flags.powered {
-                if let Some(anim) = anim.and_then(|anim| self.substrate.anims.get_mut(anim)) {
-                    if restoring {
-                        anim.resume();
-                    } else {
-                        anim.pause();
-                    }
-                }
-            } else if flags.powered_light {
+    for slot in 0..21u8 {
+        let flags = building_anim_power_flags(&substrate.entities, &*interner, id, slot, rules);
+        let Some(entity) = substrate.entities.get(id) else {
+            return;
+        };
+        let anim = entity.building_art.anim_slots[usize::from(slot)];
+        let placed = entity.building_art.actually_placed;
+        let replay = entity.building_art.anim_effect_replay[usize::from(slot)];
+        if flags.powered {
+            if let Some(anim) = anim.and_then(|anim| substrate.anims.get_mut(anim)) {
                 if restoring {
-                    if anim.is_none()
-                        && placed
-                        && !(slot == 10 && self.building_anim_delayed_fire(id, rules))
-                    {
-                        self.create_power_slot(id, slot, rules);
-                    }
-                } else if anim.is_some() {
-                    self.clear_building_anim_slot(id, slot);
-                    if slot == 10
-                        && self.building_anim_delayed_fire(id, rules)
-                        && self.building_anim_power_flags(id, 3, rules).powered
-                    {
-                        self.create_power_slot(id, 3, rules);
-                    }
-                }
-            } else if flags.powered_effect {
-                if restoring && replay {
-                    self.substrate
-                        .entities
-                        .get_mut(id)
-                        .unwrap()
-                        .building_art
-                        .anim_effect_replay[usize::from(slot)] = false;
-                    self.create_power_slot(id, slot, rules);
-                } else if !restoring && anim.is_some() {
-                    self.substrate
-                        .entities
-                        .get_mut(id)
-                        .unwrap()
-                        .building_art
-                        .anim_effect_replay[usize::from(slot)] = true;
-                    self.clear_building_anim_slot(id, slot);
-                    if slot == 16 {
-                        self.create_power_slot(id, 20, rules);
-                    }
+                    anim.resume();
+                } else {
+                    anim.pause();
                 }
             }
-        }
-    }
-
-    ///4549B0 slot tail, after the gap publication. Ordinary low power and the
-    ///PoweredSpecial House outage are distinct conditions in the original.
-    pub(crate) fn update_building_anim_power(
-        &mut self,
-        id: u64,
-        operational: bool,
-        rules: &RuleSet,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if object.powered && crate::sim::power_system::native_building_power_drain(object.power) > 0
-        {
-            self.apply_building_anim_power(id, operational, rules);
-        }
-        if !object.powered_special {
-            return;
-        }
-        if operational {
-            self.clear_building_anim_slot(id, 19);
-            for slot in 0..21u8 {
-                if self
-                    .building_anim_power_flags(id, slot, rules)
-                    .powered_special
+        } else if flags.powered_light {
+            if restoring {
+                if anim.is_none()
+                    && placed
+                    && !(slot == 10
+                        && building_anim_delayed_fire(&substrate.entities, &*interner, id, rules))
                 {
-                    self.create_power_slot(id, slot, rules);
+                    create_power_slot(
+                        object_placement_scope_depth,
+                        substrate,
+                        interner,
+                        building_upgrade_art_names,
+                        terrain_objects,
+                        ore_growth_config,
+                        ore_growth_state,
+                        session,
+                        rng,
+                        native_unique_ids_slot,
+                        fog,
+                        lifecycle_test_events,
+                        sounds,
+                        projectiles,
+                        waves,
+                        expiry_listeners,
+                        resolved_terrain,
+                        shared_cell_dummy,
+                        overlay_grid,
+                        smudge_grid_slot,
+                        dirty_cells,
+                        power_states,
+                        alpha_shapes,
+                        id,
+                        slot,
+                        rules,
+                    );
+                }
+            } else if anim.is_some() {
+                clear_building_anim_slot(
+                    &mut *substrate,
+                    &mut *terrain_objects,
+                    &mut *fog,
+                    &mut *sounds,
+                    &mut *projectiles,
+                    &mut *waves,
+                    &mut *expiry_listeners,
+                    smudge_grid_slot.as_ref(),
+                    &mut *alpha_shapes,
+                    id,
+                    slot,
+                );
+                if slot == 10
+                    && building_anim_delayed_fire(&substrate.entities, &*interner, id, rules)
+                    && building_anim_power_flags(&substrate.entities, &*interner, id, 3, rules)
+                        .powered
+                {
+                    create_power_slot(
+                        object_placement_scope_depth,
+                        substrate,
+                        interner,
+                        building_upgrade_art_names,
+                        terrain_objects,
+                        ore_growth_config,
+                        ore_growth_state,
+                        session,
+                        rng,
+                        native_unique_ids_slot,
+                        fog,
+                        lifecycle_test_events,
+                        sounds,
+                        projectiles,
+                        waves,
+                        expiry_listeners,
+                        resolved_terrain,
+                        shared_cell_dummy,
+                        overlay_grid,
+                        smudge_grid_slot,
+                        dirty_cells,
+                        power_states,
+                        alpha_shapes,
+                        id,
+                        3,
+                        rules,
+                    );
                 }
             }
-        } else if self.building_power_outage(id) {
-            self.create_power_slot(id, 19, rules);
-            for slot in 0..21u8 {
-                if self
-                    .building_anim_power_flags(id, slot, rules)
-                    .powered_special
-                {
-                    self.clear_building_anim_slot(id, slot);
+        } else if flags.powered_effect {
+            if restoring && replay {
+                substrate
+                    .entities
+                    .get_mut(id)
+                    .unwrap()
+                    .building_art
+                    .anim_effect_replay[usize::from(slot)] = false;
+                create_power_slot(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    building_upgrade_art_names,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    fog,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    expiry_listeners,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    power_states,
+                    alpha_shapes,
+                    id,
+                    slot,
+                    rules,
+                );
+            } else if !restoring && anim.is_some() {
+                substrate
+                    .entities
+                    .get_mut(id)
+                    .unwrap()
+                    .building_art
+                    .anim_effect_replay[usize::from(slot)] = true;
+                clear_building_anim_slot(
+                    &mut *substrate,
+                    &mut *terrain_objects,
+                    &mut *fog,
+                    &mut *sounds,
+                    &mut *projectiles,
+                    &mut *waves,
+                    &mut *expiry_listeners,
+                    smudge_grid_slot.as_ref(),
+                    &mut *alpha_shapes,
+                    id,
+                    slot,
+                );
+                if slot == 16 {
+                    create_power_slot(
+                        object_placement_scope_depth,
+                        substrate,
+                        interner,
+                        building_upgrade_art_names,
+                        terrain_objects,
+                        ore_growth_config,
+                        ore_growth_state,
+                        session,
+                        rng,
+                        native_unique_ids_slot,
+                        fog,
+                        lifecycle_test_events,
+                        sounds,
+                        projectiles,
+                        waves,
+                        expiry_listeners,
+                        resolved_terrain,
+                        shared_cell_dummy,
+                        overlay_grid,
+                        smudge_grid_slot,
+                        dirty_cells,
+                        power_states,
+                        alpha_shapes,
+                        id,
+                        20,
+                        rules,
+                    );
                 }
             }
         }
     }
 }
 
-#[cfg(test)]
+impl Simulation {
+    /// The building anim power policy's `Powered=` test (`0x004467D0`,
+    /// `0x00451A54`, `0x00454BF7`). Ares 3.0 BuildingClass_Place_NeedsEngineer
+    /// 100143C0 (hook `0x004467D6`), _PlayAnim_NeedsEngineer 10014400
+    /// (`0x00451A54`) and _UpdatePowered_NeedsEngineer 100145F0
+    /// (`0x00454BF7`) also count a `NeedsEngineer=` building no engineer has
+    /// entered (`+0x6CC`).
+    pub(crate) fn anim_power_policy(
+        object: &crate::rules::object_type::ObjectType,
+        entity: &crate::sim::game_entity::GameEntity,
+        rules: &RuleSet,
+    ) -> bool {
+        if rules.ares_form()
+            && object.needs_engineer
+            && !entity.building.building_has_engineer.is_set()
+        {
+            return true;
+        }
+        object.powered
+    }
+}
+
+///4549B0 slot tail, after the gap publication. Ordinary low power and the
+///PoweredSpecial House outage are distinct conditions in the original.
+pub(crate) fn update_building_anim_power(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    operational: bool,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if crate::sim::world::Simulation::anim_power_policy(object, entity, rules)
+        && object.power_drain() > 0
+    {
+        apply_building_anim_power(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            operational,
+            rules,
+        );
+    }
+    if !object.powered_special {
+        return;
+    }
+    if operational {
+        clear_building_anim_slot(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
+            id,
+            19,
+        );
+        for slot in 0..21u8 {
+            if building_anim_power_flags(&substrate.entities, &*interner, id, slot, rules)
+                .powered_special
+            {
+                create_power_slot(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    building_upgrade_art_names,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    fog,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    expiry_listeners,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    power_states,
+                    alpha_shapes,
+                    id,
+                    slot,
+                    rules,
+                );
+            }
+        }
+    } else if building_power_outage(
+        &substrate.entities,
+        power_states,
+        session.binary_frame(),
+        id,
+    ) {
+        create_power_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            19,
+            rules,
+        );
+        for slot in 0..21u8 {
+            if building_anim_power_flags(&substrate.entities, &*interner, id, slot, rules)
+                .powered_special
+            {
+                clear_building_anim_slot(
+                    &mut *substrate,
+                    &mut *terrain_objects,
+                    &mut *fog,
+                    &mut *sounds,
+                    &mut *projectiles,
+                    &mut *waves,
+                    &mut *expiry_listeners,
+                    smudge_grid_slot.as_ref(),
+                    &mut *alpha_shapes,
+                    id,
+                    slot,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_a_b))]
 mod tests {
     use super::*;
     use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
@@ -189,7 +599,7 @@ mod tests {
         let ini = IniFile::from_str(&text);
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str(&format!(
-                "[BuildingTypes]\n0=B\n[B]\nStrength={strength}\nUpgrades=3\n{extra}\n[Animations]\n0=N\n1=D\n"
+                "[BuildingTypes]\n0=B\n[B]\nStrength={strength}\nUpgrades=3\nTurretAnim=N\nTurretAnimDamaged=D\n{extra}\n[Animations]\n0=N\n1=D\n"
             )),
             &ini,
         )
@@ -299,8 +709,38 @@ mod tests {
                 .building_art
                 .damage_state_active = damaged;
             let old = i.occupied.then(|| {
-                sim.set_building_anim_slot(id, i.slot, damaged, false, 0, rules)
-                    .unwrap()
+                crate::sim::building_art::set_building_anim_slot(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.map.resolved_terrain,
+                    &sim.map.shared_cell_dummy,
+                    &mut sim.map.overlay_grid,
+                    &mut sim.map.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    id,
+                    i.slot,
+                    damaged,
+                    false,
+                    0,
+                    rules,
+                )
+                .unwrap()
             });
             if let Some(old) = old {
                 sim.substrate
@@ -313,7 +753,34 @@ mod tests {
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.building_art.actually_placed = i.placed;
             entity.building_art.anim_effect_replay[usize::from(i.slot)] = i.replay;
-            sim.apply_building_anim_power(id, i.restoring, rules);
+            apply_building_anim_power(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                i.restoring,
+                rules,
+            );
             let entity = sim.entities().get(id).unwrap();
             assert_eq!(
                 entity
@@ -377,6 +844,25 @@ mod tests {
         }
     }
 
+    /// Ares 100143C0 (hook 0x4467D6): an unpowered-type `NeedsEngineer=`
+    /// building opens with its powered anims paused until an engineer
+    /// enters; stock leaves them running.
+    #[test]
+    fn needs_engineer_opening_pauses_until_engineered() {
+        let rules = rules(100, "NeedsEngineer=yes");
+        let (mut sim, id) = building(100);
+        sim.grand_opening(
+            id,
+            false,
+            true,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let anim = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
+        assert_eq!(sim.anim(anim).unwrap().runtime().paused, rules.ares_form());
+    }
+
     #[test]
     fn operational_edge_pauses_real_animation_without_stopping_its_timer() {
         let rules = rules(100, "Powered=yes\nPower=-10");
@@ -388,18 +874,18 @@ mod tests {
             true,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let anim = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
         assert!(
             sim.anim(anim).unwrap().runtime().paused,
             "4467D0 initial pause"
         );
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             id,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(!sim.anim(anim).unwrap().runtime().paused);
         sim.substrate
@@ -420,18 +906,19 @@ mod tests {
             .or_default()
             .set_total_drain_for_test(100);
         sim.session.set_binary_frame_for_test(20);
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             id,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         sim.visit_anim(
             anim,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
-        );
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
         assert_eq!(sim.anim(anim).unwrap().runtime().current_frame, 0);
         assert_eq!(
             sim.anim(anim).unwrap().runtime().frame_timer.start_frame(),
@@ -441,18 +928,19 @@ mod tests {
             .get_mut(&owner)
             .unwrap()
             .set_total_output_for_test(100);
-        sim.visit_building_operational(
+        sim.visit_building_operational_for_test(
             id,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         sim.visit_anim(
             anim,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
-        );
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
         assert_eq!(sim.anim(anim).unwrap().runtime().current_frame, 1);
         assert_eq!(
             sim.anim(anim).unwrap().runtime().frame_timer.start_frame(),
@@ -465,6 +953,7 @@ mod tests {
     /// 4547C0 pauses each Powered slot, 4545D0 resumes it. GAAIRC/AMRADR omit
     /// Powered (constructor 45E04B defaults false), unlike NARADR/NAPSIS.
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_building_animations_follow_house_power_loss_and_restore() {
         fn settle(sim: &mut Simulation, rules: &RuleSet) {
             for _ in 0..300 {
@@ -550,7 +1039,7 @@ mod tests {
                 .register(crate::sim::house_state::HouseState::new(
                     owner, 0, None, true, 10_000, 10,
                 ));
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             sim.resolve_rule_animation_lists(&rules);
             let plant = sim
@@ -583,7 +1072,33 @@ mod tests {
                 .unwrap()
                 .health
                 .set_for_test(rules.object(name).unwrap().strength / 4);
-            sim.refresh_building_damage_state(id, &rules);
+            crate::sim::building_art::refresh_building_damage_state(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                &rules,
+            );
             assert_motion(
                 &mut sim,
                 &rules,
@@ -607,7 +1122,33 @@ mod tests {
                 .unwrap()
                 .health
                 .set_for_test(rules.object(name).unwrap().strength);
-            sim.refresh_building_damage_state(id, &rules);
+            crate::sim::building_art::refresh_building_damage_state(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                &rules,
+            );
             assert_motion(
                 &mut sim,
                 &rules,
@@ -620,6 +1161,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn original_192_building_edges_keep_normal_and_special_outages_distinct() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/building_power_dispatch.json",
@@ -658,12 +1200,70 @@ mod tests {
                 .unwrap()
                 .building_art
                 .damage_state_active = damaged;
-            let old3 = sim
-                .set_building_anim_slot(id, 3, damaged, false, 0, &rules)
-                .unwrap();
-            let old10 = sim
-                .set_building_anim_slot(id, 10, damaged, false, 0, &rules)
-                .unwrap();
+            let old3 = crate::sim::building_art::set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                3,
+                damaged,
+                false,
+                0,
+                &rules,
+            )
+            .unwrap();
+            let old10 = crate::sim::building_art::set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                10,
+                damaged,
+                false,
+                0,
+                &rules,
+            )
+            .unwrap();
             sim.substrate
                 .anims
                 .get_mut(old3)
@@ -673,6 +1273,7 @@ mod tests {
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity.building_art.actually_placed = true;
             entity
+                .building
                 .building_last_operational
                 .set_for_test(i["old"].as_bool().unwrap());
             let owner = entity.owner();
@@ -688,15 +1289,15 @@ mod tests {
                 sim.session.binary_frame(),
                 i["outage"].as_u64().unwrap() as i32,
             );
-            sim.visit_building_operational(
+            sim.visit_building_operational_for_test(
                 id,
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
             let entity = sim.entities().get(id).unwrap();
             assert_eq!(
-                entity.building_last_operational.is_operational(),
+                entity.building.building_last_operational.is_operational(),
                 o["operational"].as_bool().unwrap(),
                 "sample row {index}"
             );

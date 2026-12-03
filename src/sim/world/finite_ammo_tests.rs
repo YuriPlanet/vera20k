@@ -4,12 +4,15 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 
 struct Scene(SimRuntime);
 
@@ -28,15 +31,13 @@ impl Scene {
         retail
             .rules
             .bind_effect_assets(&assets, theater.extension, "TEMPERATE");
-        let registry =
-            OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
         let rules = retail.rules;
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xa220);
         // The supplied clear map still owns its empty overlay cells and saved
         // wall-neighbor plane; full map-authority restore requires both.
-        sim.install_overlay_grid_for_load(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         for name in ["Americans", "Russians"] {
             let owner = sim.interner.get(name).unwrap();
             let house = sim.houses.get_mut(&owner).unwrap();
@@ -50,7 +51,7 @@ impl Scene {
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
         sim.session.game_options_mut_for_test().short_game = false;
-        sim.fog = crate::sim::vision::FogState::new(32, 32);
+        *sim.fog = crate::sim::vision::FogState::new(32, 32);
         for name in ["Americans", "Russians"] {
             sim.fog
                 .reveal_all_for_owner(sim.interner.get(name).unwrap());
@@ -58,11 +59,10 @@ impl Scene {
         let terrain_template = sim.resolved_terrain().cloned();
         let mut scene = Self(SimRuntime {
             simulation: sim,
-            resources: SimResources {
+            resources: std::sync::Arc::new(SimResources {
                 rules,
-                overlay_registry: registry,
                 terrain_template,
-            },
+            }),
         });
         scene.spawn("GAPOWR", "Americans", (4, 24));
         scene.spawn("NAPOWR", "Russians", (28, 28));
@@ -81,7 +81,7 @@ impl Scene {
                 cell.1,
                 0,
                 &self.0.resources.rules,
-                &self.0.resources.overlay_registry,
+                self.0.resources.rules.overlay_registry(),
             )
             .expect("retail constructor and ordinary Unlimbo")
     }
@@ -101,7 +101,7 @@ impl Scene {
         // Observe the actual serialized clock without depending on a new API:
         // the same test source compiles against the pre-fix production tree.
         let entity = serde_json::to_value(self.actor(id)).unwrap();
-        serde_json::from_value(entity["ammo_reload_timer"].clone())
+        serde_json::from_value(entity["seldom"]["ammo_reload_timer"].clone())
             .expect("authoritative saved reload clock")
     }
 
@@ -116,10 +116,18 @@ impl Scene {
     }
 
     fn frame(&mut self) -> SimFrameOutput {
-        let commands = self.0.simulation.take_due_commands();
+        let commands = take_due_commands(
+            &self.0.simulation.session,
+            &mut self.0.simulation.pending_commands,
+        );
         let output = self
             .0
-            .advance_frame(&commands, 33, TickLane::Ordinary, FrameEffects::default())
+            .advance_frame(
+                &commands,
+                33,
+                TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
             .unwrap();
         assert!(output.tick.frame_committed);
         output
@@ -158,24 +166,55 @@ impl Scene {
             restored.scenario_rng.logical_state(),
             crate::sim::rng::SimRng::new(0).logical_state()
         );
-        restored.retain_process_state_for_load(SnapshotProcessState::Live(live));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
+            SnapshotProcessState::Live(live),
+        );
         restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-        restored.reconstruct_cellclass_dummy_for_map_resize();
+        reconstruct_cellclass_dummy_for_map_resize(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.substrate.base_reservations,
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy,
+            &mut restored.trigger_runtime,
+        );
         restored.restore_after_snapshot_load().unwrap();
-        restored.rebuild_caches_after_load(
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
             resources.terrain_template.clone().unwrap(),
-            live.terrain_speed_config.clone(),
+            (*live.terrain_speed_config).clone(),
             &resources.rules,
         );
         restored
             .restore_map_authority_after_snapshot_load(
                 &resources.rules,
-                &resources.overlay_registry,
+                resources.rules.overlay_registry(),
                 None,
             )
             .unwrap();
-        restored.resolve_type_handles(&resources.rules);
-        restored.rebuild_lighting_sources_after_load(&resources.rules);
+        resolve_type_handles(
+            &mut restored.interner,
+            &mut restored.rule_handles,
+            &resources.rules,
+        );
+        rebuild_lighting_sources_after_load(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.session,
+            &mut restored.lighting_sources,
+            &resources.rules,
+        );
         restored
     }
 }
@@ -188,6 +227,149 @@ fn fired(output: &SimFrameOutput, source: u64) -> bool {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
+fn finite_infantry_reloads_and_resumes_fire_only_with_ares() {
+    let Some(mut scene) =
+        Scene::new("[E1]\nAmmo=1\nInitialAmmo=1\nReload=8\nEmptyReload=12\nCanPassiveAquire=no\n")
+    else {
+        return;
+    };
+    let target = scene.spawn("GACNST", "Russians", (16, 16));
+    let infantry = scene.spawn("E1", "Americans", (16, 20));
+    scene.command(
+        "Americans",
+        Command::Attack {
+            attacker_id: infantry,
+            target_id: target,
+        },
+    );
+    let first = scene.shot(infantry, target);
+    assert_eq!(scene.count(infantry), 0);
+    let ares = scene.0.resources.rules.ares();
+    if ares {
+        assert_eq!(
+            (
+                scene.reload(infantry).start_frame(),
+                scene.reload(infantry).duration()
+            ),
+            (first, 12)
+        );
+    }
+    let mut fired_again = false;
+    for _ in 0..100 {
+        if fired(&scene.frame(), infantry) {
+            fired_again = true;
+            break;
+        }
+    }
+    assert_eq!(
+        fired_again, ares,
+        "Ares adds the Infantry reload visit; stock does not"
+    );
+}
+
+/// Infantry5200E1..520105 refills only on a positive-fear turn that reaches
+/// zero. Stock E1's unlimited count bypasses it; the native Scenario reader
+/// admits this finite-magazine map override without an extension.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn finite_infantry_refills_after_damage_fear_expires_and_can_fire_again() {
+    use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
+
+    let Some(mut scene) = Scene::new("[E1]\nAmmo=1\nInitialAmmo=1\nCanPassiveAquire=no\n") else {
+        return;
+    };
+    let target = scene.spawn("GACNST", "Russians", (16, 16));
+    let infantry = scene.spawn("E1", "Americans", (16, 20));
+    let attack = Command::Attack {
+        attacker_id: infantry,
+        target_id: target,
+    };
+    scene.command("Americans", attack.clone());
+    scene.shot(infantry, target);
+    scene.command(
+        "Americans",
+        Command::Stop {
+            entity_id: infantry,
+        },
+    );
+    for _ in 0..3 {
+        scene.frame();
+        assert_eq!(scene.count(infantry), 0, "initial zero fear never refills");
+    }
+    let hit = EntityDamageEvent::direct_receiver(
+        infantry,
+        1,
+        0,
+        target,
+        None,
+        scene.0.simulation.interner.intern("SA"),
+        ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    scene.0.simulation.commit_direct_damage_receiver(
+        &scene.0.resources.rules,
+        Some(scene.0.resources.rules.overlay_registry()),
+        hit,
+        &mut FrameEffects::default(),
+    );
+    assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 100);
+    let reload = scene.reload(infantry);
+    for _ in 0..99 {
+        scene.frame();
+        assert_eq!(scene.count(infantry), 0, "positive fear retains empty ammo");
+    }
+    assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 1);
+    scene.frame();
+    assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 0);
+    assert_eq!(
+        scene.count(infantry),
+        1,
+        "fear expiry copies the type's Ammo"
+    );
+    assert_eq!(
+        scene.reload(infantry),
+        reload,
+        "this arm writes no reload clock"
+    );
+    scene.command("Americans", attack);
+    scene.shot(infantry, target);
+    assert_eq!(
+        scene.count(infantry),
+        0,
+        "the next actual FireAt spends the refill"
+    );
+}
+
+/// FireAt's panic is independent of ReceiveDamage/ForcePanic's Fearless gate.
+#[test]
+fn fraidycat_last_round_does_not_use_fearless_gate() {
+    let Some(mut scene) = Scene::new(
+        "[E1]\nAmmo=1\nInitialAmmo=1\nFraidycat=yes\nFearless=yes\nCanPassiveAquire=no\n",
+    ) else {
+        return;
+    };
+    let target = scene.spawn("GACNST", "Russians", (16, 16));
+    let infantry = scene.spawn("E1", "Americans", (16, 20));
+    scene.command(
+        "Americans",
+        Command::Attack {
+            attacker_id: infantry,
+            target_id: target,
+        },
+    );
+    scene.shot(infantry, target);
+    assert_eq!(scene.count(infantry), 0);
+    assert_eq!(scene.actor(infantry).infantry.unwrap().fear_level(), 300);
+    assert_eq!(scene.actor(infantry).mission.queued().raw(), 5);
+}
+
+// This is the stock GetROF6FCFA9 magazine shortcut. Installed Ares hook
+// 10047A60 skips it (continues at6FCFC1), independently of this ammo port.
+#[test]
+#[ignore = "slow; CI runs it"]
 fn finite_building_fires_a_rapid_pair_refills_zero_and_keeps_last_round_rearm() {
     let Some(mut scene) = Scene::new("[GAPILL]\nAmmo=2\nInitialAmmo=2\nCanPassiveAquire=no\n")
     else {
@@ -208,7 +390,7 @@ fn finite_building_fires_a_rapid_pair_refills_zero_and_keeps_last_round_rearm() 
         1,
         "the actual first ordinary shot debits two to one"
     );
-    assert_eq!(scene.actor(gun).rearm_timer.duration(), 1);
+    assert_eq!(scene.actor(gun).seldom.rearm_timer.duration(), 1);
     let second = scene.now();
     let output = scene.frame();
     assert!(fired(&output, gun), "ROF1 admits the next ordinary visit");
@@ -218,7 +400,7 @@ fn finite_building_fires_a_rapid_pair_refills_zero_and_keeps_last_round_rearm() 
         2,
         "zero refills in the same outer Building visit"
     );
-    let rearm = scene.actor(gun).rearm_timer.timer();
+    let rearm = scene.actor(gun).seldom.rearm_timer.timer();
     assert_eq!(rearm.start_frame(), second);
     assert!(rearm.duration() > 1);
     while scene.now() < rearm.start_frame() + rearm.duration() {
@@ -227,13 +409,14 @@ fn finite_building_fires_a_rapid_pair_refills_zero_and_keeps_last_round_rearm() 
             "refill must preserve the long cooldown"
         );
     }
-    assert_eq!(scene.actor(gun).rearm_timer.timer(), rearm);
+    assert_eq!(scene.actor(gun).seldom.rearm_timer.timer(), rearm);
     let third = scene.shot(gun, target);
     assert!(third >= rearm.start_frame() + rearm.duration());
     assert_eq!(scene.count(gun), 1);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn finite_unit_empty_reload_expires_after_fire_and_survives_actual_snapshot_restore() {
     let Some(mut scene) = Scene::new(
         "[LTNK]\nAmmo=1\nInitialAmmo=1\nReload=18\nEmptyReload=36\nCanPassiveAquire=no\n",
@@ -261,7 +444,7 @@ fn finite_unit_empty_reload_expires_after_fire_and_survives_actual_snapshot_rest
         "the real returned Bullet empties the Unit"
     );
     let reload = scene.reload(tank);
-    let rearm = scene.actor(tank).rearm_timer.timer();
+    let rearm = scene.actor(tank).seldom.rearm_timer.timer();
     assert_eq!((reload.start_frame(), reload.duration()), (shot, 36));
     assert!((60..=62).contains(&rearm.duration()));
     for _ in 0..7 {
@@ -280,7 +463,7 @@ fn finite_unit_empty_reload_expires_after_fire_and_survives_actual_snapshot_rest
     let loaded = scene.restored(&bytes);
     scene.0.replace_simulation(loaded);
     assert_eq!(scene.reload(tank), reload);
-    assert_eq!(scene.actor(tank).rearm_timer.timer(), rearm);
+    assert_eq!(scene.actor(tank).seldom.rearm_timer.timer(), rearm);
     let mut saw_refill = false;
     let mut saw_next_shot = false;
     for _ in 0..80 {
@@ -294,7 +477,7 @@ fn finite_unit_empty_reload_expires_after_fire_and_survives_actual_snapshot_rest
             assert!(!shot_again);
             assert_eq!(scene.count(tank), 1);
             assert!(rearm.remaining(now) > 0, "reload never clears weapon rearm");
-            assert_eq!(scene.actor(tank).rearm_timer.timer(), rearm);
+            assert_eq!(scene.actor(tank).seldom.rearm_timer.timer(), rearm);
             saw_refill = true;
         }
         if shot_again {
@@ -312,6 +495,7 @@ fn finite_unit_empty_reload_expires_after_fire_and_survives_actual_snapshot_rest
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_reduces_readiness_before_object_immunity_and_restarts_reload() {
     use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
 
@@ -338,9 +522,9 @@ fn damage_reduces_readiness_before_object_immunity_and_restarts_reload() {
         );
         scene.0.simulation.commit_direct_damage_receiver(
             &scene.0.resources.rules,
-            Some(&scene.0.resources.overlay_registry),
+            Some(scene.0.resources.rules.overlay_registry()),
             event,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
     };
     hit(&mut scene, 100, tank);
@@ -368,6 +552,7 @@ fn damage_reduces_readiness_before_object_immunity_and_restarts_reload() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn moving_finite_unit_extends_its_quotient_reload_then_adds_only_one_round_at_a_time() {
     let Some(mut scene) = Scene::new(
         "[LTNK]\nAmmo=6\nInitialAmmo=6\nReload=60\nReloadIncrement=3\nPipWrap=2\n\

@@ -50,6 +50,7 @@ fn retained_weapon_speed_matches_original_reader_controls() {
                 &IniFile::empty(),
                 &crate::rules::sound_ini::EvaRegistry::default(),
                 false,
+                &crate::rules::sound_ini::SoundRegistry::default(),
             )
             .unwrap();
         assert_eq!(
@@ -84,6 +85,7 @@ fn full_process_speed_uses_prior_gravity_across_absent_sections_and_owner_handof
                 &IniFile::empty(),
                 None,
                 &crate::rules::sound_ini::EvaRegistry::default(),
+                &crate::rules::sound_ini::SoundRegistry::default(),
             )
             .unwrap()
             .into_registry_state_discarding_events();
@@ -121,7 +123,8 @@ fn full_process_speed_uses_prior_gravity_across_absent_sections_and_owner_handof
                     weapon.speed,
                     projectile.map(|projectile| LaunchSpeedProjectile {
                         rot: projectile.rot,
-                        floater: projectile.floater
+                        floater: projectile.floater,
+                        gravity: projectile.gravity()
                     }),
                     rules.general.gravity,
                     500
@@ -169,6 +172,7 @@ fn type_reset_keeps_rules_gravity_but_discards_weapon_values() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_ifv_speed_passes_production_cold_start_and_scenario_rules_owner() {
     use crate::rules::process_owner::NativeRulesProcessOwner;
     let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {

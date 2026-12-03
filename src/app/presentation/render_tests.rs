@@ -27,7 +27,7 @@ fn spawn_mobile(store: &mut EntityStore, sid: u64, rx: u16, ry: u16, owner: &str
         5,
         false,
     );
-    entity.selection.set_selected_for_test(selected);
+    entity.seldom.selection.set_selected_for_test(selected);
     // Revealed onto the map — the picker refuses limbo objects.
     entity.lifecycle.set_in_limbo_for_test(false);
     store.insert(entity);
@@ -35,7 +35,10 @@ fn spawn_mobile(store: &mut EntityStore, sid: u64, rx: u16, ry: u16, owner: &str
 
 /// Where an entity in `store` is drawn — the same answer the picking code gets.
 fn screen_of(store: &EntityStore, sid: u64) -> (f32, f32) {
-    crate::render::locomotor_visual::screen_position(store.get(sid).expect("entity"))
+    crate::render::locomotor_visual::screen_position(
+        store.get(sid).expect("entity"),
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    )
 }
 
 fn encounter_order(store: &EntityStore) -> Vec<u64> {
@@ -45,7 +48,7 @@ fn encounter_order(store: &EntityStore) -> Vec<u64> {
 fn selected_order(store: &EntityStore) -> Vec<u64> {
     store
         .values()
-        .filter(|entity| entity.selection.is_selected())
+        .filter(|entity| entity.seldom.selection.is_selected())
         .map(|entity| entity.stable_id())
         .collect()
 }
@@ -197,8 +200,9 @@ fn test_box_skips_a_miner_docked_on_a_refinery() {
     // gate is the dock flag AND a building in that cell, so both halves hold.
     spawn_structure(&mut store, 3, 11, 10, "GAREFN", "Americans");
     store
-        .get_mut(2)
+        .get_mut_for_test(2)
         .expect("miner")
+        .seldom
         .tether
         .set_for_test(Some(3));
 
@@ -217,8 +221,9 @@ fn test_box_keeps_a_vehicle_that_drove_clear_of_its_factory() {
     // vehicle would drop out of a box for the whole exit sequence.
     spawn_structure(&mut store, 3, 11, 11, "GAWEAP", "Americans");
     store
-        .get_mut(2)
+        .get_mut_for_test(2)
         .expect("vehicle")
+        .seldom
         .tether
         .set_for_test(Some(3));
 
@@ -348,8 +353,10 @@ fn test_hover_target_distinguishes_friendly_and_enemy_categories() {
     friendly.lifecycle.set_in_limbo_for_test(false);
     sim.entities_mut_for_test().insert(friendly);
     sim.resubmit_entity_display_for_test(10);
-    let (friendly_sx, friendly_sy) =
-        crate::render::locomotor_visual::screen_position(sim.entities().get(10).expect("friendly"));
+    let (friendly_sx, friendly_sy) = crate::render::locomotor_visual::screen_position(
+        sim.entities().get(10).expect("friendly"),
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    );
 
     let mut enemy = GameEntity::new_at_frame_zero_for_test(
         11,
@@ -368,8 +375,10 @@ fn test_hover_target_distinguishes_friendly_and_enemy_categories() {
     enemy.lifecycle.set_in_limbo_for_test(false);
     sim.entities_mut_for_test().insert(enemy);
     sim.resubmit_entity_display_for_test(11);
-    let (enemy_sx, enemy_sy) =
-        crate::render::locomotor_visual::screen_position(sim.entities().get(11).expect("enemy"));
+    let (enemy_sx, enemy_sy) = crate::render::locomotor_visual::screen_position(
+        sim.entities().get(11).expect("enemy"),
+        crate::render::locomotor_visual::HighTerrainLift::Native,
+    );
     // This test classifies the two objects on open terrain. Reveal the actual
     // clicked cells, including the building anchor's projection, before the
     // shared ProcessClickCoords gate. Shroud rejection is tested separately.

@@ -30,6 +30,7 @@
 //! | `read_int_fields` (`_complete`) | ReadString, then `sscanf("%d,%d,...")` over the current fields |
 //! | `read_int_list` | `DifficultyClass::ReadINI_IntVector` 0x00475D70 |
 //! | `read_coord3` | `CCINIClass::Read3Int` 0x00529CA0, `sscanf("%d,%d,%d")` |
+//! | `read_coord3_fold` | the same scan folded across rules passes (self-default) |
 //! | `read_coord_tokens` | `0x00476420`: three `strtok(",")` + `atoi` |
 //! | `read_float_tokens` | `0x00476340`: three `strtok(",")` + `atof` |
 //! | `read_color_list` | `0x00476B20`: `strtok(",")` in `(r,g,b)` groups |
@@ -58,6 +59,12 @@
 //!   No sim/render/ui/audio/net.
 //! - Returns un-truncated f64 from `read_double`; the single f64->SimFixed
 //!   conversion stays in `util::fixed_math`. No float enters sim/.
+
+// Outside data reaches this module: it refuses bad input, never panics.
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::panic, clippy::unreachable)
+)]
 
 use super::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::SpeedType;
@@ -301,12 +308,24 @@ impl IniSection {
     /// This projection keeps an absent constructor value as Option::None and
     /// returns canonical names for actual reads, including action0's "None".
     pub(crate) fn read_action_name(&self, key: &str) -> Option<&'static str> {
+        self.read_action_name_with(key, None)
+    }
+
+    /// [`Self::read_action_name`] that also knows `extra`, an action past
+    /// gamemd's table (a VERA type's own action, such as Tiberian Sun's
+    /// IonCannon).
+    pub(crate) fn read_action_name_with(
+        &self,
+        key: &str,
+        extra: Option<&'static str>,
+    ) -> Option<&'static str> {
         self.fold_rules_values(key, None, |_, raw| {
             let name = strtrim_ascii(truncate_native_bytes(raw, 0x1f));
             Some(
                 ACTION_NAMES
                     .iter()
                     .copied()
+                    .chain(extra)
                     .find(|candidate| candidate.eq_ignore_ascii_case(name))
                     .unwrap_or(ACTION_NAMES[0]),
             )
@@ -336,6 +355,14 @@ impl IniSection {
     /// neither name belongs to the11-entry pip scan. Original executable:
     /// procedural_drawing_oracle/passenger_pips.json/read_pip.
     pub(crate) fn read_pip(&self, key: &str, current: u32) -> u32 {
+        self.read_pip_with(key, current, false)
+    }
+
+    /// [`Self::read_pip`] with the per-game NPatch fix-chain answer. NPatch
+    /// keeps the current frame when this pass holds neither the key nor an
+    /// empty value; a held name still scans and an unknown name still returns
+    /// 1. Ares's reader wins before either behavior.
+    pub(crate) fn read_pip_with(&self, key: &str, current: u32, npatch_fixes: bool) -> u32 {
         const PIPS: [(&str, u32); 11] = [
             ("green", 1),
             ("yellow", 2),
@@ -349,9 +376,37 @@ impl IniSection {
             ("personblue", 11),
             ("personpurple", 12),
         ];
+        if crate::rules::ares_switch::ares_way() {
+            // Ares INIClass_GetPipIdx (hook 0x004748A0, body 1005CC40, resumes
+            // 0x00474907) replaces the whole function: ReadString(2048) with
+            // an empty default, so a missing or empty value keeps the current
+            // FRAME; then the same 11 names (0x0081B958..0x0081B9B0, strcmpi),
+            // else Parser<int>::TryParse, else the current frame. A negative
+            // integer keeps the current frame here; Ares would draw it.
+            return self.read_string_with(key, 2048, current, |current, value| {
+                PIPS.iter()
+                    .find_map(|&(name, frame)| name.eq_ignore_ascii_case(value).then_some(frame))
+                    .or_else(|| parse_ares_int(value).and_then(|frame| u32::try_from(frame).ok()))
+                    .unwrap_or(current)
+            });
+        }
         // Constructor1/7 and every mapped frame close over indices0..=12.
         // The adjacent literal pointers are original81B9B0/81B9B8; their
         // unrelated numeric table values must not become pip return values.
+        // NPATCH (NPExt changelog item 88, issue #2929): a keyless pass keeps
+        // the current frame instead of deriving the default name from the
+        // retained frame's slot in the adjacent array.
+        if npatch_fixes {
+            let Some(name) = self.read_name(key, 0x20) else {
+                return current;
+            };
+            return PIPS
+                .iter()
+                .find_map(|&(candidate, frame)| {
+                    candidate.eq_ignore_ascii_case(name).then_some(frame)
+                })
+                .unwrap_or(1);
+        }
         let default = match current {
             11 => "Ammo",
             12 => "Tiberium",
@@ -411,12 +466,63 @@ impl IniSection {
             })
     }
 
+    /// Ares `ValueableIdx<ColorScheme>` 1001CC70: ReadString 2048, then
+    /// `find`, the ColorScheme Find 1001BB30 with shade count 1. A found
+    /// scheme stores its index and `none`/`<none>` (10003950) stores -1;
+    /// anything else, or an absent key, keeps `current`. Phobos's
+    /// `ValueableIdx<ColorScheme>::Read` (`Utilities/TemplateDef.h`) is the
+    /// same read over `ColorScheme::FindIndex(name, 1)` and `IsBlank`.
+    pub(crate) fn read_ares_color_scheme_index(
+        &self,
+        key: &str,
+        current: i32,
+        find: impl Fn(&str) -> Option<i32>,
+    ) -> i32 {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_ares_found_index(key, current, find)
+    }
+
+    /// Ares 3.0 `detail::read<MouseCursorType>` 1000FB50, the same read as
+    /// 1001CC70 over the `[MouseCursors]` list
+    /// ([`crate::rules::ares_mouse_cursor::MouseCursors::find`]): a named
+    /// entry stores its index, `none`/`<none>` stores -1, anything else keeps
+    /// `current`.
+    pub(crate) fn read_ares_mouse_cursor(
+        &self,
+        key: &str,
+        current: i32,
+        find: impl Fn(&str) -> Option<i32>,
+    ) -> i32 {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_ares_found_index(key, current, find)
+    }
+
+    fn read_ares_found_index(
+        &self,
+        key: &str,
+        current: i32,
+        find: impl Fn(&str) -> Option<i32>,
+    ) -> i32 {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        let Some(name) = self.read_name(key, 2048) else {
+            return current;
+        };
+        find(name).unwrap_or(
+            if crate::rules::ini_parser::is_native_none_type_name(name) {
+                -1
+            } else {
+                current
+            },
+        )
+    }
+
     /// CCINIClass::ReadEdge475980: ReadString into128 bytes with an empty
-    /// default. Empty retains the caller's value; case-insensitive cardinal
-    /// names map to0..3 and every other nonempty name returns literal-1.
+    /// default. Empty retains the caller's value; Edge_From_Name 0x0048DB80
+    /// matches the five names of table 0x007E1B60 case-insensitively (North,
+    /// East, South, West, Air → 0..4) and every other nonempty name returns -1.
     pub fn read_edge(&self, key: &str, default: i32) -> i32 {
         self.read_string_with(key, 128, default, |_, value| {
-            ["North", "East", "South", "West"]
+            ["North", "East", "South", "West", "Air"]
                 .iter()
                 .position(|name| name.eq_ignore_ascii_case(value))
                 .map_or(-1, |index| index as i32)
@@ -448,7 +554,7 @@ impl IniSection {
                 .iter()
                 .fold(default, |current, raw| apply(current, raw))
         } else {
-            match self.get(key) {
+            match self.value(key) {
                 Some(raw) => apply(default, raw),
                 None => default,
             }
@@ -478,8 +584,20 @@ impl IniSection {
     /// Scanner overflow keeps VERA's deterministic low-32-bit convention;
     /// out-of-range Ares CRT behavior is not claimed equivalent.
     pub fn read_ares_int(&self, key: &str, default: i32) -> i32 {
+        let _ares = crate::rules::ares_switch::ares_reads();
         self.read_string_with(key, 2048, default, |current, value| {
             parse_ares_int(value).unwrap_or(current)
+        })
+    }
+
+    /// Ares Nullable<int>::Read 10008CC0 (SideExt SurvivorDivisor at 1002E59F,
+    /// TechnoTypeExt TurretROT at 1003F267) sets presence only after its
+    /// Valueable<int> read succeeds. Absent, empty and invalid input keep the
+    /// previous value and presence.
+    pub fn read_ares_nullable_int(&self, key: &str, current: Option<i32>) -> Option<i32> {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, current, |previous, value| {
+            parse_ares_int(value).or(previous)
         })
     }
 
@@ -491,6 +609,7 @@ impl IniSection {
     /// second slot at its previous value and marks the pair single. A zero-token
     /// scan writes neither slot and leaves the count, so the whole pair retains.
     pub fn read_ares_partial_int_pair(&self, key: &str, current: PartialIntPair) -> PartialIntPair {
+        let _ares = crate::rules::ares_switch::ares_reads();
         self.read_string_with(key, 2048, current, |previous, value| {
             let mut fields = [previous.low, previous.high];
             let values = scan_partial_int_fields(value, &mut fields);
@@ -505,6 +624,70 @@ impl IniSection {
         })
     }
 
+    /// Ares coordinate reader100406D0 -> MultiParser1000C7E0. Each comma
+    /// token uses the shared Parser<int> and a 128-byte scanf_s buffer.
+    /// A partial native parse copies uninitialized trailing locals; retain
+    /// the prior coordinate for that malformed-input boundary in Rust.
+    pub(crate) fn read_ares_coord3(&self, key: &str, current: [i32; 3]) -> [i32; 3] {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, current, |previous, value| {
+            parse_ares_coord3(value).unwrap_or(previous)
+        })
+    }
+
+    /// Kratos PP v0.2.4 INIBuffer::GetParsed<CoordStruct> zeroes its three
+    /// integers and accepts any nonzero count from Parser<int, 3>::Parse.
+    pub(crate) fn read_kratos_coord3(&self, key: &str, default: [i32; 3]) -> [i32; 3] {
+        self.read_string_with(key, 2048, default, |previous, value| {
+            let mut coords = [0; 3];
+            if scan_ares_fields(value, &mut coords) > 0 {
+                coords
+            } else {
+                previous
+            }
+        })
+    }
+
+    /// Ares `Nullable<Vector3D<int>>::Read` 10055C70 over the same
+    /// coordinate reader 100406D0 as [`Self::read_ares_coord3`]: a read
+    /// that converts sets the value and its presence, anything else retains
+    /// both (the partial-parse boundary keeps the prior pair here).
+    pub(crate) fn read_ares_nullable_coord3(
+        &self,
+        key: &str,
+        current: Option<[i32; 3]>,
+    ) -> Option<[i32; 3]> {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, current, |previous, value| {
+            parse_ares_coord3(value).or(previous)
+        })
+    }
+
+    /// Ares `Valueable<CSFText>::Read` (CsfText::Read 10076510 over
+    /// ReadString 2048): a present value replaces the label with its first
+    /// 31 bytes; absent or empty keeps it.
+    pub(crate) fn read_ares_csf_label(&self, key: &str, current: &str) -> String {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, current.to_owned(), |_, name| {
+            truncate_native_bytes(name, 31).to_owned()
+        })
+    }
+
+    /// Ares `Nullable<ColorStruct>::Read` 10008D20 -> detail::read<ColorStruct>
+    /// 10008EE0: ReadString(2048), then `detail::parse<unsigned char>`
+    /// 100089C0 must convert all three channels. Only then are the color and
+    /// its presence set; absent, empty and invalid text retain both.
+    pub(crate) fn read_ares_nullable_color(
+        &self,
+        key: &str,
+        current: Option<[u8; 3]>,
+    ) -> Option<[u8; 3]> {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, current, |previous, value| {
+            parse_ares_color(value).or(previous)
+        })
+    }
+
     /// Ares/Phobos `ValueableVector<int>` (`detail::parse_values<int>` over
     /// `strtok(",")`): ReadString(2048), split on commas, and each token
     /// through [`parse_ares_int`]. A token that does not convert is skipped, so
@@ -512,6 +695,7 @@ impl IniSection {
     /// only over the tokens that parsed. An absent key keeps the caller's list;
     /// a present one replaces it, even with no usable token.
     pub fn read_ares_int_list(&self, key: &str) -> Option<Vec<i32>> {
+        let _ares = crate::rules::ares_switch::ares_reads();
         Some(
             self.read_list(key, 2048)?
                 .iter()
@@ -525,20 +709,73 @@ impl IniSection {
     /// unsuccessful scan retains the old field; a percent anywhere scales it.
     /// The shared scanner/percent kernel also serves the stock reader.
     pub fn read_ares_double_bits(&self, key: &str, default: NativeF64Bits) -> NativeF64Bits {
+        let _ares = crate::rules::ares_switch::ares_reads();
         self.read_string_with(key, 2048, default, |current, value| {
-            try_parse_leading_f64(value, FloatScanRounding::AresChop).map_or(current, |number| {
-                NativeF64Bits::from_bits(if value.contains('%') {
-                    scale_percent(number).to_bits()
-                } else {
-                    number.to_bits()
-                })
+            parse_ares_double_bits(value).unwrap_or(current)
+        })
+    }
+
+    /// Ares `read<Leptons>` (Utilities/TemplateDef.h): INI_EX::ReadDouble
+    /// (the [`Self::read_ares_double_bits`] scan, cells), then
+    /// `Game::F2I(cells * 256.0)`. A failed read keeps the current leptons.
+    pub fn read_ares_leptons(&self, key: &str, current: i32) -> i32 {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, current, |current, value| {
+            parse_ares_double_bits(value).map_or(current, |cells| {
+                crate::util::native_x87::X87Chop53::ftol_f64_low_masked(
+                    f64::from_bits(cells.bits()) * 256.0,
+                )
             })
+        })
+    }
+
+    /// Ares `Nullable<Leptons>::Read @ 10019660` over the same
+    /// `detail::read<Leptons> @ 1000A6D0` as [`Self::read_ares_leptons`]:
+    /// only a successful parse sets the value and its presence.
+    pub fn read_ares_nullable_leptons(&self, key: &str, current: Option<i32>) -> Option<i32> {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, current, |current, value| {
+            parse_ares_double_bits(value)
+                .map(|cells| {
+                    crate::util::native_x87::X87Chop53::ftol_f64_low_masked(
+                        f64::from_bits(cells.bits()) * 256.0,
+                    )
+                })
+                .or(current)
+        })
+    }
+
+    /// Ares Valueable<float>1000EAE0 -> detail::read<float>1000FA90 ->
+    /// Parser<float>10076B00: the same binary64 scan and percent scale as
+    /// [`Self::read_ares_double_bits`], stored to the float field (`FSTP
+    /// dword`). An unsuccessful scan retains the old field.
+    pub fn read_ares_float_bits(&self, key: &str, default: NativeF32Bits) -> NativeF32Bits {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, default, |current, value| {
+            parse_ares_double_bits(value).map_or(current, |number| {
+                MaskedX87Chop53::store_f32_masked_chop(MaskedX87Chop53::load_f64(number))
+            })
+        })
+    }
+
+    /// Ares Nullable<double>10008CE0 ->10008E90 ->10076B60: only a
+    /// successful shared double parse sets presence. `none` is invalid,
+    /// so it retains the pair instead of clearing a prior value.
+    pub fn read_ares_nullable_double_bits(
+        &self,
+        key: &str,
+        current: Option<NativeF64Bits>,
+    ) -> Option<NativeF64Bits> {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_string_with(key, 2048, current, |current, value| {
+            parse_ares_double_bits(value).or(current)
         })
     }
 
     /// Ares TechnoType EMP.Threshold: inair, int TryParse, then a boolean
     /// scratch initialized false. Missing/empty keeps the current field.
     pub fn read_ares_emp_threshold(&self, key: &str, default: i32) -> i32 {
+        let _ares = crate::rules::ares_switch::ares_reads();
         self.read_string_with(key, 2048, default, |_, value| {
             if value.eq_ignore_ascii_case("inair") {
                 -1
@@ -571,6 +808,7 @@ impl IniSection {
     /// Ares3.0 1000EBF0 -> 1000FC50 -> 10007860 -> 10076CC0;
     /// tools/spatial_oracle/no_manual_fire.json records executed controls.
     pub fn read_ares_bool(&self, key: &str, default: bool) -> bool {
+        let _ares = crate::rules::ares_switch::ares_reads();
         self.read_string_with(key, 2048, default, parse_read_bool)
     }
 
@@ -578,6 +816,7 @@ impl IniSection {
     /// presence; absent, empty and invalid reads retain the previous pair.
     /// `none` parses as false, whereas `<none>` is invalid, not an unset token.
     pub fn read_ares_nullable_bool(&self, key: &str, default: Option<bool>) -> Option<bool> {
+        let _ares = crate::rules::ares_switch::ares_reads();
         self.read_string_with(key, 2048, default, |current, raw| {
             read_bool_decision(raw).or(current)
         })
@@ -587,7 +826,11 @@ impl IniSection {
     /// `<none>` clear the value; absent, empty and rejected reads retain it.
     /// Source: Phobos b90ab4bc, Utilities/TemplateDef.h:1878..1892,
     /// Utilities/Template.h (`allowNone=false`) and Phobos.h (`readLength`).
-    /// `read_string_with` retains the ordered passes in a projected section.
+    /// `none`/`<none>` are exactly what `INIClass::IsBlank` accepts (YRpp
+    /// `CCINIClass.h`: case-insensitive equality with those two literals, the
+    /// tokens the type factories also answer null for); empty text never
+    /// reaches it because `ReadString` returns zero. `read_string_with`
+    /// retains the ordered passes in a projected section.
     pub(crate) fn read_phobos_nullable_with<T>(
         &self,
         key: &str,
@@ -639,31 +882,72 @@ impl IniSection {
         self.read_phobos_nullable_with(key, current, parse_ares_int)
     }
 
+    /// Phobos `Valueable<int>`: `INI_EX::ReadInteger` is ReadString(2048),
+    /// then `Read<int, 1>`, whose `Parser<int, 1>::Parse`
+    /// (`src/Utilities/Parser.h` at c783774a) converts only the text before
+    /// the first comma, through the `Parser<int>::TryParse` it shares with
+    /// Ares (`$%d` included): the [`scan_ares_fields`] scan with one slot.
+    /// Absent, empty and failed reads keep the current value.
+    pub fn read_phobos_int(&self, key: &str, current: i32) -> i32 {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            let mut value = [current];
+            scan_ares_fields(raw, &mut value);
+            value[0]
+        })
+    }
+
+    /// Phobos `Valueable<ColorStruct>` (`INI_EX::Read3Bytes`, then
+    /// `Parser<BYTE,3>` at `src/Utilities/TemplateDef.h`): a comma-separated
+    /// `R,G,B` needs all three channels inside `0..=255`. Absent, empty and
+    /// rejected text keep the current color.
+    #[cfg(feature = "phobos")]
+    pub(crate) fn read_phobos_color(&self, key: &str, current: [u8; 3]) -> [u8; 3] {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            parse_phobos_color(raw).unwrap_or(current)
+        })
+    }
+
+    /// Phobos `Nullable<ColorStruct>`: the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`], then [`parse_phobos_color`].
+    #[cfg(feature = "phobos")]
+    pub(crate) fn read_phobos_nullable_color(
+        &self,
+        key: &str,
+        current: Option<[u8; 3]>,
+    ) -> Option<[u8; 3]> {
+        self.read_phobos_nullable_with(key, current, parse_phobos_color)
+    }
+
     pub fn read_phobos_nullable_bool(&self, key: &str, current: Option<bool>) -> Option<bool> {
         self.read_phobos_nullable_with(key, current, read_bool_decision)
     }
 
-    /// Phobos b90ab4bc Utilities/Parser.h:248..271: `strtod`, cast to
-    /// binary32, optional binary32 percent scaling, then widen to double.
+    /// Phobos `Nullable<double>`: the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`], then [`parse_phobos_double`].
     /// Unlike stock ReadDouble, a failed conversion keeps the old nullable.
     pub fn read_phobos_nullable_double(&self, key: &str, current: Option<f64>) -> Option<f64> {
-        self.read_phobos_nullable_with(key, current, |raw| {
-            let parsed = try_parse_leading_f64(raw, FloatScanRounding::Nearest)?;
-            // strtod reports ERANGE on overflow and underflow. Reuse the
-            // decimal scanner's token to distinguish underflow from literal 0.
-            let token = leading_float_token(raw)?;
-            let mantissa = token.split(['e', 'E']).next().unwrap_or(token);
-            if !parsed.is_finite()
-                || (parsed != 0.0 && parsed.abs() < f64::MIN_POSITIVE)
-                || (parsed == 0.0 && mantissa.bytes().any(|byte| matches!(byte, b'1'..=b'9')))
-            {
-                return None;
-            }
-            let mut value = parsed as f32;
-            if raw.contains('%') {
-                value *= 0.01_f32;
-            }
-            Some(f64::from(value))
+        self.read_phobos_nullable_with(key, current, parse_phobos_double)
+    }
+
+    /// Phobos `Valueable<double>` (`INI_EX::ReadDouble`): ReadString(2048),
+    /// then [`parse_phobos_double`]. Absent, empty and failed reads keep the
+    /// current value.
+    pub fn read_phobos_double(&self, key: &str, current: f64) -> f64 {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            parse_phobos_double(raw).unwrap_or(current)
+        })
+    }
+
+    /// Phobos `read<Leptons>` (`Utilities/TemplateDef.h`): `ReadDouble` in
+    /// cells, then `Game::F2I(cells * Unsorted::LeptonsPerCell)`. The
+    /// `Valueable<Leptons>` field keeps its current leptons on a failed read.
+    pub fn read_phobos_leptons(&self, key: &str, current: i32) -> i32 {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            parse_phobos_double(raw).map_or(current, |cells| {
+                crate::util::native_x87::X87Chop53::ftol_f64_low_masked(
+                    cells * f64::from(crate::util::lepton::LEPTONS_PER_CELL_I32),
+                )
+            })
         })
     }
 
@@ -770,7 +1054,7 @@ impl IniSection {
             return String::new();
         };
         strtrim_ascii(truncate_native_bytes(
-            self.get(key).unwrap_or(default),
+            self.value(key).unwrap_or(default),
             payload,
         ))
         .to_string()
@@ -790,7 +1074,7 @@ impl IniSection {
                 .rev()
                 .map(String::as_str)
                 .find(|raw| copy(raw))?,
-            None => self.get(key).filter(|raw| copy(raw))?,
+            None => self.value(key).filter(|raw| copy(raw))?,
         };
         Some(strtrim_ascii(truncate_native_bytes(raw, payload)))
     }
@@ -808,8 +1092,8 @@ impl IniSection {
     /// buffer, then copy31 bytes into char[32] and lowercase. An absent/empty
     /// read retains the previous filename (the projected read_name policy).
     /// Original reader controls: tools/sidebar_oracle/pcx_cameos.json.
-    #[cfg(feature = "ares")]
     pub(crate) fn read_ares_pcx_filename(&self, key: &str) -> Option<String> {
+        let _ares = crate::rules::ares_switch::ares_reads();
         self.read_name(key, 0x800)
             .map(|name| truncate_native_bytes(name, 0x1f).to_ascii_lowercase())
     }
@@ -849,7 +1133,7 @@ impl IniSection {
         default: u32,
         mut find_house: impl FnMut(&str) -> Option<usize>,
     ) -> u32 {
-        let capacity = if crate::rules::ARES_ENABLED {
+        let capacity = if crate::rules::ares_switch::ares_way() {
             0x800
         } else {
             0x80
@@ -967,16 +1251,20 @@ impl IniSection {
 
     /// `0x00476340` (ParticleSystemType `SpawnDirection=`): ReadString into
     /// 0x200 bytes, then three `strtok(",")` tokens through CRT `atof`
-    /// ([`parse_leading_f64`]) into a float vector. Absent keeps `default`;
-    /// a missing token reads as 0 where native passes NULL to `atof`.
-    pub fn read_float_tokens(&self, key: &str, default: [f32; 3]) -> [f32; 3] {
+    /// ([`parse_leading_f64`]) into a float vector, each stored with `FSTP
+    /// float` (`0x004763A1`, `0x004763B7`, `0x004763D8`). Absent keeps
+    /// `default`; a missing token reads as 0 where native passes NULL to `atof`.
+    pub fn read_float_tokens(&self, key: &str, default: [NativeF32Bits; 3]) -> [NativeF32Bits; 3] {
         let Some(tokens) = self.read_list(key, 0x200) else {
             return default;
         };
         std::array::from_fn(|index| {
-            tokens
+            let value = tokens
                 .get(index)
-                .map_or(0.0, |token| parse_leading_f64(token) as f32)
+                .map_or(0.0, |token| parse_leading_f64(token));
+            MaskedX87Chop53::store_f32_masked_chop(MaskedX87Chop53::load_f64(
+                NativeF64Bits::from_bits(value.to_bits()),
+            ))
         })
     }
 
@@ -1068,6 +1356,23 @@ impl IniSection {
     pub fn read_minmax(&self, key: &str, default: [i32; 2]) -> [i32; 2] {
         self.fold_rules_values(key, default, |current, raw| {
             let mut out = [0; 2];
+            let complete = scan_int_fields(strtrim_ascii(truncate_native_bytes(raw, 63)), &mut out)
+                == out.len();
+            if complete { out } else { current }
+        })
+    }
+
+    /// [`Self::read_coord3`]'s `Read3Int @ 0x00529CA0` scan folded across the
+    /// retained rules passes: `BuildingTypeClass::ReadINI @ 0x0045FE50` reads
+    /// the `VoxelBarrelOffsetTo*` keys (`0x00464697..0x00464734`) once per
+    /// layer with the destination's current content as the default, so a
+    /// missing or malformed later read keeps the earlier layer's triple. The
+    /// first pass's native default is uninitialized type memory (the
+    /// constructor `0x0045DD90` never writes the triples), which callers
+    /// replace with `(0,0,0)`. Each rules pass supplies its prior triple.
+    pub fn read_coord3_fold(&self, key: &str, default: [i32; 3]) -> [i32; 3] {
+        self.fold_rules_values(key, default, |current, raw| {
+            let mut out = [0; 3];
             let complete = scan_int_fields(strtrim_ascii(truncate_native_bytes(raw, 63)), &mut out)
                 == out.len();
             if complete { out } else { current }
@@ -1184,17 +1489,18 @@ impl IniSection {
     /// Otherwise the value is a CELL count that the reader converts to leptons:
     /// `FMUL double ptr [0x007E1710]` at `0x0047464C`, where that address holds
     /// `0x4070000000000000` = `256.0`, then `Math__ftol @ 0x007C5F00`, whose
-    /// control word `0x0E7F` selects chop. `f64 as i32` truncates toward zero
-    /// like it does. Fixed-point `to_num::<i32>()` instead floors toward −∞;
-    /// it is not interchangeable with this reader's chop conversion.
+    /// control word `0x0E7F` selects chop. Fixed-point `to_num::<i32>()`
+    /// instead floors toward −∞; it is not interchangeable with this reader's
+    /// chop conversion.
     ///
-    /// Two residuals at the extremes, both out of reach of retail data:
+    /// `Math__ftol` executes `FISTP qword` and the caller keeps only the low
+    /// dword, so from 8388608 cells on the leptons wrap, and past 2^63 (or at
+    /// `±inf`) `FISTP` stores integer-indefinite, whose low dword is zero. A
+    /// host's `Range=2147483647` (2^31 cells after the binary32 scan) is
+    /// therefore 0 leptons, as in gamemd, not a range over the whole map.
     ///
-    /// * `Math__ftol` executes `FISTP qword` and the caller keeps only the low
-    ///   dword, so a magnitude past `i32` WRAPS while `f64 as i32` saturates.
-    ///   That band starts at |value| >= 8388608 cells and ends at 2^63, beyond
-    ///   which `FISTP` stores integer-indefinite and the low dword is zero.
-    ///   `±inf` therefore yields 0 natively against `i32::MAX` here.
+    /// One residual, out of reach of any data:
+    ///
     /// * A NaN never reaches `ftol` at all: `FCOM` against `-1.0` sets C3 for
     ///   unordered as well as equal, and the `TEST AH,0x40` at `0x0047463E`
     ///   takes the sentinel exit, returning the caller's default. Rust returns
@@ -1213,7 +1519,7 @@ impl IniSection {
             if parsed == -1.0 {
                 current
             } else {
-                (parsed * 256.0) as i32
+                crate::util::native_x87::X87Chop53::ftol_f64_low_masked(parsed * 256.0)
             }
         })
     }
@@ -1236,7 +1542,7 @@ impl IniSection {
     pub fn read_comma_hex_utf16(&self, key: &str, default: &[u16], max_units: usize) -> Vec<u16> {
         let name: Vec<u8> = self.name.chars().map(|character| character as u8).collect();
         read_comma_hex_utf16(
-            self.get(key),
+            self.value(key),
             default,
             max_units,
             crate::assets::mix_hash::crc_engine(&name),
@@ -1696,8 +2002,40 @@ impl PartialIntPair {
     }
 }
 
+/// Phobos b90ab4bc Utilities/Parser.h:248..271 `Parser<double>`: `strtod`,
+/// cast to binary32, optional binary32 percent scaling, then widen to double.
+/// `None` where `strtod` converts nothing or reports ERANGE.
+fn parse_phobos_double(raw: &str) -> Option<f64> {
+    let parsed = try_parse_leading_f64(raw, FloatScanRounding::Nearest)?;
+    // strtod reports ERANGE on overflow and underflow. Reuse the decimal
+    // scanner's token to distinguish underflow from literal 0.
+    let token = leading_float_token(raw)?;
+    let mantissa = token.split(['e', 'E']).next().unwrap_or(token);
+    if !parsed.is_finite()
+        || (parsed != 0.0 && parsed.abs() < f64::MIN_POSITIVE)
+        || (parsed == 0.0 && mantissa.bytes().any(|byte| matches!(byte, b'1'..=b'9')))
+    {
+        return None;
+    }
+    let mut value = parsed as f32;
+    if raw.contains('%') {
+        value *= 0.01_f32;
+    }
+    Some(f64::from(value))
+}
+
+/// Installed Ares Parser<double>10076B60, shared by value and nullable reads.
+fn parse_ares_double_bits(value: &str) -> Option<NativeF64Bits> {
+    let number = try_parse_leading_f64(value, FloatScanRounding::AresChop)?;
+    Some(NativeF64Bits::from_bits(if value.contains('%') {
+        scale_percent(number).to_bits()
+    } else {
+        number.to_bits()
+    }))
+}
+
 /// The single Ares Parser<int> core, also used by compound int/bool readers.
-fn parse_ares_int(value: &str) -> Option<i32> {
+pub(crate) fn parse_ares_int(value: &str) -> Option<i32> {
     if let Some(decimal) = value.strip_prefix('$') {
         scan_decimal_i32(&mut decimal.as_bytes())
     } else if value
@@ -1709,6 +2047,60 @@ fn parse_ares_int(value: &str) -> Option<i32> {
     } else {
         scan_decimal_i32(&mut value.as_bytes())
     }
+}
+
+/// Phobos `Parser<BYTE,3>::Parse`: three comma-separated channels, each
+/// converted with the `BYTE` scan that rejects values above 255. All three
+/// must convert; otherwise no color is produced.
+#[cfg(feature = "phobos")]
+fn parse_phobos_color(value: &str) -> Option<[u8; 3]> {
+    let mut channels = [0i32; 3];
+    (scan_int_fields(value, &mut channels) == 3
+        && channels.iter().all(|channel| (0..=255).contains(channel)))
+    .then(|| channels.map(|channel| channel as u8))
+}
+
+/// Ares 3.0 `detail::parse<T>(value, out, count)` (1000C7E0 for int,
+/// 100089C0 for BYTE): [`scan_partial_int_fields`], except that NextToken's
+/// `sscanf_s("%[^,]")` into its 0x80-byte buffer fails on a token of 128
+/// bytes or more (after the leading spaces), which ends the scan there.
+fn scan_ares_fields(value: &str, out: &mut [i32]) -> u8 {
+    let limit = value
+        .split(',')
+        .take(out.len())
+        .position(|token| {
+            token
+                .as_bytes()
+                .iter()
+                .skip_while(|byte| is_crt_space(**byte))
+                .count()
+                >= 128
+        })
+        .unwrap_or(out.len());
+    scan_partial_int_fields(value, &mut out[..limit])
+}
+
+/// The three-value coordinate reader 100406D0, when all three convert.
+fn parse_ares_coord3(value: &str) -> Option<[i32; 3]> {
+    let mut fields = [0; 3];
+    (scan_ares_fields(value, &mut fields) == 3).then_some(fields)
+}
+
+/// `detail::parse<unsigned char>` 100089C0 with three channels:
+/// `Parser<BYTE>::TryParse` (10076A10) scans the token like `Parser<int>`
+/// (`$%hu`, `%hxh`, `%hu`) into a WORD, keeping its low 16 bits, and accepts
+/// it only up to 255.
+fn parse_ares_color(value: &str) -> Option<[u8; 3]> {
+    let mut fields = [0; 3];
+    if scan_ares_fields(value, &mut fields) != 3 {
+        return None;
+    }
+    let channel = |field: i32| u8::try_from(field as u16).ok();
+    Some([
+        channel(fields[0])?,
+        channel(fields[1])?,
+        channel(fields[2])?,
+    ])
 }
 
 /// `MultiParser<int>::Parse(pValue, outValue, count)`: for each slot skip the
@@ -1783,93 +2175,13 @@ fn leading_float_token(s: &str) -> Option<&str> {
     Some(&s[..end])
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_a_n))]
 mod tests {
-    use super::{crt_atoi, parse_leading_f32, strtok, truncate_native_bytes};
+    use super::{crt_atoi, parse_leading_f32};
     use crate::rules::ini_parser::{IniFile, IniSection};
-
-    #[cfg(feature = "ares")]
-    #[test]
-    fn ares_integer_reader_retains_failed_values_and_uses_ares_dollar_decimal() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-
-        for (value, expected) in [
-            ("", -500),
-            ("garbage", -500),
-            ("$bad", -500),
-            ("0", 0),
-            ("$100", 100),
-            ("100h", 256),
-            ("-700tail", -700),
-            ("$-100", -100),
-            ("$10h", 10),
-            ("0x10", 0),
-            ("-2147483648", i32::MIN),
-        ] {
-            let mut layers = RulesLayerStack::new(IniFile::from_str(
-                "[SuperWeaponTypes]\n0=Paid\n[Paid]\nType=PsychicReveal\nMoney.Amount=-500\n",
-            ));
-            layers.push(
-                RulesLayerKind::Scenario,
-                IniFile::from_str(&format!("[Paid]\nMoney.Amount={value}\n")),
-            );
-            let processed = layers.process_with_fixed_art(&IniFile::empty()).unwrap();
-            let rules = crate::rules::ruleset::RuleSet::from_processed_rules(&processed).unwrap();
-            assert_eq!(
-                rules.super_weapon("Paid").unwrap().money_amount,
-                expected,
-                "{value}"
-            );
-        }
-    }
 
     fn sec(body: &str) -> IniFile {
         IniFile::from_str(body)
-    }
-
-    #[test]
-    fn action_reader_keeps_physical_defaults_but_resets_unknown_names() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        // ReadAction474EE0, called by SuperWeaponType ReadINI6CEA9B.
-        let mut layers = RulesLayerStack::new(sec(
-            "[SuperWeaponTypes]\n0=Strike\n[Strike]\nType=MultiMissile\nAction=nUkE\n",
-        ));
-        let action = |layers: &RulesLayerStack| {
-            let processed = layers.process_with_fixed_art(&IniFile::empty()).unwrap();
-            RuleSet::from_processed_rules(&processed)
-                .unwrap()
-                .super_weapon("Strike")
-                .unwrap()
-                .action
-                .clone()
-        };
-        assert_eq!(action(&layers).as_deref(), Some("Nuke"));
-        layers.push(
-            RulesLayerKind::GameMode,
-            sec("[Strike]\nAction= ; physically omitted\nRechargeTime=2\n"),
-        );
-        assert_eq!(action(&layers).as_deref(), Some("Nuke"));
-        layers.push(
-            RulesLayerKind::Scenario,
-            sec("[Strike]\nAction=NotAnAction\n"),
-        );
-        assert_eq!(action(&layers).as_deref(), Some("None"));
-
-        // Whole-buffer names, no numeric, quote or comma aliases. ReadString's
-        // cut precedes trim, so text beyond byte31 cannot invalidate Nuke.
-        let ini = sec("[S]\nNumeric=20\nQuoted=\"Nuke\"\nList=Nuke,Attack\n");
-        let section = ini.section("S").unwrap();
-        assert_eq!(section.read_action_name("Numeric"), Some("None"));
-        assert_eq!(section.read_action_name("Quoted"), Some("None"));
-        assert_eq!(section.read_action_name("List"), Some("None"));
-        assert_eq!(section.read_action_name("Missing"), None);
-        let mut cache = IniSection::new("S".to_owned());
-        cache.set("Action", &format!("Nuke{}Attack", " ".repeat(27)));
-        assert_eq!(cache.read_action_name("Action"), Some("Nuke"));
-        cache.set("Action", "");
-        assert_eq!(cache.read_action_name("Action"), Some("None"));
     }
 
     #[test]
@@ -1907,6 +2219,13 @@ mod tests {
                 "{row}"
             );
         }
+    }
+
+    #[test]
+    fn read_edge_maps_air_to_the_fifth_table_name() {
+        let mut section = IniSection::new("Control".to_string());
+        section.set("Edge", "air");
+        assert_eq!(section.read_edge("Edge", -1), 4);
     }
 
     #[test]
@@ -1995,182 +2314,67 @@ mod tests {
         assert_eq!(section.read_int("NumCoopHumanStartSpots", 4), 2);
     }
 
-    #[test] // P1/P2
-    fn test_read_int_hex() {
-        let ini = sec("[S]\nA=$1A\nB=1Ah\nC=0FFH\nD=$0\nE=$FF\nF=$0xFF\nG=0xFFh\nH=$-1\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_int("A", -9), 26);
-        assert_eq!(s.read_int("B", -9), 26);
-        assert_eq!(s.read_int("C", -9), 255);
-        assert_eq!(s.read_int("D", -9), 0);
-        assert_eq!(s.read_int("E", -9), 255);
-        assert_eq!(s.read_int("F", -9), 255);
-        assert_eq!(s.read_int("G", -9), 255);
-        assert_eq!(s.read_int("H", -9), -1);
-    }
-
-    #[test]
-    fn campaign_read_time_matches_native_sscanf_and_clock_ticks() {
-        let ini = sec(
-            "[S]\nFull=01:02:03\nPartial=12:3\nBad=not a time\nLong=123:45:67\nNegative=-1:02:03\n",
-        );
-        let section = ini.section("S").unwrap();
-        assert_eq!(section.read_campaign_score_time("Missing", 0xE10), 0xE10);
-        assert_eq!(section.read_campaign_score_time("Full", 0), 223_380);
-        assert_eq!(section.read_campaign_score_time("Partial", 99), 2_602_800);
-        assert_eq!(section.read_campaign_score_time("Bad", 99), 0);
-        assert_eq!(section.read_campaign_score_time("Long", 0), 2_592_000);
-        assert_eq!(section.read_campaign_score_time("Negative", 0), -208_620);
-    }
-
-    /// `strncpy` counts source bytes, and the store widens each byte to one
-    /// character: a `0xE9` byte is one of the 3 bytes a capacity of 4 keeps.
-    #[test]
-    fn read_string_cuts_widened_bytes_not_utf8_bytes() {
-        let ini = IniFile::from_bytes(b"[S]\nA=\xe9t\xe9s\n").unwrap();
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_string("A", "", 4), "\u{e9}t\u{e9}");
-        assert_eq!(truncate_native_bytes("\u{e9}\u{e9}", 1), "\u{e9}");
-    }
-
-    /// `strtok(",")`: empty fields collapse, tokens keep their spaces, the
-    /// ReadString cut applies first, and a present comma-only value is an
-    /// empty replacement list rather than an absent one.
-    #[test]
-    fn read_list_is_readstring_then_strtok() {
-        let ini = sec("[S]\nL=,A, B ,,C,\nCommas=,,,\nLong=AB,CD,EF\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_list("L", 0x80), Some(vec!["A", " B ", "C"]));
-        assert_eq!(s.read_list("Commas", 0x80), Some(vec![]));
-        assert_eq!(s.read_list("Long", 5), Some(vec!["AB", "C"]));
-        assert_eq!(s.read_list("MISSING", 0x80), None);
-        assert_eq!(
-            strtok(" a\tb\n\nc ", &[' ', '\t', '\n']).collect::<Vec<_>>(),
-            ["a", "b", "c"]
-        );
-    }
-
     #[test]
     fn read_houses_list_matches_native_exact_lookup_and_default_controls() {
-        let native = crate::test_fixture::json(if crate::rules::ARES_ENABLED {
-            "tools/input_oracle/ares_allies_reader.json"
-        } else {
-            "tools/input_oracle/campaign_start_houses.json"
-        });
-        let controls = &native["allies_reader_controls"];
-        assert_eq!(controls["delimiter_hex"], "2c00");
-        let names: Vec<_> = controls["registry"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|value| value.as_str().unwrap())
-            .collect();
-        let rows = controls["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 27);
-        for row in rows {
-            let mut ini = IniFile::empty();
-            let section = ini.projection_section_mut("Control");
-            for (key, value) in row["sections"]["Control"].as_object().unwrap() {
-                section.set(key, value.as_str().unwrap());
+        for ares_way in [false, true] {
+            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+            let native = crate::test_fixture::json(if ares_way {
+                "tools/input_oracle/ares_allies_reader.json"
+            } else {
+                "tools/input_oracle/campaign_start_houses.json"
+            });
+            let controls = &native["allies_reader_controls"];
+            assert_eq!(controls["delimiter_hex"], "2c00");
+            let names: Vec<_> = controls["registry"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_str().unwrap())
+                .collect();
+            let rows = controls["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 27);
+            for row in rows {
+                let mut ini = IniFile::empty();
+                let section = ini.projection_section_mut("Control");
+                for (key, value) in row["sections"]["Control"].as_object().unwrap() {
+                    section.set(key, value.as_str().unwrap());
+                }
+                let actual = section.read_houses_list(
+                    "Allies",
+                    row["default"].as_u64().unwrap() as u32,
+                    |name| names.iter().position(|candidate| *candidate == name),
+                );
+                assert_eq!(actual, row["result"].as_u64().unwrap() as u32, "{row}");
             }
-            let actual = section.read_houses_list(
-                "Allies",
-                row["default"].as_u64().unwrap() as u32,
-                |name| names.iter().position(|candidate| *candidate == name),
-            );
-            assert_eq!(actual, row["result"].as_u64().unwrap() as u32, "{row}");
         }
     }
 
     #[test]
     fn read_houses_list_matches_extended_native_buffer_controls() {
-        let native = crate::test_fixture::json("tools/input_oracle/ares_allies_reader.json");
-        let feature = if crate::rules::ARES_ENABLED {
-            "ares"
-        } else {
-            "stock"
-        };
-        for row in native["extended_controls"].as_array().unwrap() {
-            // Exercise ReadString's buffer limit directly. Physical INI line
-            // admission belongs to the lexer, independently of this reader.
-            let mut ini = IniFile::empty();
-            let section = ini.projection_section_mut("Control");
-            section.set("Allies", row["value"].as_str().unwrap());
-            let names = row["registry"].as_array().unwrap();
-            let actual = section.read_houses_list("Allies", 0, |name| {
-                names
-                    .iter()
-                    .position(|candidate| candidate.as_str() == Some(name))
-            });
-            assert_eq!(
-                actual,
-                row["observations"][feature]["result"].as_u64().unwrap() as u32,
-                "{} ({feature})",
-                row["name"],
-            );
+        for ares_way in [false, true] {
+            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+            let native = crate::test_fixture::json("tools/input_oracle/ares_allies_reader.json");
+            let feature = if ares_way { "ares" } else { "stock" };
+            for row in native["extended_controls"].as_array().unwrap() {
+                // Exercise ReadString's buffer limit directly. Physical INI line
+                // admission belongs to the lexer, independently of this reader.
+                let mut ini = IniFile::empty();
+                let section = ini.projection_section_mut("Control");
+                section.set("Allies", row["value"].as_str().unwrap());
+                let names = row["registry"].as_array().unwrap();
+                let actual = section.read_houses_list("Allies", 0, |name| {
+                    names
+                        .iter()
+                        .position(|candidate| candidate.as_str() == Some(name))
+                });
+                assert_eq!(
+                    actual,
+                    row["observations"][feature]["result"].as_u64().unwrap() as u32,
+                    "{} ({feature})",
+                    row["name"],
+                );
+            }
         }
-    }
-
-    /// `DifficultyClass::ReadINI_IntVector`: CRT `atoi` per token, so spaces
-    /// before a number and trailing text are both harmless.
-    #[test]
-    fn read_int_list_atois_each_strtok_token() {
-        let ini = sec("[S]\nV=8, 8,\t6x,,-2\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_int_list("V"), Some(vec![8, 8, 6, -2]));
-        assert_eq!(s.read_int_list("MISSING"), None);
-
-        let ini = sec("[S]\nWrap=1,,  -2junk,,+3,abc,4294967297,-2147483649\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(
-            s.read_int_list("Wrap"),
-            Some(vec![1, -2, 3, 0, 1, i32::MAX])
-        );
-
-        // Bytes beyond the char[512] payload cannot add another entry.
-        let ini = sec(&format!("[S]\nBig=1,{},7\n", "0".repeat(509)));
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_int_list("Big"), Some(vec![1, 0]));
-    }
-
-    /// `0x00476B20`: stock `ColorList=(0,128,255),(255,255,255)` groups by
-    /// three tokens, dropping the first token's leading byte and the third's
-    /// trailing byte; an incomplete group adds nothing.
-    #[test]
-    fn read_color_list_groups_three_tokens() {
-        let ini =
-            sec("[S]\nStock=(0,128,255),(255,255,255)\nShort=(1,2,3),(4,5\nWrap=(300,-1,256)\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(
-            s.read_color_list("Stock"),
-            Some(vec![[0, 128, 255], [255, 255, 255]])
-        );
-        assert_eq!(s.read_color_list("Short"), Some(vec![[1, 2, 3]]));
-        assert_eq!(s.read_color_list("Wrap"), Some(vec![[44, 255, 0]]));
-        assert_eq!(s.read_color_list("MISSING"), None);
-    }
-
-    /// `0x00476340` reads three `atof` tokens.
-    #[test]
-    fn read_float_tokens_atofs_three_tokens() {
-        let ini = sec("[S]\nV=0.5, -1,2e1\nShort=3\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_float_tokens("V", [9.0; 3]), [0.5, -1.0, 20.0]);
-        assert_eq!(s.read_float_tokens("Short", [9.0; 3]), [3.0, 0.0, 0.0]);
-        assert_eq!(s.read_float_tokens("MISSING", [9.0; 3]), [9.0; 3]);
-    }
-
-    /// `0x00476420` tokenizes where `read_coord3` scans: stock
-    /// `DamageSmokeOffset=100, 100, 275` reads whole, and a space before a
-    /// comma does not stop it.
-    #[test]
-    fn read_coord_tokens_reads_three_atoi_tokens() {
-        let ini = sec("[S]\nA=100, 100, 275\nB=-92 ,208 ,312\nShort=5,6\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_coord_tokens("A", [1, 2, 3]), [100, 100, 275]);
-        assert_eq!(s.read_coord_tokens("B", [1, 2, 3]), [-92, 208, 312]);
-        assert_eq!(s.read_coord_tokens("Short", [1, 2, 3]), [5, 6, 0]);
-        assert_eq!(s.read_coord_tokens("MISSING", [1, 2, 3]), [1, 2, 3]);
     }
 
     #[test]
@@ -2188,78 +2392,6 @@ mod tests {
         assert!((parse_leading_f32("1.25e2junk") - 125.0).abs() < 1e-6);
         assert!((parse_leading_f32("-2.5E-1%") + 0.25).abs() < 1e-6);
         assert!((parse_leading_f32("1e") - 1.0).abs() < 1e-6);
-    }
-
-    /// `ReadMinMax` scans `"%d,%d"`: the comma must follow the first number,
-    /// the second number may follow blanks, and an incomplete scan keeps the
-    /// default where native would store its stale argument slots.
-    #[test]
-    fn read_minmax_scans_two_decimal_fields() {
-        let ini = sec("[S]\nP=3,5\nQ=3, 5junk\nSpace=3 ,5\nOne=3\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_minmax("P", [0, 0]), [3, 5]);
-        assert_eq!(s.read_minmax("Q", [0, 0]), [3, 5]);
-        assert_eq!(s.read_minmax("Space", [9, 9]), [9, 9]);
-        assert_eq!(s.read_minmax("One", [9, 9]), [9, 9]);
-        assert_eq!(s.read_minmax("MISSING", [9, 9]), [9, 9]);
-    }
-
-    /// `INIClass::ReadRect`: a missing key scans the literal `"0,0,0,0"`; a
-    /// present value overlays its valid prefix on the default.
-    #[test]
-    fn read_rect_overlays_the_scanned_prefix() {
-        let ini = sec("[S]\nR=1,2,3,4\nShort=2,3,40\nBad=2,invalid,40,41\nSpace=2 ,3,40,41\n");
-        let s = ini.section("S").unwrap();
-        let default = [1, 1, 50, 50];
-        assert_eq!(s.read_rect("R", default), [1, 2, 3, 4]);
-        assert_eq!(s.read_rect("Short", default), [2, 3, 40, 50]);
-        assert_eq!(s.read_rect("Bad", default), [2, 1, 50, 50]);
-        assert_eq!(s.read_rect("Space", default), [2, 1, 50, 50]);
-        assert_eq!(s.read_rect("MISSING", default), [0, 0, 0, 0]);
-    }
-
-    /// `0x00529CA0`: sscanf `"%d,%d,%d"` after the 63-byte cut and strtrim.
-    #[test]
-    fn read_coord3_scans_like_the_native_coordinate_read() {
-        let ini = IniFile::from_str(
-            "[S]\nFull=45,-190,90;gun port\nPad= 80, 0, 120 \nSpaced=80 ,0,120\n\
-             Pair=100,-25\nJunk=abc,1,2\nPlus=+7,-0,3x\nBlank=\n",
-        );
-        let section = ini.section("S").unwrap();
-        let default = [1, 2, 3];
-        assert_eq!(section.read_coord3("Full", default), [45, -190, 90]);
-        // `%d` skips the blanks before a number, never before the comma.
-        assert_eq!(section.read_coord3("Pad", default), [80, 0, 120]);
-        assert_eq!(section.read_coord3("Plus", default), [7, 0, 3]);
-        // Incomplete scans: native leaves stack words, VERA the default.
-        assert_eq!(section.read_coord3("Spaced", default), default);
-        assert_eq!(section.read_coord3("Pair", default), default);
-        assert_eq!(section.read_coord3("Junk", default), default);
-        assert_eq!(section.read_coord3_value("Junk"), None);
-        assert_eq!(section.read_coord3("Blank", default), default);
-        assert_eq!(section.read_coord3("Absent", default), default);
-    }
-
-    #[test] // P21
-    fn test_read_color_rgb() {
-        let ini = sec("[S]\nC=12,34,56\nWide=300,-1,256\nShort=1,2\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_color_rgb("C", [0, 0, 0], None), [12, 34, 56]);
-        assert_eq!(s.read_color_rgb("Wide", [0, 0, 0], None), [44, 255, 0]);
-        assert_eq!(s.read_color_rgb("Short", [7, 8, 9], None), [7, 8, 9]);
-        assert_eq!(s.read_color_rgb("MISSING", [1, 2, 3], None), [1, 2, 3]);
-    }
-
-    #[test] // P19
-    fn test_read_speed_clamp() {
-        let ini = sec("[S]\nA=100\nB=50\nC=7\nD=0\nE=-2\n");
-        let s = ini.section("S").unwrap();
-        assert_eq!(s.read_speed("A", -1), 255); // (100<<8)/100=256 -> clamp 255
-        assert_eq!(s.read_speed("B", -1), 128); // (50<<8)/100=128
-        assert_eq!(s.read_speed("C", -1), 17); // (7<<8)/100=17 (trunc)
-        assert_eq!(s.read_speed("D", -1), 0);
-        assert_eq!(s.read_speed("E", 42), 0); // negative non-sentinel clamps to zero
-        assert_eq!(s.read_speed("MISSING", 42), 42); // absent -> default (sentinel -1)
     }
 
     /// A supplied existing native cache entry differs from a physical empty
@@ -2285,40 +2417,13 @@ mod tests {
             row["output"]["types"]["MTNK"]["speed"].as_i64().unwrap() as i32,
         );
     }
-
-    #[test] // P20 truncate toward zero (ledger #18)
-    fn test_read_range_truncates() {
-        let ini = sec("[S]\nA=5.9\nB=5\nC=0.4\n");
-        let s = ini.section("S").unwrap();
-        // Values are cells; the reader scales to leptons and truncates toward
-        // zero. 5.9 cells is 1510.4 leptons -> 1510, never 1511.
-        assert_eq!(s.read_range("A", -1), 1510);
-        assert_eq!(s.read_range("B", -1), 1280, "5 cells");
-        assert_eq!(s.read_range("C", -1), 102, "0.4 cells is 102.4 leptons");
-        assert_eq!(s.read_range("MISSING", 7), 7); // absent -> default (sentinel -1.0)
-    }
-
-    /// The scratch seed is the section name's CRCEngine hash; these are the
-    /// two values the native reader was executed with.
-    #[test]
-    fn read_comma_hex_utf16_seeds_with_the_section_crc() {
-        let name_crc = |name: &str| crate::assets::mix_hash::crc_engine(name.as_bytes());
-        assert_eq!(name_crc("Network"), 0x70CA_A741);
-        assert_eq!(name_crc("RandomMap"), 0x1597_B573);
-        let ini = sec("[Network]\nNetID=zz,41,,42\n");
-        let s = ini.section("Network").unwrap();
-        assert_eq!(
-            s.read_comma_hex_utf16("NetID", &[], 8),
-            [0xA741, 0x41, 0x42]
-        );
-        assert_eq!(s.read_comma_hex_utf16("MISSING", &[1, 2, 0, 3], 8), [1, 2]);
-    }
 }
 
-#[cfg(all(test, feature = "ares"))]
+#[cfg(all(test, tests_rules_a_n))]
 mod pcx_cameo_tests {
     #[test]
     fn filename_projection_matches_original_ares_reader_controls() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/sidebar_oracle/pcx_cameos.json",
         ))

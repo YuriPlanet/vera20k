@@ -1,9 +1,3 @@
----
-layout: default
-title: "Building production queue"
-lang: en
----
-
 # Building production queue
 
 Every build reads Phobos' rules key; a mod, mode or map may set it. Default is
@@ -73,9 +67,10 @@ and `SelectClass::Action`'s busy structure check is skipped at `0x6AB689`
   detach (`0x0044EE9E..0x0044EEC3`: `all = false` with the held type's index)
   changes in a Phobos build: where a queued copy of the held type exists, it
   now removes that copy and keeps the held product. The mobile delivery and
-  `refund_failed_delivery` callers have no BuildCat and already took this arm,
-  and `abandon_after_placement` runs after `complete_placement` cleared the held
-  product, so Phobos' own null-held skip keeps vanilla there. Only the sidebar
+  failed-delivery refund (`0x004FB663`) callers have no BuildCat and already
+  took this arm, and the abandon after a placement (`abandon_after_placement`)
+  runs after `complete_placement` cleared the held product, so Phobos' own
+  null-held skip keeps vanilla there. Only the sidebar
   right-click path is covered by tests here.
 - The structure cancel order comes from the static decode of
   `0x004FAAC4..0x004FAB2F`. `factory::tests` now executes the structure
@@ -86,7 +81,7 @@ and `SelectClass::Action`'s busy structure check is skipped at `0x6AB689`
   behavior; it remains governed by `[VERA] ShiftQueue=` and
   `[General] MaximumQueuedObjects=`.
 
-## Design stance
+## Design stance / 设计立场
 
 The building production queue originates in Phobos, but VERA20K promotes it
 to a first-party player option available in **every** build — no feature flag
@@ -97,3 +92,10 @@ playing experience. A network room plays its host's choice, as it does the
 host's Terrain Deformation. This follows the precedent of VERA's Shift-Click
 batch queue, which was adopted from Ares and likewise promoted to a normal,
 always-available convenience.
+
+建筑生产线虽源自 Phobos，但我们把它转正为所有构建都可用的一方玩家功能：
+不依赖 Phobos 编译开关，也不依赖 Phobos 规则集。它会改变生产的玩法，所以
+以场景规则的形式进入模拟，所有玩家、存档和录像读到的都一样，而不是某个
+客户端自己的偏好。它能显著改善玩家体验。联机房间使用房主的设置，与地形
+变形一样。这与 VERA 从 Ares 引入 Shift-Click 批量
+队列、并把它转成普通可用功能的先例一致。

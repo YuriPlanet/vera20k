@@ -12,15 +12,15 @@
 mod decoder_ratchets;
 mod manifest;
 
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod certify_audio;
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod certify_roundtrip;
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod certify_structural;
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod ratchet_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -156,7 +156,11 @@ fn audio_bag_total(am: &AssetManager) -> Result<usize, String> {
                 failures.push(format!("{mix_name}: entry '{name}' failed lookup"));
                 continue;
             };
-            if decode_bag_audio(entry, data).is_none() {
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            let decoded = decode_bag_audio(entry, data);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let decoded = decode_bag_audio(entry, &data);
+            if decoded.is_none() {
                 failures.push(format!(
                     "{mix_name}: entry '{name}' ({} bytes, flags {:#x}) failed to decode",
                     entry.size, entry.flags
@@ -199,7 +203,13 @@ fn required_corpus() -> AssetManager {
     reject_ambient_write().expect("read-only retail validation");
     let (root, _) =
         super::root::resolve_ra2_dir(None).expect("retail corpus requires RA2_DIR or config.toml");
-    super::root::open_manager(&root, true).expect("mount the complete retail archive corpus")
+    super::root::open_manager(
+        &root,
+        true,
+        Default::default(),
+        &crate::util::archive_names::ArchiveNames::default(),
+    )
+    .expect("mount the complete retail archive corpus")
 }
 
 #[cfg(test)]

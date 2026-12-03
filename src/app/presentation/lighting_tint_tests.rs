@@ -198,6 +198,26 @@ fn twenty_original_palette_histories_keep_mutable_normal_rgb_and_native_pixels()
     }
 }
 
+/// TechnoClass_DrawSHP's TerrainPalette arm (`0x00705ED5..0x00705F52`) lights
+/// a building from the cell of its GetCoords (`0x00447AC0`, the foundation
+/// centre: (12, 12) for retail CITY06's 4x4 at (10, 10)); the house-scheme arm
+/// keeps the Location cell's top scalar.
+#[test]
+fn terrain_palette_building_takes_its_foundation_centre_cell() {
+    let mut grid = crate::map::lighting::CellLightGrid::new();
+    grid.insert_profiled_light((10, 10), [0.5, 0.5, 0.5], 0.5);
+    grid.insert_profiled_light((12, 12), [1.5, 1.0, 0.5], 1.5);
+    let art = ArtRegistry::from_ini(&IniFile::from_str("[CITY06]\nTerrainPalette=yes\n"));
+    assert_eq!(
+        building_palette_light(&grid, (10, 10), (12, 12), art.get("CITY06"), false),
+        PaletteLight::cell(&grid, (12, 12), false)
+    );
+    assert_eq!(
+        building_palette_light(&grid, (10, 10), (12, 12), None, false),
+        body_palette_light(&grid, (10, 10), 0)
+    );
+}
+
 #[test]
 fn mutable_lookup_keeps_old_cell_pointers_and_row_counts_while_new_samples_get_new_converts() {
     //544E94 returns neutral index0;544EF8 compares normal cache from
@@ -231,6 +251,7 @@ fn live_tag_rgb_overrides_reach_packets_and_survive_ambient_writes_during_storm(
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
+        None,
     );
     sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
     sim.publish_scenario_started();
@@ -253,7 +274,7 @@ fn live_tag_rgb_overrides_reach_packets_and_survive_ambient_writes_during_storm(
     sim.advance_triggers(
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(sim.lighting_sources().pending().len(), 3);
     lights.apply_events(&terrain, sim.lighting_sources().pending());
@@ -266,7 +287,10 @@ fn live_tag_rgb_overrides_reach_packets_and_survive_ambient_writes_during_storm(
     let brightness = lights.grid.cell_light_at((0, 0)).unwrap().top_scalar;
     let expected = PaletteLight::color_scheme([1200, 800, 600], brightness);
     assert_eq!(body_palette_light(&lights.grid, (0, 0), 0), expected);
-    assert_eq!(building_palette_light(&lights.grid, (0, 0), None), expected);
+    assert_eq!(
+        building_palette_light(&lights.grid, (0, 0), (0, 0), None, false),
+        expected
+    );
     let art = ArtRegistry::from_ini(&IniFile::from_str("[ALT]\nAltPalette=yes\n"));
     // Default N1 schemes are skipped by53AD4D, independently of N53 and
     // cell caches (68C710 RGB1000;4232E2 selects B054D4[0]+30C).
@@ -318,6 +342,54 @@ fn live_tag_rgb_overrides_reach_packets_and_survive_ambient_writes_during_storm(
     );
     assert_eq!(lights.grid.palette_rgb(before), [1200, 800, 600]);
     assert_eq!(lights.grid.palette_rgb(after), [960, 640, 512]);
+}
+
+/// Execute73 (`0x006DF292`) writes the ordinary ambient and the fade target
+/// and refreshes no cell, so the pass after it leaves every cell's scalars as
+/// the last relight gave them: a cell whose height changed since keeps its
+/// old light until a relight, such as the fade's next step, reaches it.
+#[test]
+fn ambient_action_relights_no_cell_before_the_fade() {
+    let map = MapFile::from_bytes(b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n[Triggers]\nAMB=Neutral,<none>,AMB,0,1,1,1,0\n[Events]\nAMB=1,13,0,0\n[Actions]\nAMB=1,73,0,40,0,0,0,0,A\n[Tags]\nAMBTAG=0,AMB,AMB\n").unwrap();
+    let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+    let mut sim = Simulation::with_seed(0);
+    sim.initialize_trigger_definitions(
+        &map,
+        &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
+        None,
+        None,
+        None,
+    );
+    sim.classify_map_triggers(rules);
+    sim.publish_scenario_started();
+    let terrain =
+        crate::map::resolved_terrain::test_grid(3, 1, crate::map::resolved_terrain::test_flat_cell);
+    let mut lights = MatchLighting::default();
+    lights.install(
+        CellLightGrid::new(),
+        LightingConfig::default(),
+        2,
+        Some((&terrain, &sim)),
+        None,
+    );
+    // A bridge's raw Cell+11B write changes only later sampling.
+    lights.apply_events(
+        &terrain,
+        &[LightingEvent::CellLevels {
+            cells: vec![((1, 0), 4)],
+        }],
+    );
+    let top = |lights: &MatchLighting| lights.grid.cell_light_at((1, 0)).unwrap().top_scalar;
+    let before = top(&lights);
+    sim.advance_triggers(rules, None, &mut FrameEffects::default());
+    assert_eq!(sim.session().lighting().target_ambient(), 40);
+    lights.apply_events(&terrain, &sim.take_lighting_events());
+    lights.after_pass(&terrain, &sim, 2);
+    assert_eq!(top(&lights), before, "73 relights no cell");
+    // The fade's step (Logic55B4C6) relights the cell at its new height.
+    sim.publish_global_lighting(PaletteUpdate::Preserve);
+    lights.apply_events(&terrain, &sim.take_lighting_events());
+    assert_ne!(top(&lights), before);
 }
 
 /// A radiation site's bound type drives the field's cell light: the same
@@ -384,39 +456,14 @@ fn a_bound_radiation_type_tints_the_field_with_its_own_color() {
     );
 }
 
-/// Phobos `ApplyCustomTintValues` selects the viewer's shield-tint bucket and
-/// `Drawing::RGB_To_Int` packs `Tint.Color` as RGB565.
-#[cfg(feature = "phobos")]
+/// The module tint ORs its colour's RGB565 word into the Phobos owners'
+/// word and adds its intensity in thousandths; black adds no colour.
 #[test]
-fn shield_tint_uses_the_viewers_bucket_and_rgb565_word() {
-    use crate::rules::phobos_shields::AffectedHouse;
-    use crate::sim::intern::InternedId;
-    let owner = InternedId::from_index(0);
-    let other = InternedId::from_index(1);
+fn the_module_tint_folds_into_the_custom_tint() {
+    assert_eq!(with_module_tint((0x001F, 250), None), (0x001F, 250));
     assert_eq!(
-        tint_bucket(owner, Some(owner), || panic!(
-            "the owner needs no alliance query"
-        )),
-        AffectedHouse::OWNER
+        with_module_tint((0x001F, 250), Some(([0xFF, 0x00, 0x00], 0.5))),
+        (0xF81F, 750)
     );
-    assert_eq!(
-        tint_bucket(owner, Some(other), || true),
-        AffectedHouse::ALLIES
-    );
-    assert_eq!(
-        tint_bucket(owner, Some(other), || false),
-        AffectedHouse::ENEMIES
-    );
-    assert_eq!(
-        tint_bucket(owner, None, || panic!("no viewer to ask")),
-        AffectedHouse::ENEMIES
-    );
-    // RGB_To_Int: (B >> 3) | ((G >> 2) << 5) | ((R >> 3) << 11).
-    assert_eq!(rgb565_word([255, 0, 0]), 0xF800);
-    assert_eq!(rgb565_word([0, 255, 0]), 0x07E0);
-    assert_eq!(rgb565_word([0, 0, 255]), 0x001F);
-    // Tint.VisibleToHouses gates each bucket independently.
-    assert!(AffectedHouse::OWNER.contains(AffectedHouse::OWNER));
-    assert!(!AffectedHouse::ENEMIES.contains(AffectedHouse::OWNER));
-    assert!(AffectedHouse::ALL.contains(AffectedHouse::ENEMIES));
+    assert_eq!(with_module_tint((0, 0), Some(([0, 0, 0], -0.25))), (0, -250));
 }

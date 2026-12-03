@@ -133,7 +133,7 @@ impl BuildingUpgradeRules {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_a_n))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -402,6 +402,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_power_plants_declare_capacity_without_upgrade_types() {
         let Some((rules, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
             return;

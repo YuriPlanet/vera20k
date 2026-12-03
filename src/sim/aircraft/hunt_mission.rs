@@ -41,9 +41,10 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::mission::MissionType;
+use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_a_b))]
 #[path = "hunt_mission_tests.rs"]
 mod tests;
 
@@ -116,13 +117,13 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        ctx: ObjectAiCtx<'_>,
+        ctx: &mut ObjectAiCtx<'_>,
     ) -> i32 {
         let entity = self.substrate.entities.get(id).expect("aircraft dispatch");
         debug_assert_eq!(entity.category(), EntityCategory::Aircraft);
         let facts = HuntFacts {
             ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),
-            team: self.team_script_vm.team_for_member(id).is_some(),
+            team: self.team_script_vm.team_of(id).is_some(),
             game_mode: self.session.game_mode_nonzero(),
         };
         hunt_visit(
@@ -131,7 +132,7 @@ impl Simulation {
                 sim: self,
                 id,
                 rules,
-                ctx,
+                ctx: ctx.reborrow(),
             },
         )
     }
@@ -145,14 +146,19 @@ struct WorldHunt<'a> {
 }
 
 impl HuntHost for WorldHunt<'_> {
-    type Threat = u64;
+    /// An object, or a wall Cell from the ring walk (a Foot-coerced mask).
+    type Threat = TargetKind;
 
     fn target(&mut self) -> bool {
         let entity = self.sim.substrate.entities.get(self.id).unwrap();
-        crate::sim::combat::target_present(entity.attack_target.target(), self.sim)
+        crate::sim::combat::target_present(
+            entity.attack_target.target(),
+            &self.sim.substrate.entities,
+            &self.sim.terrain_objects,
+        )
     }
 
-    fn greatest_threat(&mut self, mask: u32) -> Option<u64> {
+    fn greatest_threat(&mut self, mask: u32) -> Option<TargetKind> {
         let mission = match mask {
             0 => ScanMission::Hunt,
             mask => ScanMission::Quarry {
@@ -161,7 +167,25 @@ impl HuntHost for WorldHunt<'_> {
             },
         };
         crate::sim::world::direct_greatest_threat(
-            self.sim,
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.type_tech_levels,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &self.sim.active_wave_links,
+            &self.sim.team_script_vm,
+            &self.sim.houses,
+            &mut self.sim.scan_batch,
+            self.sim.map.zone_grid.as_ref(),
+            self.sim.map.path_grid.as_deref(),
+            self.sim.map.resolved_terrain.as_ref(),
+            self.sim.map.overlay_grid.as_ref(),
+            &self.sim.power_states,
             self.rules,
             self.ctx.overlay_registry,
             self.id,
@@ -169,35 +193,43 @@ impl HuntHost for WorldHunt<'_> {
         )
     }
 
-    fn assign_target(&mut self, threat: Option<u64>) {
+    fn assign_target(&mut self, threat: Option<TargetKind>) {
         self.sim
             .assign_target_represented(
                 self.id,
-                threat.map(TargetKind::Entity),
+                threat,
                 self.rules,
-                None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("hunting aircraft");
     }
 
     fn queue(&mut self, mission: MissionType) {
-        super::queue_mission(&mut self.sim.substrate, self.id, mission);
-    }
-
-    fn enter_idle_mode(&mut self) {
-        super::enter_idle_mode_for(
-            self.sim,
+        crate::sim::mission::authority::queue_mission(
+            &mut self.sim.substrate.entities,
             self.id,
-            self.rules,
-            self.ctx.overlay_registry,
-            self.ctx.effects,
+            mission,
         );
     }
 
+    fn enter_idle_mode(&mut self) {
+        super::enter_idle_mode_for(self.sim, self.id, self.rules, &mut self.ctx.effects);
+    }
+
     fn leave_team(&mut self) {
+        leave_team(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.call_follow_ups,
+            &self.sim.session,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            self.id,
+            false,
+        );
         self.sim
-            .leave_team(self.id, false, self.rules, self.ctx.effects);
+            .apply_call_follow_ups(self.rules, &mut self.ctx.effects);
     }
 
     fn epilogue(&mut self) -> i32 {

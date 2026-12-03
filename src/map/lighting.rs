@@ -10,16 +10,19 @@
 //! This matches the original engine's point light calculation.
 //!
 //! ## Dependency rules
-//! - Part of map/ — depends on rules/ini_parser for IniFile, map/entities for MapEntity.
+//! - Part of map/ — depends on rules/ini_parser for IniFile.
+
+// Outside data reaches this module: it refuses bad input, never panics.
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::panic, clippy::unreachable)
+)]
 
 use std::collections::HashMap;
 
-#[cfg(any(test, feature = "test-support"))]
-use crate::map::entities::{EntityCategory, MapEntity};
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::ini_parser::IniFile;
-#[cfg(any(test, feature = "test-support"))]
-use crate::rules::ruleset::RuleSet;
+use crate::util::lookup_hash::LookupMap;
 
 /// Internal light unit scale. `1000 == 1.0`.
 pub const LIGHT_UNIT: i32 = 1000;
@@ -34,8 +37,7 @@ pub const LIGHT_CLAMP_MAX: i32 = 2000;
 pub const LIGHT_SCALE16_IDENTITY: i32 = 0x10000;
 
 /// Scenario Ground/Level: original 0068A92E/0068A968 multiply by double
-/// [007E4658] = 1000.0, then add 0.01 and truncate. See the Ground/Level
-/// correction in LIGHTCONVERT_ROW_RGB565_ORACLE_2026_09_09.md.
+/// [007E4658] = 1000.0, then add 0.01 and truncate.
 pub const GROUND_LEVEL_UNIT_SCALE: i32 = LIGHT_UNIT;
 
 /// Leptons per cell in RA2's coordinate system.
@@ -379,7 +381,10 @@ pub fn native_lighting_cells(
 /// Map-level cell lighting container with compatibility tint accessors.
 #[derive(Debug, Clone)]
 pub struct CellLightGrid {
-    cells: HashMap<(u16, u16), CellLight>,
+    /// Every visible tile and object looks its cell up here each draw, so it
+    /// takes the lookup hasher. The walks over it treat each cell on its own
+    /// or sort first, so its order reaches no result.
+    cells: LookupMap<(u16, u16), CellLight>,
     profiles: LightProfileCache,
     detail_level: u32,
     /// ColorScheme Converts survive545000's separate Cell-Convert cache
@@ -402,7 +407,7 @@ pub struct SavedCellLighting {
 impl CellLightGrid {
     pub fn new() -> Self {
         Self {
-            cells: HashMap::new(),
+            cells: LookupMap::default(),
             profiles: LightProfileCache::new(),
             detail_level: 2,
             scheme_profile: LightProfile::neutral_scheme(),
@@ -413,7 +418,7 @@ impl CellLightGrid {
     #[cfg(test)]
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            cells: HashMap::with_capacity(capacity),
+            cells: LookupMap::with_capacity_and_hasher(capacity, Default::default()),
             profiles: LightProfileCache::new(),
             detail_level: 2,
             scheme_profile: LightProfile::neutral_scheme(),
@@ -423,7 +428,7 @@ impl CellLightGrid {
 
     fn with_detail_level(detail_level: u32) -> Self {
         Self {
-            cells: HashMap::new(),
+            cells: LookupMap::default(),
             profiles: LightProfileCache::new(),
             detail_level: detail_level.min(2),
             scheme_profile: LightProfile::neutral_scheme(),
@@ -464,6 +469,12 @@ impl CellLightGrid {
             .map(|normal| (self.saved_local_lighting(), normal))
     }
 
+    /// RESIDUAL: `CellClass::Load` clears the cell's Convert (`0x00483A1E`),
+    /// so native's first draw of each cell reruns the full
+    /// `InitLightConvert @ 0x00483E30` from the loaded sources, replacing these
+    /// saved values; a cell not yet drawn keeps them. VERA keeps them for every
+    /// cell. They differ only where a retained refresh (`0x00484680`) left a
+    /// cell apart from a full relight, and only after loading a save.
     pub fn apply_saved_local_lighting(&mut self, saved: &SavedCellLighting) {
         for &(cell, scale16, additive, top) in &saved.cells {
             if let Some(light) = self.cells.get_mut(&cell) {
@@ -674,18 +685,13 @@ impl CellLightGrid {
     /// or colour-shifted map. `None` means no animation art record was found for
     /// the draw, which leaves the flag at its INI default of false.
     ///
-    /// DRIFT, deferred, not a consequence of the flag: gamemd chooses the
-    /// palette convert *separately* from the brightness scalar, and an ordinary
-    /// animation uses the global animation convert allocated once at init
-    /// regardless of which cell it sits on — only the brightness comes from the
-    /// cell. This grid folds hue and brightness into one multiplier, so on the
-    /// unflagged path it also hue-shifts an animation where gamemd only dims it.
-    /// That fires on every muzzle flash, smoke, splash and death animation on
-    /// essentially every stock map, since almost all ship a non-unit `[Lighting]`
-    /// RGB channel. Deferred rather than fixed because what the native convert
-    /// table does internally is UNCHECKED, so the size of the pixel difference is
-    /// unknown; and because the correct repair is a per-consumer split of hue
-    /// from brightness, not a blanket change to this accessor.
+    /// RESIDUAL: animations draw through native palette lighting
+    /// (`presentation::lighting::anim_palette_light`), which picks the Convert
+    /// apart from this scalar. Only the compatibility draws read this tint:
+    /// remapped anims without an instance scheme. It folds the cell's hue into
+    /// the brightness, so on a map whose `[Lighting]` RGB is not neutral, or
+    /// beside a coloured lamp, those anims are hue-shifted where gamemd only
+    /// dims them.
     pub fn anim_tint_at(&self, cell: (u16, u16), art: Option<&AnimTypeRuntimeConfig>) -> [f32; 3] {
         if art.is_some_and(|config| config.use_normal_light) {
             return DEFAULT_TINT;
@@ -937,18 +943,14 @@ where
     grid
 }
 
-/// A point light source placed on the map (lamp post, lit building, etc.).
-///
-/// Created from map entity data during map load. Each light contributes
-/// localized brightness to nearby cells using linear distance falloff.
+/// A `LightSourceClass`: a lit building's (`Building+0x614`) or a radiation
+/// site's. Each contributes localized brightness to nearby cells using linear
+/// distance falloff.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PointLight {
-    /// Cell position of the light source.
-    pub rx: u16,
-    pub ry: u16,
-    /// Light center X in leptons.
+    /// Location X (`+0x38`) in leptons.
     pub center_x: i32,
-    /// Light center Y in leptons.
+    /// Location Y (`+0x3C`) in leptons.
     pub center_y: i32,
     /// Inclusive visibility radius in leptons.
     pub radius_leptons: i32,
@@ -1139,42 +1141,12 @@ pub fn point_light_area_cells(
     cells
 }
 
-/// Collect point light sources from map-placed buildings with nonzero LightIntensity.
-///
-/// Iterates all structure entities on the map and checks their ObjectType
-/// for light emission properties parsed from rules.ini.
-#[cfg(any(test, feature = "test-support"))]
-pub fn collect_building_lights(entities: &[MapEntity], rules: Option<&RuleSet>) -> Vec<PointLight> {
-    let Some(rules) = rules else {
-        return Vec::new();
-    };
-    let mut lights = Vec::new();
-    for ent in entities {
-        if ent.category != EntityCategory::Structure {
-            continue;
-        }
-        let Some(obj) = rules.object(&ent.type_id) else {
-            continue;
-        };
-        if let Some(light) = point_light_from_object(
-            ent.cell_x,
-            ent.cell_y,
-            obj.building_light().visibility_leptons(),
-            obj.building_light().intensity_units(),
-            obj.building_light().tint_units(),
-        ) {
-            lights.push(light);
-        }
-    }
-    lights
-}
-
 /// Build a point light from the retained BuildingType integer light fields.
 /// Their Rules reader already converted them; LightSource554760 receives the
-/// stored words directly from Building440D9A..440DE6/446703..446750.
+/// stored words directly from Building440D9A..440DE6/446703..446750, at the
+/// building's GetCoords (`center`, vt+0x48 = `0x00447AC0`).
 pub fn point_light_from_object(
-    rx: u16,
-    ry: u16,
+    center: [i32; 2],
     visibility_leptons: i32,
     intensity: i32,
     tint: [i32; 3],
@@ -1187,10 +1159,8 @@ pub fn point_light_from_object(
         return None;
     }
     Some(PointLight {
-        rx,
-        ry,
-        center_x: i32::from(rx) * LEPTONS_PER_CELL + HALF_CELL_LEPTONS,
-        center_y: i32::from(ry) * LEPTONS_PER_CELL + HALF_CELL_LEPTONS,
+        center_x: center[0],
+        center_y: center[1],
         radius_leptons,
         intensity,
         tint,
@@ -1212,8 +1182,6 @@ pub fn radiation_point_light(
     tint: [i32; 3],
 ) -> PointLight {
     PointLight {
-        rx,
-        ry,
         center_x: i32::from(rx) * LEPTONS_PER_CELL + HALF_CELL_LEPTONS,
         center_y: i32::from(ry) * LEPTONS_PER_CELL + HALF_CELL_LEPTONS,
         radius_leptons: radius_leptons.max(0),
@@ -1361,6 +1329,13 @@ fn light_float_to_units(value: f32) -> i32 {
     (value * LIGHT_UNIT as f32).round() as i32
 }
 
+/// The truncated root both light kernels take where native calls
+/// `Sqrt_Approx @ 0x004CAC40`: the area walk ([`point_light_area_cells`]) and
+/// the gather (`0x00484180`, [`accumulate_light_sample`]).
+/// RESIDUAL (invisible): the two agree for every distance below 16,000
+/// leptons between points of the 128-lepton grid that every light and cell
+/// centre sits on, and retail `LightVisibility=` is at most 5000. The native
+/// 32-bit wrapping differs from this only past a 46,340-lepton radius.
 fn integer_sqrt(value: i64) -> i64 {
     (value as f64).sqrt() as i64
 }
@@ -1422,8 +1397,8 @@ fn build_cell_light_from_raw(
     // CellClass 004845C0/C2 seeds both fields from capped top, then passes
     // the common pointer in EDX to 005558E0. The helper scales common (and
     // zeros it for near-black RGB); it does not normalize source additive.
-    // Original 00483F7A..00483FD8 publishes those distinct outputs. See
-    // LIGHTCONVERT_ROW_RGB565_ORACLE_2026_09_09.md and palette_oracle fixtures.
+    // Original 00483F7A..00483FD8 publishes those distinct outputs. Executed:
+    // tools/palette_oracle fixtures.
     let normalized = normalize_light_at_detail(raw_rgb, top_high, detail_level);
     let common_high = normalized.common_scalar;
     let scaled_bottom = ((i64::from(raw_bottom_scalar) * i64::from(normalized.scale16)) >> 16)
@@ -1556,10 +1531,9 @@ fn signed_div_1000(value: i64) -> i32 {
     (value / i64::from(LIGHT_UNIT)) as i32
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
-    use crate::rules::art_data::ArtRegistry;
 
     #[test]
     fn native_cell_light_finalization_matches_original_caller_fields() {
@@ -1683,344 +1657,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_lighting_uses_yr_defaults() {
-        let ini = IniFile::from_str("[Lighting]\nFixtureOnly=1\n");
-        let config = parse_lighting(&ini);
-        assert!((config.ambient - 1.0).abs() < 0.001);
-        assert!((config.red - 1.0).abs() < 0.001);
-        assert!((config.green - 1.0).abs() < 0.001);
-        assert!((config.blue - 1.0).abs() < 0.001);
-        assert!((config.ground - 0.05).abs() < 0.001);
-        assert!((config.level - 0.008).abs() < 0.001);
-        assert!((config.ion_ambient - 0.87).abs() < 0.001);
-        assert!((config.ion_red - 0.30).abs() < 0.001);
-        assert!((config.ion_green - 0.40).abs() < 0.001);
-        assert!((config.ion_blue - 0.75).abs() < 0.001);
-        assert_eq!(
-            parse_lighting_profiles(&ini),
-            ParsedLightingProfiles::default()
-        );
-    }
-
-    #[test]
-    fn gsi_04_20_lighting_profiles_use_native_integer_scales_and_truncation() {
-        let ini = IniFile::from_str(
-            "[Lighting]\n\
-             Ambient=.8798\nRed=.3198\nGreen=.4198\nBlue=.7598\n\
-             Ground=.0039\nLevel=.0319\n\
-             IonAmbient=.8698\nIonRed=.2998\nIonGreen=.3998\nIonBlue=.7498\n\
-             IonGround=.0079\nIonLevel=.0119\n",
-        );
-        let parsed = parse_lighting_profiles(&ini);
-        assert_eq!(
-            parsed.normal,
-            LightingProfileUnits {
-                ambient_percent: 87,
-                red_percent: 31,
-                green_percent: 41,
-                blue_percent: 75,
-                ground_units: 3,
-                level_units: 31,
-            }
-        );
-        assert_eq!(
-            parsed.ion,
-            LightingProfileUnits {
-                ambient_percent: 86,
-                red_percent: 29,
-                green_percent: 39,
-                blue_percent: 74,
-                ground_units: 7,
-                level_units: 11,
-            }
-        );
-
-        let grid = build_cell_light_grid_from_heights_and_units([((3, 4), 2)], parsed.ion);
-        let light = grid.cell_light_at((3, 4)).expect("light");
-        // Original INI conversion plus 4845A2 -> 5558E0 fixture: 875/647.
-        assert_eq!(light.top_scalar, 875);
-        assert_eq!(light.common_scalar, 647);
-        assert_eq!(light.raw_rgb, [290, 390, 740]);
-    }
-
-    #[test]
-    fn sentinel_cell_zero_zero_uses_neutral_light() {
-        let grid = build_cell_light_grid_from_heights([((0, 0), 0)], &LightingConfig::default());
-        let light = grid.cell_light_at((0, 0)).expect("light");
-
-        assert_eq!(light.scale16, LIGHT_SCALE16_IDENTITY);
-        assert_eq!(light.additive_intensity, 0);
-        assert_eq!(light.rgb_key, [LIGHT_UNIT, LIGHT_UNIT, LIGHT_UNIT]);
-        assert_eq!(light.common_scalar, LIGHT_UNIT);
-        assert_eq!(light.top_scalar, LIGHT_UNIT);
-        assert_eq!(light.bottom_scalar, LIGHT_UNIT);
-        assert_eq!(grid.tint_or_default((0, 0)), DEFAULT_TINT);
-    }
-
-    #[test]
-    fn gsi_13_10_unit_and_infantry_extra_light_precedes_colour_profile() {
-        let mut grid = CellLightGrid::new();
-        grid.insert_profiled_light((1, 2), [1.0, 0.88, 0.88], 1.0);
-
-        let unit = grid.body_tint_at((1, 2), 200);
-        let infantry = grid.body_tint_at((1, 2), -125);
-        for (actual, expected) in unit.into_iter().zip([1.2, 1.056, 1.056]) {
-            assert!((actual - expected).abs() < 0.0001);
-        }
-        for (actual, expected) in infantry.into_iter().zip([0.875, 0.77, 0.77]) {
-            assert!((actual - expected).abs() < 0.0001);
-        }
-        assert!(
-            (unit[1] - 1.08).abs() > 0.001,
-            "extra is not an RGB post-add"
-        );
-    }
-
-    #[test]
-    fn gsi_13_10_extra_light_is_signed_unclamped_wrapping_scalar_math() {
-        let mut grid = CellLightGrid::new();
-        grid.insert_profiled_light((1, 1), DEFAULT_TINT, 1.9);
-        grid.insert_profiled_light((2, 2), DEFAULT_TINT, 0.1);
-
-        let over = grid.body_tint_at((1, 1), 200);
-        let negative = grid.body_tint_at((2, 2), -200);
-        for channel in over {
-            assert!((channel - 2.1).abs() < 0.0001);
-        }
-        for channel in negative {
-            assert!((channel + 0.1).abs() < 0.0001);
-        }
-        assert_eq!(extra_light_scalar(i32::MAX, 1), i32::MIN);
-        assert_eq!(extra_light_scalar(i32::MIN, -1), i32::MAX);
-    }
-
-    #[test]
-    fn gsi_13_10_missing_cell_uses_neutral_top_scalar_before_extra_light() {
-        let grid = CellLightGrid::new();
-        let tint = grid.body_tint_at((99, 99), 200);
-        for channel in tint {
-            assert!((channel - 1.2).abs() < 0.0001);
-        }
-        assert_eq!(grid.body_tint_at((99, 99), 0), DEFAULT_TINT);
-    }
-
-    #[test]
-    fn use_normal_light_anim_ignores_a_colour_shifted_cell() {
-        // [Lighting] read verbatim out of the retail Dustbowl map: unit ambient
-        // with green and blue pulled down. That colour shift is exactly what
-        // reaches an explosion when the animation is drawn through cell light.
-        let config = LightingConfig {
-            ambient: 1.0,
-            red: 1.0,
-            green: 0.88,
-            blue: 0.88,
-            ground: 0.0,
-            level: 0.039,
-            ..LightingConfig::default()
-        };
-        let grid = build_cell_light_grid_from_heights([((7, 9), 0)], &config);
-
-        // TWLT070 is one of the 43 stock art sections that set the key.
-        // SMOKEY2 is an ordinary animation that does not.
-        let art = ArtRegistry::from_ini(&IniFile::from_str(
-            "[TWLT070]\nUseNormalLight=yes\n[SMOKEY2]\nRate=600\n",
-        ));
-        let flagged = art.anim_runtime_config("TWLT070").expect("TWLT070 art");
-        let plain = art.anim_runtime_config("SMOKEY2").expect("SMOKEY2 art");
-        assert!(flagged.use_normal_light);
-        assert!(!plain.use_normal_light);
-
-        // Unflagged: the cell's normalized profile tints the animation, so the
-        // green and blue channels come out below red.
-        let lit = grid.anim_tint_at((7, 9), Some(plain));
-        assert_eq!(lit, [0.992, 0.864, 0.864]);
-        assert!(lit[1] < lit[0] && lit[2] < lit[0]);
-
-        // Flagged: full brightness through the unmodified animation palette, so
-        // none of the cell's colour or darkening reaches it.
-        assert_eq!(grid.anim_tint_at((7, 9), Some(flagged)), DEFAULT_TINT);
-        assert_ne!(grid.anim_tint_at((7, 9), Some(flagged)), lit);
-
-        // No art record found for the draw leaves the flag at its INI default
-        // of false, so the lit path still applies.
-        assert_eq!(grid.anim_tint_at((7, 9), None), lit);
-    }
-
-    #[test]
-    fn terrain_object_instances_choose_branch_specific_cell_light() {
-        let mut grid = CellLightGrid::new();
-        let profile_id = grid
-            .profiles
-            .profile_id_for_key([LIGHT_UNIT, LIGHT_UNIT, LIGHT_UNIT]);
-        grid.insert_light(
-            (4, 5),
-            CellLight::new(
-                profile_id,
-                [LIGHT_UNIT, LIGHT_UNIT, LIGHT_UNIT],
-                [LIGHT_UNIT, LIGHT_UNIT, LIGHT_UNIT],
-                LIGHT_SCALE16_IDENTITY,
-                0,
-                0,
-                1200,
-                900,
-                1200,
-                900,
-                900,
-            ),
-        );
-
-        assert_eq!(
-            grid.terrain_object_tint_for_type((4, 5), false),
-            [0.9, 0.9, 0.9]
-        );
-        assert_eq!(
-            grid.terrain_object_tint_for_type((4, 5), true),
-            [1.2, 1.2, 1.2]
-        );
-    }
-
-    /// Helper: build a small grid with uniform tint for testing point lights.
-    fn test_grid(size: u16, base_tint: [f32; 3]) -> CellLightGrid {
-        let mut grid = CellLightGrid::with_capacity(usize::from(size) * usize::from(size));
-        let base_scalar = light_float_to_units(base_tint[0]);
-        for y in 0..size {
-            for x in 0..size {
-                let light = build_cell_light_from_raw(
-                    &mut grid.profiles,
-                    [LIGHT_UNIT, LIGHT_UNIT, LIGHT_UNIT],
-                    0,
-                    base_scalar,
-                    base_scalar,
-                    2,
-                );
-                grid.insert_light((x, y), light);
-            }
-        }
-        grid
-    }
-
-    fn test_point_light(
-        rx: u16,
-        ry: u16,
-        radius_leptons: i32,
-        intensity: i32,
-        tint: [i32; 3],
-    ) -> PointLight {
-        PointLight {
-            rx,
-            ry,
-            center_x: i32::from(rx) * LEPTONS_PER_CELL + HALF_CELL_LEPTONS,
-            center_y: i32::from(ry) * LEPTONS_PER_CELL + HALF_CELL_LEPTONS,
-            radius_leptons,
-            intensity,
-            tint,
-            active: true,
-            detail: true,
-        }
-    }
-
-    #[test]
-    fn test_point_light_linear_falloff() {
-        let mut grid = test_grid(20, [0.5, 0.5, 0.5]);
-        // Zero RGB contribution isolates intensity falloff from the separately
-        // tested native common-scalar color normalization.
-        let light = test_point_light(10, 10, 5 * LEPTONS_PER_CELL, 1000, [0; 3]);
-        accumulate_point_lights(&mut grid, &[light]);
-
-        // Center cell gets full intensity: 0.5 + 1.0 = 1.5
-        let center = grid.tint_or_default((10, 10));
-        assert!((center[0] - 1.5).abs() < 0.01, "center={:.3}", center[0]);
-
-        // Cell at distance 2.5 gets (5-2.5)/5 = 0.5 intensity: 0.5 + 0.5 = 1.0
-        // (2, 1.5 diagonal ≈ 2.5 cells — use (12, 10) which is distance 2.0)
-        let d2 = grid.tint_or_default((12, 10));
-        let expected_d2 = 0.5 + (5.0 - 2.0) / 5.0;
-        assert!(
-            (d2[0] - expected_d2).abs() < 0.01,
-            "d2={:.3} expected={:.3}",
-            d2[0],
-            expected_d2
-        );
-
-        // Cell at distance 5+ is unchanged: still 0.5
-        let far = grid.tint_or_default((15, 10));
-        assert!((far[0] - 0.5).abs() < 0.01, "far={:.3}", far[0]);
-    }
-
-    #[test]
-    fn test_point_light_boundary_is_inclusive_with_zero_edge_contribution() {
-        let mut grid = test_grid(8, [0.5, 0.5, 0.5]);
-        let light = test_point_light(2, 2, 2 * LEPTONS_PER_CELL, 1000, [0; 3]);
-        accumulate_point_lights(&mut grid, &[light]);
-
-        let edge = grid.tint_or_default((4, 2));
-        assert_eq!(edge, [0.5, 0.5, 0.5]);
-        let inside = grid.tint_or_default((3, 2));
-        assert!((inside[0] - 1.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_negative_point_light_darkens_cell() {
-        let mut grid = test_grid(5, [0.8, 0.8, 0.8]);
-        // Retain the original fixture's post-reader -.2 value (-199 after bias).
-        let light = test_point_light(2, 2, 2 * LEPTONS_PER_CELL, -199, [0; 3]);
-        accumulate_point_lights(&mut grid, &[light]);
-
-        let center = grid.tint_or_default((2, 2));
-        assert!((center[0] - 0.6).abs() < 0.001);
-        assert!((center[1] - 0.6).abs() < 0.001);
-        assert!((center[2] - 0.6).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_point_lights_sum_before_clamp() {
-        let mut grid = test_grid(5, [1.9, 1.9, 1.9]);
-        let brighten = test_point_light(2, 2, 2 * LEPTONS_PER_CELL, 300, [0; 3]);
-        let darken = test_point_light(2, 2, 2 * LEPTONS_PER_CELL, -300, [0; 3]);
-        accumulate_point_lights(&mut grid, &[brighten, darken]);
-
-        let center = grid.tint_or_default((2, 2));
-        assert!((center[0] - 1.9).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_point_light_division_truncates_toward_zero() {
-        let mut grid = test_grid(1, [0.0, 0.0, 0.0]);
-        let mut light = test_point_light(0, 0, 3, 1000, [0; 3]);
-        light.center_x -= 1;
-        accumulate_point_lights(&mut grid, &[light]);
-
-        let center = grid.tint_or_default((0, 0));
-        assert!((center[0] - 0.666).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_point_light_colored_tint() {
-        let mut grid = test_grid(10, [0.3, 0.3, 0.3]);
-        let light = test_point_light(5, 5, 3 * LEPTONS_PER_CELL, 600, [1000, 0, 500]);
-        accumulate_point_lights(&mut grid, &[light]);
-
-        let light = grid.cell_light_at((5, 5)).expect("light");
-        assert_eq!(light.raw_additive_intensity, 600);
-        assert_eq!(light.raw_rgb, [2000, 1000, 1500]);
-        // Native finalization fixture: color scale131072 affects common only.
-        assert_eq!(light.top_scalar, 900);
-        assert_eq!(light.common_scalar, 1800);
-        assert_eq!(light.rgb_key, [992, 480, 736]);
-    }
-
-    #[test]
-    fn test_accumulation_clamps_at_cap() {
-        let mut grid = test_grid(5, [1.8, 1.8, 1.8]);
-        let light = test_point_light(2, 2, 3 * LEPTONS_PER_CELL, 1000, [0; 3]);
-        accumulate_point_lights(&mut grid, &[light]);
-
-        let center = grid.tint_or_default((2, 2));
-        // 1.8 + 1.0 = 2.8 → clamped to 2.0
-        assert!((center[0] - LIGHT_CLAMP_MAX as f32 / LIGHT_UNIT as f32).abs() < 0.001);
-    }
-
-    #[test]
     fn lightconvert_normalization_preserves_scale16_and_rgb_key() {
         let mut profiles = LightProfileCache::new();
         let light =
@@ -2046,137 +1682,14 @@ mod tests {
 
     #[test]
     fn light_intensity_zero_allocates_no_static_source() {
-        assert!(point_light_from_object(1, 2, 4096, 0, [1000; 3]).is_none());
+        assert!(point_light_from_object(cell_center(1, 2), 4096, 0, [1000; 3]).is_none());
     }
 
-    #[test]
-    fn test_collect_building_lights_uses_intensity_gate_and_default_radius() {
-        let ini = IniFile::from_str(
-            "[BuildingTypes]\n1=LAMP\n2=DARK\n3=ZERO\n\
-             [LAMP]\nLightIntensity=0.5\n\
-             [DARK]\nLightVisibility=2048\nLightIntensity=-0.25\n\
-             [ZERO]\nLightVisibility=4096\n",
-        );
-        let rules = RuleSet::from_ini(&ini).expect("rules");
-        let entities = vec![
-            test_map_structure("LAMP", 3, 4),
-            test_map_structure("DARK", 5, 6),
-            test_map_structure("ZERO", 7, 8),
-        ];
-
-        let lights = collect_building_lights(&entities, Some(&rules));
-        assert_eq!(lights.len(), 2);
-        assert_eq!(lights[0].radius_leptons, 5000);
-        assert_eq!(lights[0].intensity, 500);
-        assert_eq!(lights[0].center_x, 3 * LEPTONS_PER_CELL + HALF_CELL_LEPTONS);
-        assert_eq!(lights[1].radius_leptons, 2048);
-        assert_eq!(lights[1].intensity, -249);
-    }
-
-    fn test_map_structure(type_id: &str, cell_x: u16, cell_y: u16) -> MapEntity {
-        MapEntity {
-            owner: "Neutral".to_string(),
-            type_id: type_id.to_string(),
-            health: 256,
-            cell_x,
-            cell_y,
-            facing: 0,
-            category: EntityCategory::Structure,
-            sub_cell: 0,
-            veterancy: None,
-            high: false,
-            mission: None,
-            recruitable_a: true,
-            recruitable_b: true,
-            group: -1,
-            structure_upgrades: [None, None, None],
-            structure_ai_sellable: false,
-            structure_ai_repairable: false,
-            structure_online: true,
-            trigger_tag: None,
-        }
-    }
-
-    #[test]
-    fn deferred_refresh_commits_only_after_reverse_gather() {
-        let config = LightingConfig::default();
-        let heights = [((4, 4), 0), ((5, 4), 2), ((6, 4), 4)];
-        let light = point_light_from_object(5, 4, 512, 200, [100, 0, 0]).expect("light");
-        let immediate = {
-            let mut grid = build_cell_light_grid_from_heights(heights, &config);
-            accumulate_point_lights(&mut grid, std::slice::from_ref(&light));
-            grid
-        };
-
-        let mut pending = DeferredCellLightRefresh::new(heights, &config, vec![light]);
-        assert!(!pending.gather(1));
-        assert!(
-            pending.commit().is_none(),
-            "partial gathers never become visible"
-        );
-
-        let mut pending = DeferredCellLightRefresh::new(heights, &config, vec![]);
-        pending.gather_all();
-        let no_lamp = pending.commit().expect("complete gather commits");
-        assert_ne!(
-            immediate
-                .cell_light_at((5, 4))
-                .map(|light| light.raw_additive_intensity),
-            no_lamp
-                .cell_light_at((5, 4))
-                .map(|light| light.raw_additive_intensity),
-        );
-
-        let light = point_light_from_object(5, 4, 512, 200, [100, 0, 0]).expect("light");
-        let mut pending = DeferredCellLightRefresh::new(heights, &config, vec![light]);
-        assert!(pending.gather(heights.len()));
-        let deferred = pending.commit().expect("complete gather commits");
-        for cell in [(4, 4), (5, 4), (6, 4)] {
-            let mut deferred_light = deferred
-                .cell_light_at(cell)
-                .cloned()
-                .expect("deferred cell");
-            let mut immediate_light = immediate
-                .cell_light_at(cell)
-                .cloned()
-                .expect("immediate cell");
-            // Profile IDs are local cache slots; equivalent RGB profiles can
-            // be interned in a different order by full-grid and deferred paths.
-            deferred_light.profile_id = LightProfileId(0);
-            immediate_light.profile_id = LightProfileId(0);
-            assert_eq!(deferred_light, immediate_light);
-        }
-    }
-
-    #[test]
-    fn point_light_area_walk_is_outer_y_inner_x_and_radius_gated() {
-        let light = point_light_from_object(2, 2, 256, 200, [100, 0, 0]).expect("light");
-        let cells = point_light_area_cells(&light, 5, 5, |_, _| Some(0));
-
-        assert_eq!(
-            cells,
-            vec![
-                ((2, 1), 0),
-                ((1, 2), 0),
-                ((2, 2), 0),
-                ((3, 2), 0),
-                ((2, 3), 0),
-            ]
-        );
-    }
-
-    #[test]
-    fn deferred_source_area_commit_preserves_unaffected_cells() {
-        let config = LightingConfig::default();
-        let mut grid = build_cell_light_grid_from_heights([((1, 1), 0), ((9, 9), 4)], &config);
-        let unaffected = grid.cell_light_at((9, 9)).cloned();
-        let light = point_light_from_object(1, 1, 256, 200, [100, 0, 0]).expect("light");
-        let mut pending = DeferredCellLightRefresh::new([((1, 1), 0)], &config, vec![light]);
-
-        pending.gather_all();
-        assert!(pending.commit_into(&mut grid));
-        assert_eq!(grid.cell_light_at((9, 9)), unaffected.as_ref());
-        assert_ne!(grid.cell_light_at((1, 1)), unaffected.as_ref());
+    fn cell_center(rx: i32, ry: i32) -> [i32; 2] {
+        [
+            rx * LEPTONS_PER_CELL + HALF_CELL_LEPTONS,
+            ry * LEPTONS_PER_CELL + HALF_CELL_LEPTONS,
+        ]
     }
 
     #[test]

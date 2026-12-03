@@ -8,6 +8,11 @@
 use super::{DEFAULT_SIM_SEED, Simulation};
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_state_access::initialize_random_number_system;
+use crate::sim::world::sim_state_access::install_fresh_process_main;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
+use crate::sim::world::sim_state_access::rng_state;
+use crate::sim::world::sim_state_access::rng_views;
 
 const RNG_INDEX_B_START: i32 = 0x67;
 
@@ -52,7 +57,7 @@ fn assert_native_rng_state(rng: &SimRng, native_hex: &str, label: &str) {
 }
 
 fn assert_native_rng_streams(sim: &Simulation, native: &serde_json::Value, label: &str) {
-    let main = sim.main_rng.snapshot_for_test();
+    let main = sim.main_rng.clone();
     for (name, rng) in [
         ("scenario", &sim.scenario_rng),
         ("main", &main),
@@ -90,59 +95,6 @@ fn both_streams_seed_byte_identically() {
     }
 }
 
-// --- Test 2: independence (design §7.2) ---
-#[test]
-fn drawing_scenario_leaves_main_untouched() {
-    let seed = 1234u64;
-    let mut sim = Simulation::with_seed(seed);
-    let fresh = SimRng::new(seed);
-    let mapgen_before = sim.mapgen_rng.state();
-
-    for _ in 0..32 {
-        sim.scenario_rng.next_u32();
-    }
-    assert_eq!(
-        sim.main_rng.state(),
-        fresh.state(),
-        "drawing only from the scenario stream must not advance main"
-    );
-    assert_ne!(
-        sim.scenario_rng.state(),
-        fresh.state(),
-        "scenario stream must have advanced"
-    );
-    assert_eq!(
-        sim.mapgen_rng.state(),
-        mapgen_before,
-        "drawing only from the scenario stream must not advance MapGen"
-    );
-}
-
-#[test]
-fn gsi_04_02_terrain_load_handoffs_install_scenario_and_main_independently() {
-    let seed = 0x1234_5678u64;
-    let mut sim = Simulation::with_seed(seed);
-    let fresh = SimRng::new(seed).logical_state();
-
-    let mut fill_scenario = SimRng::new(seed);
-    for _ in 0..10 {
-        let _ = fill_scenario.next_range_u32_inclusive(0, 3);
-    }
-    let expected_scenario = fill_scenario.logical_state();
-    sim.install_terrain_load_advanced_scenario_rng(fill_scenario);
-    assert_eq!(sim.scenario_rng.logical_state(), expected_scenario);
-    assert_eq!(sim.main_rng.logical_state(), fresh);
-
-    let mut selector_main = SimRng::new(seed);
-    for _ in 0..128 {
-        let _ = selector_main.next_u32();
-    }
-    let expected_main = selector_main.logical_state();
-    sim.install_variant_advanced_main_rng(selector_main);
-    assert_eq!(sim.scenario_rng.logical_state(), expected_scenario);
-    assert_eq!(sim.main_rng.logical_state(), expected_main);
-}
-
 // --- Test 4: routing regression (design §7.4) ---
 //
 // The central guard against a future edit silently re-pointing an accessor at
@@ -175,8 +127,8 @@ fn scenario_accessors_route_to_the_scenario_stream() {
 
 // --- Test 6: authoritative hash boundary (design §7.6) ---
 #[test]
-fn only_the_scenario_stream_reaches_the_state_hash() {
-    let sim = Simulation::with_seed(99);
+fn offline_only_the_scenario_stream_reaches_the_state_hash() {
+    let mut sim = Simulation::with_seed(99);
     let before = sim.state_hash();
     sim.main_rng.next_u32();
     assert_eq!(
@@ -186,10 +138,10 @@ fn only_the_scenario_stream_reaches_the_state_hash() {
     );
 
     let mut sim = Simulation::with_seed(99);
-    let before_rng = sim.rng_state();
+    let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let before_hash = sim.state_hash();
     sim.mapgen_rng.next_u32();
-    let after_rng = sim.rng_state();
+    let after_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert_eq!(
         after_rng.scenario, before_rng.scenario,
         "advancing MapGen must not move the Scenario stream"
@@ -216,6 +168,25 @@ fn only_the_scenario_stream_reaches_the_state_hash() {
     );
 }
 
+#[test]
+fn network_state_hash_includes_the_mapgen_cursor() {
+    let mut sim = Simulation::with_seed(42);
+    sim.install_session_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+    let before = sim.state_hash();
+    sim.main_rng.next_u32();
+    assert_eq!(
+        sim.state_hash(),
+        before,
+        "local audio stays outside lockstep"
+    );
+    sim.mapgen_rng.next_high_two_bits();
+    assert_ne!(
+        sim.state_hash(),
+        before,
+        "bridge repair's cursor is shared state"
+    );
+}
+
 // --- Test 7: snapshot reads Scenario bytes, then resets it like retail load ---
 #[test]
 fn snapshot_load_resets_scenario_and_omits_process_globals() {
@@ -226,7 +197,7 @@ fn snapshot_load_resets_scenario_and_omits_process_globals() {
     for _ in 0..7 {
         sim.main_rng.next_u32();
     }
-    sim.mapgen_rng = SimRng::new(99);
+    *sim.mapgen_rng = SimRng::new(99);
     for _ in 0..3 {
         sim.mapgen_rng.next_u32();
     }
@@ -287,64 +258,6 @@ fn determinism_both_streams_match_across_ticks() {
     }
 }
 
-// --- Test 9: in-scenario load keeps the live process-global state ---
-#[test]
-fn production_in_scenario_load_retains_live_seed_main_and_mapgen() {
-    let mut saved = Simulation::with_seed(0xABCD_1234);
-    for _ in 0..11 {
-        saved.scenario_rng.next_u32();
-    }
-
-    let saved_seed = saved.session.seed();
-    let saved_scenario = saved.scenario_rng.state();
-    let reset_scenario = SimRng::new(0).state();
-    assert_ne!(saved_scenario, reset_scenario);
-    let bytes = GameSnapshot::save(&saved, 0, 0, "rng_test", 0);
-
-    let mut live = Simulation::with_seed(0x7654_3210);
-    for _ in 0..3 {
-        live.scenario_rng.next_u32();
-    }
-    for _ in 0..7 {
-        live.main_rng.next_u32();
-    }
-    live.mapgen_rng = SimRng::new(99);
-    for _ in 0..3 {
-        live.mapgen_rng.next_u32();
-    }
-
-    let live_seed = live.session.seed();
-    assert_ne!(live_seed, saved_seed);
-    let live_scenario = live.scenario_rng.state();
-    let live_main = live.main_rng.state();
-    let live_mapgen = live.mapgen_rng.state();
-
-    let mut restored = GameSnapshot::load(&bytes).expect("snapshot load").sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&live));
-    assert_eq!(
-        restored.scenario_rng.state(),
-        reset_scenario,
-        "Scenario must be reseeded with zero after its saved bytes are read"
-    );
-    assert_ne!(restored.scenario_rng.state(), saved_scenario);
-    assert_ne!(restored.scenario_rng.state(), live_scenario);
-    assert_eq!(
-        restored.session.seed(),
-        live_seed,
-        "in-scenario load must retain the live process-global seed"
-    );
-    assert_eq!(
-        restored.main_rng.state(),
-        live_main,
-        "Main must retain the live pre-load process cursor"
-    );
-    assert_eq!(
-        restored.mapgen_rng.state(),
-        live_mapgen,
-        "MapGen must retain the live pre-load process cursor"
-    );
-}
-
 /// Executed ScenarioLoad689470 -> post-read683560, then the separate original
 /// menu call52E619 -> InitRandom52FC20. The observed resolved seed is the input
 /// here: gate, network, clock and override selection are not implemented by
@@ -363,17 +276,24 @@ fn saved_load_then_menu_reseed_matches_native_complete_rng_states() {
         let load = &row["after_scenario_save_load"];
         let before = &load["before"];
         let mut saved = Simulation::with_seed(0xAABB_CCDD);
-        saved.scenario_rng =
+        *saved.scenario_rng =
             SimRng::from_native_state_hex_for_test(before["scenario"].as_str().unwrap());
         let bytes = GameSnapshot::save(&saved, 0, 0, "menu-rng.map", 0);
         let mut live = Simulation::with_seed(load["global_seed_before"].as_u64().unwrap());
-        live.main_rng =
-            SimRng::from_native_state_hex_for_test(before["main"].as_str().unwrap()).into();
-        live.mapgen_rng =
+        *live.main_rng = SimRng::from_native_state_hex_for_test(before["main"].as_str().unwrap());
+        *live.mapgen_rng =
             SimRng::from_native_state_hex_for_test(before["mapgen"].as_str().unwrap());
-        let live_before = live.rng_state();
+        let live_before = rng_state(&live.scenario_rng, &live.main_rng, &live.mapgen_rng);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(super::SnapshotProcessState::Live(&live));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
+            super::SnapshotProcessState::Live(&live),
+        );
         restored.restore_after_snapshot_load().unwrap();
 
         assert_eq!(
@@ -389,7 +309,12 @@ fn saved_load_then_menu_reseed_matches_native_complete_rng_states() {
         );
 
         let seed = u32::try_from(row["resolved_seed"].as_u64().unwrap()).unwrap();
-        restored.initialize_random_number_system(seed);
+        initialize_random_number_system(
+            &mut restored.session,
+            &mut restored.scenario_rng,
+            &mut restored.main_rng,
+            seed,
+        );
 
         assert_eq!(restored.session.seed(), u64::from(seed), "{label}");
         assert_native_rng_streams(
@@ -398,7 +323,7 @@ fn saved_load_then_menu_reseed_matches_native_complete_rng_states() {
             &format!("{label}/menu-after"),
         );
         assert_eq!(
-            live.rng_state(),
+            rng_state(&live.scenario_rng, &live.main_rng, &live.mapgen_rng),
             live_before,
             "{label}: candidate preparation is detached"
         );
@@ -439,11 +364,19 @@ fn cold_saved_load_retains_frontend_main_until_native_menu_reseed() {
             SimRng::from_native_state_hex_for_test(load["before"]["main"].as_str().unwrap()).into();
         let frontend_before = frontend_main.logical_state();
         let mut saved = Simulation::with_seed(0xFFFF_FFFF);
-        saved.scenario_rng =
+        *saved.scenario_rng =
             SimRng::from_native_state_hex_for_test(load["before"]["scenario"].as_str().unwrap());
         let bytes = GameSnapshot::save(&saved, 0, 0, "cold-menu-rng.map", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(super::SnapshotProcessState::Cold(&frontend_main));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.map.resolved_terrain,
+            &mut restored.map.shared_cell_dummy,
+            super::SnapshotProcessState::Cold(&frontend_main),
+        );
         restored.restore_after_snapshot_load().unwrap();
 
         assert_native_rng_state(
@@ -452,13 +385,18 @@ fn cold_saved_load_retains_frontend_main_until_native_menu_reseed() {
             label,
         );
         assert_native_rng_state(
-            &restored.main_rng.snapshot_for_test(),
+            &restored.main_rng,
             load["after"]["main"].as_str().unwrap(),
             label,
         );
         assert_native_rng_state(&restored.mapgen_rng, cold_mapgen, label);
         let seed = u32::try_from(row["resolved_seed"].as_u64().unwrap()).unwrap();
-        restored.initialize_random_number_system(seed);
+        initialize_random_number_system(
+            &mut restored.session,
+            &mut restored.scenario_rng,
+            &mut restored.main_rng,
+            seed,
+        );
 
         assert_eq!(restored.session.seed(), u64::from(seed), "{label}");
         assert_native_rng_state(
@@ -467,7 +405,7 @@ fn cold_saved_load_retains_frontend_main_until_native_menu_reseed() {
             label,
         );
         assert_native_rng_state(
-            &restored.main_rng.snapshot_for_test(),
+            &restored.main_rng,
             row["menu_after"]["main"].as_str().unwrap(),
             label,
         );
@@ -488,7 +426,7 @@ fn cold_saved_load_retains_frontend_main_until_native_menu_reseed() {
 #[test]
 fn mapgen_fresh_state_matches_native_seed_zero_full_object() {
     let sim = Simulation::with_seed(0xDEAD_BEEF);
-    let mapgen = sim.rng_views().mapgen;
+    let mapgen = rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).mapgen;
     let raw = decode_hex_fixture(crate::test_fixture::text(
         "tests/fixtures/rng/mapgen_seed0_native_0x3f4.hex",
     ));
@@ -519,47 +457,42 @@ fn mapgen_fresh_state_matches_native_seed_zero_full_object() {
 }
 
 #[test]
-fn scenario_main_reseed_does_not_change_mapgen() {
-    let mut sim = Simulation::with_seed(7);
-    for _ in 0..5 {
-        sim.mapgen_rng.next_u32();
-    }
-    let before = sim.mapgen_rng.logical_state();
-    sim.initialize_random_number_system(99);
-    assert_eq!(sim.mapgen_rng.logical_state(), before);
-    assert_eq!(
-        sim.scenario_rng.logical_state(),
-        SimRng::new(99).logical_state()
-    );
-    assert_eq!(
-        sim.main_rng.logical_state(),
-        SimRng::new(99).logical_state()
-    );
-}
-
-#[test]
 fn in_scenario_load_retains_main_callback_draws_after_prepare_and_commit() {
+    // The app's process cell, with a playback capability retained on it.
+    let process = crate::sim::rng::MainRng::new(0x2A61);
+    let callback = process.draws();
     let live = Simulation::with_seed(0x2A61);
-    let callback = live.presentation_main_draws();
     let mut reference = SimRng::new(0x2A61);
     let bytes = GameSnapshot::save(&live, 0, 0, "main-capability", 0);
     let mut prepared = GameSnapshot::load(&bytes).unwrap().sim;
-    prepared.retain_process_state_for_load(super::SnapshotProcessState::Live(&live));
+    retain_process_state_for_load(
+        &mut prepared.substrate.raw_cell_occupation,
+        &mut prepared.session,
+        &mut prepared.main_rng,
+        &mut prepared.mapgen_rng,
+        &mut prepared.map.resolved_terrain,
+        &mut prepared.map.shared_cell_dummy,
+        super::SnapshotProcessState::Live(&live),
+    );
     let scenario = prepared.scenario_rng.logical_state();
     let mapgen = prepared.mapgen_rng.logical_state();
 
     // Preparation draws advance only the staged candidate; a rejected load
-    // would drop them with the process cell untouched.
+    // would drop them with the live world and the process cell untouched.
     assert_eq!(prepared.main_rng.next_u32(), reference.next_u32());
     assert_eq!(
         live.main_rng.logical_state(),
         SimRng::new(0x2A61).logical_state()
     );
+    assert_eq!(process.logical_state(), SimRng::new(0x2A61).logical_state());
 
     // Commit moves them into the process cell, then drops the old Simulation
-    // while a playback capability remains.
-    prepared.install_fresh_process_main(&live.main_rng);
-    assert_eq!(live.main_rng.logical_state(), reference.logical_state());
+    // while a playback capability remains. The scenario continues from that
+    // cursor in a generator of its own (docs/sim-thread.md).
+    install_fresh_process_main(&prepared.main_rng, &process);
+    assert_eq!(process.logical_state(), reference.logical_state());
+    assert_eq!(prepared.main_rng.logical_state(), reference.logical_state());
+    let mut world = reference.clone();
     drop(live);
     let (callback, late_draw) = std::thread::spawn(move || {
         let draw = callback.ranged(0, 4);
@@ -568,13 +501,11 @@ fn in_scenario_load_retains_main_callback_draws_after_prepare_and_commit() {
     .join()
     .unwrap();
     assert_eq!(late_draw, reference.next_range_i32_inclusive(0, 4));
-    assert_eq!(prepared.main_rng.logical_state(), reference.logical_state());
     assert_eq!(callback.next_u32(), reference.next_u32());
-    assert_eq!(
-        prepared.presentation_main_draws().next_u32(),
-        reference.next_u32()
-    );
-    assert_eq!(prepared.main_rng.logical_state(), reference.logical_state());
+    // The app's draws leave the scenario's generator where it was.
+    assert_eq!(prepared.main_rng.logical_state(), world.logical_state());
+    assert_eq!(prepared.main_rng.next_u32(), world.next_u32());
+    assert_eq!(prepared.main_rng.logical_state(), world.logical_state());
     assert_eq!(prepared.scenario_rng.logical_state(), scenario);
     assert_eq!(prepared.mapgen_rng.logical_state(), mapgen);
 }

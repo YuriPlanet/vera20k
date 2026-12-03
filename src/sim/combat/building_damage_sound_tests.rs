@@ -10,6 +10,7 @@
 use super::*;
 use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
 use crate::rules::sound_ini::SoundRegistry;
+use crate::sim::anim_class::update_building_damage_fire;
 use crate::sim::components::DriveCoord;
 use crate::sim::world::Simulation;
 use serde_json::Value;
@@ -228,12 +229,11 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
         .unwrap();
     assert_eq!(weapon.warhead.as_deref(), Some("AP"));
     let warhead = world.interner.intern(weapon.warhead.as_deref().unwrap());
-    world.main_rng =
-        SimRng::from_native_state_hex_for_test(rng_boundary(history, &first["before"], "main"))
-            .into();
-    world.scenario_rng =
+    *world.main_rng =
+        SimRng::from_native_state_hex_for_test(rng_boundary(history, &first["before"], "main"));
+    *world.scenario_rng =
         SimRng::from_native_state_hex_for_test(rng_boundary(history, &first["before"], "scenario"));
-    world.mapgen_rng =
+    *world.mapgen_rng =
         SimRng::from_native_state_hex_for_test(rng_boundary(history, &first["before"], "mapgen"));
 
     for row in steps {
@@ -283,10 +283,11 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
             rules,
             &world.interner,
             &world.houses,
-            world.house_alliances.as_map(),
+            &world.house_alliances,
             world.session.no_damage(),
             u64::from(world.session.binary_frame()),
-            world.resolved_terrain.as_ref(),
+            world.map.resolved_terrain.as_ref(),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -297,19 +298,22 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
         // Snapshot the existing health owner only to observe its return value.
         // The actual world transaction below owns the live entity and effects.
         let mut local_world = Simulation::new();
-        local_world.substrate.entities = world.substrate.entities.clone();
-        local_world.interner = world.interner.clone();
+        *local_world.substrate.entities = (*world.substrate.entities).clone();
+        *local_world.interner = (*world.interner).clone();
         *local_world.house_alliances_mut_for_test() = world.house_alliances.as_map().clone();
         local_world
             .session
             .set_binary_frame_for_test(world.session.binary_frame());
         let state = receiver_health::commit_receiver_health(
             &event,
+            &mut crate::sim::combat::receiver_call::ReceiverDamage::new(
+                event.damage,
+                event.damage_writeback,
+            ),
             &mut local_world,
             rules,
-            None,
             Some(resolved),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
             false,
         )
         .unwrap()
@@ -325,6 +329,7 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
                 None,
                 rules,
                 None,
+                &mut Vec::new(),
             )
         });
         // Reuse the native observer's actual raw words, including ranged
@@ -373,7 +378,7 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
                     sound_id,
                     coordinate,
                     flags,
-                } => Some((sound_id.as_str(), *coordinate, *flags)),
+                } => Some((sound_id.name_in(&rules), *coordinate, *flags)),
                 _ => None,
             })
             .collect();
@@ -413,7 +418,33 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
         // DamageFireOffset slots, then the health sample440042..44006C.
         // Other BuildingAI callbacks and House dirty propagation are not
         // compared by this test.
-        world.update_building_damage_fire(target_id, rules);
+        update_building_damage_fire(
+            world.object_placement_scope_depth(),
+            &mut world.substrate,
+            &mut world.interner,
+            &world.building_upgrade_art_names,
+            &mut world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &world.session,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &mut world.fog,
+            &mut world.lifecycle_test_events,
+            &mut world.sound_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &mut world.expiry_listeners,
+            &mut world.map.resolved_terrain,
+            &world.map.shared_cell_dummy,
+            &mut world.map.overlay_grid,
+            &mut world.map.smudge_grid,
+            &mut world.dirty_cells,
+            &world.power_states,
+            &mut world.alpha_shapes,
+            target_id,
+            rules,
+        );
         let target = world.substrate.entities.get_mut(target_id).unwrap();
         target.sample_building_health_for_power();
         assert_eq!(
@@ -438,6 +469,7 @@ fn replay_building_history(corpus: &Value, rules: &RuleSet, history: &Value, typ
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_sound_serial_building_receivers_match_native_health_packets_and_requests() {
     let corpus = corpus();
     let Some(rules) = production_rules(&corpus, None) else {
@@ -453,6 +485,7 @@ fn damage_sound_serial_building_receivers_match_native_health_packets_and_reques
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damage_sound_registered_reference_controls_match_native_threshold_requests() {
     let corpus = corpus();
     let histories = corpus["threshold_controls"]["histories"]

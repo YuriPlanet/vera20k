@@ -65,8 +65,19 @@
 //! `building_gattling.py` runs the building callers natively
 //! (`world::techno_ai::building_gattling_tests`).
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::client_world;
 
 /// `TechnoClass+0x140` stage, `+0x144` value, `+0x4B8` report latch.
 #[derive(
@@ -154,6 +165,13 @@ impl GattlingState {
 
     /// `IncreaseGattlingStage(ticks) @ 0x0070DE70`.
     ///
+    /// `ares_cycle` is `None` for gamemd's body and, in an Ares game, the
+    /// type's `Gattling.Cycle`: TechnoClass_UpdateGattling_Cycle (Ares.dll
+    /// 1004B6C0, hook 0x70DEBA) replaces the cap test, so a cyclic type at
+    /// the cap restarts at stage 0 with the loop hard-stopped (`0x405D40` on
+    /// `+0x4A4`) and the latch clear, and the stage test reads the value the
+    /// hook leaves (`[esp+0x10]`) rather than the one the call started from.
+    ///
     /// `report_count(i)` is `GetWeapon(i)->WeaponType->Report.Count`, `None`
     /// when slot `i` names no WeaponType. `next_random` is `g_MainRng.Next()`,
     /// called at most once.
@@ -167,6 +185,7 @@ impl GattlingState {
         table: &GattlingStages,
         elite: bool,
         ticks: i32,
+        ares_cycle: Option<bool>,
         report_count: impl Fn(i32) -> Option<i32>,
         mut stop: impl FnMut(),
         next_random: impl FnOnce() -> u32,
@@ -175,14 +194,27 @@ impl GattlingState {
         // The cap is tested before the add (`JGE`), against the value as
         // it was; the stage test below reads that same value.
         let before = self.value;
-        if before < table.threshold(stages, elite) {
+        let below_cap = before < table.threshold(stages, elite);
+        if below_cap {
             self.value = before.wrapping_add(table.rate_up().wrapping_mul(ticks));
         }
+        let tested = match ares_cycle {
+            None => before,
+            Some(cyclic) => {
+                if !below_cap && cyclic {
+                    self.value = 0;
+                    self.stage = 0;
+                    stop(); // AudioController::DTOR_1 on +0x4A4.
+                    self.report_latch = false;
+                }
+                self.value
+            }
+        };
         let mut effects = Increase::default();
         let mut stage = self.stage;
         if stage >= 0
             && stage < stages.wrapping_sub(1)
-            && table.threshold(stage + 1, elite) <= before
+            && table.threshold(stage + 1, elite) <= tested
         {
             stage += 1;
             self.stage = stage;
@@ -245,6 +277,11 @@ impl GattlingState {
             value,
             report_latch,
         }
+    }
+
+    /// Whether a `Report=` loop handle is still held.
+    pub(crate) const fn report_latched(&self) -> bool {
+        self.report_latch
     }
 }
 
@@ -357,162 +394,390 @@ pub const fn gattling_sound_techno(owner: u64) -> Option<u64> {
 impl crate::sim::world::Simulation {
     /// The tail of the unit's per-frame firing update: the gattling call
     /// (`0x00737063`, or `0x00737116` with no target) and the `+0x148` count.
+    #[cfg(test)]
     pub(crate) fn unit_fire_update_tail(
         &mut self,
         id: u64,
         outcome: UnitFireOutcome,
         rules: &crate::rules::ruleset::RuleSet,
-        effects: crate::sim::world::FrameEffects<'_>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        let Some((is_gattling, slot0)) = self.substrate.entities.get(id).and_then(|entity| {
-            let obj = self.object_type(entity.type_ref(), rules)?;
-            Some((
-                obj.is_gattling,
-                crate::sim::combat::combat_weapon::weapon_for_index(
-                    obj,
-                    entity.veterancy.rank(),
-                    0,
-                )
+        unit_fire_update_tail(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &mut self.main_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            id,
+            outcome,
+            rules,
+            effects,
+        )
+    }
+}
+
+/// The tail of the unit's per-frame firing update: the gattling call
+/// (`0x00737063`, or `0x00737116` with no target) and the `+0x148` count.
+pub(crate) fn unit_fire_update_tail(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    main_rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    outcome: UnitFireOutcome,
+    rules: &crate::rules::ruleset::RuleSet,
+    effects: &mut crate::sim::world::FrameEffects<'_>,
+) {
+    let Some((is_gattling, slot0)) = entities.get(id).and_then(|entity| {
+        let obj = interner.object_type(entity.type_ref(), rules)?;
+        Some((
+            obj.is_gattling,
+            crate::sim::combat::combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
+                .and_then(|record| record.weapon_id)
                 .is_some(),
-            ))
-        }) else {
-            return;
-        };
-        // No WeaponType in slot 0 takes the no-target arm whatever the unit
-        // holds (`0x00736E0C`).
-        let outcome = if slot0 {
-            outcome
-        } else {
-            UnitFireOutcome::NoTarget
-        };
-        if is_gattling {
-            match unit_fire_tail(outcome) {
-                StageCall::Increase => self.gattling_increase(id, rules, 1, effects),
-                StageCall::Update => self.gattling_update(id, rules, 1, effects),
-            }
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(id)
-            && unit_turret_anim_advances(is_gattling, outcome, entity.gattling.value())
-        {
-            entity.turret_anim_frame.advance();
+        ))
+    }) else {
+        return;
+    };
+    // No WeaponType in slot 0 takes the no-target arm whatever the unit
+    // holds (`0x00736E0C`).
+    let outcome = if slot0 {
+        outcome
+    } else {
+        UnitFireOutcome::NoTarget
+    };
+    if is_gattling {
+        match unit_fire_tail(outcome) {
+            StageCall::Increase => gattling_increase(
+                entities,
+                interner,
+                session,
+                main_rng,
+                fog,
+                alliances,
+                sounds,
+                houses,
+                terrain,
+                super_weapons,
+                id,
+                rules,
+                1,
+                effects,
+            ),
+            StageCall::Update => gattling_update(
+                entities,
+                interner,
+                session,
+                fog,
+                alliances,
+                sounds,
+                houses,
+                terrain,
+                super_weapons,
+                id,
+                rules,
+                1,
+                effects,
+            ),
         }
     }
+    if let Some(entity) = entities.get_mut_if(id, |entity| {
+        unit_turret_anim_advances(is_gattling, outcome, entity.gattling.value())
+    }) {
+        entity.turret_anim_frame.advance();
+    }
+}
 
+impl crate::sim::world::Simulation {
     /// `IncreaseGattlingStage(ticks)` on one techno, with its report.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn gattling_increase(
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
         ticks: i32,
-        frame_effects: crate::sim::world::FrameEffects<'_>,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(obj) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let veterancy = entity.veterancy.rank();
-        let elite = is_elite(entity);
-        let world = Self::movement_sound_world(entity);
-        let mut state = entity.gattling;
-        let weapon = |index: i32| {
-            crate::sim::combat::combat_weapon::weapon_for_index(obj, veterancy, index)
-                .map(|(weapon_id, _)| rules.weapon(weapon_id))
-        };
-        let owner = gattling_sound_owner(id);
-        // Share the process owner's draw capability without retaining its
-        // mutex across Stop. The retained source locks output gate -> Main.
-        let main_draws = self.main_rng.draws();
-        let effects = state.increase(
-            &obj.gattling_stages,
-            elite,
+        gattling_increase(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &mut self.main_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            id,
+            rules,
             ticks,
-            |index| weapon(index).map(|weapon| weapon.map_or(0, |weapon| weapon.report_count())),
-            || {
-                // Native70DF74 and70DF9C finish Stop405D40, including the
-                // driver endpoint and handle clear, before Report's65C780.
-                // Source: tools/input_oracle/gattling_loop.json.
-                self.sound_events
-                    .emit(crate::sim::world::SimSoundEvent::GattlingLoopStop { owner });
-                frame_effects.flush_sound(self, rules);
-            },
-            || main_draws.next_u32(),
-        );
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.gattling = state;
-        }
-        if let Some(report) = effects.report
-            && let Some(sound) = weapon(report.weapon_index)
-                .flatten()
-                .and_then(|weapon| weapon.report_item(report.item as usize))
-        {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::GattlingLoop {
-                    owner,
-                    sound_id: sound.to_owned(),
-                    world,
-                });
-            frame_effects.flush_sound(self, rules);
-        }
+            frame_effects,
+        )
     }
+}
 
+/// `IncreaseGattlingStage(ticks)` on one techno, with its report.
+pub(crate) fn gattling_increase(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    main_rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+    ticks: i32,
+    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let veterancy = entity.veterancy.rank();
+    let elite = is_elite(entity);
+    let world = crate::sim::world::Simulation::movement_sound_world(entity);
+    let mut state = entity.gattling;
+    // None for no record or one with no weapon named; Some(None) for a
+    // name the rules do not hold.
+    let weapon = |index: i32| {
+        crate::sim::combat::combat_weapon::weapon_for_index(obj, veterancy, index)
+            .filter(|record| record.weapon_id.is_some())
+            .map(|record| record.weapon(rules))
+    };
+    let owner = gattling_sound_owner(id);
+    let ares_cycle = rules.ares().then(|| obj.techno_combat().gattling_cyclic());
+    let effects = state.increase(
+        &obj.gattling_stages,
+        elite,
+        ticks,
+        ares_cycle,
+        |index| weapon(index).map(|weapon| weapon.map_or(0, |weapon| weapon.report_count())),
+        || {
+            // Native70DF74 and70DF9C finish Stop405D40, including the
+            // driver endpoint and handle clear, before Report's65C780.
+            // Source: tools/input_oracle/gattling_loop.json.
+            sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopStop { owner });
+            frame_effects.flush_sound(
+                || {
+                    client_world(
+                        session,
+                        interner,
+                        houses,
+                        alliances,
+                        fog,
+                        terrain,
+                        &*entities,
+                        &*sounds,
+                        super_weapons,
+                    )
+                },
+                rules,
+            );
+        },
+        || main_rng.next_u32(),
+    );
+    if let Some(entity) = entities.get_mut(id) {
+        entity.gattling = state;
+    }
+    if let Some(report) = effects.report
+        && let Some(sound) = weapon(report.weapon_index)
+            .flatten()
+            .and_then(|weapon| weapon.report_item(report.item as usize))
+    {
+        sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoop {
+            owner,
+            sound_id: rules.sound_name(sound),
+            world,
+        });
+        frame_effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+    }
+}
+
+impl crate::sim::world::Simulation {
     /// `UpdateGattlingStage(ticks)` on one techno.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn gattling_update(
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
         ticks: i32,
-        frame_effects: crate::sim::world::FrameEffects<'_>,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(obj) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let elite = is_elite(entity);
-        let mut state = entity.gattling;
-        state.update(&obj.gattling_stages, elite, ticks, || {
-            // Update70E013 reaches Release406060 before latch/value writes,
-            // including an already cleared handle. The sound owner validates
-            // Type0/stale handles. Source: gattling_loop.json's Unit release.
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
-                    owner: gattling_sound_owner(id),
-                });
-            frame_effects.flush_sound(self, rules);
-        });
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.gattling = state;
-        }
-    }
-
-    /// TechnoClass::Limbo's `+0x4A4` release and latch clear.
-    pub(crate) fn gattling_limbo(
-        &mut self,
-        id: u64,
-        context: crate::sim::world::UninitContext<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let mut state = entity.gattling;
-        state.limbo(|| {
-            // TechnoLimbo6F6C6B releases4A4 before6F6C76 clears the latch.
-            // Nested cleanup retains the frame rules even when it needs none.
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
-                    owner: gattling_sound_owner(id),
-                });
-            context.effects().flush_sound(self, context.rules());
-        });
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.gattling = state;
-        }
+        gattling_update(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            id,
+            rules,
+            ticks,
+            frame_effects,
+        )
     }
 }
 
-#[cfg(test)]
+/// `UpdateGattlingStage(ticks)` on one techno.
+pub(crate) fn gattling_update(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+    ticks: i32,
+    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let elite = is_elite(entity);
+    let mut state = entity.gattling;
+    state.update(&obj.gattling_stages, elite, ticks, || {
+        // Update70E013 reaches Release406060 before latch/value writes,
+        // including an already cleared handle. The sound owner validates
+        // Type0/stale handles. Source: gattling_loop.json's Unit release.
+        sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
+            owner: gattling_sound_owner(id),
+        });
+        frame_effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+    });
+    if let Some(entity) = entities.get_mut(id) {
+        entity.gattling = state;
+    }
+}
+
+/// NPatch (NPExt item 73, #2970): a sold gattling must not keep its
+/// `Report=` loop through the sale stages. Releases the same handle the
+/// limbo visit would, at the sale order instead of stage 2.
+pub(crate) fn gattling_stop_sale_loop(
+    entities: &mut EntityStore,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    id: u64,
+) {
+    let Some(mut state) = entities.get(id).map(|entity| entity.gattling) else {
+        return;
+    };
+    if !state.report_latched() {
+        return;
+    }
+    state.limbo(|| {
+        sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
+            owner: gattling_sound_owner(id),
+        });
+    });
+    if let Some(entity) = entities.get_mut(id) {
+        entity.gattling = state;
+    }
+}
+
+/// TechnoClass::Limbo's `+0x4A4` release and latch clear.
+pub(crate) fn gattling_limbo(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    mut context: crate::sim::world::UninitContext<'_>,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let mut state = entity.gattling;
+    state.limbo(|| {
+        // TechnoLimbo6F6C6B releases4A4 before6F6C76 clears the latch.
+        // Nested cleanup retains the frame rules even when it needs none.
+        sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
+            owner: gattling_sound_owner(id),
+        });
+        let rules = context.rules();
+        context.effects().flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+    });
+    if let Some(entity) = entities.get_mut(id) {
+        entity.gattling = state;
+    }
+}
+
+#[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "gattling_tests.rs"]
 mod tests;

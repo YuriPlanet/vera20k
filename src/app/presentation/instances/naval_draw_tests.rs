@@ -1,5 +1,6 @@
 //! Physical AEGIS type -> production model/raster -> parent waterline input.
 use super::*;
+use crate::app::presentation::frame::ObjectRecord;
 use crate::render::sinking::SinkingWaterlines;
 use crate::util::sha256::sha256_hex;
 
@@ -39,6 +40,27 @@ fn native_camera(input: &serde_json::Value) -> [f32; 2] {
     ]
 }
 
+/// `unit_draw_anchor` with the battlefield at the frame's corner, `viewport`
+/// across, and the render view the battlefield.
+fn anchor_in(
+    entity: &crate::sim::game_entity::GameEntity,
+    camera: [f32; 2],
+    viewport: [f32; 2],
+    shadow_anchor: Option<[f32; 2]>,
+) -> Option<[f32; 2]> {
+    let record = ObjectRecord::of_test(entity);
+    unit_draw_anchor(
+        &record,
+        record.pose.screen,
+        crate::app::presentation::instances::TacticalAdmission {
+            corner: camera,
+            size: viewport,
+        },
+        [camera[0], camera[1], viewport[0], viewport[1]],
+        shadow_anchor,
+    )
+}
+
 #[test]
 fn sinking_unit_draw_admission_matches_original_projection_boundaries() {
     let corpus = admission_corpus();
@@ -49,7 +71,7 @@ fn sinking_unit_draw_admission_matches_original_projection_boundaries() {
         let entity = native_draw_entity(input);
         let viewport = std::array::from_fn(|i| input["viewport"][i].as_i64().unwrap() as f32);
         let camera = native_camera(input);
-        let anchor = unit_draw_anchor(&entity, camera, viewport, None);
+        let anchor = anchor_in(&entity, camera, viewport, None);
         assert_eq!(
             anchor.is_some(),
             row["output"]["admitted"].as_bool().unwrap(),
@@ -77,9 +99,61 @@ fn visible_ground_shadow_keeps_high_aircraft_in_the_draw_plan() {
     entity.position.set_exact_z_leptons_for_test(Some(10000));
     let camera = [-320.0, 215.0];
     let viewport = [640.0, 480.0];
-    assert!(unit_draw_anchor(&entity, camera, viewport, None).is_none());
-    assert!(unit_draw_anchor(&entity, camera, viewport, Some([0.0, 330.0])).is_some());
-    assert!(unit_draw_anchor(&entity, [5000.0, 5000.0], viewport, Some([0.0, 330.0])).is_none());
+    assert!(anchor_in(&entity, camera, viewport, None).is_none());
+    assert!(anchor_in(&entity, camera, viewport, Some([0.0, 330.0])).is_some());
+    assert!(anchor_in(&entity, [5000.0, 5000.0], viewport, Some([0.0, 330.0])).is_none());
+}
+
+#[test]
+fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
+    use crate::sim::components::DriveCoord;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::movement::locomotor::LocomotorState;
+    let mut ship = GameEntity::test_default(8, "DEST", "Americans", 10, 10);
+    ship.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Ship));
+    ship.lifecycle.set_object_alive_for_test(true);
+    ship.lifecycle.set_in_limbo_for_test(false);
+    let from = DriveCoord::cell(10, 10, 0);
+    ship.position.put_location(from);
+    ship.body_facing.snap(0xe000, 0);
+    ship.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xf000, 0));
+    let mut motion = UnitMotion::default();
+    let band = EntityDrawBand::Ground;
+    motion.begin_draw(12, Some(1.), 1.5);
+    let previous = ObjectRecord::of_test(&ship);
+    let start = VehicleGeometry::read(&previous, band, 12, None, None, Some(&motion), || true);
+    motion.drawn(ship.stable_id(), start.sample.unwrap());
+    motion.commit_presented();
+    ship.position.put_location(DriveCoord {
+        x: from.x + 128,
+        ..from
+    });
+    ship.body_facing.snap(0x2000, 0);
+    ship.barrel_facing.as_mut().unwrap().snap(0x1000, 0);
+    ship.rocking = Some(crate::sim::rocking::RockingState::default());
+    ship.rocking
+        .as_mut()
+        .unwrap()
+        .set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(-0.5));
+    let current = ObjectRecord::of_test(&ship);
+    motion.begin_draw(13, Some(0.5), 1.5);
+    let mid = VehicleGeometry::read(&current, band, 13, None, None, Some(&motion), || true);
+    assert_eq!(mid.xyz, [from.x + 64, from.y, 0]);
+    assert_eq!((mid.pose.body, mid.pose.turret), (0, 0));
+    assert_eq!(mid.pose.angles, [-0.25, 0.]);
+    motion.drawn(ship.stable_id(), mid.sample.unwrap());
+    motion.commit_presented();
+    assert!(motion.intermediate_kinds().ship);
+
+    ship.position.put_location(DriveCoord {
+        x: from.x + 160,
+        ..from
+    });
+    let mut grabbed = ObjectRecord::of_test(&ship);
+    grabbed.parasite_infested = true;
+    motion.begin_draw(14, Some(0.), 1.5);
+    let grapple = VehicleGeometry::read(&grabbed, band, 14, None, None, Some(&motion), || true);
+    assert_eq!(grapple.pose, grabbed.pose);
 }
 
 #[test]
@@ -107,7 +181,7 @@ fn offscreen_first_sinking_draw_survives_descent_camera_pan_and_save_load() {
         let input = &step["input"];
         let entity = native_draw_entity(input);
         let viewport = std::array::from_fn(|i| input["viewport"][i].as_i64().unwrap() as f32);
-        let anchor = unit_draw_anchor(&entity, native_camera(input), viewport, None)
+        let anchor = anchor_in(&entity, native_camera(input), viewport, None)
             .expect("original Unit DrawIt admits this offscreen or camera-panned anchor");
         let bounds = composite_draw_bounds([(entry, anchor)]);
         let clip = bounds.unit_waterline(&mut cache, entity.stable_id(), true);
@@ -140,11 +214,13 @@ fn offscreen_first_sinking_draw_survives_descent_camera_pan_and_save_load() {
             None,
             None,
             None,
-        );
-        let loaded = GameSnapshot::load_validated(&bytes, 1, 2, "DRAW-ADMISSION.MAP").unwrap();
-        assert_eq!(loaded.sim.state_hash(), hash);
+        )
+        .unwrap();
+        let mut loaded = GameSnapshot::load_validated(&bytes, 1, 2, "DRAW-ADMISSION.MAP").unwrap();
+        let waterlines = std::mem::take(&mut loaded.sinking_waterlines);
+        assert_eq!(loaded.into_simulation_for_test().state_hash(), hash);
         cache.clear();
-        cache.restore(loaded.sinking_waterlines);
+        cache.restore(waterlines);
     }
 }
 
@@ -198,7 +274,9 @@ fn retail_aegis_raster_and_parent_waterline_match_original_ship_draw() {
             slope_type: 0,
             barrel_pitch: 0,
         };
-        let (sprite, native_draw_bounds) = model.render(&key, Some(&vpl), None, &mut None).unwrap();
+        let (sprite, native_draw_bounds) = model
+            .render(&key, Some(&vpl), None, &mut None, false)
+            .unwrap();
         let rect: [i32; 6] =
             std::array::from_fn(|i| row["native_rect"][i].as_i64().unwrap() as i32);
         assert_eq!(

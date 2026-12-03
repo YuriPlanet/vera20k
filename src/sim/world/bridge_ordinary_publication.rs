@@ -10,23 +10,23 @@ use crate::sim::bridge_state::ordinary_repair::OrdinaryRepairHost;
 use crate::sim::bridge_state::ramp_repair::{Family, HutCells, Rect, RepairHost};
 use crate::sim::bridge_state::{ordinary_repair, ramp_repair};
 use crate::sim::world::FrameEffects;
+use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::sim_map_services::map_size_diamond;
 
 /// Already-admitted57BAA0/57CCF0 receiver. The area-damage caller owns strength RNG
 /// and detaches the original impact cell only when this driver returns true.
 pub(crate) fn damage_ordinary(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     input: CellCoord,
     family: Family,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<BodyResult, String> {
     let mut live = LivePublication {
         sim,
         rules,
-        registry,
         collapsed: false,
-        frame_effects,
+        frame_effects: frame_effects.reborrow(),
     };
     let returned = ordinary_damage::damage(
         &mut LiveOrdinary {
@@ -46,16 +46,14 @@ pub(crate) fn damage_ordinary(
 pub(crate) fn repair_from_engineer(
     sim: &mut Simulation,
     rules: &RuleSet,
-    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     engineer: u64,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<bool, String> {
     let mut live = LivePublication {
         sim,
         rules,
-        registry,
         collapsed: false,
-        frame_effects,
+        frame_effects: frame_effects.reborrow(),
     };
     let (input, family) = engineer_repair_family(&mut live, engineer)?;
     let mut host = LiveOrdinary {
@@ -114,7 +112,7 @@ fn engineer_repair_family(
     Ok((input, family))
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_engineer_family_tests.rs"]
 mod engineer_family_tests;
 
@@ -125,11 +123,13 @@ struct LiveOrdinary<'a, 'world> {
 
 impl LiveOrdinary<'_, '_> {
     fn overlay_identity(&self, cell: Cell) -> i32 {
-        self.live
-            .sim
-            .cell_overlay(cell)
-            .overlay_id
-            .map_or(-1, i32::from)
+        cell_overlay(
+            self.live.sim.map.resolved_terrain.as_ref(),
+            self.live.sim.map.overlay_grid.as_ref(),
+            cell,
+        )
+        .overlay_id
+        .map_or(-1, i32::from)
     }
 }
 
@@ -175,13 +175,17 @@ impl RepairHost for LiveOrdinary<'_, '_> {
     fn search_in_bounds(&self, p: CellCoord, family: Family) -> bool {
         let sim = &*self.live.sim;
         match family {
-            Family::High => NativeStartBounds::from_session(sim, self.live.terrain()).contains(p),
+            Family::High => {
+                NativeStartBounds::from_session(sim.session(), self.live.terrain()).contains(p)
+            }
             Family::Low => {
-                let Some((w, h)) = sim.map_size_diamond() else {
+                let Some((w, h)) =
+                    map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height())
+                else {
                     return false;
                 };
-                let (x, y) = (i32::from(p.0), i32::from(p.1));
-                x + y > w && x - y < w && y - x < w && x + y <= w + 2 * h
+                // The 573540/570050 search loop is bounded by In_Bounds 0x00568300.
+                crate::map::playfield::size_diamond_contains(w, h, p)
             }
         }
     }
@@ -249,7 +253,7 @@ impl OrdinaryBridgeHost for LiveOrdinary<'_, '_> {
         }
         match self.live.real_coord(cell) {
             Some((x, y)) => {
-                if let Some(grid) = self.live.sim.overlay_grid.as_mut() {
+                if let Some(grid) = self.live.sim.map.overlay_grid.as_mut() {
                     grid.write_bridge_overlay_identity(x, y, overlay);
                 }
             }
@@ -297,8 +301,8 @@ impl OrdinaryDamageHost for LiveOrdinary<'_, '_> {
             live.sim.dispatch_bridge_cell_tag_event(
                 cell,
                 live.rules,
-                live.registry,
-                live.frame_effects,
+                Some(live.rules.overlay_registry()),
+                &mut live.frame_effects,
             );
             self.live.coord(cell)
         });
@@ -306,35 +310,35 @@ impl OrdinaryDamageHost for LiveOrdinary<'_, '_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_concrete_damage_tests.rs"]
 mod concrete_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_fv_pursuit_tests.rs"]
 mod fv_pursuit_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_wood_damage_tests.rs"]
 mod wood_tests;
 
-#[cfg(test)]
+#[cfg(test)] // shared by test groups
 #[path = "bridge_repair_publication_tests.rs"]
 pub(super) mod tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "track_fresh_response_tests.rs"]
 mod track_fresh_response_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "track_path_continuation_tests.rs"]
 mod track_path_continuation_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "walk_failed_path_tests.rs"]
 mod walk_failed_path_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "walk_prehead_response_tests.rs"]
 mod walk_prehead_response_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_wood_occupant_tests.rs"]
 mod wood_occupant_tests;

@@ -37,7 +37,7 @@ use crate::map::entities::EntityCategory;
 #[cfg(any(test, feature = "test-support"))]
 use crate::map::houses::HouseAllianceMap;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::entity_store::EntityStore;
@@ -59,13 +59,15 @@ mod foot_approach;
 mod foot_coordinate;
 pub(crate) mod foot_mark;
 mod foot_path;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_movement))]
 mod foot_path_window_tests;
 pub(crate) use drive_locomotion::drive_do_turn;
-#[cfg(test)]
+#[cfg(test)] // shared by test groups
 pub(crate) mod approach_oracle_seam;
+pub(crate) use foot_path::Code2Chain;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use foot_path::FindPathResult;
+#[cfg(test)]
 pub(crate) use foot_path::FootPathOutcome;
 pub(crate) use foot_path::coord_cell;
 pub(crate) use track_fresh::{BlockingObject, ProcessMovementArgs};
@@ -74,11 +76,14 @@ mod foot_speed;
 pub mod ground_pose;
 pub(crate) mod infantry_action;
 pub(crate) mod infantry_entry;
+mod infantry_jumpjet_destination;
 mod infantry_scatter;
 pub(crate) mod locomotor_owner;
 pub(crate) mod locomotor_ready;
 mod locomotor_turn;
 pub(crate) use locomotor_turn::locomotor_do_turn;
+mod mech;
+pub(crate) use mech::MechHead;
 pub mod motion_query;
 pub(crate) mod movement_bridge;
 mod movement_commands;
@@ -90,7 +95,7 @@ pub(crate) mod navcom;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use navcom::set_walk_destination_coord;
 pub(crate) use navcom::{building_dock_cell, building_dock_coordinate, nav_target_coordinate};
-#[cfg(test)]
+#[cfg(test)] // shared by test groups
 pub(crate) mod fresh_oracle_seam;
 pub(crate) mod path_batch;
 pub use path_batch::PathBatchStats;
@@ -104,6 +109,9 @@ mod scatter;
 #[cfg(test)]
 pub(crate) use infantry_scatter::answered_process;
 pub(crate) use scatter::{DamageRetaliation, ScatterFlags};
+mod burrowing;
+#[cfg(all(test, tests_sim_movement))]
+mod burrowing_tests;
 mod scatter_cell;
 pub mod slope_transition;
 mod track_continuation;
@@ -112,10 +120,18 @@ mod track_fresh_dispatch;
 pub(crate) mod track_head;
 mod track_host;
 mod track_path;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use teleport_chrono::ChronoAnswer;
+pub(crate) use teleport_chrono::ChronoWalk;
 pub(crate) use track_path::SetterForceReassign;
+pub(crate) use walk_path::FailedWalkStage;
 pub mod track_process;
 mod track_speed;
 pub(crate) mod track_turn;
+pub mod tunnel_movement;
+mod tunnel_process;
+#[cfg(all(test, tests_sim_movement))]
+mod tunnel_tests;
 mod walk_admission;
 pub(crate) mod walk_head;
 mod walk_host;
@@ -150,12 +166,65 @@ pub use foot_speed::owner_speed_bonus;
 pub use foot_speed::{SpeedRules, owner_current_speed};
 
 pub use movement_commands::DestinationTiming;
+pub(crate) use movement_commands::can_accept_destination;
 pub use movement_commands::movement_goal_cell;
-pub(crate) use movement_commands::{can_accept_destination, prepare_walk_destination};
-pub(crate) use navcom::{set_destination_internal_cell, target_cell_coord, track_stop_moving};
+#[cfg(test)]
+pub(crate) use movement_commands::prepare_walk_destination;
+pub(crate) use navcom::target_cell_coord;
+#[cfg(test)]
+pub(crate) use navcom::track_stop_moving;
+pub(crate) use foot_approach::approach_deploy_tail;
 // Legacy batch tick used by focused movement fixtures.
+pub(crate) use foot_approach::owns_foot_approach;
+pub(crate) use foot_coordinate::foot_current_coordinate;
+pub(crate) use foot_coordinate::foot_navigation_coordinate;
+pub(crate) use foot_coordinate::foot_should_be_on_bridge;
+#[cfg(test)]
+pub(crate) use foot_path::estimate_zone_cost;
+pub(crate) use foot_path::estimate_zone_cost_in_query;
+#[cfg(test)]
+pub(crate) use foot_path::find_path_goal_for_answer;
+pub(crate) use foot_path::foot_allows_outside_playfield;
+pub(crate) use foot_path::foot_is_in_same_zone_as;
+pub(crate) use foot_path::foot_path_request_runs;
+#[cfg(test)]
+pub(crate) use foot_path::foot_path_zone_precheck;
+pub(crate) use foot_path::foot_stop_driver;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use foot_speed::current_speed_for_test;
+pub(crate) use infantry_scatter::infantry_destination_inputs_available;
+pub(crate) use infantry_scatter::infantry_setter_receiver;
+pub(crate) use infantry_scatter::set_infantry_null_destination;
+pub(crate) use mech::process_mech_head;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use movement_tick::tick_movement_with_grids;
+pub(crate) use nav_list::area_guard_navigation_head;
+pub(crate) use nav_list::handle_navigation_list;
+pub(crate) use nav_list::queue_navigation_list;
+pub(crate) use scatter::foot_idle_scatter;
+pub(crate) use scatter::receive_damage_scatter;
+pub(crate) use scatter::scatter_cell_objects;
+pub(crate) use scatter::scatter_target_cell_from;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use teleport_chrono::chrono_place;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use teleport_chrono::chrono_update_position;
+pub(crate) use track_continuation::begin_track_end_continuation;
+pub(crate) use track_fresh::find_blocking_object;
+pub(crate) use track_fresh::scatter_cell_contacts;
+pub(crate) use track_host::force_track;
+pub(crate) use track_host::track_process_prefix;
+pub(crate) use track_path::assign_null_destination;
+pub(crate) use track_path::complete_pending_order;
+pub(crate) use track_path::set_unit_null_destination;
+pub(crate) use track_path::unit_setter_receiver;
+pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
+pub(crate) use tunnel_process::tunnel_move_to;
+#[cfg(test)]
+pub(crate) use walk_host::finish_walk_navigation;
+pub(crate) use walk_host::run_walk_boundary;
+pub(crate) use walk_path::infantry_stop_driver;
+pub(crate) use walk_path::walk_stop_moving;
 
 // ---------------------------------------------------------------------------
 // Types — shared across movement submodules
@@ -181,7 +250,8 @@ pub(super) struct MoverSnapshot {
     pub movement_zone: MovementZone,
     pub omni_crusher: bool,
     pub regular_crusher: bool,
-    pub locomotor: Option<locomotor::LocomotorState>,
+    /// The installed locomotor's active kind.
+    pub locomotor_kind: Option<LocomotorKind>,
     /// Native AStar hierarchy admission reads the stored TechnoClass+0x3D5
     /// byte. False under live MapClass authority bypasses hierarchy and runs
     /// the plain cell A*; headless fixtures without authority retain hierarchy.
@@ -267,22 +337,22 @@ pub(crate) fn tick_movement_with_grid(
 // Internal helpers — shared across movement submodules
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_movement))]
 mod balloon_hover_tests;
-#[cfg(test)]
+#[cfg(all(test, any(tests_sim_movement, tests_sim_h_o, tests_sim_combat_a_c)))]
 pub(crate) mod bridge_layer_oracle_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_movement))]
 mod ground_pose_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_movement))]
 mod movement_bridge_retail_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_movement))]
 mod movement_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_movement))]
 mod foot_timer_migration_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_movement))]
 mod drop_as_bomb_oracle_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_movement))]
 mod paratrooper_crush_tests;

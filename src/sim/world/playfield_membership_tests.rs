@@ -5,9 +5,17 @@ use super::*;
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, ObjectAiCtx};
 
 const PLAYFIELD: crate::sim::cell_rect::PlayfieldBounds =
@@ -37,11 +45,11 @@ fn rules(balloon: bool) -> Option<crate::rules::retail_ini_fixture::RetailBattle
 
 fn arena(rules: &RuleSet) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4DA670);
-    sim.playfield_bounds = Some(PLAYFIELD);
+    *sim.playfield_bounds = Some(PLAYFIELD);
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     for house in sim.houses.values_mut() {
         house.set_country_for_test(Some(house.name()));
     }
@@ -51,8 +59,13 @@ fn arena(rules: &RuleSet) -> Simulation {
 }
 
 fn inside(sim: &Simulation, actor: u64) -> bool {
-    sim.entity_playfield_membership_mode_one(actor, sim.resolved_terrain.as_ref())
-        .unwrap()
+    entity_playfield_membership_mode_one(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        actor,
+        sim.map.resolved_terrain.as_ref(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -66,7 +79,7 @@ fn foot_ai_promotes_a_stationary_balloon_using_the_retained_physical_cell() {
             let actor = sim
                 .spawn_object("JUMPJET", "Americans", 14, 12, 0, &retail.rules)
                 .unwrap();
-            sim.resolve_type_handles(&retail.rules);
+            resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &retail.rules);
             let entity = sim.substrate.entities.get_mut(actor).unwrap();
             // Supplied entry to the FootAI leaf, separate from the natural
             // reinforcement producer in the integration test below.
@@ -79,7 +92,7 @@ fn foot_ai_promotes_a_stationary_balloon_using_the_retained_physical_cell() {
                 entity.position.set_ry_for_test(11);
             }
             let before = position_world_coord(&entity.position);
-            sim.advance_live_object_turn(actor, &retail.rules, ObjectAiCtx::default())
+            sim.advance_live_object_turn(actor, &retail.rules, &mut ObjectAiCtx::default())
                 .unwrap();
             let entity = sim.entities().get(actor).unwrap();
             assert_eq!(position_world_coord(&entity.position), before);
@@ -119,14 +132,35 @@ fn reinforcement_scene(
     )
     .unwrap();
     let (_, assets) = crate::rules::retail_ini_fixture::retail_scenario_assets()?;
-    let registry = TeamAiIniRegistry::load_retail(&assets, &map.ini, true).unwrap();
+    let registry =
+        TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_multiplayer()).unwrap();
     let mut sim = arena(&retail.rules);
-    sim.install_team_ai_registry(&registry, &retail.rules)
-        .unwrap();
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &retail.rules,
+    );
     sim.session.install_waypoints(&map.waypoints);
-    sim.initialize_trigger_definitions(&map, &registry, None, None);
-    sim.classify_map_triggers(&retail.rules);
-    sim.advance_triggers(&retail.rules, Some(&overlays), FrameEffects::default());
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &registry,
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &retail.rules,
+    );
+    sim.advance_triggers(&retail.rules, Some(&overlays), &mut FrameEffects::default());
     let actor = sim
         .entities()
         .values()
@@ -146,12 +180,13 @@ fn reinforcement_scene(
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet, overlays: &OverlayTypeRegistry) {
-    let commands = sim.take_due_commands();
-    let grid = sim.path_grid_snapshot();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
+    let grid = path_grid_snapshot(&sim.map.path_grid);
     sim.advance_tick(&commands, Some(rules), grid.as_deref(), Some(overlays), 33);
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_reinforcement_crosses_then_foot_ai_admits_before_the_next_process() {
     for balloon in [true, false] {
         let Some((mut sim, rules, overlays, team, actor)) = reinforcement_scene(balloon) else {

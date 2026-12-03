@@ -8,7 +8,13 @@
 //! A separate guard checks the entire sim tree, including tests, for upper-layer
 //! references. Other guards pin frame API and raw INI walk callers and
 //! AppState owner boundaries, and keep test fixtures out of `include_str!` and
-//! `include_bytes!`.
+//! `include_bytes!`. Determinism guards pin the engine files that read
+//! platform- or process-dependent values (libm math, clocks, environment,
+//! directory order, thread count) and the engine's per-client reads.
+//! A size guard keeps every source file under [`MAX_SOURCE_LINES`].
+//! An ownership guard keeps object-pass functions on the owners they use: one
+//! that takes the world is pinned with why it needs it whole, or is one of the
+//! re-entrant core's, a count ([`KNOT_COUNT`]) that only falls.
 //!
 //! The app pseudo-root matches crate::app paths and retired root app_* modules.
 //! The ui rule also forbids the retired skirmish_scenarios root. These checks
@@ -26,9 +32,10 @@ const LAYER_RULES: &[(&str, &[&str])] = &[
     ("assets", &["sim", "rules", "map", "render", "ui", "app"]),
     ("util", &["sim", "rules", "map", "render", "ui", "app"]),
     ("rules", &["sim", "map"]),
-    ("map", &["sim", "render", "app"]),
+    ("map", &["sim", "render", "app", "net", "ui"]),
     ("render", &["app"]),
-    ("ui", &["app", "skirmish_scenarios"]),
+    // render draws ui view models; ui stays render-agnostic.
+    ("ui", &["app", "render", "skirmish_scenarios"]),
     ("sim", &["render", "ui", "audio", "net"]),
 ];
 
@@ -69,19 +76,111 @@ fn production_dependency_edges_match_frozen_ledger_inventory() {
     );
 }
 
-/// F09: `Simulation::advance_master_frame` and `advance_app_frame` accept
-/// swappable rules/map/path resources, so their production call sites are
-/// pinned — the master frame is reached only inside `sim/world/mod.rs`, the
-/// app frame only there and in `SimRuntime::advance_frame`. Every other
-/// caller must be `#[cfg(test)]` (the `advance_tick` fixture adapter and the
-/// replay `run_fixture*` runners are compile-time gated already); production
-/// and tooling advance exclusively through the bound-resource runtime.
+/// The Phase 1 chains and construction layers read admitted rules and topology.
+/// Freeze the remaining raw simulation reads until their compatibility callers
+/// can move to the corresponding owner. The budget must fall with removals.
+#[test]
+fn production_scenario_mode_reads_stay_behind_admission() {
+    const COMPLETED_CHAINS: &[&str] = &[
+        "sim/ai_base_building.rs",
+        "sim/ai_base_site.rs",
+        "sim/ai_team_creation.rs",
+        "sim/ares_tiberium_storage.rs",
+        "sim/base_plan.rs",
+        "sim/combat/base_defense_response/admission.rs",
+        "sim/combat/base_defense_response.rs",
+        "sim/combat/greatest_threat.rs",
+        "sim/combat/world_fire.rs",
+        "sim/crates/pickup.rs",
+        "sim/crates/runtime.rs",
+        "sim/house_strategy.rs",
+        "sim/hunter_seeker.rs",
+        "sim/light_sources.rs",
+        "sim/mcv_deploy.rs",
+        "sim/miner/miner_system.rs",
+        "sim/miner/ore_scan.rs",
+        "sim/ore_growth.rs",
+        "sim/production/can_build.rs",
+        "sim/production/production_repair.rs",
+        "sim/production/production_sell.rs",
+        "sim/team_script_vm/actions.rs",
+        "sim/team_script_vm/membership.rs",
+        "sim/team_script_vm/reinforcements.rs",
+        "sim/world/aircraft_fire_location.rs",
+        "sim/world/house_defeat.rs",
+        "sim/world/idle_sleep.rs",
+        "sim/world/lifecycle.rs",
+        "sim/world/object_entry.rs",
+        "sim/world/shroud_refresh.rs",
+        "sim/world/world_spawn.rs",
+    ];
+    const LEGACY_READ_COUNT: usize = 15;
+
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut forbidden = Vec::new();
+    let mut remaining = Vec::new();
+    for file in source_files(&src_root) {
+        let Some(production) = &file.production else {
+            continue;
+        };
+        let no_raw_reads = file.rel.starts_with("rules/")
+            || file.rel.starts_with("map/")
+            || COMPLETED_CHAINS.contains(&file.rel.as_str());
+        let output = if no_raw_reads {
+            &mut forbidden
+        } else if file.rel.starts_with("sim/") {
+            &mut remaining
+        } else {
+            continue;
+        };
+        for (line, method) in raw_scenario_mode_reads(production) {
+            output.push(format!("{}:{line}: {method}", file.rel));
+        }
+    }
+    let fix = "Use ScenarioSession::rule_policy() for gameplay, \
+               execution_topology() for lockstep and the session's local-view owner for PlayerPtr. \
+               Keep exact legacy mode reads at compatibility boundaries.";
+    assert!(forbidden.is_empty(), "{fix}\n{}", forbidden.join("\n"));
+    assert_eq!(
+        remaining.len(),
+        LEGACY_READ_COUNT,
+        "{fix}\nReduce the raw-mode budget when removing a legacy read.\n{}",
+        remaining.join("\n"),
+    );
+}
+
+fn raw_scenario_mode_reads(production: &str) -> impl Iterator<Item = (usize, &'static str)> {
+    ["game_mode", "game_mode_nonzero"]
+        .into_iter()
+        .flat_map(move |method| {
+            production.match_indices(method).filter_map(move |(at, _)| {
+                let before = production[..at].trim_end();
+                let after = production[at + method.len()..].trim_start();
+                if !(before.ends_with('.') || before.ends_with("::")) || !after.starts_with('(') {
+                    return None;
+                }
+                let line = production.as_bytes()[..at]
+                    .iter()
+                    .filter(|&&byte| byte == b'\n')
+                    .count();
+                Some((line + 1, method))
+            })
+        })
+}
+
+/// Production and tooling advance through `SimRuntime`, which supplies the
+/// match rules to the app frame. The rules supply its overlay types. Only
+/// fixture adapters drive a frame with explicitly substituted inputs. Pin the
+/// production call sites so new callers go through the bound runtime.
 #[test]
 fn master_frame_adapters_have_pinned_production_callers() {
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let allowed: &[(&str, &[&str])] = &[
-        ("advance_master_frame", &["sim/world/mod.rs"]),
-        ("advance_app_frame", &["sim/world/mod.rs", "sim/runtime.rs"]),
+        ("advance_master_frame", &["sim/world/master_frame.rs"]),
+        (
+            "advance_app_frame",
+            &["sim/world/master_frame.rs", "sim/runtime.rs"],
+        ),
     ];
     let mut violations: Vec<String> = Vec::new();
     for file in source_files(&src_root) {
@@ -120,19 +219,20 @@ fn raw_ini_walks_have_pinned_production_callers() {
                 ("app/persistence/profile_file.rs", 1),
                 // `ini-get --reader raw` and the presence report.
                 ("asset_tools/verb_ini.rs", 1),
+                // A random map export copies its sections as stored.
+                ("map/map_export.rs", 1),
                 // `[Colors]` entries copied into the processed registry.
-                ("rules/native_processing.rs", 1),
+                ("rules/native_processing/pass_processor.rs", 1),
             ],
         ),
         (
             "registry_ids",
             &[
                 ("rules/ini_parser.rs", 1), // the definition
-                ("rules/overlay_types.rs", 1),
+                ("rules/ruleset/general.rs", 1),
                 // Includes parse_registry copying already resolved stored IDs.
-                ("rules/ruleset.rs", 3),
+                ("rules/ruleset/loading.rs", 2),
                 ("rules/smudge_type.rs", 1),
-                ("rules/tiberium_type.rs", 1),
             ],
         ),
     ];
@@ -161,6 +261,565 @@ fn raw_ini_walks_have_pinned_production_callers() {
         "raw INI walks called outside their pinned production sites, or a pin \
          is stale. Read values through the `ini_value` readers; pin a new \
          caller only to copy or show entries as stored."
+    );
+}
+
+/// Command producers use the read-only authority projection. Native
+/// House identity remains inside the engine and cannot authorize input.
+#[test]
+fn command_input_and_radar_do_not_read_raw_house_permissions() {
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let files = source_files(&src_root);
+    let tests = test_gated_files(files);
+    let input_and_radar = [
+        "app/input/",
+        "render/radar/",
+        "app/presentation/render/build_instances.rs",
+        "sim/world/move_cell_input.rs",
+    ];
+    let raw = [
+        "house_controls_selection",
+        "house_is_human_player",
+        "is_human_player_on",
+        "native_player_identity",
+        "NativePlayerIdentity",
+        "local_shared_house_source",
+        "control_scope_for_source",
+        "entity_owned_by_id",
+        "player_control",
+    ];
+    let mut violations = Vec::new();
+    for file in files {
+        if tests.contains(&file.rel)
+            || !input_and_radar
+                .iter()
+                .any(|root| file.rel.starts_with(root))
+        {
+            continue;
+        }
+        let Some(production) = &file.production else {
+            continue;
+        };
+        for symbol in raw {
+            if count_identifier(production, symbol) != 0 {
+                violations.push((file.rel.as_str(), symbol));
+            }
+        }
+        if file.rel.starts_with("app/input/") {
+            for symbol in ["techno_player_controllable", "techno_is_active"] {
+                if count_identifier(production, symbol) != 0 {
+                    violations.push((file.rel.as_str(), symbol));
+                }
+            }
+        }
+        if file.rel.starts_with("app/input/") || file.rel == "sim/world/move_cell_input.rs" {
+            let compact: String = production.chars().filter(|c| !c.is_whitespace()).collect();
+            for comparison in [
+                "entity.owner()==",
+                "entity.owner()!=",
+                "==entity.owner()",
+                "!=entity.owner()",
+                "actor.owner()==issuing_house",
+                "actor.owner()!=issuing_house",
+            ] {
+                if compact.contains(comparison) {
+                    violations.push((file.rel.as_str(), comparison));
+                }
+            }
+        }
+        if file.rel.starts_with("render/radar/")
+            || file.rel == "app/presentation/render/build_instances.rs"
+        {
+            for symbol in [
+                "can_select",
+                "can_order",
+                "can_order_from",
+                "can_manage",
+                "can_manage_from",
+                "local_command_house",
+            ] {
+                if count_identifier(production, symbol) != 0 {
+                    violations.push((file.rel.as_str(), symbol));
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "use projected command permission for input and native viewer identity for radar: {violations:?}"
+    );
+}
+
+/// vera20k-core's modules: the engine, whose results every peer and
+/// platform must share.
+const ENGINE: &[&str] = &[
+    "assets/",
+    "map/",
+    "net/",
+    "rules/",
+    "sim/",
+    "util/",
+    "core_lib.rs",
+    "headless_scenario.rs",
+    "rng_continuation.rs",
+    "skirmish_launch.rs",
+    "skirmish_modes.rs",
+];
+
+/// (path from `src/`, production text) of the engine's production files,
+/// without the modules declared under a test gate.
+fn engine_production_files() -> Vec<(&'static str, &'static str)> {
+    production_files_in(ENGINE)
+}
+
+fn production_files_in(roots: &[&str]) -> Vec<(&'static str, &'static str)> {
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let files = source_files(&src_root);
+    let gated = test_gated_files(files);
+    files
+        .iter()
+        .filter(|file| roots.iter().any(|root| file.rel.starts_with(root)))
+        .filter(|file| !gated.contains(&file.rel))
+        .filter_map(|file| Some((file.rel.as_str(), file.production.as_deref()?)))
+        .collect()
+}
+
+/// Float functions whose last bits differ by platform, since Rust calls the
+/// host's libm for them. Arithmetic and `sqrt` round exactly everywhere, and
+/// the `libm` crate is the portable replacement.
+const PLATFORM_MATH: &[&str] = &[
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh",
+    "atanh", "sin_cos", "exp", "exp2", "exp_m1", "ln", "ln_1p", "log", "log2", "log10", "powf",
+    "powi", "cbrt", "hypot",
+];
+
+/// Engine reads whose answers can differ by platform, process or run, and
+/// the files that make them. Each pinned use was reviewed: none reaches
+/// simulation state, a state hash or the multiplayer checksum. A needle that
+/// starts with `.` is a method call; any other is a whole identifier or path.
+#[test]
+fn engine_platform_and_process_reads_have_pinned_files() {
+    let math: Vec<String> = PLATFORM_MATH
+        .iter()
+        .flat_map(|name| {
+            [
+                format!(".{name}("),
+                format!("f32::{name}"),
+                format!("f64::{name}"),
+            ]
+        })
+        .collect();
+    let groups: Vec<(&str, Vec<&str>)> = vec![
+        ("platform math", math.iter().map(String::as_str).collect()),
+        ("clock", vec!["Instant", "SystemTime", "UNIX_EPOCH"]),
+        (
+            "OS randomness",
+            vec![
+                "thread_rng",
+                "OsRng",
+                "getrandom",
+                "fastrand",
+                "rand::random",
+            ],
+        ),
+        (
+            "unseeded or unspecified hasher",
+            vec![
+                "DefaultHasher",
+                "RandomState",
+                "SipHasher",
+                "FxHasher",
+                "ahash",
+            ],
+        ),
+        (
+            "environment",
+            vec![
+                "env::var",
+                "env::var_os",
+                "env::vars",
+                "env::vars_os",
+                "env::args",
+                "env::args_os",
+            ],
+        ),
+        ("directory order", vec!["read_dir", "WalkDir"]),
+        (
+            "thread count or identity",
+            vec![
+                "available_parallelism",
+                "current_num_threads",
+                "current_thread_index",
+                "thread::current",
+                "ThreadId",
+            ],
+        ),
+    ];
+    let pinned: &[(&str, &[&str])] = &[
+        (
+            "platform math",
+            &[
+                // Bink audio decoding and team-color ramps are presentation.
+                "assets/bink_audio.rs",
+                "rules/house_colors.rs",
+                // The retail sine table's own methods. AcosTable's asin build
+                // clears every truncation boundary by 37,325 ulps or more.
+                "util/retail_trig.rs",
+            ],
+        ),
+        (
+            "clock",
+            &[
+                // Saved-seed names, map cache ages, network transport and
+                // logs.
+                "map/rmg/saved_seeds.rs",
+                "map/source/cache.rs",
+                "net/live_commands/sequenced.rs",
+                "net/udp.rs",
+                "net/web_socket.rs",
+                "util/logging.rs",
+                "util/logging_telemetry.rs",
+                // The browser file system's modification times.
+                "util/file_system.rs",
+                // A mod append checks directory modification times to detect
+                // an edit while it stages the new files.
+                "util/mod_package.rs",
+                // Opt-in frame timing that no hash reads; path budgets count
+                // search steps, not time.
+                "sim/frame_profile.rs",
+                "sim/movement/path_batch.rs",
+            ],
+        ),
+        (
+            "environment",
+            &[
+                // Tool and settings paths, and the log filter.
+                "assets/xcc_database.rs",
+                "sim/parity_digest.rs",
+                "util/config.rs",
+                "util/logging.rs",
+                // Switches that only remove debug assertions.
+                "util/debug_checks.rs",
+                "sim/world/master_frame.rs",
+                // The idle-sleep switch for fault reports: sleeping leaves
+                // results unchanged, and the hash and saves read a sleeper as
+                // settled.
+                "sim/world/idle_sleep.rs",
+                // Retail probes that movement_bridge_retail_tests.rs includes
+                // by `#[path]`, which the test-gate scan cannot see.
+                "sim/movement/bridge_restamp_retail_probe.rs",
+                "sim/movement/bridge_tile_retail_probe.rs",
+            ],
+        ),
+        (
+            "directory order",
+            &[
+                // The listing owner. Archives and loose files register in NTFS
+                // or byte order.
+                "util/file_system.rs",
+                "assets/asset_manager.rs",
+                "util/case_insensitive_path.rs",
+                // DLL filenames merge by resource slot in any order. Conflicts
+                // cancel the slot and exceeding the read budget rejects the scan.
+                "assets/mod_filenames.rs",
+                // Menu lists and map cache eviction.
+                "map/rmg/saved_seeds.rs",
+                "map/scenario_sources.rs",
+                "map/source/cache.rs",
+                // Old log archives are pruned by sorted name.
+                "util/logging.rs",
+                // Mod package staging: the game-root check asks whether any
+                // entry is an asset, parts are sorted by name before they
+                // merge, and copies land at their own names.
+                "util/mod_package.rs",
+            ],
+        ),
+        (
+            "thread count or identity",
+            &[
+                // Results keep item order whatever the thread count.
+                "sim/parallel.rs",
+            ],
+        ),
+    ];
+    let expected: BTreeSet<(&str, &str)> = pinned
+        .iter()
+        .flat_map(|&(group, files)| files.iter().map(move |&file| (group, file)))
+        .collect();
+    let mut found = BTreeSet::new();
+    for (file, production) in engine_production_files() {
+        for (group, needles) in &groups {
+            let mentions = |needle: &&str| {
+                if needle.starts_with('.') {
+                    production.contains(*needle)
+                } else {
+                    count_identifier(production, needle) > 0
+                }
+            };
+            if needles.iter().any(mentions) {
+                found.insert((*group, file));
+            }
+        }
+    }
+    assert_eq!(
+        found, expected,
+        "engine code reads a platform- or process-dependent value outside its \
+         pinned files, or a pin is stale. Simulation inputs are SimFixed, the \
+         retail tables, the `libm` crate, the seeded scenario RNG and the frame \
+         count; pin a file only when its use reaches no simulation state, hash \
+         or multiplayer checksum."
+    );
+}
+
+/// Engine reads of what differs per client: PlayerPtr (`current_house`), the
+/// observer Houses, IsHumanPlayer (`0x0050B6F0`, `is_human_player` and its
+/// `house_is_human_player` wrapper), Techno+0x41A and +0x41B
+/// (`owned_by_current_house`, `discovered_by_current_house`) and the local
+/// player's name and defeat. In a network game no decision every peer shares
+/// may depend on them; `shared_owned_by_current_house` and HasOccurred53 show
+/// the adaptation. Each read pinned here, by file and count, was reviewed: it
+/// feeds drawing, sound, EVA or input, runs in campaigns only, is
+/// network-adapted, or is unreachable.
+#[test]
+fn engine_per_client_reads_have_pinned_callers() {
+    let pinned: &[(&str, &[(&str, usize)])] = &[
+        (
+            "current_house",
+            &[
+                ("sim/anim_class/spawn.rs", 1),
+                ("sim/campaign_carry_over.rs", 2),
+                ("sim/cheats.rs", 1),
+                ("sim/cloak_disguise.rs", 2),
+                ("sim/combat/aircraft_release.rs", 1),
+                ("sim/combat/world_fire.rs", 1),
+                ("sim/combat/world_receiver.rs", 1),
+                // Campaign Money crates pay PlayerPtr (0x004824B0): mode 0 only.
+                ("sim/crates/pickup.rs", 1),
+                ("sim/flashing.rs", 1),
+                ("sim/house_diplomacy.rs", 1),
+                ("sim/miner/ore_scan.rs", 1),
+                ("sim/production/factory_lifecycle.rs", 4),
+                ("sim/production/production_placement.rs", 4),
+                ("sim/production/production_tech.rs", 1),
+                ("sim/scenario_bootstrap.rs", 3),
+                ("sim/scenario_bootstrap/launch_houses.rs", 2),
+                // Local identity owner, legacy restoration and its accessor.
+                ("sim/scenario_session.rs", 4),
+                // Cheat input reads the local player only in offline skirmish.
+                ("sim/skirmish_cheats.rs", 1),
+                ("sim/snapshot/simulation_restore.rs", 2),
+                // Ares IsTimerVisible (10032E80): whether the local player
+                // sees a Super's timer line; only the timer drawing asks.
+                ("sim/superweapon/ares_presentation.rs", 1),
+                ("sim/superweapon/lightning_storm.rs", 1),
+                // building_super_charges: whose providers draw the countdown
+                // labels, and which lines an enemy's building may show; only
+                // the label capture (HudFacts) asks, which feeds drawing.
+                ("sim/superweapon/mod.rs", 1),
+                // The stock and Ares launches name the local player as the
+                // reveal's notification viewer; `reveal_notifies_viewer`
+                // reads it only outside a network game.
+                ("sim/superweapon/psychic_reveal.rs", 2),
+                ("sim/team_script_vm/actions.rs", 1),
+                ("sim/team_script_vm/reinforcements.rs", 2),
+                // A Temporal erase deselects its victim only with a current
+                // House (0x0071B167). Every game client has one; only
+                // headless runs skip it, and the selection is per client.
+                ("sim/temporal.rs", 1),
+                ("sim/trigger_runtime/events.rs", 1),
+                ("sim/world/aircraft_fire_location.rs", 1),
+                ("sim/world/camera_home.rs", 2),
+                ("sim/world/command_schedule.rs", 2),
+                ("sim/world/fog_objects.rs", 1),
+                ("sim/world/gap_generator.rs", 1),
+                ("sim/world/house_defeat.rs", 8),
+                ("sim/world/house_sight.rs", 3),
+                ("sim/world/jumpjet_cruise.rs", 1),
+                ("sim/world/lifecycle/discovery.rs", 5),
+                ("sim/world/lifecycle/limbo.rs", 1),
+                ("sim/world/lifecycle/reveal.rs", 1),
+                ("sim/world/object_sight.rs", 4),
+                ("sim/world/object_turn.rs", 1),
+                ("sim/world/planning.rs", 2),
+                ("sim/world/shroud_refresh.rs", 13),
+                ("sim/world/sim_combat_commit.rs", 1),
+                ("sim/world/sim_frame_upkeep.rs", 1),
+                ("sim/world/sim_house_ownership.rs", 3),
+                ("sim/world/sim_map_services.rs", 1),
+                ("sim/world/sim_state_access.rs", 1),
+                ("sim/world/techno_ai/common_body.rs", 1),
+                ("sim/world/techno_ai/mission_handlers.rs", 1),
+                ("sim/world/techno_ai_cloak.rs", 3),
+                ("sim/world/world_commands.rs", 2),
+                // Includes the Ares Guard key's own-actor check (1005CAF0)
+                // in the input producer `area_guard_key_command`.
+                ("sim/world/world_commands/records.rs", 1),
+                ("sim/world/world_commands/selection.rs", 1),
+                ("sim/world/world_orders.rs", 1),
+                ("sim/world/world_spawn.rs", 1),
+                ("sim/world/world_spawn/construction.rs", 1),
+                ("sim/world/world_spawn/wall_unlimbo.rs", 1),
+            ],
+        ),
+        (
+            "observer_houses",
+            &[
+                ("sim/scenario_session.rs", 1),
+                ("sim/snapshot/simulation_restore.rs", 1),
+            ],
+        ),
+        (
+            "is_observer_house",
+            &[
+                // A client module's message from an observer is dropped;
+                // each peer holds the same observer list from the room.
+                ("sim/ext_modules/messages.rs", 1),
+                ("sim/scenario_session.rs", 1),
+                ("sim/score.rs", 1),
+                // The same offline command refuses a local observer.
+                ("sim/skirmish_cheats.rs", 1),
+                // IsTimerVisible's observer case, as for `current_house`.
+                ("sim/superweapon/ares_presentation.rs", 1),
+                ("sim/superweapon/mod.rs", 1),
+                // The third is `network_ai_alone`: it asks of every House,
+                // and each peer holds the same observer list from the room.
+                ("sim/world/house_defeat.rs", 3),
+            ],
+        ),
+        (
+            "is_human_player",
+            &[
+                ("sim/world/crash.rs", 1),
+                ("sim/world/sim_house_ownership.rs", 1),
+                ("sim/world/world_orders.rs", 2),
+            ],
+        ),
+        (
+            "house_is_human_player",
+            &[
+                ("sim/building_art.rs", 3),
+                ("sim/building_entry.rs", 2),
+                ("sim/building_power.rs", 3),
+                ("sim/capture_manager.rs", 2),
+                ("sim/combat/destruction_effects.rs", 2),
+                ("sim/combat/parasite.rs", 3),
+                ("sim/combat/receiver_death.rs", 1),
+                ("sim/combat/techno_death.rs", 2),
+                ("sim/combat/world_receiver.rs", 2),
+                // Campaign Money crates (0x004824A7): mode 0 only, where it
+                // reads the House's own control flags.
+                ("sim/crates/pickup.rs", 2),
+                ("sim/docking/hospital.rs", 2),
+                ("sim/flashing.rs", 1),
+                ("sim/infantry.rs", 2),
+                ("sim/movement/per_cell.rs", 2),
+                // Process's deselect over the player's shroud (0x007290F6).
+                ("sim/movement/tunnel_process.rs", 2),
+                ("sim/passenger.rs", 2),
+                ("sim/production/can_build.rs", 2),
+                ("sim/production/production_repair.rs", 2),
+                ("sim/production/production_sell.rs", 2),
+                ("sim/reverse_engineering.rs", 2),
+                ("sim/world/camera_home.rs", 2),
+                ("sim/world/fly_process.rs", 2),
+                // The client boundaries' view (`ClientWorld`).
+                ("sim/world/frame_effects.rs", 2),
+                ("sim/world/house_sight.rs", 1),
+                ("sim/world/lifecycle/detach.rs", 2),
+                // The re-export of the converted function.
+                ("sim/world/mod.rs", 1),
+                ("sim/world/planning.rs", 2),
+                ("sim/world/shroud_refresh.rs", 2),
+                ("sim/world/techno_ai/common_body.rs", 2),
+                // Native Techno control/active checks and the infiltrate cue.
+                ("sim/world/world_orders.rs", 5),
+            ],
+        ),
+        (
+            "owned_by_current_house",
+            &[
+                ("sim/cloak_disguise.rs", 13),
+                ("sim/combat/greatest_threat.rs", 1),
+                ("sim/game_entity.rs", 3),
+                ("sim/miner/ore_scan.rs", 1),
+                // Whether the local player sees a Techno's glow: Ares'
+                // ShouldDraw hooks (100477D0, 10047470) ask VisualCharacter,
+                // which reads +0x41A. Only the A-plane draw list
+                // (`alpha_shape_draws`) asks.
+                ("sim/world/alpha_shape.rs", 1),
+                ("sim/world/camera_home.rs", 1),
+                ("sim/world/lifecycle.rs", 7),
+                ("sim/world/lifecycle/discovery.rs", 2),
+                ("sim/world/object_entry.rs", 1),
+            ],
+        ),
+        (
+            "discovered_by_current_house",
+            &[
+                ("sim/combat/greatest_threat.rs", 1),
+                ("sim/combat/world_fire.rs", 1),
+                ("sim/house_state.rs", 5),
+                ("sim/power_system.rs", 2),
+                ("sim/production/production_tech.rs", 1),
+                ("sim/trigger_runtime/events.rs", 1),
+                ("sim/world/lifecycle.rs", 5),
+                ("sim/world/lifecycle/discovery.rs", 6),
+                ("sim/world/lifecycle/reveal.rs", 1),
+                ("sim/world/shroud_refresh.rs", 1),
+                ("sim/world/sim_frame_upkeep.rs", 1),
+                ("sim/world/world_commands/selection.rs", 1),
+                ("sim/world/world_hash.rs", 1),
+            ],
+        ),
+        (
+            "local_view_identity",
+            &[
+                ("sim/scenario_session.rs", 1),
+                ("sim/world/command_schedule.rs", 1),
+            ],
+        ),
+        (
+            "local_player_name",
+            &[("sim/snapshot/scenario_resources.rs", 6)],
+        ),
+        (
+            "local_player_defeated",
+            &[
+                ("sim/house_diplomacy.rs", 2),
+                ("sim/superweapon/lightning_storm.rs", 3),
+                // The client boundaries' view (`ClientWorld`).
+                ("sim/world/frame_effects.rs", 2),
+                ("sim/world/house_defeat.rs", 3),
+                // The re-export of the converted function.
+                ("sim/world/mod.rs", 1),
+                ("sim/world/sim_house_ownership.rs", 2),
+            ],
+        ),
+    ];
+    let expected: BTreeSet<(&str, &str, usize)> = pinned
+        .iter()
+        .flat_map(|&(symbol, files)| {
+            files
+                .iter()
+                .map(move |&(file, count)| (file, symbol, count))
+        })
+        .collect();
+    let mut found = BTreeSet::new();
+    for (file, production) in engine_production_files() {
+        for &(symbol, _) in pinned {
+            let count = count_identifier(production, symbol);
+            if count > 0 {
+                found.insert((file, symbol, count));
+            }
+        }
+    }
+    assert_eq!(
+        found, expected,
+        "engine code reads a per-client value outside its pinned sites, or a \
+         pin is stale. In a network game a decision every peer shares (state, \
+         RNG draws, hashed fields) must not depend on it: keep the read to \
+         drawing, sound or input, or adapt it as `shared_owned_by_current_house` \
+         does, then update the pin."
     );
 }
 
@@ -420,10 +1079,77 @@ fn is_raw_string_start(bytes: &[u8], i: usize) -> bool {
     bytes.get(j) == Some(&b'"')
 }
 
+#[test]
+fn test_item_scan_keeps_production_after_gated_variants_and_match_arms() {
+    // SoundReferenceSource's test-support variant and arm are both comma
+    // terminated. Neither may hide the next production RuleSet impl.
+    let source = r#"
+enum Source<'a> {
+    Live(&'a Ini),
+    #[cfg(any(test, feature = "test-support"))]
+    Fixture(&'a Ini),
+}
+fn after_variant() { registry_ids(); }
+fn select(source: Source<'_>) {
+    match source {
+        Source::Live(ini) => production(ini),
+        #[cfg(any(test, feature = "test-support"))]
+        Source::Fixture(ini) => fixture_only(ini),
+    }
+}
+fn after_arm() { registry_ids(); }
+"#;
+    let production = strip_test_items(source, &blank_comments_and_literals(source));
+    assert_eq!(count_identifier(&production, "registry_ids"), 2);
+    assert_eq!(count_identifier(&production, "fixture_only"), 0);
+    assert!(production.contains("Source::Live"));
+}
+
+#[test]
+fn test_item_scan_consumes_nested_comma_items_and_whole_function_headers() {
+    let source = r#"
+enum Source {
+    #[cfg(test)]
+    Fixture(
+        (One, Two),
+        Result<Three, Four>,
+    ),
+    Live,
+}
+#[cfg(test)]
+fn fixture_only<T>(
+    pair: (One, Two),
+    callback: impl Fn([u8; 2], T),
+)
+where
+    T: From<(Three, Four)>,
+{
+    fixture_body();
+}
+#[cfg(all(
+    test,
+    not(target_os = "unknown")
+))]
+fn wrapped() {
+    fixture_body();
+}
+#[cfg(any(test, debug_assertions))]
+fn debug_production() { registry_ids(); }
+fn after_function() { registry_ids(); }
+"#;
+    let production = strip_test_items(source, &blank_comments_and_literals(source));
+    assert_eq!(count_identifier(&production, "registry_ids"), 2);
+    assert_eq!(count_identifier(&production, "Fixture"), 0);
+    assert_eq!(count_identifier(&production, "fixture_body"), 0);
+    assert!(production.contains("Live"));
+}
+
 /// `source` without its `#[cfg(test)]` items (attribute plus the following
-/// item, braced or single-statement), as blanked text: `text` is `source` with
-/// comments and literals blanked. `cfg(all(test, …))` and
-/// `cfg(any(test, feature = "test-support"))` count as test-only;
+/// item, braced or terminated by `;`/`,`, or a one-line item on the
+/// attribute's own line), as blanked text: `text` is `source` with
+/// comments and literals blanked. `cfg(all(test, …))`, also wrapped over
+/// lines with `test` first, and `cfg(any(test, feature = "test-support"))`
+/// count as test-only;
 /// `cfg(any(test, debug_assertions))` does not. The feature gate is read from
 /// the source line, since blanking erases its string.
 fn strip_test_items(source: &str, text: &str) -> String {
@@ -431,9 +1157,39 @@ fn strip_test_items(source: &str, text: &str) -> String {
     let mut depth: i64 = 0;
     let mut skip_above: Option<i64> = None;
     let mut awaiting_item = false;
-    for (line, source_line) in text.lines().zip(source.lines()) {
+    let mut item_delimiters = Vec::new();
+    let mut awaiting_function = false;
+    let ends_item = |line: &str| line.trim_end().ends_with([';', ',']);
+    // Lines left of a `#[cfg(all(` attribute that rustfmt wrapped with
+    // `test` on its next line; the item after it is test code.
+    let mut wrapped_attribute_lines = 0usize;
+    let mut lines = text.lines().zip(source.lines()).peekable();
+    while let Some((line, source_line)) = lines.next() {
+        if wrapped_attribute_lines > 0 {
+            wrapped_attribute_lines -= 1;
+            out.push('\n');
+            continue;
+        }
         let opens = line.bytes().filter(|&b| b == b'{').count() as i64;
         let closes = line.bytes().filter(|&b| b == b'}').count() as i64;
+        let wrapped_test_attr = skip_above.is_none()
+            && line.trim() == "#[cfg(all("
+            && lines.peek().is_some_and(|(next, _)| {
+                let next = next.trim_start();
+                next.starts_with("test,") || next.starts_with("test)")
+            });
+        if wrapped_test_attr {
+            // Skip the attribute through its closing `]`, then the item.
+            wrapped_attribute_lines = lines
+                .clone()
+                .position(|(rest, _)| rest.trim_end().ends_with(']'))
+                .map_or(0, |at| at + 1);
+            awaiting_item = true;
+            item_delimiters.clear();
+            awaiting_function = false;
+            out.push('\n');
+            continue;
+        }
         let is_test_attr = line.contains("cfg(test")
             || line.contains("cfg(all(test")
             || (line.trim_start().starts_with("#[")
@@ -447,8 +1203,12 @@ fn strip_test_items(source: &str, text: &str) -> String {
             if opens > 0 {
                 // Attribute and item share the line.
                 skip_above = Some(depth);
+            } else if !line.trim_end().ends_with(']') && ends_item(line) {
+                // Attribute and a one-line item share the line.
             } else {
                 awaiting_item = true;
+                item_delimiters.clear();
+                awaiting_function = false;
             }
         } else if awaiting_item {
             emit = false;
@@ -458,9 +1218,49 @@ fn strip_test_items(source: &str, text: &str) -> String {
             } else if opens > 0 {
                 skip_above = Some(depth);
                 awaiting_item = false;
-            } else if trimmed.trim_end().ends_with(';') {
-                // Single-statement item (e.g. `use`), fully consumed.
+            } else if closes > 0 {
+                // The enclosing block closes after a last field without its
+                // comma; the brace is production.
                 awaiting_item = false;
+                emit = true;
+            } else {
+                // A declaration's `where` clause may contain top-level
+                // commas after its parameter list. It still ends at its
+                // body or semicolon. Ignore a visibility group's parens
+                // when identifying the declaration, but not tuple variants
+                // or function-pointer fields.
+                let declaration = trimmed
+                    .strip_prefix("pub(")
+                    .and_then(|visibility| visibility.split_once(')').map(|(_, rest)| rest))
+                    .unwrap_or(trimmed);
+                let head = declaration.split(['(', ':', '=']).next().unwrap_or("");
+                awaiting_function |= count_identifier(head, "fn") > 0;
+
+                let mut previous = 0;
+                for b in line.bytes() {
+                    match b {
+                        b'(' => item_delimiters.push(b')'),
+                        b'[' => item_delimiters.push(b']'),
+                        b'<' => item_delimiters.push(b'>'),
+                        b')' | b']' | b'>'
+                            if item_delimiters.last() == Some(&b)
+                                && !(b == b'>' && matches!(previous, b'-' | b'=')) =>
+                        {
+                            item_delimiters.pop();
+                        }
+                        b';' if item_delimiters.is_empty() => {
+                            awaiting_item = false;
+                            break;
+                        }
+                        b',' if item_delimiters.is_empty() && !awaiting_function => {
+                            // Enum variants, fields and expression match arms.
+                            awaiting_item = false;
+                            break;
+                        }
+                        _ => {}
+                    }
+                    previous = b;
+                }
             }
         }
 
@@ -472,8 +1272,8 @@ fn strip_test_items(source: &str, text: &str) -> String {
         }
         if emit {
             out.push_str(line);
-            out.push('\n');
         }
+        out.push('\n');
     }
     out
 }
@@ -575,6 +1375,20 @@ fn segment_is_root(segment: &str, root: &str) -> bool {
     }
 }
 
+/// A test-only field or struct-literal field ends at its comma, so the
+/// production code after it stays scanned.
+#[test]
+fn test_gated_fields_strip_only_themselves() {
+    let source = "struct Rules {\n    #[cfg(test)]\n    pub max: u8,\n    pub kept: u8,\n}\n\
+                  fn read() -> Rules {\n    Rules {\n        #[cfg(test)]\n        max: f(\n            1,\n        ),\n        kept: registry_ids(),\n    }\n}\n\
+                  #[cfg(test)] use crate::x;\nfn after() {}\n";
+    let production = strip_test_items(source, &blank_comments_and_literals(source));
+    assert!(!production.contains("max"), "{production}");
+    for kept in ["pub kept", "fn read", "registry_ids", "fn after"] {
+        assert!(production.contains(kept), "{kept} stripped:\n{production}");
+    }
+}
+
 #[test]
 fn brace_grouped_imports_cannot_evade_the_scan() {
     let evasive = "use crate::{app_init::MapMenuEntry, ui::client_theme};\n";
@@ -606,7 +1420,7 @@ fn bare_and_aliased_app_imports_cannot_evade_the_scan() {
     assert!(!group_contains_root("use crate::{apple, ui::x};\n", "app"));
 }
 
-/// AppState holds exactly eight named owners; unrelated flat state must not return.
+/// AppState holds exactly its named owners; unrelated flat state must not return.
 #[test]
 fn app_state_contains_only_named_owners() {
     let state_rs = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/state.rs");
@@ -647,20 +1461,39 @@ fn app_state_contains_only_named_owners() {
     }
     let expected = [
         "platform",
+        "config",
         "renderer",
         "diag",
         "frontend",
         "match_state",
         "process_assets",
+        "strings",
+        "shell_rules",
         "audio",
         "persistence",
+        "settings",
+        "saved_games",
+        "external_launch",
+        "loading",
+        "random",
+        "startup",
+        "exit",
+        "device_loss",
+        "maps",
+        "movie_player",
+        "movies",
+        "dialogs",
+        "shell_layout",
+        "shell_art",
     ];
     assert_eq!(
         fields, expected,
-        "AppState must contain exactly the eight F12 owners. A new per-match \
-         fact belongs in MatchState (or one of its owners); a new process fact \
-         belongs in the platform/process/renderer/audio/frontend/persistence/\
-         diagnostics owner it is scoped to."
+        "AppState must contain exactly the owners listed here, in this order. A \
+         new per-match fact belongs in MatchState (or one of its owners); a new \
+         process fact belongs in the platform/config/renderer/diagnostics/frontend/\
+         process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
+         loading/random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
+         shell-art owner it is scoped to."
     );
 }
 
@@ -710,8 +1543,1020 @@ fn sim_names_no_upper_layer_root_even_in_tests() {
         offenders.is_empty(),
         "sim/ references upper-layer root(s): {offenders:?}\n\
          Sim tests that need render/net live in those layers' boundary test \
-         modules (e.g. render::locomotor_visual tests, \
-         net::lockstep_sim_convergence_tests), never inside sim/."
+         modules (e.g. render::locomotor_visual tests), never inside sim/."
+    );
+}
+
+/// More owners than this, reached through the functions a world function hands
+/// the world to, is the re-entrant core's reach: one function taking them all
+/// as parameters would not be clearer than the world.
+const MAX_PASS_OWNERS: usize = 24;
+
+/// The re-entrant core, as a ratchet: object-pass functions and hosts that take
+/// the world because they hand it to a callback, or because what they hand it
+/// to reaches a callback, a pin or more than [`MAX_PASS_OWNERS`] owners. None
+/// of these is a finished reason. Each hub untangled (a unit's update says as
+/// data what it wants done to what it does not own, and that owner applies it
+/// afterwards), callback given its owners or pin narrowed takes functions off
+/// this count, which only falls.
+const KNOT_COUNT: usize = 656;
+
+/// A function in the production sim sources that takes the world: `&self` or
+/// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
+/// host struct holding a world borrow.
+struct WorldFn {
+    /// `rel:name`, or `rel:Type::name` in an impl block: the key the pins use.
+    key: String,
+    name: String,
+    /// A method of `Simulation` (its own `impl` or a trait impl for it).
+    sim_method: bool,
+    /// A method of a struct that holds the world (`HostName`).
+    host: Option<String>,
+    /// `rel:HostName` of that struct, the key its pin uses.
+    host_key: Option<String>,
+    /// The type of the `impl` block it is in, which `Self` names.
+    impl_type: Option<String>,
+    shape: WorldShape,
+    uses: Vec<WorldUse>,
+    /// `&self`, `&mut self` or `self` first.
+    receiver: bool,
+    /// Every call in the body (`x.name(`, `Type::name(`, `name(`).
+    /// Reach follows the free and associated ones by name; a method call
+    /// reaches a world function only by passing the world.
+    called: Vec<Call>,
+    /// Every capitalised name in the body (hosts it builds).
+    named_types: Vec<String>,
+}
+
+#[derive(PartialEq)]
+enum WorldShape {
+    /// One field borrow, copy or call on the world: the root's handout of one owner.
+    Accessor,
+    /// One call of the same-named owner function, with the world's fields
+    /// and then its own parameters: kept for callers that hold the world.
+    Delegate,
+    Body,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum WorldUse {
+    /// `w.owner` (or `w.substrate.owner`) read or written.
+    Field(String),
+    /// `w.method(..)`.
+    Method(String),
+    /// The world whole as an argument of `callee(..)` or `x.callee(..)`.
+    Pass(Call),
+    /// The world whole as an argument of the function's own callback, or of
+    /// a closure its body defines.
+    Callback,
+    /// The world whole in a struct literal or tuple struct `Name { w }`.
+    Store(String),
+    /// The world whole anywhere else (a return, an `Option`, a capture).
+    Other,
+}
+
+const SIMULATION_TYPE: &str = "Simulation";
+
+/// How a call names its function.
+#[derive(Clone, Debug, PartialEq)]
+enum CallKind {
+    /// `x.name(..)`: a method.
+    Method,
+    /// `Type::name(..)` (`Self` included): an associated function.
+    Assoc(String),
+    /// `name(..)` or `module::name(..)`: a free function.
+    Free,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Call {
+    name: String,
+    kind: CallKind,
+}
+
+/// The call whose argument list opens at `open` in `code`.
+fn call_at(code: &str, open: usize) -> Option<Call> {
+    let name = ident_before(code, open)?;
+    let mut head = code[..open].trim_end();
+    if head.ends_with('>') {
+        head = head[..head.rfind("::<")?].trim_end();
+    }
+    let qualifier = head[..head.len() - name.len()].trim_end();
+    let kind = if qualifier.ends_with('.') {
+        CallKind::Method
+    } else if let Some(path) = qualifier.strip_suffix("::") {
+        match ident_before(path, path.len()) {
+            Some(ty) if ty.as_bytes()[0].is_ascii_uppercase() => CallKind::Assoc(ty.to_string()),
+            _ => CallKind::Free,
+        }
+    } else {
+        CallKind::Free
+    };
+    Some(Call {
+        name: name.to_string(),
+        kind,
+    })
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// The identifier ending at `end` (exclusive) in `code`, skipping whitespace
+/// and a turbofish before it.
+fn ident_before(code: &str, end: usize) -> Option<&str> {
+    let mut head = code[..end].trim_end();
+    if head.ends_with('>') {
+        let open = head.rfind("::<")?;
+        head = head[..open].trim_end();
+    }
+    let bytes = head.as_bytes();
+    let start = bytes
+        .iter()
+        .rposition(|&b| !is_ident_byte(b))
+        .map_or(0, |at| at + 1);
+    let name = &head[start..];
+    (!name.is_empty() && !name.as_bytes()[0].is_ascii_digit()).then_some(name)
+}
+
+/// Every `impl` block in blanked `code`: its self type's last path segment
+/// and the range of its body.
+fn impl_blocks(code: &str) -> Vec<(String, usize, usize)> {
+    impl_block_paths(code)
+        .into_iter()
+        .map(|(path, _, open, close)| {
+            let name = path.rsplit("::").next().unwrap_or("").trim();
+            (name.to_string(), open, close)
+        })
+        .collect()
+}
+
+/// Every `impl` block in blanked `code`: its self type's path without
+/// generic arguments, whether it implements a trait, and the range of its
+/// body.
+fn impl_block_paths(code: &str) -> Vec<(&str, bool, usize, usize)> {
+    let bytes = code.as_bytes();
+    let mut out = Vec::new();
+    for (at, _) in code.match_indices("impl") {
+        let end = at + 4;
+        if (at > 0 && is_ident_byte(bytes[at - 1]))
+            || !bytes
+                .get(end)
+                .is_some_and(|&b| b.is_ascii_whitespace() || b == b'<')
+        {
+            continue;
+        }
+        let mut depth = 0i32;
+        let mut prev = 0u8;
+        let mut open = None;
+        for (offset, b) in code[end..].bytes().enumerate() {
+            match b {
+                b'(' | b'[' | b'<' => depth += 1,
+                b'>' if prev == b'-' => {}
+                b')' | b']' | b'>' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        break;
+                    }
+                }
+                b'{' | b';' if depth == 0 => {
+                    open = (b == b'{').then_some(end + offset);
+                    break;
+                }
+                _ => {}
+            }
+            prev = b;
+        }
+        let Some(open) = open else { continue };
+        let Some(close) = closing(code, open, b'{', b'}') else {
+            continue;
+        };
+        let mut header = code[end..open].trim();
+        if header.starts_with('<') {
+            if let Some(close) = closing(header, 0, b'<', b'>') {
+                header = header[close + 1..].trim();
+            }
+        }
+        let of_trait = header.contains(" for ");
+        if let Some((_, ty)) = header.split_once(" for ") {
+            header = ty.trim();
+        }
+        if let Some(at) = header.find(" where") {
+            header = header[..at].trim();
+        }
+        let base = header.split('<').next().unwrap_or("").trim();
+        out.push((base, of_trait, open, close));
+    }
+    out
+}
+
+/// Whether type text `ty` is a borrow of the world; `Self` is the world in
+/// `Simulation`'s own impl blocks (`self_is_world`).
+fn is_world_type(ty: &str, self_is_world: bool) -> bool {
+    let ty: String = ty.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some(ty) = ty.strip_prefix('&') else {
+        return false;
+    };
+    let ty = ty.trim_start();
+    let ty = match ty.strip_prefix('\'') {
+        Some(rest) => rest.split_once(' ').map_or("", |(_, ty)| ty).trim_start(),
+        None => ty,
+    };
+    let ty = ty.strip_prefix("mut ").unwrap_or(ty).trim();
+    ty.rsplit("::").next() == Some(SIMULATION_TYPE) || (self_is_world && ty == "Self")
+}
+
+/// The names of the parameters in `params` that borrow the world, and of
+/// those that are callbacks (`impl Fn..`, `&mut dyn FnMut..`, a generic).
+fn param_names(params: &str, self_is_world: bool) -> (Vec<String>, Vec<String>) {
+    let (mut world, mut other) = (Vec::new(), Vec::new());
+    for part in split_top_level(params) {
+        let Some((name, ty)) = part.split_once(':') else {
+            continue;
+        };
+        let name = name.trim().trim_start_matches("mut ").trim().to_string();
+        if is_world_type(ty, self_is_world) {
+            world.push(name);
+        } else {
+            other.push(name);
+        }
+    }
+    (world, other)
+}
+
+/// The world bindings a body adds: closure parameters typed as the world
+/// (`|sim: &mut Simulation|`) and `let` re-borrows of a binding
+/// (`let w = &mut *sim;`), with the names of the closures it defines.
+fn body_bindings(
+    body: &str,
+    self_is_world: bool,
+    bindings: &mut Vec<String>,
+    closures: &mut Vec<String>,
+) {
+    for (at, _) in body.match_indices('|') {
+        let Some(close) = body[at + 1..].find('|').map(|k| at + 1 + k) else {
+            continue;
+        };
+        let inner = &body[at + 1..close];
+        let names_world =
+            inner.contains(SIMULATION_TYPE) || (self_is_world && inner.contains("Self"));
+        if names_world && !inner.contains(['{', ';']) {
+            for part in split_top_level(inner) {
+                if let Some((name, ty)) = part.split_once(':') {
+                    let name = name.trim().trim_start_matches("mut ").trim();
+                    if is_world_type(ty, self_is_world) && !bindings.iter().any(|b| b == name) {
+                        bindings.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (at, _) in body.match_indices("let ") {
+            if at > 0 && is_ident_byte(body.as_bytes()[at - 1]) {
+                continue;
+            }
+            let rest = body[at + 4..].trim_start();
+            let rest = rest.strip_prefix("mut ").unwrap_or(rest).trim_start();
+            let len = rest.bytes().take_while(|&b| is_ident_byte(b)).count();
+            if len == 0 {
+                continue;
+            }
+            let name = &rest[..len];
+            let after = rest[len..].trim_start();
+            let Some(value) = after.strip_prefix('=') else {
+                continue;
+            };
+            let value = value.trim_start();
+            if value.starts_with('|') || value.starts_with("move |") || value.starts_with("move|") {
+                if !closures.iter().any(|c| c == name) {
+                    closures.push(name.to_string());
+                }
+                continue;
+            }
+            let Some(end) = value.find(';') else { continue };
+            let value = value[..end].trim();
+            let value = value
+                .trim_start_matches('&')
+                .trim_start()
+                .trim_start_matches("mut ")
+                .trim_start()
+                .trim_start_matches('*')
+                .trim();
+            if bindings.iter().any(|b| b == value) && !bindings.iter().any(|b| b == name) {
+                bindings.push(name.to_string());
+                changed = true;
+            }
+        }
+    }
+}
+
+/// How `body` uses each world binding.
+fn world_uses(body: &str, bindings: &[String], callbacks: &[String]) -> Vec<WorldUse> {
+    let bytes = body.as_bytes();
+    let mut uses = Vec::new();
+    for binding in bindings {
+        for (at, _) in body.match_indices(binding.as_str()) {
+            let end = at + binding.len();
+            if (at > 0 && (is_ident_byte(bytes[at - 1]) || bytes[at - 1] == b'.'))
+                || bytes.get(end).is_some_and(|&b| is_ident_byte(b))
+                || body[..at].ends_with("::")
+                || body[end..].trim_start().starts_with("::")
+            {
+                continue;
+            }
+            // `use crate::sim::radio::{self, ..}` names a module, not the world.
+            let line = body[..at].rsplit('\n').next().unwrap_or("");
+            if line.trim_start().starts_with("use ") {
+                continue;
+            }
+            let rest = body[end..].trim_start();
+            if let Some(after) = rest.strip_prefix('.') {
+                let after = after.trim_start();
+                let len = after.bytes().take_while(|&b| is_ident_byte(b)).count();
+                if len == 0 {
+                    continue; // `..` range
+                }
+                let name = &after[..len];
+                let tail = after[len..].trim_start();
+                if tail.starts_with('(') || tail.starts_with("::<") {
+                    uses.push(WorldUse::Method(name.to_string()));
+                } else if name == "substrate" {
+                    // The object root's slots are owners of their own.
+                    let inner = tail.strip_prefix('.').map(str::trim_start).unwrap_or("");
+                    let len = inner.bytes().take_while(|&b| is_ident_byte(b)).count();
+                    let leaf = &inner[..len];
+                    let call = inner[len..].trim_start().starts_with('(');
+                    uses.push(WorldUse::Field(
+                        if len == 0 || call { "substrate" } else { leaf }.to_string(),
+                    ));
+                } else {
+                    uses.push(WorldUse::Field(name.to_string()));
+                }
+                continue;
+            }
+            // A struct field named like the binding (`Host { sim: other }`),
+            // or the binding's own `let`/closure parameter.
+            if (rest.starts_with(':') && !rest.starts_with("::"))
+                || body[..at].trim_end().ends_with("let")
+                || body[..at].trim_end().ends_with("let mut")
+                || rest.starts_with('=') && !rest.starts_with("==")
+            {
+                continue;
+            }
+            // `let w = &mut *sim;`: the re-borrow is a binding of its own.
+            let head = body[..at].trim_end().trim_end_matches('*').trim_end();
+            let head = head
+                .trim_end_matches("mut")
+                .trim_end()
+                .trim_end_matches('&')
+                .trim_end();
+            if head.ends_with('=')
+                && !head.ends_with("==")
+                && body[end..].trim_start().starts_with(';')
+            {
+                continue;
+            }
+            uses.push(match whole_world_use(body, at) {
+                WorldUse::Pass(call)
+                    if call.kind == CallKind::Free && callbacks.iter().any(|c| *c == call.name) =>
+                {
+                    WorldUse::Callback
+                }
+                WorldUse::Pass(call) if call.name.as_bytes()[0].is_ascii_uppercase() => {
+                    WorldUse::Store(call.name)
+                }
+                other => other,
+            });
+        }
+    }
+    uses
+}
+
+/// Where a whole-world use at `at` goes: the call whose argument it is, the
+/// struct literal it fills, or elsewhere.
+fn whole_world_use(body: &str, at: usize) -> WorldUse {
+    let bytes = body.as_bytes();
+    let mut depth = 0i32;
+    let mut i = at;
+    while i > 0 {
+        i -= 1;
+        match bytes[i] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' if depth > 0 => depth -= 1,
+            b'(' => {
+                return call_at(body, i).map_or(WorldUse::Other, WorldUse::Pass);
+            }
+            b'{' => {
+                return match ident_before(body, i) {
+                    Some(name) if name.as_bytes()[0].is_ascii_uppercase() => {
+                        WorldUse::Store(name.to_string())
+                    }
+                    _ => WorldUse::Other,
+                };
+            }
+            b'[' => return WorldUse::Other,
+            b';' if depth == 0 => return WorldUse::Other,
+            _ => {}
+        }
+    }
+    WorldUse::Other
+}
+
+/// Every name followed by `(` in blanked `body`.
+fn called_names(body: &str) -> Vec<Call> {
+    let mut out = Vec::new();
+    for (at, _) in body.match_indices('(') {
+        if body[..at].ends_with(char::is_whitespace) {
+            continue;
+        }
+        if let Some(call) = call_at(body, at) {
+            if !out.contains(&call) {
+                out.push(call);
+            }
+        }
+    }
+    out
+}
+
+/// Every capitalised identifier in blanked `body`.
+fn named_types(body: &str) -> Vec<String> {
+    let mut out: Vec<String> = body
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| word.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether `body` is one borrow or copy of a world field (`&self.x`,
+/// `&mut self.substrate.y`, `*self.z`, `self.w.as_ref()`) or one call on a
+/// field with the function's own parameters (`self.x.level(id)`): the
+/// conversion's accessors, inlined where a caller takes owners.
+fn is_accessor_body(body: &str, binding: &str, params: &[String]) -> bool {
+    let body = body.trim().trim_end_matches(';').trim();
+    let body = body
+        .trim_start_matches('&')
+        .trim_start()
+        .trim_start_matches("mut ")
+        .trim_start()
+        .trim_start_matches('*');
+    let Some(path) = body
+        .strip_prefix(binding)
+        .and_then(|rest| rest.strip_prefix('.'))
+    else {
+        return false;
+    };
+    // One call on the field with the function's own parameters, in order.
+    if let Some(open) = path.find('(') {
+        let field = &path[..open];
+        let args: Vec<&str> = path[open + 1..path.len() - 1]
+            .split(',')
+            .map(str::trim)
+            .filter(|arg| !arg.is_empty())
+            .collect();
+        return closing(path, open, b'(', b')') == Some(path.len() - 1)
+            && field.contains('.')
+            && field.bytes().all(|b| is_ident_byte(b) || b == b'.')
+            && args.len() == params.len()
+            && args.iter().zip(params).all(|(arg, param)| arg == param);
+    }
+    params.is_empty() && !path.is_empty() && path.bytes().all(|b| is_ident_byte(b) || b == b'.')
+}
+
+/// Whether `body` is one call of a function named `name` whose world
+/// arguments are field borrows.
+fn is_delegate_body(body: &str, name: &str, uses: &[WorldUse]) -> bool {
+    let body = body.trim().trim_end_matches(';').trim();
+    let Some(open) = body.find('(') else {
+        return false;
+    };
+    closing(body, open, b'(', b')') == Some(body.len() - 1)
+        && ident_before(body, open) == Some(name)
+        && body[..open]
+            .bytes()
+            .all(|b| is_ident_byte(b) || b == b':' || b.is_ascii_whitespace())
+        && uses.iter().all(|use_| match use_ {
+            WorldUse::Field(_) => true,
+            // A value field read through its accessor (`self.playfield_bounds()`).
+            WorldUse::Method(method) => body.contains(&format!("self.{method}()")),
+            _ => false,
+        })
+}
+
+/// Every world-taking function in the production sim sources, with the
+/// structs that hold a world borrow.
+fn world_fns(files: &[SourceFile]) -> Vec<WorldFn> {
+    let gated = test_gated_files(files);
+    let sim_files = || {
+        files
+            .iter()
+            .filter(|file| file.rel.starts_with("sim/") && !gated.contains(&file.rel))
+            .filter_map(|file| Some((file, file.production.as_deref()?)))
+    };
+    // Host structs: a field that borrows the world, and the struct's file.
+    let mut hosts: BTreeMap<String, (String, &str)> = BTreeMap::new();
+    for (file, code) in sim_files() {
+        for (name, fields) in struct_definitions(code) {
+            if let Some(field) = fields.iter().find(|field| is_world_type(&field.ty, false)) {
+                hosts.insert(name, (field.name.clone(), file.rel.as_str()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (file, code) in sim_files() {
+        let impls = impl_blocks(code);
+        for (at, _) in code.match_indices("fn") {
+            let Some(item) = fn_at(code, at) else {
+                continue;
+            };
+            let Some(body) = item.body else { continue };
+            let block = impls
+                .iter()
+                .filter(|&&(_, open, close)| open < at && at < close)
+                .max_by_key(|&&(_, open, _)| open);
+            let first = item.params.split(',').next().unwrap_or("").trim();
+            let receiver = first.starts_with('&') && first.ends_with("self")
+                || first == "self"
+                || first == "mut self";
+            let in_sim = block.is_some_and(|(ty, _, _)| ty == SIMULATION_TYPE);
+            let (mut bindings, own_params) = param_names(item.params, in_sim);
+            let host = block
+                .and_then(|(ty, _, _)| hosts.get(ty).map(|(field, rel)| (ty.clone(), field, *rel)))
+                .filter(|_| receiver);
+            if in_sim && receiver {
+                bindings.insert(0, "self".to_string());
+            }
+            if let Some((_, field, _)) = &host {
+                bindings.push(format!("self.{field}"));
+            }
+            if bindings.is_empty() {
+                continue;
+            }
+            let mut closures = Vec::new();
+            body_bindings(body, in_sim, &mut bindings, &mut closures);
+            let callbacks: Vec<String> = own_params.iter().cloned().chain(closures).collect();
+            let uses = world_uses(body, &bindings, &callbacks);
+            let shape = if in_sim && receiver && is_accessor_body(body, "self", &own_params) {
+                WorldShape::Accessor
+            } else if in_sim && receiver && is_delegate_body(body, item.name, &uses) {
+                WorldShape::Delegate
+            } else {
+                WorldShape::Body
+            };
+            out.push(WorldFn {
+                key: match block {
+                    Some((ty, _, _)) => format!("{}:{ty}::{}", file.rel, item.name),
+                    None => format!("{}:{}", file.rel, item.name),
+                },
+                name: item.name.to_string(),
+                sim_method: in_sim && receiver,
+                host_key: host.as_ref().map(|(ty, _, rel)| format!("{rel}:{ty}")),
+                host: host.map(|(ty, _, _)| ty),
+                impl_type: block.map(|(ty, _, _)| ty.clone()),
+                shape,
+                uses,
+                receiver,
+                called: called_names(body),
+                named_types: named_types(body),
+            });
+        }
+    }
+    // A delegate's method arguments are value accessors
+    // (`self.playfield_bounds()`); any other method call makes it a body.
+    let accessors: BTreeSet<String> = out
+        .iter()
+        .filter(|f| f.shape == WorldShape::Accessor)
+        .map(|f| f.name.clone())
+        .collect();
+    for f in &mut out {
+        if f.shape == WorldShape::Delegate
+            && f.uses
+                .iter()
+                .any(|use_| matches!(use_, WorldUse::Method(method) if !accessors.contains(method)))
+        {
+            f.shape = WorldShape::Body;
+        }
+    }
+    out
+}
+
+struct FnSpan<'a> {
+    name: &'a str,
+    params: &'a str,
+    body: Option<&'a str>,
+}
+
+/// The `fn` item whose keyword starts at `at` in blanked `code`.
+fn fn_at(code: &str, at: usize) -> Option<FnSpan<'_>> {
+    let bytes = code.as_bytes();
+    let end = at + 2;
+    if (at > 0 && is_ident_byte(bytes[at - 1])) || !bytes.get(end)?.is_ascii_whitespace() {
+        return None;
+    }
+    let name_start = end + code[end..].len() - code[end..].trim_start().len();
+    let name_len = code[name_start..]
+        .bytes()
+        .take_while(|&b| is_ident_byte(b))
+        .count();
+    if name_len == 0 {
+        return None;
+    }
+    let name = &code[name_start..name_start + name_len];
+    let mut k = name_start + name_len;
+    k += code[k..].len() - code[k..].trim_start().len();
+    if code[k..].starts_with('<') {
+        k = closing(code, k, b'<', b'>')? + 1;
+        k += code[k..].len() - code[k..].trim_start().len();
+    }
+    if !code[k..].starts_with('(') {
+        return None;
+    }
+    let params_end = closing(code, k, b'(', b')')?;
+    let mut depth = 0i32;
+    let mut prev = 0u8;
+    let mut open = None;
+    for (offset, b) in code[params_end + 1..].bytes().enumerate() {
+        match b {
+            b'(' | b'[' | b'<' => depth += 1,
+            b'>' if prev == b'-' => {}
+            b')' | b']' | b'>' => depth -= 1,
+            b'{' | b';' if depth == 0 => {
+                open = Some((params_end + 1 + offset, b == b'{'));
+                break;
+            }
+            _ => {}
+        }
+        prev = b;
+    }
+    let (open, has_body) = open?;
+    let body = if has_body {
+        let close = closing(code, open, b'{', b'}')?;
+        Some(&code[open + 1..close])
+    } else {
+        None
+    };
+    Some(FnSpan {
+        name,
+        params: &code[k + 1..params_end],
+        body,
+    })
+}
+
+/// A set of world owners, by their index in the scan's owner list.
+#[derive(Clone, Copy, Default)]
+struct OwnerSet([u64; 4]);
+
+impl OwnerSet {
+    const CAPACITY: usize = 256;
+
+    fn insert(&mut self, index: usize) {
+        self.0[index / 64] |= 1u64 << (index % 64);
+    }
+
+    fn union(&mut self, other: OwnerSet) -> bool {
+        let mut changed = false;
+        for (word, more) in self.0.iter_mut().zip(other.0) {
+            changed |= *word | more != *word;
+            *word |= more;
+        }
+        changed
+    }
+
+    fn len(self) -> usize {
+        self.0.iter().map(|word| word.count_ones() as usize).sum()
+    }
+
+    fn names(self, owners: &[String]) -> Vec<&str> {
+        (0..owners.len())
+            .filter(|&index| self.0[index / 64] & (1u64 << (index % 64)) != 0)
+            .map(|index| owners[index].as_str())
+            .collect()
+    }
+}
+
+/// Object-pass functions take the owners they use.
+///
+/// A function the live object pass reaches (by name, from
+/// `advance_live_object_pass`) that takes the world, as `&self`/`&mut self`
+/// of `Simulation`, a `Simulation` parameter or a host struct's world field,
+/// is pinned in `WHOLE` with why it needs the world whole (it hands it to code
+/// this scan cannot follow), or is counted in [`KNOT_COUNT`]: it hands the
+/// world to a callback, or what it hands the world to reaches a callback, a
+/// pin or more than [`MAX_PASS_OWNERS`] of the world's owners between them
+/// (the re-entrant core: radio, pointer expiry, tag events, damage, limbo).
+/// Accessors (one field borrow) and delegates (one call of the same-named
+/// owner function) are the root's handouts. Any other function takes the
+/// owners it uses (AGENTS.md: "A function takes the owners it uses, not the
+/// whole `Simulation`").
+#[test]
+fn object_pass_functions_take_the_owners_they_use() {
+    // Functions that hand the world whole to code the scan cannot follow,
+    // each with why that code needs the world.
+    const WHOLE: &[(&str, &str)] = &[];
+    // Functions that hand the world to code the scan cannot follow, where that
+    // code and theirs read more than MAX_PASS_OWNERS owners between them: the
+    // re-entrant core's reason, so they and their callers count in KNOT_COUNT.
+    const KNOT_PINS: &[(&str, &str)] = &[(
+        "sim/movement/path_batch.rs:Simulation::search_batch",
+        "the target scans run beside the path searches on the same threads (`beside`, \
+         `ScanBatch::answer`), each reading the world as the pass began, and between them they \
+         read more than MAX_PASS_OWNERS owners",
+    )];
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let files = source_files(&src_root);
+    let fns = world_fns(files);
+    // A call names the functions its form can reach: free, method or associated.
+    let mut free: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut receivers: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut associated: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut methods: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut host_methods: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, f) in fns.iter().enumerate() {
+        match &f.impl_type {
+            None => free.entry(&f.name).or_default().push(index),
+            Some(ty) => associated
+                .entry(format!("{ty}::{}", f.name))
+                .or_default()
+                .push(index),
+        }
+        if f.receiver {
+            receivers.entry(&f.name).or_default().push(index);
+        }
+        if f.sim_method {
+            methods.entry(&f.name).or_default().push(index);
+        }
+        if let Some(host) = &f.host {
+            host_methods.entry(host).or_default().push(index);
+        }
+    }
+    // A renamed import (`detach_all as detach_building_factory`) calls the
+    // functions it renames.
+    for file in files.iter().filter(|file| file.rel.starts_with("sim/")) {
+        let Some(code) = file.production.as_deref() else {
+            continue;
+        };
+        for (at, _) in code.match_indices(" as ") {
+            let start = code[..at].rfind([';', '}']).map_or(0, |k| k + 1);
+            let head = code[start..at].split('{').next().unwrap_or("");
+            if !head.split_whitespace().any(|word| word == "use") {
+                continue;
+            }
+            let rest = &code[at + 4..];
+            let alias = &rest[..rest.bytes().take_while(|&b| is_ident_byte(b)).count()];
+            let Some(name) = ident_before(code, at).filter(|_| !alias.is_empty()) else {
+                continue;
+            };
+            if let Some(targets) = free.get(name).cloned() {
+                free.entry(alias).or_default().extend(targets);
+            }
+        }
+    }
+    let callees = |f: &WorldFn, call: &Call| -> Option<&Vec<usize>> {
+        match &call.kind {
+            CallKind::Method => receivers.get(call.name.as_str()),
+            CallKind::Assoc(ty) => {
+                let ty = if ty == "Self" {
+                    f.impl_type.as_deref()?
+                } else {
+                    ty.as_str()
+                };
+                associated.get(&format!("{ty}::{}", call.name))
+            }
+            CallKind::Free => free.get(call.name.as_str()),
+        }
+    };
+    // Each function's own owners and the functions it hands the world to.
+    let mut owner_index: BTreeMap<String, usize> = BTreeMap::new();
+    let mut owners: Vec<String> = Vec::new();
+    let mut own = vec![OwnerSet::default(); fns.len()];
+    let mut whole = vec![false; fns.len()];
+    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); fns.len()];
+    let mut unfollowed: Vec<Vec<String>> = vec![Vec::new(); fns.len()];
+    let mut pins_used = BTreeSet::new();
+    let mut pinned = vec![false; fns.len()];
+    let mut over = vec![false; fns.len()];
+    for (index, f) in fns.iter().enumerate() {
+        for use_ in &f.uses {
+            match use_ {
+                WorldUse::Field(name) => {
+                    let next = owners.len();
+                    let at = *owner_index.entry(name.clone()).or_insert(next);
+                    if at == next {
+                        assert!(
+                            next < OwnerSet::CAPACITY,
+                            "more world owners than OwnerSet holds"
+                        );
+                        owners.push(name.clone());
+                    }
+                    own[index].insert(at);
+                }
+                WorldUse::Method(name) => match methods.get(name.as_str()) {
+                    Some(targets) => edges[index].extend(targets),
+                    None => unfollowed[index].push(format!("`.{name}(..)`")),
+                },
+                WorldUse::Pass(call) => match callees(f, call) {
+                    Some(targets) => edges[index].extend(targets),
+                    None => unfollowed[index].push(format!("`{}(..)`", call.name)),
+                },
+                WorldUse::Store(host) => match host_methods.get(match host.as_str() {
+                    "Self" => f.impl_type.as_deref().unwrap_or("Self"),
+                    named => named,
+                }) {
+                    Some(targets) => edges[index].extend(targets),
+                    None => unfollowed[index].push(format!("`{host}`")),
+                },
+                // The callback's own uses are its caller's, where it is written.
+                WorldUse::Callback => whole[index] = true,
+                WorldUse::Other => unfollowed[index].push("a value".to_string()),
+            }
+        }
+        if WHOLE.iter().any(|&(key, _)| key == f.key) {
+            pinned[index] = true;
+            whole[index] = true;
+        }
+        if KNOT_PINS.iter().any(|&(key, _)| key == f.key) {
+            pinned[index] = true;
+            over[index] = true;
+        }
+    }
+    // What each reaches through the functions it hands the world to.
+    let mut reach = own;
+    let mut reach_whole = whole;
+    let mut reach_over = over.clone();
+    loop {
+        let mut changed = false;
+        for index in 0..fns.len() {
+            for &next in &edges[index] {
+                if next == index {
+                    continue;
+                }
+                let more = reach[next];
+                changed |= reach[index].union(more);
+                if reach_whole[next] && !reach_whole[index] {
+                    reach_whole[index] = true;
+                    changed = true;
+                }
+                if reach_over[next] && !reach_over[index] {
+                    reach_over[index] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // Reachability from the object pass, by the calls each body makes.
+    let mut reached = vec![false; fns.len()];
+    let mut stack: Vec<usize> = associated
+        .get(&format!("{SIMULATION_TYPE}::advance_live_object_pass"))
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !stack.is_empty(),
+        "the object pass root is advance_live_object_pass"
+    );
+    let mut hosts_seen = BTreeSet::new();
+    while let Some(index) = stack.pop() {
+        if std::mem::replace(&mut reached[index], true) {
+            continue;
+        }
+        let f = &fns[index];
+        // A method's name alone (`host.restore()`) does not say its type: a
+        // method call reaches a world function by handing it the world.
+        let mut next: Vec<usize> = f
+            .called
+            .iter()
+            .filter(|call| call.kind != CallKind::Method)
+            .flat_map(|call| callees(f, call).into_iter().flatten().copied())
+            .chain(edges[index].iter().copied())
+            .collect();
+        for ty in &f.named_types {
+            if hosts_seen.insert(ty.as_str()) {
+                next.extend(host_methods.get(ty.as_str()).into_iter().flatten().copied());
+            }
+        }
+        stack.extend(next.into_iter().filter(|&next| !reached[next]));
+    }
+    let mut violations = Vec::new();
+    let mut knot = Vec::new();
+    // A host holds the world for all its methods: it is judged as one unit.
+    let mut hosts: BTreeMap<&str, (OwnerSet, bool, bool, bool)> = BTreeMap::new();
+    for (index, f) in fns.iter().enumerate() {
+        if let Some(host) = &f.host_key {
+            let unit = hosts.entry(host).or_default();
+            unit.0.union(reach[index]);
+            unit.1 |= reach_whole[index];
+            unit.2 |= reached[index];
+            unit.3 |= reach_over[index];
+        }
+        if reached[index] && pinned[index] {
+            pins_used.insert(f.key.as_str());
+        }
+    }
+    for (host, (owners_used, whole_world, host_reached, over_reach)) in &hosts {
+        let host_pinned = WHOLE.iter().any(|&(key, _)| key == *host);
+        if *host_reached && host_pinned {
+            pins_used.insert(*host);
+        }
+        if !*host_reached || host_pinned {
+            continue;
+        }
+        if owners_used.len() > MAX_PASS_OWNERS || *over_reach || *whole_world {
+            knot.push(host.to_string());
+        } else {
+            violations.push(format!(
+                "{host} holds the world but its methods use {} owners: hold them instead ({})",
+                owners_used.len(),
+                owners_used.names(&owners).join(", ")
+            ));
+        }
+    }
+    for (index, f) in fns.iter().enumerate() {
+        if !reached[index] || f.shape != WorldShape::Body {
+            continue;
+        }
+        if over[index] {
+            knot.push(f.key.clone());
+        } else if !unfollowed[index].is_empty() && !pinned[index] {
+            violations.push(format!(
+                "{} hands the whole world to {}: give that code the owners it uses, or pin it \
+                 in WHOLE with why it needs the world",
+                f.key,
+                unfollowed[index].join(", ")
+            ));
+        } else if f.host.is_none() && !pinned[index] {
+            if reach[index].len() > MAX_PASS_OWNERS || reach_over[index] || reach_whole[index] {
+                knot.push(f.key.clone());
+            } else {
+                violations.push(format!(
+                    "{} takes the world but uses {} owners: take them instead ({})",
+                    f.key,
+                    reach[index].len(),
+                    reach[index].names(&owners).join(", ")
+                ));
+            }
+        }
+    }
+    violations.sort();
+    violations.dedup();
+    assert!(
+        violations.is_empty(),
+        "{} object-pass function(s) that do not need the world: {violations:#?}",
+        violations.len()
+    );
+    let stale: Vec<_> = WHOLE
+        .iter()
+        .chain(KNOT_PINS)
+        .map(|&(key, _)| key)
+        .filter(|key| !pins_used.contains(key))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "stale WHOLE or KNOT_PINS pin(s): {stale:?}"
+    );
+    knot.sort();
+    knot.dedup();
+    assert!(
+        knot.len() <= KNOT_COUNT,
+        "{} object-pass function(s) and host(s) take the world for a callback, a pin or more \
+         than {MAX_PASS_OWNERS} owners, more than KNOT_COUNT ({KNOT_COUNT}): give new code the \
+         owners it uses, or say as data what it wants done to what it does not own",
+        knot.len()
+    );
+    assert_eq!(
+        knot.len(),
+        KNOT_COUNT,
+        "the re-entrant core shrank: lower KNOT_COUNT to {}",
+        knot.len()
+    );
+}
+
+/// The most lines one Rust source file may hold. An owner that outgrows it
+/// is split by responsibility into a parent module and private parts, and a
+/// test file into `*_tests.rs` children, so a reader can take the whole file
+/// in. The limit is a ceiling, not a target: most files are far smaller.
+const MAX_SOURCE_LINES: usize = 5_000;
+
+#[test]
+fn no_source_file_is_over_the_line_limit() {
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let over: Vec<String> = source_files(&src_root)
+        .iter()
+        .map(|file| (file.source.lines().count(), &file.rel))
+        .filter(|(lines, _)| *lines > MAX_SOURCE_LINES)
+        .map(|(lines, rel)| format!("{rel}: {lines} lines"))
+        .collect();
+    assert!(
+        over.is_empty(),
+        "source files over {MAX_SOURCE_LINES} lines: {over:#?}\n\
+         Split the file by responsibility: keep it as the parent, move each part to a private \
+         child module, and re-export what other modules name."
     );
 }
 
@@ -839,6 +2684,7 @@ fn macro_arguments<'a>(source: &'a str, code: &str, start: usize) -> &'a str {
 const ROOTS: &[(&str, &str)] = &[
     ("sim/world/mod.rs", "Simulation"),
     ("sim/world/substrate.rs", "ObjectSubstrate"),
+    ("sim/world/world_map.rs", "WorldMap"),
     ("sim/game_entity.rs", "GameEntity"),
 ];
 
@@ -846,10 +2692,14 @@ const ROOTS: &[(&str, &str)] = &[
 /// owner: a struct whose fields are all private, so other modules change its
 /// state only through its operations. A raw container, primitive, enum or
 /// open struct in a root slot would let any module write that state directly.
-/// `Option`, `Box`, `Arc` and `Rc` wrappers are looked through.
+/// `Option`, `Box`, `Arc`, `Rc`, `Sparse` and `Forked` wrappers are looked
+/// through.
 #[test]
 fn composition_root_slots_are_owner_types() {
     // Root slots that are not owner structs, each with its reason.
+    const GATED: &str = "a slot only some builds use (`sim::world::gated`): the state's own type \
+                         where that build keeps it and `()` elsewhere, read and written only \
+                         behind the same cfg";
     const PINNED: &[(&str, &str, &str)] = &[
         (
             "Simulation",
@@ -857,9 +2707,52 @@ fn composition_root_slots_are_owner_types() {
             "the object root, whose own slots are checked as ObjectSubstrate",
         ),
         (
+            "Simulation",
+            "map",
+            "the map root, whose own slots are checked as WorldMap; the object pass counts \
+             it as one owner",
+        ),
+        (
+            "WorldMap",
+            "ice_cracks",
+            "Firestorm's cracked-ice list, private to `sim::world` as it was on the world: \
+             `pub(super)` reaches only that module, whose `ice` part changes it",
+        ),
+        (
             "GameEntity",
             "mission_leaf",
             "an enum of owner leaves, built once at entity construction; only fixtures replace it",
+        ),
+        (
+            "GameEntity",
+            "building",
+            "a Building's own fields stored apart from the record every turn reads; each \
+             keeps its visibility and owning module, so the slot opens nothing that was closed",
+        ),
+        (
+            "ObjectSubstrate",
+            "anims",
+            "AnimStore's field is private to the `sim::anim_class` module, whose parts are \
+             separate files: `pub(super)` reaches only that module",
+        ),
+        (
+            "GameEntity",
+            "seldom",
+            "the object record's seldom part is the same record stored apart \
+             (docs/sim-thread.md); its fields keep their visibility and owning modules, \
+             so the slot opens nothing that was closed",
+        ),
+        ("Simulation", "debug_tools", GATED),
+        ("Simulation", "reflected_warhead", GATED),
+        ("Simulation", "receiver_fixture", GATED),
+        ("Simulation", "bale_events", GATED),
+        ("Simulation", "bunker_wall_events", GATED),
+        ("Simulation", "lifecycle_test_events", GATED),
+        (
+            "GameEntity",
+            "damage_fires",
+            "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
+             separate files: `pub(super)` reaches only that module",
         ),
     ];
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -938,6 +2831,8 @@ fn slot_type_scan_reads_wrappers_tuples_and_visibility() {
         .map(|(name, fields)| (name, vec![fields]))
         .collect();
     assert!(owner_type_verdict(&structs, "Option<C>").is_ok());
+    assert!(owner_type_verdict(&structs, "Sparse<crate::x::C>").is_ok());
+    assert!(owner_type_verdict(&structs, "Forked<Option<C>>").is_ok());
     assert!(owner_type_verdict(&structs, "crate::x::B").is_err());
     assert!(owner_type_verdict(&structs, "BTreeMap<u8, C>").is_err());
     assert!(owner_type_verdict(&structs, "SomeEnum").is_err());
@@ -979,13 +2874,14 @@ fn owner_type_verdict(
     }
 }
 
-/// The type a slot names, through `Option`/`Box`/`Arc`/`Rc` and paths.
+/// The type a slot names, through `Option`/`Box`/`Arc`/`Rc`/`Sparse`/`Forked`
+/// and paths.
 fn slot_base_type(ty: &str) -> &str {
     let mut ty = ty.trim();
     loop {
         let (path, generics) = ty.find('<').map_or((ty, ""), |at| ty.split_at(at));
         let last = path.rsplit("::").next().unwrap_or(path).trim();
-        if ["Option", "Box", "Arc", "Rc"].contains(&last)
+        if ["Option", "Box", "Arc", "Rc", "Sparse", "Forked"].contains(&last)
             && generics.starts_with('<')
             && generics.ends_with('>')
         {
@@ -1211,12 +3107,32 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         "a command's payload bytes under construction, which the simulation decodes";
     const CELL_MAP: &str =
         "a generic cell-keyed container; every CellMap is a private field of its owner";
+    const TERRAIN: &str = "the resolved terrain grid's private cell storage (pub(super)); \
+                             ResolvedTerrainGrid owns every write to its cells";
+    const SHARED: &str = "generic change-tracking containers the presentation copy syncs from \
+                          (docs/sim-thread.md); every Synced, DerivedCache and ChunkedVec is a \
+                          field of its owner";
+    const SPARSE: &str = "a generic out-of-line holder for state most objects leave at its \
+                          default; every Sparse is a field of its owner and holds an owner struct";
+    const FORKED: &str = "a generic copy-on-write holder for a world field (util::forked); every \
+                          Forked is a slot of a composition root and holds that slot's own type";
     const LASER: &str = "LaserDraw 0x0054FE60 returns the new laser for its caller's postprocessing \
                          (FireAt 0x006FF50A..0x006FF571); the caller finishes its own frame fact";
+    const ANIM_OBJECT: &str = "AnimObject's fields are private to the `sim::anim_class` module, \
+                               whose parts are separate files: `pub(super)` reaches only that \
+                               module, so the handout opens nothing outside it";
     const PINNED_HANDOUTS: &[(&str, &str, &str)] = &[
+        ("map/resolved_terrain/terrain_cells.rs", "get_mut", TERRAIN),
+        ("map/resolved_terrain/terrain_cells.rs", "iter_mut", TERRAIN),
+        (
+            "map/resolved_terrain/terrain_cells.rs",
+            "index_mut",
+            TERRAIN,
+        ),
         ("map/rmg/grid.rs", "get_mut", RMG),
         ("map/rmg/grid.rs", "ref_cell_mut", RMG),
         ("map/rmg/grid.rs", "cell_native_mut", RMG),
+        ("map/rmg/grid.rs", "cells_in_native_order_mut", RMG),
         ("map/rmg/scratch.rs", "get_mut", RMG),
         ("map/rmg/scratch.rs", "cells_mut", RMG),
         (
@@ -1224,7 +3140,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "install_receipt",
             "the map read builds the tube receipt in place once; binding takes it once",
         ),
-        ("net/lockstep.rs", "payload_mut", PAYLOAD),
         (
             "net/udp.rs",
             "deref_mut",
@@ -1232,11 +3147,37 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              project the existing LanConnections and GlobalChannel owners, whose fields are private",
         ),
         (
+            "rules/native_processing/pass_processor.rs",
+            "family_mut",
+            "private to the `rules::native_processing` module, whose parts are separate files: \
+             `pub(super)` reaches only that module, whose passes fill each family",
+        ),
+        (
+            "rules/native_processing/processed_type.rs",
+            "read_member",
+            "private to the `rules::native_processing` module, whose parts are separate files: \
+             `pub(super)` reaches only that module, whose passes fill each family",
+        ),
+        (
+            "rules/ruleset/lookup.rs",
+            "warhead_mut",
+            "private to the `rules::ruleset` module, whose parts are separate files: \
+             `pub(super)` reaches only that module, whose load fills the warheads",
+        ),
+        (
+            "rules/ruleset/lookup.rs",
+            "projectile_mut",
+            "private to the `rules::ruleset` module, whose parts are separate files: \
+             `pub(super)` reaches only that module, whose load fills the projectiles",
+        ),
+        (
             "rules/art_data.rs",
             "get_mut",
             "art rules installed at load: the registry fills SHP frame sizes into its own \
              entries, and fixtures reach it through art_entry_mut_for_test",
         ),
+        ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
+        ("sim/anim_class/store.rs", "values_mut", ANIM_OBJECT),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
         ("sim/cell_map.rs", "get_or_insert_with", CELL_MAP),
@@ -1261,9 +3202,26 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              invalidates navigation history",
         ),
         (
+            "sim/runtime.rs",
+            "resources_mut",
+            "SimRuntime's bound resources for a write; SimResources is the slot's own type, \
+             shared only with a presentation copy the host drops first (docs/sim-thread.md)",
+        ),
+        (
             "sim/world/frame_channel.rs",
             "emit_and_finish",
             "a producer finishes the fact it just emitted, before the frame tail reads the channel",
+        ),
+        ("util/forked.rs", "deref_mut", FORKED),
+        ("util/synced.rs", "deref_mut", SHARED),
+        ("util/synced.rs", "get_mut", SHARED),
+        ("util/synced.rs", "iter_mut", SHARED),
+        ("util/synced.rs", "index_mut", SHARED),
+        ("util/sparse.rs", "deref_mut", SPARSE),
+        (
+            "util/sync.rs",
+            "get_mut",
+            "the threaded browser build's stand-in for OnceLock::get_mut, on a cell held exclusively",
         ),
     ];
     // (file, method, reason): `set`/`set_*` methods whose body stores one
@@ -1271,10 +3229,22 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     // lives in the cited native caller, which the Rust caller ports.
     const PINNED_SETTERS: &[(&str, &str, &str)] = &[
         (
+            "map/resolved_terrain/deformation.rs",
+            "set_terrain_deformation",
+            "VERA's own switch with no native member: whether a grid may deform, set by the \
+             simulation from the scenario's [CombatDamage] TerrainDeformation=",
+        ),
+        (
             "net/global.rs",
             "set_timing",
             "Set_Timing (0x00540C60) forwards its timing to the global channel's +0x28..+0x30 \
              through vt+0x38 (0x00540D10) only when its bool argument is set",
+        ),
+        (
+            "net/live_commands/sequenced.rs",
+            "set_presentation_hidden",
+            "whether the game window is hidden, reported by the app: a hidden window, which \
+             its system may throttle, never reports falling behind the relay's clock",
         ),
         (
             "net/reliable.rs",
@@ -1283,14 +3253,50 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              every private connection's +0x28..+0x30 (0x00540CBE..0x00540CE1)",
         ),
         (
-            "rules/object_type.rs",
+            "rules/object_type/queries.rs",
             "set_voxel_shadow_index",
             "runs only inside RuleSet's load",
         ),
         (
-            "rules/object_type.rs",
+            "rules/object_type/queries.rs",
             "set_secret_lab",
             "runs only inside RuleSet's load",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_building_production_queue",
+            "VERA's own switch with no native member: the Options page's Building Production \
+             Queue box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_wasm_budget",
+            "VERA's own switch with no native member: VERA.INI's [VERA] WasmBudget=, which the \
+             app passes in for the Wasm module budget the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_automation_allowed",
+            "VERA's own switch with no native member: the room switch \"Allow automation\" \
+             (Wasm client modules, RFC 0001 6i), which the app passes in for the next scenario",
+        ),
+        (
+            "sim/ext_modules/rules.rs",
+            "set_automation_allowed",
+            "VERA's own switch with no native member: the loader hands the room's \"Allow \
+             automation\" to the prepared Wasm modules (global AutomationAllowed, RFC 0001 7.8)",
+        ),
+        (
+            "sim/trigger_runtime.rs",
+            "set_client_forwarding",
+            "VERA-only presentation flag with no native member: whether event sites also build \
+             SimEvent payloads for Wasm client modules (sim::ext_modules::client_outbox)",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_terrain_deformation",
+            "VERA's own switch with no native member: the skirmish Game Options' Terrain \
+             Deformation box, which the app passes in for the rules the next scenario reads",
         ),
         (
             "rules/superweapon_type.rs",
@@ -1318,15 +3324,15 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
-            "sim/ammo.rs",
-            "set_dock",
-            "the +0x6CC writers and PointerExpired's clear",
+            "sim/aircraft/carryall.rs",
+            "set",
+            "Foot+0x424, written by the pickup (0x00417297), the drop (0x00416C66) and an \
+             ordinary aircraft unload (0x00415548)",
         ),
         (
-            "sim/combat/attack_target.rs",
-            "set",
-            "the TarCom class setter; callers port each native writer, such as \
-             PointerExpired's NULL store (0x00707A33)",
+            "sim/building_entry.rs",
+            "set_nearest_occupiable_seek",
+            "Ares writes the +0x691 seek latch with its scan's answer (0x10046A8B/0x10046ACC)",
         ),
         (
             "sim/combat/base_defense_response.rs",
@@ -1341,8 +3347,25 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         (
             "sim/combat/object_health.rs",
             "set",
-            "the Strength store of the native death paths (Crush 0x007416A0, \
-             KillPassengers 0x00707CB0, KillOccupants 0x004585C0)",
+            "the native +0x6C stores outside ReceiveDamage listed on Health::set, \
+             such as a crash's kill (0x004DEC72) and a parasite's death (0x0062A46A)",
+        ),
+        (
+            "sim/components.rs",
+            "set_attached",
+            "Ares RecalculateStats 0x100460A0 derives Foot+580 from the attachment vector; \
+             GameEntity::set_attached_speed records here whether it differs from the crate baseline",
+        ),
+        (
+            "sim/economy.rs",
+            "set_score",
+            "the module SetScore action assigns the house score outright (RFC 0001 appendix 5.3)",
+        ),
+        (
+            "sim/game_entity.rs",
+            "set_useless",
+            "Mission_Harvest alone writes Techno+3D0 at 0x0073E8FA/0x0073E925; \
+             depot admission reads the same latch",
         ),
         (
             "sim/house_state.rs",
@@ -1390,6 +3413,18 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "TActions 74/75 store only House+1F2 (0x006DF2FA, 0x006DF339)",
         ),
         (
+            "sim/house_state.rs",
+            "set_personality",
+            "VERA's skirmish launch draw (`crate::rules::personality`): the one write of a \
+             computer house's commander, installed by scenario bootstrap before the match starts",
+        ),
+        (
+            "sim/house_state.rs",
+            "set_module_build_time",
+            "the module modifier owner installs the BuildTimeMultiplier it composes from every \
+             modifier on the house (RFC 0001 6c) after each change",
+        ),
+        (
             "sim/mission/state.rs",
             "set_handler_state",
             "the handler-state dword native mission handlers write while executing",
@@ -1404,6 +3439,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "set_nav_com_aux",
             "FootClass::Set_NavComAux (0x004D94A0) stores Foot+0x5A0; EventClass::Execute \
              calls it after Set_Destination (0x004C74BA)",
+        ),
+        (
+            "sim/movement/hover.rs",
+            "set_head",
+            "Hover's path head, stored by ProcessMovement when it accepts a tunnel exit (0x005150EE)",
         ),
         (
             "sim/movement/teleport_movement.rs",
@@ -1425,6 +3465,28 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/movement/teleport_movement.rs",
             "set_warping_in",
             "Techno+0x271, cleared by TimerCheck's expiry and state 7",
+        ),
+        (
+            "sim/movement/tunnel_movement.rs",
+            "set_state",
+            "TunnelLocomotionClass+0x18, written directly by its members in tunnel_process.rs",
+        ),
+        (
+            "sim/movement/tunnel_movement.rs",
+            "set_destination",
+            "TunnelLocomotionClass+0x1C, written directly by its members in tunnel_process.rs",
+        ),
+        (
+            "sim/object_fall.rs",
+            "set_attached_anim_flag",
+            "Object+84: SetOwnerObject 0x00424B50 sets it when an Anim attaches and the last \
+             detach (0x00424B79, 0x0042291A) clears it, both through anim_class",
+        ),
+        (
+            "sim/object_fall.rs",
+            "set_parachute_animation",
+            "ObjectClass::Paradrop publishes Object+88 at 0x005F5AF1 before \
+             SetOwnerObject 0x005F5AFE; creation failure and matching expiry clear it",
         ),
         (
             "sim/pathfinding/zone_map.rs",
@@ -1454,6 +3516,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              carry-over restores that word separately from the incoming restart record",
         ),
         (
+            "sim/snapshot.rs",
+            "set_sw_sidebar_expanded",
+            "the save boundary copies the app-owned Phobos SWSidebar_Enable into its \
+             neutral presentation envelope; this does not mutate live simulation state",
+        ),
+        (
             "sim/snapshot/scenario_resources.rs",
             "set_elapsed_buckets",
             "ScenarioSave stops +0x614 into the +0x61C accumulator (0x00689360..0x0068936F) \
@@ -1464,6 +3532,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "set_credits_counter",
             "MouseClass::Save (0x005BE6D0, store 0x005BE715) captures CreditsClass+4; \
              this snapshot field records the presentation owner's displayed counter",
+        ),
+        (
+            "sim/snapshot/saved_local_view.rs",
+            "set_radar_housing",
+            "RadarClass::Load (0x006568A0) and MouseClass::Load (0x005BDF70, 0x005BE092) \
+             read the radar housing back; this snapshot field records the render owner's housing",
         ),
         (
             "sim/stage.rs",
@@ -1481,9 +3555,31 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "SuperClass::SetRechargeTime (0x006CC280, TAction 132) changes only Super+24",
         ),
         (
-            "sim/world/mod.rs",
-            "set_input_delay_ticks",
-            "the match's configured input delay, installed by the app at match start",
+            "sim/movement/facing_class.rs",
+            "set_rate_word",
+            "the module ROTMultiplier writes the scaled body rate and restores the native rate word when it expires",
+        ),
+        (
+            "sim/trigger_runtime/module_triggers.rs",
+            "set_production_refusals",
+            "the ProductionAllowed step installs all its vetoes together after asking every decider",
+        ),
+        (
+            "sim/trigger_runtime/module_triggers.rs",
+            "set_production_grants",
+            "the ProductionAllowed step installs all its grants together after asking every decider",
+        ),
+        (
+            "sim/vehicle_theft.rs",
+            "set_killed_from_owner",
+            "Ares copies the new owner's MultiplayPassive into the driver-killed flag \
+             (0x100456E8..0x100456F5)",
+        ),
+        (
+            "sim/vehicle_theft.rs",
+            "set_vehicle_seek",
+            "the Ares vehicle-seek latch (Ext+0xB0), written by its scan and by script actions \
+             64/67 (dispatcher 0x1003A110)",
         ),
     ];
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1983,3 +4079,15 @@ fn test_gated_files(files: &[SourceFile]) -> BTreeSet<String> {
     }
     gated
 }
+
+// Shared-state, worker-pool and Deref guards.
+mod shared_state;
+
+// Panic guards for the readers of outside data.
+mod outside_data;
+
+// Ratchets that keep the client's ownership from getting worse while it is untangled.
+mod client_owners;
+
+// The client's layers, and a ratchet that keeps its code from naming a layer above its own.
+mod client_layers;

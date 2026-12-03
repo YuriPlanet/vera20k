@@ -10,8 +10,17 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::capture_manager::{CaptureManagerState, MindControlLink};
 use crate::sim::combat::{RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::game_entity::GameEntity;
-use crate::sim::house_state::{HouseOutcomeKind, HouseState};
+use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
+use crate::sim::world::house_defeat::flag_house_to_lose;
+use crate::sim::world::house_defeat::flag_house_to_win;
+use crate::sim::world::house_defeat::local_player_defeated;
+use crate::sim::world::house_defeat::request_player_outcome;
+use crate::sim::world::lifecycle::install_watcher;
+use crate::sim::world::shroud_refresh::reveal_entire_map;
+use crate::sim::world::sim_state_access::install_session_admission;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 use crate::sim::world::{PlayerOutcomeRequest, Simulation};
 use crate::util::save_codec;
 
@@ -117,44 +126,69 @@ fn sim_with_houses(sides: &[u8]) -> (Simulation, Vec<InternedId>) {
 fn observer_defeat_waits_for_hostile_players_then_finishes_without_loss_voice() {
     use crate::sim::scenario_session::ScenarioGameMode;
     use crate::sim::world::SimSoundEvent;
-    let (mut sim, owners) = sim_with_houses(&[0, 1, 2]);
+    // A VERA room's two spectators; this client watches as the first, which
+    // [0xAC1198] (the last observer) would not name.
+    let (mut sim, owners) = sim_with_houses(&[0, 1, 2, 3]);
     sim.session.set_game_mode(ScenarioGameMode::Lan);
     sim.session.install_network_timing(10);
     sim.session.set_current_house_for_test(Some(owners[0]));
     sim.session.install_multiplayer_house_identity(
         crate::skirmish_modes::MpModeClass::Battle,
-        Some(owners[0]),
+        vec![owners[0], owners[1]],
     );
     for (index, owner) in owners.iter().enumerate() {
         let house = sim.houses.get_mut(owner).unwrap();
         house.set_is_human_for_test(true);
         house
-            .tracking_mut()
-            .set_for_test(i32::from(index != 0), &[], (0, 0, 0), &[]);
+            .tracking_mut_for_test()
+            .set_for_test(i32::from(index >= 2), &[], (0, 0, 0), &[]);
     }
     sim.check_defeat(None, None);
-    assert!(sim.houses[&owners[0]].is_defeated());
+    // MPlayer_Defeated's local branch (0x004FC1B0) runs for an observer's
+    // PlayerPtr too: the app closes its command bar from this output.
+    let defeats = |sim: &mut Simulation| -> Vec<_> {
+        sim.lifecycle_outputs
+            .take()
+            .into_iter()
+            .filter_map(|output| match output {
+                crate::sim::world::LifecycleOutput::MultiplayerHouseDefeated {
+                    owner,
+                    match_decided,
+                } => Some((owner, match_decided)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(defeats(&mut sim), [(owners[0], false), (owners[1], false)]);
+    for observer in &owners[..2] {
+        assert!(sim.houses[observer].is_defeated());
+        assert!(
+            !sim.houses[observer].has_lost(),
+            "observers watch the two hostile human players"
+        );
+        assert!(sim.houses[observer].map_is_clear());
+    }
     assert!(
-        !sim.houses[&owners[0]].has_lost(),
-        "observer watches the two hostile human players"
+        !sim.sound_events
+            .iter()
+            .any(|event| matches!(event, SimSoundEvent::PlayerDefeated { .. }))
     );
-    assert!(sim.houses[&owners[0]].map_is_clear());
-    assert!(!sim.sound_events.iter().any(|event| matches!(event,
-        SimSoundEvent::PlayerDefeated { house } if *house == owners[0])));
     sim.houses
-        .get_mut(&owners[1])
+        .get_mut(&owners[2])
         .unwrap()
-        .tracking_mut()
+        .tracking_mut_for_test()
         .set_for_test(0, &[], (0, 0, 0), &[]);
     sim.check_defeat(None, None);
+    assert_eq!(defeats(&mut sim), [(owners[2], true)]);
     assert!(sim.houses[&owners[0]].has_lost());
     assert_eq!(
         sim.houses[&owners[0]].outcome_timer(),
         crate::sim::timer::CdTimer::started(100, 30)
     );
     assert!(sim.houses[&owners[1]].has_lost());
+    assert!(sim.houses[&owners[2]].has_lost());
     assert!(
-        sim.houses[&owners[2]].has_won(),
+        sim.houses[&owners[3]].has_won(),
         "VERA retains each network human's result identically on all clients"
     );
     assert!(
@@ -164,6 +198,39 @@ fn observer_defeat_waits_for_hostile_players_then_finishes_without_loss_voice() 
     );
 }
 
+/// A watcher on the observer's sidebar takes no side: the House it stands
+/// in wins without a verdict said to it, though the House's result stands.
+#[test]
+fn a_watcher_on_the_observers_view_hears_no_verdict() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::SimSoundEvent;
+    let verdicts = |observing: bool| {
+        let (mut sim, owners) = sim_with_houses(&[0, 1]);
+        sim.session.set_game_mode(ScenarioGameMode::Wol);
+        sim.session.install_network_timing(10);
+        sim.session.set_current_house_for_test(Some(owners[0]));
+        for (index, owner) in owners.iter().enumerate() {
+            let house = sim.houses.get_mut(owner).unwrap();
+            house.set_is_human_for_test(index == 0);
+            house
+                .tracking_mut_for_test()
+                .set_for_test(i32::from(index == 0), &[], (0, 0, 0), &[]);
+        }
+        install_watcher(&mut sim.session);
+        if observing {
+            assert!(sim.observe());
+        }
+        sim.check_defeat(None, None);
+        assert!(sim.houses[&owners[0]].has_won());
+        sim.sound_events
+            .iter()
+            .filter(|event| matches!(event, SimSoundEvent::MatchOutcome { .. }))
+            .count()
+    };
+    assert_eq!(verdicts(false), 1);
+    assert_eq!(verdicts(true), 0);
+}
+
 #[test]
 fn cooperative_defeated_local_waits_for_partner_and_shares_completed_victory() {
     use crate::sim::scenario_session::ScenarioGameMode;
@@ -171,232 +238,40 @@ fn cooperative_defeated_local_waits_for_partner_and_shares_completed_victory() {
     sim.session.set_game_mode(ScenarioGameMode::Lan);
     sim.session.install_network_timing(10);
     sim.session.set_current_house_for_test(Some(owners[0]));
-    sim.session
-        .install_multiplayer_house_identity(crate::skirmish_modes::MpModeClass::Cooperative, None);
+    sim.session.install_multiplayer_house_identity(
+        crate::skirmish_modes::MpModeClass::Cooperative,
+        Vec::new(),
+    );
     for (index, owner) in owners.iter().enumerate() {
         let house = sim.houses.get_mut(owner).unwrap();
         house.set_is_human_for_test(index < 2);
         house
-            .tracking_mut()
+            .tracking_mut_for_test()
             .set_for_test(i32::from(index != 0), &[], (0, 0, 0), &[]);
     }
-    sim.check_defeat(None, None);
-    assert!(sim.houses[&owners[0]].is_defeated());
-    assert!(!sim.houses[&owners[0]].has_lost());
-    sim.houses
-        .get_mut(&owners[2])
-        .unwrap()
-        .tracking_mut()
-        .set_for_test(0, &[], (0, 0, 0), &[]);
-    sim.check_defeat(None, None);
-    assert!(sim.houses[&owners[0]].has_won());
-    assert!(sim.houses[&owners[1]].has_won());
-}
+    let mut individual = sim.clone();
+    install_session_admission(
+        &mut individual.session,
+        &mut individual.mapgen_rng,
+        ScenarioGameMode::Lan,
+        Some(crate::skirmish_modes::MpModeClass::Cooperative),
+        sim.session.rule_policy().with_shared_allied_victory(false),
+    );
 
-fn network_result_world(local: usize) -> (Simulation, Vec<InternedId>) {
-    let (mut sim, owners) = sim_with_houses(&[0, 1, 2]);
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
-    sim.session.install_network_timing(10);
-    sim.session.set_current_house_for_test(Some(owners[local]));
-    sim.session
-        .install_multiplayer_house_identity(crate::skirmish_modes::MpModeClass::Battle, None);
-    for (index, owner) in owners.iter().enumerate() {
-        let house = sim.houses.get_mut(owner).unwrap();
-        house.set_is_human_for_test(index < 2);
-        house.set_multiplay_passive_for_test(index == 2);
-        house.tracking_mut().set_for_test(1, &[], (0, 0, 0), &[]);
-    }
-    (sim, owners)
-}
-
-fn result_state(
-    sim: &Simulation,
-    owners: &[InternedId],
-) -> Vec<(bool, bool, bool, crate::sim::timer::CdTimer)> {
-    owners
-        .iter()
-        .map(|owner| {
-            let house = &sim.houses[owner];
-            (
-                house.is_to_die(),
-                house.has_won(),
-                house.has_lost(),
-                house.outcome_timer(),
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn network_completion_keeps_shared_house_results_and_only_local_exit_and_vox() {
-    use crate::sim::house_state::HouseOutcomeKind;
-    use crate::sim::world::{FrameEffects, OutcomeWaitBoundary, SimSoundEvent};
-    struct LocalVox {
-        owner: InternedId,
-        calls: std::cell::Cell<usize>,
-    }
-    impl OutcomeWaitBoundary for LocalVox {
-        fn wait_complete(&self, owner: InternedId, _: HouseOutcomeKind) -> bool {
-            assert_eq!(
-                owner, self.owner,
-                "remote results cannot start local Vox waits"
-            );
-            self.calls.set(self.calls.get() + 1);
-            true
-        }
-    }
-    let rules = rules(3);
-    let mut snapshots = Vec::new();
-    for local in [0, 1] {
-        let (mut sim, owners) = network_result_world(local);
-        sim.houses
-            .get_mut(&owners[1])
+    for (mut world, shared_victory) in [(sim, true), (individual, false)] {
+        world.check_defeat(None, None);
+        assert!(world.houses[&owners[0]].is_defeated());
+        assert!(!world.houses[&owners[0]].has_lost());
+        world
+            .houses
+            .get_mut(&owners[2])
             .unwrap()
-            .tracking_mut()
+            .tracking_mut_for_test()
             .set_for_test(0, &[], (0, 0, 0), &[]);
-        sim.check_defeat(Some(&rules), None);
-        assert!(sim.houses[&owners[0]].has_won());
-        assert!(sim.houses[&owners[1]].has_lost());
-        assert!(sim.houses[&owners[2]].outcome().is_none());
-        assert!(sim.ready_outcome_for_owner(owners[local]).is_none());
-        let expected = if local == 0 {
-            HouseOutcomeKind::Victory
-        } else {
-            HouseOutcomeKind::Defeat
-        };
-        let announcements: Vec<_> = sim
-            .sound_events
-            .iter()
-            .filter_map(|event| match event {
-                SimSoundEvent::MatchOutcome { owner, kind } => Some((*owner, *kind)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(announcements, [(owners[local], expected)]);
-        let accepted = (result_state(&sim, &owners), sim.state_hash());
-        let timer = sim.houses[&owners[local]].outcome_timer();
-        sim.session
-            .set_binary_frame_for_test(timer.start_frame().wrapping_add(timer.duration()) as u32);
-        let vox = LocalVox {
-            owner: owners[local],
-            calls: std::cell::Cell::new(0),
-        };
-        sim.house_rung(
-            &rules,
-            None,
-            false,
-            FrameEffects::empty().with_outcome_wait(&vox),
-            None,
-        )
-        .unwrap();
-        assert_eq!(vox.calls.get(), 1);
-        assert_eq!(
-            sim.ready_outcome_for_owner(owners[local]).unwrap().kind,
-            expected
-        );
-        assert!(sim.ready_outcome_for_owner(owners[1 - local]).is_none());
-        snapshots.push((accepted, (result_state(&sim, &owners), sim.state_hash())));
+        world.check_defeat(None, None);
+        assert_eq!(world.houses[&owners[0]].has_won(), shared_victory);
+        assert!(world.houses[&owners[1]].has_won());
     }
-    assert_eq!(snapshots[0], snapshots[1]);
-}
-
-#[test]
-fn network_country_result_actions_keep_each_human_decision_in_both_views() {
-    use crate::sim::house_state::HouseOutcomeKind;
-    let rules = rules(3);
-    for action in [1, 2] {
-        let mut snapshots = Vec::new();
-        for local in [0, 1] {
-            let (mut sim, owners) = network_result_world(local);
-            assert!(sim.request_player_outcome(
-                PlayerOutcomeRequest::Country {
-                    country_index: 0,
-                    win_on_match: action == 1
-                },
-                &rules,
-                Default::default(),
-            ));
-            assert_eq!(sim.houses[&owners[0]].has_won(), action == 1);
-            assert_eq!(sim.houses[&owners[1]].has_won(), action == 2);
-            assert_eq!(sim.houses[&owners[0]].has_lost(), action == 2);
-            assert_eq!(sim.houses[&owners[1]].has_lost(), action == 1);
-            assert!(sim.houses[&owners[2]].outcome().is_none());
-            let accepted = result_state(&sim, &owners);
-            let timer = sim.houses[&owners[local]].outcome_timer();
-            sim.session.set_binary_frame_for_test(
-                timer.start_frame().wrapping_add(timer.duration()) as u32,
-            );
-            sim.house_rung(&rules, None, false, Default::default(), None)
-                .unwrap();
-            let expected = if (local == 0) == (action == 1) {
-                HouseOutcomeKind::Victory
-            } else {
-                HouseOutcomeKind::Defeat
-            };
-            assert_eq!(
-                sim.ready_outcome_for_owner(owners[local]).unwrap().kind,
-                expected
-            );
-            snapshots.push((accepted, result_state(&sim, &owners)));
-        }
-        assert_eq!(snapshots[0], snapshots[1]);
-    }
-}
-
-#[test]
-fn network_results_preserve_the_shared_to_die_and_allow_win_timer() {
-    let rules = rules(3);
-    let mut snapshots = Vec::new();
-    for local in [0, 1] {
-        let (mut sim, owners) = network_result_world(local);
-        let dying = owners[0];
-        assert!(sim.flag_house_to_die(dying));
-        let house = sim.houses.get_mut(&dying).unwrap();
-        house.register_allow_win_tag_type();
-        house.removed_allow_win_tag(100);
-        assert!(sim.request_player_outcome(
-            PlayerOutcomeRequest::Flag {
-                kind: HouseOutcomeKind::Victory,
-                skip_timer: true
-            },
-            &rules,
-            Default::default()
-        ));
-        assert!(sim.request_player_outcome(
-            PlayerOutcomeRequest::EndScenario,
-            &rules,
-            Default::default()
-        ));
-        let house = sim.houses.get_mut(&dying).unwrap();
-        assert!(!house.has_won(), "FlagToDie blocks AnnounceWin/EndScenario");
-        assert_eq!(
-            house.outcome_timer(),
-            crate::sim::timer::CdTimer::started(100, 60)
-        );
-        assert!(!house.take_due_to_die(159));
-        assert!(
-            house.take_due_to_die(160),
-            "AllowWin removal postpones the same destruction timer"
-        );
-        // Action68 preserves that timer after the destruction latch clears;
-        // it must not create a separate result-only countdown.
-        assert!(sim.request_player_outcome(
-            PlayerOutcomeRequest::Flag {
-                kind: HouseOutcomeKind::Defeat,
-                skip_timer: true
-            },
-            &rules,
-            Default::default()
-        ));
-        assert!(sim.houses[&dying].has_lost());
-        assert_eq!(
-            sim.houses[&dying].outcome_timer(),
-            crate::sim::timer::CdTimer::started(100, 60)
-        );
-        snapshots.push(result_state(&sim, &owners));
-    }
-    assert_eq!(snapshots[0], snapshots[1]);
 }
 
 /// Added selected mode in the existing House oracle. These rows execute the
@@ -458,17 +333,57 @@ fn native_flag_result_and_savour_controls() {
         if input["observer"].as_bool().unwrap_or(false) {
             sim.session.install_multiplayer_house_identity(
                 crate::skirmish_modes::MpModeClass::Battle,
-                Some(owner),
+                vec![owner],
             );
         }
         let skip = input["skip_timer"].as_bool().unwrap_or(false);
         let returned = match input["operation"].as_str().unwrap() {
-            "win" => sim.flag_house_to_win(owner, &rules, skip, Default::default()),
-            "lose" => sim.flag_house_to_lose(owner, &rules, skip, Default::default()),
-            "end" => sim.request_player_outcome(
+            "win" => flag_house_to_win(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.trigger_effects,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                owner,
+                &rules,
+                skip,
+                &mut Default::default(),
+            ),
+            "lose" => flag_house_to_lose(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.trigger_effects,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                owner,
+                &rules,
+                skip,
+                &mut Default::default(),
+            ),
+            "end" => request_player_outcome(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.trigger_effects,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.super_weapons,
                 PlayerOutcomeRequest::EndScenario,
                 &rules,
-                Default::default(),
+                &mut Default::default(),
             ),
             other => panic!("unhandled control {other}"),
         };
@@ -537,16 +452,18 @@ fn native_house_result_zero_and_allow_win_heads() {
         let mut house = HouseState::new(Default::default(), 0, None, true, 0, 10);
         house.supply_result_flags_for_test(won, !won, timer);
         house.supply_allow_win_tag_state(input["allow_win"].as_i64().unwrap() as i32, timer);
+        let mode = crate::sim::scenario_session::ScenarioGameMode::from_game_mode(
+            input["game_mode"].as_i64().unwrap() as i32,
+        );
         let ready = house.pending_outcome(
             input["frame"].as_i64().unwrap() as i32,
-            input["game_mode"].as_i64().unwrap() != 0,
+            mode.stock_rule_policy(None),
         );
         assert_eq!(ready.is_some(), row["gate"] == "result_wait", "{name}");
     }
 }
 
 #[derive(serde::Deserialize)]
-#[cfg(not(feature = "ares"))]
 struct NativeGateCase {
     input: serde_json::Value,
     events: Vec<String>,
@@ -560,7 +477,6 @@ struct NativeGateCase {
 /// (a cancelling sum defeats; BuildRefinery's third type counts only when
 /// set).
 #[test]
-#[cfg(not(feature = "ares"))]
 fn native_defeat_gate_corpus() {
     let cases: Vec<NativeGateCase> = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/house_defeat_gate.json",
@@ -606,7 +522,7 @@ fn native_defeat_gate_corpus() {
             let state = sim.houses.get_mut(&house).unwrap();
             state.set_is_defeated_for_test(int("defeated") != 0);
             state.set_multiplay_passive_for_test(int("passive") != 0);
-            state.tracking_mut().set_for_test(
+            state.tracking_mut_for_test().set_for_test(
                 int("buildings"),
                 &base_units,
                 (
@@ -635,59 +551,12 @@ fn native_defeat_gate_corpus() {
     }
 }
 
-/// Regression for the observed fourth-side opening: construction-to-destruction
-/// MCV tracking, even in limbo, reaches the real House rung. Retail deliberately
-/// considers only the first three BaseUnit slots; Ares considers the fourth too.
-#[test]
-fn fourth_base_unit_survival_reaches_the_production_defeat_gate() {
-    let mut rules = rules(3);
-    rules.general.base_unit_types.push("TANK".into());
-    let (mut sim, houses) = sim_with_houses(&[0]);
-    let owner = houses[0];
-    sim.session.game_options_mut_for_test().short_game = true;
-    let extra_mcv = sim
-        .spawn_object_limbo_at_height("TANK", "house0", 10, 10, 0, 0, &rules)
-        .unwrap();
-    sim.check_defeat(Some(&rules), None);
-    assert_eq!(
-        sim.houses[&owner].is_defeated(),
-        !crate::rules::ARES_ENABLED
-    );
-    if crate::rules::ARES_ENABLED {
-        sim.uninit_with_rules(extra_mcv, &rules);
-        sim.flush_pending_delete();
-        sim.check_defeat(Some(&rules), None);
-        assert!(sim.houses[&owner].is_defeated());
-    }
-}
-
-/// An explicit false on a building must override Ares's building default in
-/// both modes; the retail binary ignores the extension and keeps the building.
-#[test]
-fn explicit_keep_alive_false_reaches_both_production_mode_arms() {
-    for short_game in [false, true] {
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[BuildingTypes]\n0=MARKER\n[MARKER]\nStrength=100\nKeepAlive=no\n",
-        ))
-        .unwrap();
-        let (mut sim, houses) = sim_with_houses(&[0]);
-        sim.session.game_options_mut_for_test().short_game = short_game;
-        sim.spawn_object_limbo_at_height("MARKER", "house0", 10, 10, 0, 0, &rules)
-            .unwrap();
-        sim.check_defeat(Some(&rules), None);
-        assert_eq!(
-            sim.houses[&houses[0]].is_defeated(),
-            crate::rules::ARES_ENABLED
-        );
-    }
-}
-
 /// Rebuild only the native gate's supplied counter/object boundary, then use
 /// the real World presence query and House rung. Parasite input is an allocated
 /// class, not a victim/eater link; this is not a whole parasite lifecycle test.
-#[cfg(feature = "ares")]
 #[test]
 fn ares_normal_defeat_gate_matches_executed_object_array_controls() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let corpus = crate::test_fixture::json("tools/spatial_oracle/ares_house_survival.json");
     for row in corpus["survival_cases"].as_array().unwrap() {
         let input = &row["input"];
@@ -708,9 +577,24 @@ fn ares_normal_defeat_gate_matches_executed_object_array_controls() {
                 } else {
                     "house1"
                 };
-                let id = sim
-                    .spawn_object_limbo_at_height(kind, owner, 10, 10, 0, 0, &rules)
-                    .unwrap();
+                let id = spawn_object_limbo_at_height(
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.session,
+                    &sim.object_placement_scope,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.houses,
+                    &mut sim.planning,
+                    kind,
+                    owner,
+                    10,
+                    10,
+                    0,
+                    0,
+                    &rules,
+                )
+                .unwrap();
                 let entity = sim.substrate.entities.get_mut(id).unwrap();
                 entity
                     .lifecycle
@@ -725,7 +609,7 @@ fn ares_normal_defeat_gate_matches_executed_object_array_controls() {
         sim.houses
             .get_mut(&houses[0])
             .unwrap()
-            .tracking_mut()
+            .tracking_mut_for_test()
             .set_for_test(
                 int("buildings"),
                 &[],
@@ -825,14 +709,20 @@ fn native_blowup_subsets_corpus() {
                     })
                     .collect();
                 for &(victim, _) in &nodes {
-                    sim.substrate.entities.get_mut(victim).unwrap().mind_control =
-                        MindControlLink::controlled_by_for_test(controller);
+                    sim.substrate
+                        .entities
+                        .get_mut(victim)
+                        .unwrap()
+                        .seldom
+                        .mind_control = MindControlLink::controlled_by_for_test(controller);
                 }
                 sim.substrate
                     .entities
                     .get_mut(controller)
                     .unwrap()
-                    .capture_manager = Some(CaptureManagerState::with_nodes_for_test(&nodes));
+                    .install_capture_manager(Box::new(CaptureManagerState::with_nodes_for_test(
+                        &nodes,
+                    )));
             }
         }
         let subset = match input["subset"].as_str().unwrap() {
@@ -842,7 +732,7 @@ fn native_blowup_subsets_corpus() {
             _ => unreachable!(),
         };
         let _ = super::take_blowup_trace();
-        sim.house_blowup(houses[0], subset, &rules, None, Default::default());
+        sim.house_blowup(houses[0], subset, &rules, None, &mut Default::default());
         let calls = super::take_blowup_trace();
         let native: Vec<_> = case
             .events
@@ -920,7 +810,7 @@ fn native_blowup_all_corpus() {
                 entity.set_type_ref_for_test(sim.interner.intern("TANK"));
                 entity.set_category_for_test(EntityCategory::Unit);
                 if let Some(original) = object["trigger_owner"].as_u64() {
-                    entity.mind_control = MindControlLink::controlled_by_house_for_test(
+                    entity.seldom.mind_control = MindControlLink::controlled_by_house_for_test(
                         owner,
                         houses[original as usize],
                     );
@@ -947,14 +837,20 @@ fn native_blowup_all_corpus() {
                     })
                     .collect();
                 for &(victim, _) in &nodes {
-                    sim.substrate.entities.get_mut(victim).unwrap().mind_control =
-                        MindControlLink::controlled_by_for_test(controller);
+                    sim.substrate
+                        .entities
+                        .get_mut(victim)
+                        .unwrap()
+                        .seldom
+                        .mind_control = MindControlLink::controlled_by_for_test(controller);
                 }
                 sim.substrate
                     .entities
                     .get_mut(controller)
                     .unwrap()
-                    .capture_manager = Some(CaptureManagerState::with_nodes_for_test(&nodes));
+                    .install_capture_manager(Box::new(CaptureManagerState::with_nodes_for_test(
+                        &nodes,
+                    )));
             }
         }
         let mut warpers = Vec::new();
@@ -968,7 +864,7 @@ fn native_blowup_all_corpus() {
                     Some(ids[n]),
                     &rules,
                     None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
                 assert!(sim.substrate.entities.get(ids[n]).unwrap().is_warped_out());
                 warpers.push((ids[n], cleg));
@@ -987,7 +883,7 @@ fn native_blowup_all_corpus() {
             super::HouseBlowupSubset::All,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
 
         // Native: ReceiveDamage(&damage, distance, warhead, attacker,
@@ -1040,7 +936,7 @@ fn native_blowup_all_corpus() {
             );
             if hit {
                 assert!(
-                    entity.kill_record.killer().is_none(),
+                    entity.seldom.kill_record.killer().is_none(),
                     "{name}: no kill credit"
                 );
             }
@@ -1064,7 +960,7 @@ fn native_blowup_all_corpus() {
                 .substrate
                 .entities
                 .get(ids[n])
-                .and_then(|entity| entity.capture_manager.as_ref())
+                .and_then(|entity| entity.capture_manager())
                 .expect("a living controller keeps its manager");
             for (node, native_owner) in nodes.iter().zip(native_owners) {
                 let victim = node[0].as_u64().unwrap() as usize;
@@ -1123,6 +1019,7 @@ fn a_computer_defeat_turns_the_computers_left_paranoid() {
     assert!(sim.houses[&houses[3]].is_defeated());
     let allies = |n: usize| {
         sim.house_alliances()
+            .as_map()
             .get(&format!("HOUSE{n}"))
             .cloned()
             .unwrap_or_default()
@@ -1182,7 +1079,7 @@ fn a_local_defeat_reveals_the_whole_map_and_keeps_the_radar_on() {
     step(&mut sim);
     let local = &sim.houses[&houses[0]];
     assert!(local.is_defeated() && local.map_is_clear());
-    assert!(sim.local_player_defeated());
+    assert!(local_player_defeated(&sim.session, &sim.houses));
     assert!(sim.fog.whole_map_revealed_for_owner(houses[0]));
     for (x, y) in CORNERS {
         assert!(sim.fog.is_cell_revealed(houses[0], x, y), "{x},{y}");
@@ -1213,75 +1110,101 @@ fn reveal_entire_map_reveals_once_and_only_to_the_current_house() {
     let (mut sim, houses) = sim_with_houses(&[0, 1]);
     sim.fog.set_width_for_test(8);
     sim.fog.set_height_for_test(8);
-    let context = crate::sim::world::UninitContext::default();
-    sim.reveal_entire_map(None, context);
+    let mut context = crate::sim::world::UninitContext::default();
+    reveal_entire_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        None,
+        context.reborrow(),
+    );
     assert!(
         !sim.fog.whole_map_revealed_for_owner(houses[0]),
         "no current house, no PlayerPtr"
     );
 
     sim.session.set_current_house_for_test(Some(houses[0]));
-    sim.reveal_entire_map(None, context);
+    reveal_entire_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        None,
+        context.reborrow(),
+    );
     assert!(!sim.houses[&houses[0]].map_is_clear());
     assert!(sim.fog.whole_map_revealed_for_owner(houses[0]));
     assert!(sim.fog.is_cell_revealed(houses[0], 7, 7));
     let plane = save_codec::serialize(&sim.fog.by_owner()[&houses[0]]).unwrap();
 
-    sim.reveal_entire_map(Some(houses[0]), context);
+    reveal_entire_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        Some(houses[0]),
+        context.reborrow(),
+    );
     assert!(sim.houses[&houses[0]].map_is_clear());
     assert_eq!(
         save_codec::serialize(&sim.fog.by_owner()[&houses[0]]).unwrap(),
         plane
     );
 
-    sim.reveal_entire_map(Some(houses[1]), context);
+    reveal_entire_map(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.map.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        Some(houses[1]),
+        context,
+    );
     assert!(sim.houses[&houses[1]].map_is_clear());
     assert!(!sim.fog.whole_map_revealed_for_owner(houses[1]));
     assert!(!sim.fog.is_cell_revealed(houses[1], 7, 7));
-}
-
-/// The Civilian-side house is asked of each house's HouseType side
-/// (`[house+0x34]+0xBC` against `Find_Index("Civilian")`, every `0x006A46D0`
-/// caller). A map country outside `[Sides]` keeps the constructor's -1 even
-/// when the scenario also supplies a declared Civilian side name, so it is
-/// passed over for the Neutral house. With
-/// no `Civilian` side, Find_Index's -1 matches that sideless type instead.
-#[test]
-fn the_civilian_house_is_asked_of_its_house_type() {
-    for (civilian_side, expected) in [("Civilian", 1), ("Other", 0)] {
-        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[Countries]\n0=Americans\n1=MapCountry\n2=Neutral\n\
-             [Americans]\n[MapCountry]\n[Neutral]\n\
-             [Sides]\nAllied=Americans\n{civilian_side}=Neutral\n"
-        )))
-        .expect("civilian house rules");
-        let mut sim = Simulation::with_seed(5);
-        let houses: Vec<InternedId> = [("MapHouse", "MapCountry"), ("Neutral", "Neutral")]
-            .into_iter()
-            .map(|(name, country)| {
-                let side = crate::sim::house_state::resolve_house_side_index(
-                    &rules,
-                    Some(country),
-                    Some(civilian_side),
-                    0,
-                );
-                let id = sim.interner.intern(name);
-                let country = sim.interner.intern(country);
-                sim.houses
-                    .register(HouseState::new(id, side, Some(country), false, 0, 10));
-                id
-            })
-            .collect();
-        assert_eq!(
-            sim.houses[&houses[0]].side_index(),
-            -1,
-            "a registered sideless Country must not adopt the declared fallback"
-        );
-        assert_eq!(sim.houses[&houses[1]].side_index(), 1);
-        assert_eq!(
-            sim.civilian_side_house(&rules),
-            Some(houses[expected]),
-            "{civilian_side}"
-        );
-    }
 }

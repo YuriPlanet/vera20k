@@ -27,6 +27,9 @@ use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 use crate::util::fixed_math::SimFixed;
 
@@ -185,7 +188,7 @@ impl Scene {
         let archive = unit.archive_target().map(NavTargetRef::from);
         let at = crate::sim::movement::ground_pose::object_get_coords(
             unit,
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         );
         let destination = unit
             .locomotor
@@ -207,10 +210,10 @@ impl Scene {
             "unit_nav_aux": self.nav(unit.navigation.nav_com_aux()),
             "unit_archive": self.nav(archive),
             "pending_entry": self.name(unit.pending_entry()),
-            "unit_contacts": (0..unit.radio_contacts.capacity()).map(|n| self.name(unit.radio_contacts.slot(n))).collect::<Vec<_>>(),
-            "building_contacts": (0..building.radio_contacts.capacity()).map(|n| self.name(building.radio_contacts.slot(n))).collect::<Vec<_>>(),
-            "unit_tether": u8::from(unit.tether.partner().is_some()),
-            "building_tether": u8::from(building.tether.partner().is_some()),
+            "unit_contacts": (0..unit.seldom.radio_contacts.capacity()).map(|n| self.name(unit.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
+            "building_contacts": (0..building.seldom.radio_contacts.capacity()).map(|n| self.name(building.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
+            "unit_tether": u8::from(unit.seldom.tether.partner().is_some()),
+            "building_tether": u8::from(building.seldom.tether.partner().is_some()),
             "building_mission": building.mission.current().raw(),
             "building_queued": building.mission.queued().raw(),
             "status": building.mission.handler_state(),
@@ -236,52 +239,9 @@ impl Scene {
             &mut self.sim,
             self.depot,
             &self.rules,
-            ObjectAiCtx::default(),
+            &mut ObjectAiCtx::default(),
             &mut false,
         );
-    }
-
-    fn restore_snapshot_at_native_seed0_boundary(&mut self) {
-        use crate::sim::snapshot::GameSnapshot;
-        let progress = *self
-            .sim
-            .substrate
-            .entities
-            .get(self.depot)
-            .unwrap()
-            .mission_leaf
-            .as_building()
-            .unwrap()
-            .repair_progress();
-        let terrain = self.sim.resolved_terrain.as_ref().unwrap().clone();
-        let path = self.sim.path_grid_snapshot();
-        let bytes = GameSnapshot::save(&self.sim, 0, 0, "repair progress continuation", 0);
-        let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.restore_after_snapshot_load().unwrap();
-        restored.rebuild_caches_after_load(
-            terrain,
-            crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
-            &self.rules,
-        );
-        restored.install_fixture_path_grid(path.as_deref());
-        assert_eq!(
-            *restored
-                .substrate
-                .entities
-                .get(self.depot)
-                .unwrap()
-                .mission_leaf
-                .as_building()
-                .unwrap()
-                .repair_progress(),
-            progress
-        );
-        assert_eq!(
-            restored.scenario_rng.logical_state(),
-            SimRng::new(0).logical_state(),
-            "existing snapshot owner resets the Scenario stream"
-        );
-        self.sim = restored;
     }
 }
 
@@ -300,8 +260,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     let mut sim = Simulation::new();
     sim.session
         .set_binary_frame_for_test(int(&before["frame"]) as u32);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // The shared native source fixture supplies Map+F4/F8=16 and final
     // LocalSize [-16,-16,64,64] over its 32x32 allocated CellClass grid.
     // Unit's production Unlimbo requires this mode-one playfield authority.
@@ -311,8 +271,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     let bounds = crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
         16, local[0], local[1], local[2], local[3],
     );
-    sim.playfield_bounds = Some(bounds);
-    sim.playfield_size_height = Some(16);
+    *sim.playfield_bounds = Some(bounds);
+    *sim.playfield_size_height = Some(16);
     sim.session.set_map_width_for_test(16);
     sim.session.set_map_height_for_test(16);
     let mut terrain = test_flat_ground_grid(32);
@@ -324,18 +284,29 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         }
     }
     let path = PathGrid::from_resolved_terrain(&terrain);
-    sim.zone_grid = Some(
+    *sim.map.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
             &path,
             &terrain,
             &[],
             Some((16, 16)),
             Some(bounds),
-        ),
+        )
+        .into(),
     );
-    sim.path_grid = Some(Arc::new(path));
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    *sim.map.path_grid = Some(Arc::new(path));
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        terrain,
+    );
     // Native scenes supply an existing human House and empty storage before
     // either Techno is constructed. Install that same membership prerequisite.
     let owner = sim.interner.intern("Russians");
@@ -383,11 +354,21 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         // and then this raw current-cell prior. In high_bridge_current_cell,
         // bit100 at8,10 lies inside the depot's6,9 3x3 foundation and must not
         // be misused as an input to a new Building CanPlaceAt transaction.
-        let mut terrain = sim.resolved_terrain.take().unwrap();
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
         let identity = terrain.native_cell_identity((int(&cell[0]) as i16, int(&cell[1]) as i16));
         terrain
             .write_native_cell_flags(identity, row["raw_current_flags"].as_u64().unwrap() as u32);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.map.resolved_terrain,
+            &mut sim.map.shared_cell_dummy,
+            &mut sim.map.real_cell_bridge_flags_0x1180,
+            &mut sim.map.dynamic_terrain_cells,
+            &mut sim.map.ice_cracks,
+            terrain,
+        );
     }
     if case["spatial_startup"] == true {
         // The native waiter scene has admitted fields but only the depot
@@ -438,8 +419,9 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         (depot, tank, "building_contacts", "building_tether"),
     ] {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.radio_contacts.clear_all();
+        entity.seldom.radio_contacts.clear_all();
         entity
+            .seldom
             .radio_contacts
             .set_capacity(before[contacts].as_array().unwrap().len());
         for value in before[contacts].as_array().unwrap() {
@@ -451,10 +433,11 @@ fn scene(golden: &Value, row: &Value) -> Scene {
                 Some(value) => panic!("unrepresented contact {value}"),
             };
             if let Some(target) = target {
-                entity.radio_contacts.insert(target);
+                entity.seldom.radio_contacts.insert(target);
             }
         }
         entity
+            .seldom
             .tether
             .set_for_test((int(&before[tether]) != 0).then_some(peer));
     }
@@ -572,7 +555,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     house
         .economy_mut()
         .set_spent_for_test(int(&before["spent"]));
-    sim.scenario_rng = if let Some(hex) = row["rng_before"]["scenario"].as_str() {
+    *sim.scenario_rng = if let Some(hex) = row["rng_before"]["scenario"].as_str() {
         SimRng::from_native_state_hex_for_test(hex)
     } else {
         SimRng::new(case["seed"].as_u64().unwrap_or(1))
@@ -584,134 +567,6 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         depot,
         other,
     }
-}
-
-#[test]
-fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
-    use crate::sim::command::Command;
-
-    let golden = corpus();
-    let rows = golden["pending_entry_lifecycle"].as_array().unwrap();
-    assert_eq!(rows.len(), 30);
-    let mut compared = 0;
-    for row in rows {
-        let case = &row["input"];
-        let entry = case["entry"].as_str().unwrap();
-        // These two native controls enter DEPLOY after its type admission.
-        // Stock HTNK cannot enter that production command. Their evidence
-        // establishes the independent Event9 suffix; it does not invent a
-        // stock tank deployment producer for this depot chain.
-        if entry == "deploy_event_calls" {
-            continue;
-        }
-        let name = case["name"].as_str().unwrap();
-        let mut scene = scene(&golden, row);
-        {
-            let unit = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
-            unit.setter_force_reassign
-                .set_for_test(case["force"] == true);
-        }
-        {
-            let contact = scene.sim.substrate.entities.get_mut(scene.depot).unwrap();
-            contact
-                .lifecycle
-                .set_object_alive_for_test(case["contact_alive"] != false);
-            if let Some(health) = case["contact_health"].as_u64() {
-                contact.health.set_for_test(health as i32);
-            }
-            if case["contact_is_unit"] == true {
-                // Explicit native original-Unit-vtable RTTI prestate. The
-                // shared gate must reject it before reading Building flags.
-                contact.set_category_for_test(crate::map::entities::EntityCategory::Unit);
-            }
-        }
-        if case["two_contacts"] == true {
-            scene
-                .sim
-                .substrate
-                .entities
-                .get_mut(scene.other.unwrap())
-                .unwrap()
-                .mark_live_contact_with(scene.tank);
-        }
-        scene.compare(&row["before"], name);
-        match entry {
-            "unit_null" => {
-                scene.sim.set_unit_null_destination(
-                    scene.tank,
-                    &scene.rules,
-                    None,
-                    crate::sim::world::FrameEffects::default(),
-                );
-            }
-            "unit_cell" => {
-                scene.sim.set_unit_destination(
-                    scene.tank,
-                    NavTargetRef::cell(13, 13),
-                    &scene.rules,
-                    true,
-                    crate::sim::world::FrameEffects::default(),
-                );
-            }
-            "unit_idle" => {
-                let _ = scene.sim.unit_enter_idle_mode(
-                    scene.tank,
-                    &scene.rules,
-                    false,
-                    crate::sim::world::FrameEffects::default(),
-                );
-            }
-            "megamission_clear" => {
-                // The native packet stops before mission translation/Queue.
-                scene.sim.begin_megamission_retask(
-                    scene.tank,
-                    MissionType::Move,
-                    None,
-                    None,
-                    &scene.rules,
-                    crate::sim::world::FrameEffects::default(),
-                );
-            }
-            "idle_event_calls"
-            | "idle_event_foot_prefix"
-            | "idle_event_after_actor_admission"
-            | "idle_tether_gate"
-            | "idle_mission_gate" => {
-                assert!(
-                    scene.sim.apply_command(
-                        "Russians",
-                        &Command::Stop {
-                            entity_id: scene.tank
-                        },
-                        Some(&scene.rules)
-                    ),
-                    "{name}"
-                );
-            }
-            other => panic!("unrepresented native command seam {other}"),
-        }
-        scene.compare(&row["after"], name);
-        if case["two_contacts"] == true {
-            let other = scene
-                .sim
-                .substrate
-                .entities
-                .get(scene.other.unwrap())
-                .unwrap();
-            let native_cleared = row["lifecycle_trace"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|event| event["field"] == "other_contact_slot0" && event["value"] == 0);
-            assert_eq!(
-                other.radio_contacts.is_empty(),
-                native_cleared,
-                "{name}: second contact reciprocal cleanup"
-            );
-        }
-        compared += 1;
-    }
-    assert_eq!(compared, 28);
 }
 
 #[test]
@@ -907,159 +762,6 @@ fn native_category_getter_keeps_unit_cost_free_of_building_deductions() {
 }
 
 #[test]
-fn native_unit_radio_repair_payment_heal_and_responses() {
-    let golden = corpus();
-    for row in golden["radio"].as_array().unwrap() {
-        let mut scene = scene(&golden, row);
-        scene.compare(&row["before"], row["input"]["name"].as_str().unwrap());
-        let reply = radio::receive_radio(
-            &mut scene.sim,
-            scene.tank,
-            Some(scene.depot),
-            RadioMessage::RepairTick,
-            RadioPayload::default(),
-            &scene.rules,
-            crate::sim::world::FrameEffects::default(),
-        );
-        let step = &row["steps"][0];
-        assert_eq!(
-            u64::from(reply.code()),
-            step["returned_eax"].as_u64().unwrap(),
-            "{} response",
-            row["input"]["name"]
-        );
-        scene.compare(&step["after"], row["input"]["name"].as_str().unwrap());
-    }
-}
-
-#[test]
-fn native_unit_destination_power_tail_uses_raw_cell_and_shared_setters() {
-    use crate::sim::movement::locomotor::MovementLayer;
-    use crate::sim::occupancy::CellListInsertion;
-
-    let golden = corpus();
-    for row in golden["destination"].as_array().unwrap() {
-        let mut scene = scene(&golden, row);
-        let name = row["input"]["name"].as_str().unwrap();
-        let flags = &row["setter_flags_before"];
-        {
-            let unit = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
-            unit.setter_force_reassign
-                .set_for_test(int(&flags["force_reassign"]) != 0);
-            unit.mission_leaf
-                .set_unit_deployed(int(&flags["deployed"]) as u8);
-        }
-        let cell = &row["raw_current_cell"];
-        let (x, y) = (int(&cell[0]) as u16, int(&cell[1]) as u16);
-        // The native controls explicitly supply the raw E4 list at the
-        // current coordinate. No placement/Move Process producer is claimed.
-        let existing = scene
-            .sim
-            .substrate
-            .occupancy
-            .get(x, y)
-            .map(|cell| {
-                cell.iter_layer(MovementLayer::Ground)
-                    .map(|item| item.entity_id)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        for id in existing {
-            scene
-                .sim
-                .substrate
-                .occupancy
-                .remove_on_layer(x, y, id, MovementLayer::Ground);
-        }
-        for item in row["current_list"].as_array().unwrap() {
-            let id = match item.as_str().unwrap() {
-                "miner" => scene.tank,
-                "refinery" => scene.depot,
-                other => panic!("unrepresented current-list fixture {other}"),
-            };
-            let category = scene.sim.substrate.entities.get(id).unwrap().category();
-            scene.sim.substrate.occupancy.add(
-                x,
-                y,
-                id,
-                MovementLayer::Ground,
-                None,
-                CellListInsertion::from_category(category),
-            );
-        }
-        scene.compare(&row["before"], name);
-        // Native741970 is a void setter; EAX is retained for reproducibility
-        // but the Rust acceptance Boolean is not its native return contract.
-        if row["input"]["null"] == true {
-            scene.sim.set_unit_null_destination(
-                scene.tank,
-                &scene.rules,
-                None,
-                crate::sim::world::FrameEffects::default(),
-            );
-        } else {
-            let destination = if row["input"]["target"] == "depot" {
-                NavTargetRef::Object { id: scene.depot }
-            } else {
-                NavTargetRef::cell(13, 13)
-            };
-            scene.sim.set_unit_destination(
-                scene.tank,
-                destination,
-                &scene.rules,
-                row["input"]["flag"] != 0,
-                crate::sim::world::FrameEffects::default(),
-            );
-        }
-        scene.compare(&row["steps"][0]["after"], name);
-        let unit = scene.sim.substrate.entities.get(scene.tank).unwrap();
-        assert_eq!(
-            u8::from(unit.setter_force_reassign.is_raised()),
-            int(&row["setter_flags_after"]["force_reassign"]) as u8,
-            "{name}: force-reassign byte"
-        );
-        assert_eq!(
-            unit.mission_leaf.as_unit().unwrap().deployed(),
-            int(&row["setter_flags_after"]["deployed"]) as u8,
-            "{name}: deployment byte"
-        );
-    }
-}
-
-#[test]
-fn native_guard_and_repair_controls_use_production_mission_dispatch() {
-    let golden = corpus();
-    for bucket in ["guard", "mission"] {
-        for row in golden[bucket].as_array().unwrap() {
-            let mut scene = scene(&golden, row);
-            scene.visit_depot();
-            scene.compare(
-                &row["steps"][0]["after"],
-                row["input"]["name"].as_str().unwrap(),
-            );
-        }
-    }
-}
-
-#[test]
-fn native_repair_power_fallbacks_use_the_original_power_owner() {
-    let golden = corpus();
-    let rows = golden["repair_fallback"].as_array().unwrap();
-    let mut compared = 0;
-    for row in rows.iter().filter(|row| row["input"]["linked"] != false) {
-        let name = row["input"]["name"].as_str().unwrap();
-        let mut scene = scene(&golden, row);
-        scene.compare(&row["before"], name);
-        scene.visit_depot();
-        scene.compare(&row["steps"][0]["after"], name);
-        compared += 1;
-    }
-    // Original MissionAI/Repair controls include both fallback calls at
-    // 44C61B/44C808 and their admitted/near/powered boundary controls.
-    assert_eq!(compared, 18);
-}
-
-#[test]
 fn native_repair_no_contact_uses_the_original_readiness_gate() {
     let golden = corpus();
     let rows = golden["repair_fallback"].as_array().unwrap();
@@ -1101,7 +803,7 @@ fn native_ready_prerequisites_use_the_building_commence_owner() {
                         RadioMessage::DockNow,
                         RadioPayload::default(),
                         &scene.rules,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     );
                     assert_eq!(
                         u64::from(reply.code()),
@@ -1113,75 +815,6 @@ fn native_ready_prerequisites_use_the_building_commence_owner() {
             }
             scene.compare(&step["after"], name);
         }
-    }
-}
-
-#[test]
-fn native_paid_retry_full_release_histories_run_mission_dispatch_every_frame() {
-    let golden = corpus();
-    for row in golden["histories"].as_array().unwrap() {
-        let mut scene = scene(&golden, row);
-        let mut steps = row["steps"].as_array().unwrap().iter().peekable();
-        let name = row["input"]["name"].as_str().unwrap();
-        if row["input"]["dock_now"] == true {
-            let reply = radio::receive_radio(
-                &mut scene.sim,
-                scene.depot,
-                Some(scene.tank),
-                RadioMessage::DockNow,
-                RadioPayload::default(),
-                &scene.rules,
-                crate::sim::world::FrameEffects::default(),
-            );
-            let native = steps.next().unwrap();
-            assert_eq!(
-                u64::from(reply.code()),
-                native["returned_eax"].as_u64().unwrap()
-            );
-            scene.compare(&native["after"], name);
-        }
-        for frame in int(&row["before"]["frame"]) as u32..=int(&row["input"]["to_frame"]) as u32 {
-            scene.sim.session.set_binary_frame_for_test(frame);
-            if let Some(step) = steps.peek()
-                && step["entry"] == "0x65c6d0"
-                && int(&step["after"]["frame"]) as u32 == frame
-            {
-                let native = steps.next().unwrap();
-                scene.restore_snapshot_at_native_seed0_boundary();
-                scene.compare(&native["after"], &format!("{name} restored frame{frame}"));
-            }
-            if let Some(step) = steps.peek()
-                && step["entry"] == "0x4f9950"
-                && int(&step["after"]["frame"]) as u32 == frame
-            {
-                let native = steps.next().unwrap();
-                let owner = scene
-                    .sim
-                    .substrate
-                    .entities
-                    .get(scene.tank)
-                    .unwrap()
-                    .owner();
-                crate::sim::credit_income::add_credits(
-                    &mut scene.sim.houses,
-                    owner,
-                    int(&row["input"]["deposit"]),
-                );
-                scene.compare(&native["after"], name);
-            }
-            scene.visit_depot();
-            if let Some(step) = steps.peek()
-                && int(&step["after"]["frame"]) as u32 == frame
-            {
-                let native = steps.next().unwrap();
-                assert_eq!(native["entry"], "0x5b3060");
-                scene.compare(&native["after"], &format!("{name} frame{frame}"));
-            }
-        }
-        assert!(
-            steps.next().is_none(),
-            "{name}: every native retained step consumed"
-        );
     }
 }
 

@@ -4,40 +4,47 @@
 //! Match-lifetime diagnostic replay lives in `app::match_diagnostics`; this
 //! owner is process-scoped tooling state.
 
+use crate::app::diagnostics::debug_overlays::DebugOverlays;
+use crate::app::presentation::render::RenderPhases;
+use crate::util::time::{Duration, Instant};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
 
 const FRAME_TIMER_WINDOW: usize = 60;
 
-/// Means of in-game render phase spans during one observation window.
+/// In-game render phase spans during one observation window: their means for
+/// the dashboard's report, their totals for the performance panel's Most CPU row.
 ///
 /// The spans are wall time from `presentation::render::render_game`; this meter
-/// only averages them, so a single slow frame cannot mislead the report.
-#[cfg(feature = "telemetry-dashboard")]
+/// only sums them, so a single slow frame cannot mislead the report.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct RenderTimingMeter {
     frames: u32,
-    sums: [Duration; 7],
+    sums: [Duration; RenderPhases::COUNT],
 }
 
-#[cfg(feature = "telemetry-dashboard")]
 impl RenderTimingMeter {
     /// Fold one finished render into the totals.
-    pub(crate) fn record(&mut self, phases: crate::app::presentation::render::RenderPhases) {
+    pub(crate) fn record(&mut self, phases: RenderPhases) {
         self.frames = self.frames.saturating_add(1);
         for (sum, span) in self.sums.iter_mut().zip(phases.spans()) {
             *sum += span;
         }
     }
 
+    /// Each phase's summed span, in `RenderPhases::spans` order.
+    pub(crate) fn totals(&self) -> [Duration; RenderPhases::COUNT] {
+        self.sums
+    }
+
     /// Mean span of each phase in milliseconds, or `None` before the first
     /// render. Order matches `RenderPhases::spans`.
-    pub(crate) fn mean_ms(&self) -> Option<[f32; 7]> {
+    #[cfg(feature = "telemetry-dashboard")]
+    pub(crate) fn mean_ms(&self) -> Option<[f32; RenderPhases::COUNT]> {
         if self.frames == 0 {
             return None;
         }
         let frames = self.frames as f32;
-        let mut means = [0.0f32; 7];
+        let mut means = [0.0f32; RenderPhases::COUNT];
         for (mean, sum) in means.iter_mut().zip(self.sums) {
             *mean = sum.as_secs_f32() * 1000.0 / frames;
         }
@@ -45,17 +52,40 @@ impl RenderTimingMeter {
     }
 
     /// The wire form: per-render means, or `None` before the first render.
+    #[cfg(feature = "telemetry-dashboard")]
     pub(crate) fn report(&self) -> Option<crate::sim::telemetry::RenderTimingReport> {
         let means = self.mean_ms()?;
+        // The wire keeps schema v31's spans: phase 1's parts sum to
+        // `world_ms`, and the frame snapshot stays in `other_ms`.
+        let [
+            snapshot,
+            terrain,
+            objects,
+            world,
+            debug,
+            shroud,
+            ui,
+            sidebar,
+            upload,
+            lights,
+            effects,
+            draw_calls,
+            handoff,
+            other,
+        ] = means;
         Some(crate::sim::telemetry::RenderTimingReport {
             frames: self.frames,
-            world_ms: means[0],
-            debug_ms: means[1],
-            shroud_ms: means[2],
-            ui_ms: means[3],
-            sidebar_ms: means[4],
-            upload_ms: means[5],
-            other_ms: means[6],
+            world_ms: terrain + objects + world,
+            debug_ms: debug,
+            shroud_ms: shroud,
+            ui_ms: ui,
+            sidebar_ms: sidebar,
+            upload_ms: upload,
+            lights_ms: lights,
+            effects_ms: effects,
+            draw_calls_ms: draw_calls,
+            handoff_ms: handoff,
+            other_ms: snapshot + other,
         })
     }
 }
@@ -110,58 +140,57 @@ impl Default for FrameTimer {
     }
 }
 
+/// The frame stepper: a one-shot request (Period while paused, or the
+/// dashboard's frame step) to advance a single sim tick while the game is
+/// paused.
+#[derive(Default)]
+pub(crate) struct DebugFrameStep {
+    requested: bool,
+}
+
+impl DebugFrameStep {
+    /// Ask for one tick; the caller asks only while the game is paused.
+    #[cfg(feature = "dev-overlays")]
+    pub(crate) fn request(&mut self) {
+        self.requested = true;
+    }
+
+    /// Whether a step waits for its wall-clock pass. Online pacing and the
+    /// render continuation stand aside while one does.
+    pub(crate) fn requested(&self) -> bool {
+        self.requested
+    }
+
+    /// The wall-clock pass that runs the step spends the request.
+    pub(crate) fn consume(&mut self) {
+        self.requested = false;
+    }
+}
+
 pub(crate) struct DiagnosticsState {
     presentation_clock: PresentationClock,
-    /// One-shot: advance a single sim tick while paused (Period).
-    pub(crate) debug_frame_step_requested: bool,
-    /// PathGrid walkability overlay toggle (P / F9).
-    pub(crate) debug_show_pathgrid: bool,
-    /// Per-overlay SpeedType override for the terrain-cost overlay; `None`
-    /// derives it from the selected unit.
-    pub(crate) debug_terrain_cost_speed_type: Option<crate::rules::locomotor_type::SpeedType>,
-    /// Cell grid overlay toggle.
-    pub(crate) debug_show_cell_grid: bool,
-    /// Heightmap overlay toggle.
-    pub(crate) debug_show_heightmap: bool,
-    /// Foot-path step overlay toggle (Ctrl+Shift+O): draws the selected units'
-    /// remaining route as a numbered line, so the shape and the step order both
-    /// read at a glance. Independent of the PathGrid terrain-cost overlay.
-    pub(crate) debug_show_foot_path: bool,
+    /// The debug overlay switches the dev chord and the dashboard flip.
+    pub(crate) overlays: DebugOverlays,
+    pub(crate) frame_step: DebugFrameStep,
     /// Optional per-tick parity digest capture (diagnostics; never perturbs
     /// the run being measured).
-    pub(crate) parity_digest_sink: Option<crate::sim::parity_digest::ParityDigestSink>,
+    parity_digest_sink: Option<crate::sim::parity_digest::ParityDigestSink>,
     /// Rolling frame-time statistics for map observation metadata.
     pub(crate) frame_timer: FrameTimer,
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) render_timing: RenderTimingMeter,
-    /// The last render breakdown with samples. A hidden window stops rendering,
-    /// and report samples close the live window, so the dashboard keeps the
-    /// last measured one instead of showing an empty report.
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) render_report_cache: Option<crate::sim::telemetry::RenderTimingReport>,
+    /// The perf build's per-frame CSV recorder. Compiled only with `perf`.
+    #[cfg(feature = "perf")]
+    pub(crate) perf_recorder: crate::app::diagnostics::perf_recorder::PerfRecorder,
     #[cfg(feature = "telemetry-dashboard")]
     pub(crate) process_stats: crate::app::process_stats::ProcessStatsSampler,
     #[cfg(feature = "telemetry-dashboard")]
     pub(crate) telemetry_server: Option<crate::app::telemetry_server::TelemetryServer>,
+    /// The dashboard feed's cadence, render window and backfill caches.
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_last_publish: Option<Instant>,
-    /// The server attach count the last publish answered; a change means a new
-    /// client still needs the whole-match history.
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_history_generation: u64,
-    /// The encoded elevation grid for the loaded map, cached because the grid
-    /// is static per map (a 500x500 map is 250k cells) but must go out to each
-    /// client that attaches. Dropped on world replacement.
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_terrain: Option<crate::sim::telemetry::TerrainGrid>,
-    /// Set when a world replacement invalidates the cached terrain, so the next
-    /// publish resends it even while the same client stays attached.
-    #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_terrain_dirty: bool,
+    pub(crate) telemetry_publisher: crate::app::telemetry_capture::TelemetryPublisher,
     #[cfg(feature = "telemetry-dashboard")]
     pub(crate) telemetry_observer: crate::app::match_runtime::telemetry::ObserverSession,
     #[cfg(feature = "debug-tools")]
-    pub(crate) debug_session_epoch: u64,
+    pub(crate) debug_session: crate::app::debug_tools::DebugSession,
 }
 
 /// A diagnostic input policy, never a second simulation clock. The map route
@@ -181,34 +210,22 @@ impl DiagnosticsState {
     ) -> Self {
         Self {
             presentation_clock: PresentationClock::Wall,
-            debug_frame_step_requested: false,
-            debug_show_pathgrid: false,
-            debug_terrain_cost_speed_type: None,
-            debug_show_cell_grid: false,
-            debug_show_heightmap: false,
-            debug_show_foot_path: false,
+            overlays: DebugOverlays::default(),
+            frame_step: DebugFrameStep::default(),
             parity_digest_sink,
             frame_timer: FrameTimer::new(),
-            #[cfg(feature = "telemetry-dashboard")]
-            render_timing: Default::default(),
-            #[cfg(feature = "telemetry-dashboard")]
-            render_report_cache: None,
+            #[cfg(feature = "perf")]
+            perf_recorder: crate::app::diagnostics::perf_recorder::PerfRecorder::new(),
             #[cfg(feature = "telemetry-dashboard")]
             process_stats: Default::default(),
             #[cfg(feature = "telemetry-dashboard")]
             telemetry_server: None,
             #[cfg(feature = "telemetry-dashboard")]
-            telemetry_last_publish: None,
-            #[cfg(feature = "telemetry-dashboard")]
-            telemetry_history_generation: 0,
-            #[cfg(feature = "telemetry-dashboard")]
-            telemetry_terrain: None,
-            #[cfg(feature = "telemetry-dashboard")]
-            telemetry_terrain_dirty: true,
+            telemetry_publisher: Default::default(),
             #[cfg(feature = "telemetry-dashboard")]
             telemetry_observer: Default::default(),
             #[cfg(feature = "debug-tools")]
-            debug_session_epoch: 1,
+            debug_session: Default::default(),
         }
     }
 
@@ -217,6 +234,22 @@ impl DiagnosticsState {
         self.telemetry_server
             .as_ref()
             .is_some_and(|server| server.has_clients())
+    }
+
+    /// Parity capture, if requested: write one committed frame's digest.
+    /// `digest` runs only while a sink is open. A failing diagnostic must never
+    /// take the game down with it, so a failed write closes the capture.
+    pub(crate) fn capture_parity_digest(
+        &mut self,
+        digest: impl FnOnce() -> crate::sim::parity_digest::ParityDigest,
+    ) {
+        let Some(sink) = self.parity_digest_sink.as_mut() else {
+            return;
+        };
+        if let Err(error) = sink.write(&digest()) {
+            log::error!("parity digest write failed, disabling capture: {error}");
+            self.parity_digest_sink = None;
+        }
     }
 
     pub(crate) fn use_map_presentation_clock(&mut self) -> anyhow::Result<()> {
@@ -244,26 +277,29 @@ impl DiagnosticsState {
     }
 }
 
-impl crate::app::AppState {
-    /// Read committed simulation state on demand. Trigger announcements are
-    /// posted inside exact advancement, before its receipt returns to capture;
-    /// caching the previous draw's time would timestamp them one tick early.
-    pub(crate) fn diagnostic_presentation_ms(&self) -> Option<u64> {
-        let tick = self
-            .match_state
-            .sim_runtime
-            .as_ref()
-            .map_or(0, |runtime| runtime.simulation.session().tick());
-        self.diag.presentation_ms(tick)
-    }
-
-    pub(crate) fn radar_presentation_ms(&self) -> u64 {
-        self.diagnostic_presentation_ms()
-            .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms)
-    }
+/// Read committed simulation state on demand. Trigger announcements are
+/// posted inside exact advancement, before its receipt returns to capture;
+/// caching the previous draw's time would timestamp them one tick early.
+pub(crate) fn diagnostic_presentation_ms(
+    diag: &DiagnosticsState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> Option<u64> {
+    let tick = match_state
+        .sim_runtime
+        .runtime()
+        .map_or(0, |runtime| runtime.simulation.session().tick());
+    diag.presentation_ms(tick)
 }
 
-#[cfg(test)]
+pub(crate) fn radar_presentation_ms(
+    diag: &DiagnosticsState,
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> u64 {
+    diagnostic_presentation_ms(diag, match_state)
+        .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms)
+}
+
+#[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
 

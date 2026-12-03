@@ -7,6 +7,7 @@ use super::*;
 use crate::map::resolved_terrain::{test_flat_cell, test_grid};
 use crate::map::waypoints::Waypoint;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::particles::system_ai::tick_particle_system;
 use crate::sim::snapshot::GameSnapshot;
 use glam::IVec3;
@@ -19,7 +20,7 @@ fn action(kind: i32, value: i32) -> RuntimeAction {
         .unwrap()
         .entries()[0]
         .clone();
-    RuntimeDefinitions::default().resolve_action(entry, None, None)
+    RuntimeDefinitions::default().resolve_action(entry, None, None, None)
 }
 
 fn run(sim: &mut Simulation, action: &RuntimeAction, rules: Option<&RuleSet>) -> bool {
@@ -33,7 +34,7 @@ fn run(sim: &mut Simulation, action: &RuntimeAction, rules: Option<&RuleSet>) ->
         &mut Vec::new(),
         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
 }
 
@@ -158,17 +159,26 @@ fn all_five_original_stop_controls_only_mark_alive_same_cell_systems() {
         waypoint(&mut sim, cell);
         let mut ids = Vec::new();
         for (index, &(alive, position, done)) in priors.iter().take(count).enumerate() {
-            let id = sim
-                .spawn_particle_system(
-                    crate::rules::particle_system_type::ParticleSystemTypeId((index % 2) as u32),
-                    IVec3::from_array(position),
-                    None,
-                    None,
-                    IVec3::ZERO,
-                    None,
-                    &rules,
-                )
-                .unwrap();
+            let id = spawn_particle_system(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                crate::rules::particle_system_type::ParticleSystemTypeId((index % 2) as u32),
+                IVec3::from_array(position),
+                None,
+                None,
+                IVec3::ZERO,
+                None,
+                &rules,
+            )
+            .unwrap();
             if !alive {
                 sim.substrate.particle_systems.enter_limbo(id);
             }
@@ -197,6 +207,8 @@ fn all_five_original_stop_controls_only_mark_alive_same_cell_systems() {
     }
 }
 
+// Ares simulates retail BigGreySmokeSys itself (hooks 0x62DF05, 0x62FD60) and
+// builds no ParticleClass children.
 #[test]
 fn retail_smoke_stop_keeps_existing_children_and_saved_flag_until_their_shared_retirement() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
@@ -214,7 +226,7 @@ fn retail_smoke_stop_keeps_existing_children_and_saved_flag_until_their_shared_r
         &mut sim,
         &rules,
         id,
-        crate::sim::world::UninitContext::with_rules(&rules)
+        crate::sim::world::UninitContext::new(&rules)
     ));
     let system = sim.particle_systems().get(id).unwrap();
     assert!(!system.done_spawning());
@@ -237,7 +249,7 @@ fn retail_smoke_stop_keeps_existing_children_and_saved_flag_until_their_shared_r
     // The existing loader reseeds Scenario. Supply the same continuation
     // RNG boundary as the established Smoke snapshot test; do not claim a
     // whole-load RNG parity result or change that independent load policy.
-    restored.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+    *restored.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
         &sim.scenario_rng.native_state_hex(),
     );
     let mut retired = false;
@@ -248,7 +260,7 @@ fn retail_smoke_stop_keeps_existing_children_and_saved_flag_until_their_shared_r
                 world,
                 &rules,
                 id,
-                crate::sim::world::UninitContext::with_rules(&rules),
+                crate::sim::world::UninitContext::new(&rules),
             );
             world.process_pending_delete();
         }

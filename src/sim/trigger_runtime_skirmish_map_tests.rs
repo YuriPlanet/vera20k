@@ -100,8 +100,9 @@ fn event_value(sim: &Simulation, id: &str, event_kind: i32) -> i32 {
     sim.trigger_runtime.definitions.trigger_types[type_index]
         .events
         .iter()
-        .find(|event| event.kind == event_kind)
+        .find(|event| event.condition.kind == event_kind)
         .unwrap_or_else(|| panic!("TriggerType {id} has no event {event_kind}"))
+        .condition
         .value
 }
 
@@ -146,14 +147,14 @@ fn event_due(timer: crate::sim::timer::CdTimer) -> i32 {
 }
 
 fn advance_queued_frame(runtime: &mut SimRuntime) -> crate::sim::world::SimFrameOutput {
-    runtime.simulation.clear_tag_dispatch_trace_for_test();
+    clear_tag_dispatch_trace_for_test(&mut runtime.simulation.trigger_runtime);
     let due = runtime.simulation.take_due_commands();
     runtime
         .advance_frame(
             &due,
             crate::headless_scenario::SIM_TICK_MS,
             TickLane::Ordinary,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .expect("the production order and master frame complete")
 }
@@ -195,12 +196,12 @@ fn advance_until_trigger_expires(
 /// Snapshot the active map/program state, then restore it through the same
 /// derived-cache and map-authority owners used by a loaded headless match.
 fn save_restore(runtime: &mut SimRuntime) {
-    runtime.simulation.clear_tag_dispatch_trace_for_test();
+    clear_tag_dispatch_trace_for_test(&mut runtime.simulation.trigger_runtime);
     let rules = &runtime.resources.rules;
     let sim = &runtime.simulation;
     let terrain = sim.resolved_terrain().unwrap().clone();
     let terrain_speed_config = sim.terrain_speed_config().clone();
-    let trigger_runtime = sim.trigger_runtime.clone();
+    let trigger_runtime = (*sim.trigger_runtime).clone();
     let binary_frame = sim.session().binary_frame();
     let bytes = GameSnapshot::save_validated(
         sim,
@@ -213,12 +214,16 @@ fn save_restore(runtime: &mut SimRuntime) {
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(terrain, terrain_speed_config, rules);
     restored
-        .restore_map_authority_after_snapshot_load(rules, &runtime.resources.overlay_registry, None)
+        .restore_map_authority_after_snapshot_load(
+            rules,
+            runtime.resources.rules.overlay_registry(),
+            None,
+        )
         .unwrap();
     restored.resolve_type_handles(rules);
     // Native in-scenario load resets only Scenario RNG to Seed0; the shared
     // trigger owner, active timers, map authority and clock continue from save.
-    assert_eq!(restored.trigger_runtime, trigger_runtime);
+    assert_eq!(*restored.trigger_runtime, trigger_runtime);
     assert_eq!(restored.session().binary_frame(), binary_frame);
     assert_eq!(
         restored.scenario_rng.logical_state(),
@@ -398,13 +403,15 @@ fn xbbermuda_weather_cycle_polls_real_event51_tags_through_the_skirmish_runtime(
         "the deferred Storm4 state survives native save/load"
     );
     for _ in 0..300 {
-        if crate::sim::superweapon::lightning_storm::raging(&scenario.runtime.simulation) {
+        if crate::sim::superweapon::lightning_storm::raging(
+            &scenario.runtime.simulation.lightning_storm,
+        ) {
             break;
         }
         let _ = advance_queued_frame(&mut scenario.runtime);
     }
     assert!(crate::sim::superweapon::lightning_storm::raging(
-        &scenario.runtime.simulation
+        &scenario.runtime.simulation.lightning_storm
     ));
     advance_weather_transition(&mut scenario, storm2, storm1, 300, 100, None);
     advance_weather_transition(&mut scenario, storm1, storm3, 100, 150, Some(78));
@@ -505,7 +512,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
         })
         .expect("Lab A is an authored CALAB with its Entered A Tag");
     let rules = &scenario.runtime.resources.rules;
-    let overlays = &scenario.runtime.resources.overlay_registry;
+    let overlays = scenario.runtime.resources.rules.overlay_registry();
     let lab_tag_index = {
         let sim = &mut scenario.runtime.simulation;
         let lab_id = sim
@@ -518,7 +525,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
             })
             .map(|entity| entity.stable_id())
             .expect("the headless scenario attached the map's CALAB");
-        assert!(sim.object_has_trigger_tag(lab_id));
+        assert!(object_has_trigger_tag(&sim.trigger_runtime, lab_id));
         let current_house = sim.session().current_house().unwrap();
         let engineer_name = sim.interner.resolve(current_house).to_owned();
         let engineer = sim
@@ -545,7 +552,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
                 })
             })
             .unwrap();
-        sim.clear_tag_dispatch_trace_for_test();
+        clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
         sim.queue_command(crate::sim::command::CommandEnvelope::new(
             current_house,
             sim.session().tick(),
@@ -559,10 +566,7 @@ fn high_explosive_revenge_runs_countdown_lab_entry_and_nukes_through_normal_poll
     let mut entered_lab = false;
     for _ in 0..300 {
         let _ = advance_queued_frame(&mut scenario.runtime);
-        entered_lab = scenario
-            .runtime
-            .simulation
-            .tag_dispatch_trace_for_test()
+        entered_lab = tag_dispatch_trace_for_test(&scenario.runtime.simulation.trigger_runtime)
             .iter()
             .any(|&(tag, event)| tag == lab_tag_index && event == 1);
         if entered_lab {

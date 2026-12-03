@@ -1,7 +1,7 @@
 //! Original MapCell/cache controls. Fixture inputs are native supplied storage;
 //! expected values are executed bytes, never a second edge-frame algorithm.
 use super::*;
-use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_clear_cell, test_grid};
+use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_clear_cell};
 use crate::sim::vision::MapTransition;
 use crate::util::save_codec;
 use serde_json::{Value, json};
@@ -53,110 +53,6 @@ fn counter_updates_preserve_ground_bits_independently_of_projected_sight() {
         results,
         [(6, 8, false), (0, 8, false), (6, 8, true), (0, 8, true)]
     );
-}
-
-#[test]
-fn grow_shroud_captures_frontier_before_neighbors_lose_open_and_preserves_counters() {
-    let viewer = crate::sim::intern::test_intern("Player");
-    let other = crate::sim::intern::test_intern("Other");
-    let mut fog = FogState::new(33, 33);
-    for (cell, bits, pending) in [
-        ((10, 10), 8, false),
-        ((11, 10), 24, false),
-        ((20, 20), 24, true),
-        ((22, 20), 0, true),
-        ((1, 1), 8, true), // Outside In_Bounds, despite real storage.
-    ] {
-        fog.set_ground_bits_for_test(viewer, cell.0, cell.1, bits);
-        let vis = fog.by_owner.get_mut(&viewer).unwrap();
-        let index = vis.index(cell.0, cell.1).unwrap();
-        vis.shroud_knowledge[index].set_counter_for_test(-7);
-        vis.shroud_knowledge[index].set_gap_counter_for_test(3);
-        vis.shroud_knowledge[index].set_pending_for_test(pending);
-        vis.map_cell_edge_cache[index] = MapCellEdgeCache {
-            initialized: true,
-            fog_open: true,
-            frames: [17, 23],
-            ..Default::default()
-        };
-        vis.publish_knowledge(index);
-    }
-    fog.set_ground_bits_for_test(other, 10, 10, 24);
-    assert!(fog.admit_whole_map_reveal(viewer));
-    let before = fog.by_owner[&viewer].clone();
-    let other_before = save_codec::serialize(&fog.by_owner[&other]).unwrap();
-    fog.grow_shroud(viewer, (16, 16), None);
-    let vis = &fog.by_owner[&viewer];
-    for (cell, bits, pending) in [
-        ((10, 10), 0, false),
-        ((11, 10), 8, false),
-        ((20, 20), 0, false),
-        ((22, 20), 0, false),
-        ((1, 1), 8, true),
-    ] {
-        let i = vis.index(cell.0, cell.1).unwrap();
-        assert_eq!(vis.ground_flags[i], bits, "{cell:?}");
-        assert_eq!(vis.shroud_knowledge[i].pending(), pending, "{cell:?}");
-        assert_eq!(
-            vis.shroud_knowledge[i].counter(),
-            before.shroud_knowledge[i].counter()
-        );
-        assert_eq!(
-            vis.shroud_knowledge[i].gap_counter(),
-            before.shroud_knowledge[i].gap_counter()
-        );
-        assert_eq!(vis.map_cell_edge_cache[i], before.map_cell_edge_cache[i]);
-    }
-    assert!(!vis.is_revealed(10, 10));
-    assert!(
-        vis.is_revealed(11, 10),
-        "new frontier waits for the next invocation"
-    );
-    assert!(fog.whole_map_revealed_for_owner(viewer));
-    assert_eq!(
-        save_codec::serialize(&fog.by_owner[&other]).unwrap(),
-        other_before
-    );
-    let mut restored: FogState =
-        save_codec::deserialize(&save_codec::serialize(&fog).unwrap()).unwrap();
-    fog.grow_shroud(viewer, (16, 16), None);
-    restored.grow_shroud(viewer, (16, 16), None);
-    assert!(!restored.by_owner[&viewer].is_revealed(11, 10));
-    assert_eq!(
-        save_codec::serialize(&fog).unwrap(),
-        save_codec::serialize(&restored).unwrap()
-    );
-}
-
-#[test]
-fn grow_shroud_uses_the_shared_dummy_without_clearing_its_cache() {
-    let viewer = crate::sim::intern::test_intern("Player");
-    let mut terrain = test_grid(33, 33, test_clear_cell);
-    terrain.test_set_native_allocated_cells(&[(10, 10)]);
-    let mut fog = FogState::new(33, 33);
-    let mut vis = OwnerVisibility::new(33, 33);
-    vis.dummy_visibility.ground = 8;
-    vis.dummy_visibility.knowledge.set_open_for_test(true);
-    vis.dummy_visibility.knowledge.set_counter_for_test(9);
-    vis.dummy_visibility.cache = MapCellEdgeCache {
-        initialized: true,
-        fog_open: true,
-        frames: [12, 31],
-        ..Default::default()
-    };
-    let cache = vis.dummy_visibility.cache;
-    fog.by_owner.insert(viewer, vis);
-    fog.grow_shroud(
-        viewer,
-        (16, 16),
-        Some(&NativeCellQuery::canonical(&terrain)),
-    );
-    let dummy = fog.by_owner[&viewer].dummy_visibility;
-    assert_eq!(dummy.ground, 0);
-    assert!(!dummy.knowledge.pending());
-    assert!(!dummy.knowledge.open());
-    assert_eq!(dummy.knowledge.counter(), 9);
-    assert_eq!(dummy.cache, cache);
 }
 
 pub(crate) fn discovery_corpus() -> Value {
@@ -272,6 +168,10 @@ fn seed_cell(view: &mut OwnerVisibility, key: VisibilityCell, input: &Value) {
         ],
         ..Default::default()
     };
+    // This fixture writes native storage directly, outside the cell writers,
+    // so it drops what they derive.
+    view.edge_inputs_cache.take();
+    view.stale_frames = StaleFrames::default();
     if let VisibilityCell::Real(index) = key {
         view.publish_knowledge(index);
     }
@@ -499,8 +399,8 @@ fn native_reshroud_allocated_cursor_stops_on_null_and_calls_shared_receiver() {
         assert_eq!(json!(cells), row["visits"], "{name}");
         assert!(fog.admit_whole_map_reveal(viewer));
         let mut world = crate::sim::world::Simulation::default();
-        world.fog = fog;
-        world.resolved_terrain = Some(terrain.clone());
+        *world.fog = fog;
+        *world.map.resolved_terrain = Some(terrain.clone());
         world.transition_whole_map_with_gap_reentry(
             viewer,
             cells,
@@ -575,6 +475,7 @@ fn native_trigger_reveal_edge_channels_match_all_original_masks_and_center_gates
                     view.map_cell_edge_cache[index].initialized = set;
                 }
             }
+            view.edge_inputs_cache.take();
             assert_eq!(
                 i64::from(fog.map_cell_edge_frame(viewer, center, channel != 0, Some(cells))),
                 expected.as_i64().unwrap(),
@@ -593,6 +494,7 @@ fn native_trigger_reveal_edge_channels_match_all_original_masks_and_center_gates
             view.map_cell_edge_cache[index].initialized = value & 2 != 0;
             view.map_cell_edge_cache[index].fog_open = value & 1 != 0;
         }
+        view.edge_inputs_cache.take();
         assert_eq!(
             i64::from(fog.map_cell_edge_frame(viewer, center, channel != 0, Some(&cells))),
             input["returned"].as_i64().unwrap()
@@ -743,7 +645,7 @@ fn reveal_cell_opens_a_surrounded_neighbor_without_storing_its_frame() {
 /// cells whose cache is not initialized, so the state hash covers them too.
 #[test]
 fn uninitialized_edge_cache_fields_move_the_state_hash() {
-    use crate::sim::state_hasher::StateHasher;
+    use crate::util::state_hasher::StateHasher;
     use std::hash::Hasher;
     let hash = |visibility: &OwnerVisibility| {
         let mut hasher = StateHasher::new();

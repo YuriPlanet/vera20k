@@ -1,6 +1,7 @@
 //! Establish retail Robot Tank support before measuring bridge movement.
 
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::powered_unit::has_powered_center;
 use crate::sim::runtime::SimRuntime;
 
 pub(super) fn prepare_powered_mover(
@@ -38,6 +39,7 @@ pub(super) fn prepare_powered_mover(
         );
         let owner = simulation.interner.get(owner_name).unwrap();
         let sites: Vec<_> = simulation
+            .map
             .resolved_terrain
             .as_ref()
             .expect("retail terrain")
@@ -53,9 +55,20 @@ pub(super) fn prepare_powered_mover(
                 .copied()
                 .find(|&(rx, ry)| {
                     crate::sim::build_site::can_place_building_at(
-                        simulation,
+                        simulation.playfield_bounds(),
+                        simulation.object_placement_scope_depth(),
+                        &simulation.substrate.occupancy,
+                        &simulation.substrate.raw_cell_occupation,
+                        &simulation.substrate.entities,
+                        &simulation.interner,
+                        &simulation.terrain_objects,
+                        &simulation.session,
+                        &simulation.debug_tools,
+                        &simulation.houses,
+                        simulation.map.resolved_terrain.as_ref(),
+                        simulation.map.overlay_grid.as_ref(),
                         rules,
-                        Some(&resources.overlay_registry),
+                        Some(resources.rules.overlay_registry()),
                         object,
                         (rx as i16, ry as i16),
                         Some(owner),
@@ -80,11 +93,11 @@ pub(super) fn prepare_powered_mover(
     for _ in 0..300 {
         scenario.tick();
         let sim = scenario.sim();
-        if sim.has_powered_center(owner)
+        if has_powered_center(&sim.houses, owner)
             && sim
                 .entities()
                 .get(center)
-                .is_some_and(|building| building.building_powered_center.is_counted())
+                .is_some_and(|building| building.building.building_powered_center.is_counted())
         {
             return;
         }

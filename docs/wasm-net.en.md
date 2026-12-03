@@ -1,10 +1,6 @@
----
-layout: default
-title: "WASM networking adaptation"
-lang: en
----
-
 # WASM networking adaptation
+
+[简体中文](wasm-net.md) | [English](wasm-net.en.md)
 
 `wasm-net` gives the browser build access to the existing online lobby and UDP relay. Default builds, desktop networking and single-player packages enabling only `wasm` retain their existing paths. The connection uses transparent WS/UDP conversion: the original lobby and relay servers, message formats, tickets, per-hop authentication, ACKs, reliable messaging and command-ordering protocols remain unchanged.
 

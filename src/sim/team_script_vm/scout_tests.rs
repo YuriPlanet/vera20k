@@ -1,22 +1,45 @@
 //! Script22 -> Map580BC0, using the process-current player's shroud.
 
 use super::*;
+use crate::rules::rule_policy::RulePolicy;
+use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::team_script_vm::packed_cell_tests::{frame, reload, scene};
+use crate::sim::team_script_vm::team_ai::team_target_coord;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::UninitContext;
+use crate::sim::world::initialize_scenario_sight;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::trigger_reveal_at_waypoint;
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes() {
     let Some((mut scene, team, member)) = scene("0=22,777", "E2", true, |scene| {
         let rules = &scene.runtime.resources.rules;
         // A real Action17 prior exposes the starting area on the player's
         // map, so scouting must select farther than ordinary Team Stray.
-        assert!(
-            scene
-                .runtime
-                .simulation
-                .trigger_reveal_at_waypoint(697, UninitContext::with_rules(rules))
-        );
+        assert!(trigger_reveal_at_waypoint(
+            scene.runtime.simulation.playfield_bounds(),
+            scene.runtime.simulation.playfield_size_height(),
+            scene.runtime.simulation.object_placement_scope_depth(),
+            &scene.runtime.simulation.substrate.occupancy,
+            &mut scene.runtime.simulation.substrate.entities,
+            &mut scene.runtime.simulation.substrate.discovery_follow_ups,
+            &scene.runtime.simulation.interner,
+            &scene.runtime.simulation.session,
+            &mut scene.runtime.simulation.fog,
+            &mut scene.runtime.simulation.houses,
+            &scene.runtime.simulation.map.path_grid,
+            scene.runtime.simulation.map.resolved_terrain.as_ref(),
+            &mut scene.runtime.simulation.dirty_cells,
+            &mut scene.runtime.simulation.power_states,
+            &scene.runtime.simulation.trigger_runtime,
+            697,
+            UninitContext::new(rules)
+        ));
     }) else {
         return;
     };
@@ -31,7 +54,14 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
         state.owner(),
         "native query uses PlayerPtr, not Team House"
     );
-    let point = sim.team_target_coord(target).unwrap();
+    let point = team_target_coord(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        target,
+    )
+    .unwrap();
     let cells = NativeCellQuery::canonical(sim.resolved_terrain().unwrap());
     assert!(crate::sim::vision::point_is_shrouded(
         &sim.fog, &cells, viewer, point
@@ -44,7 +74,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
     let rules = &scene.runtime.resources.rules;
     let sim = &mut scene.runtime.simulation;
     let before = sim.scenario_rng.logical_state();
-    sim.team_step_script(team, rules, None, FrameEffects::default());
+    sim.team_step_script(team, rules, None, &mut FrameEffects::default());
     assert_eq!(
         sim.team_script_vm.team(team).unwrap().mission_target,
         Some(target)
@@ -67,8 +97,15 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
     );
     assert!(sim.team_script_vm.team_for_member(member).is_none());
     assert!(
-        sim.object_distance_to(member, target.target_kind())
-            .unwrap()
+        object_distance_to(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            member,
+            target.target_kind()
+        )
+        .unwrap()
             <= scene.runtime.resources.rules.general.stray
     );
     let actor = sim.entities().get(member).unwrap();
@@ -77,6 +114,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw() {
     let Some((mut scene, team, member)) = scene("0=22,-1", "E2", false, |_| {}) else {
         return;
@@ -98,7 +136,7 @@ fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw()
         true,
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         sim.scenario_rng.logical_state(),
@@ -120,6 +158,33 @@ fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw()
             .lifecycle
             .object_alive()
     );
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn script_22_refuses_the_other_mode_even_with_offline_topology() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let Some((mut scene, team, _)) = scene("0=22,-1", "E2", false, |_| {}) else {
+        return;
+    };
+    let sim = &mut scene.runtime.simulation;
+    sim.session.set_game_mode(ScenarioGameMode::Other);
+    assert!(!sim.session.execution_topology().is_lockstep());
+    let before = sim.scenario_rng.logical_state();
+    sim.team_run_action(
+        team,
+        TeamScriptAction {
+            action_id: 22,
+            argument: -1,
+        },
+        true,
+        &scene.runtime.resources.rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    assert!(sim.team_script_vm.team(team).unwrap().refusal().is_some());
+    assert_eq!(sim.scenario_rng.logical_state(), before);
 }
 
 pub(super) fn campaign_scene(
@@ -155,36 +220,72 @@ pub(super) fn campaign_scene(
     // The production loader installs fixed ART and binds its action bank
     // before actors; the sequence binder resolves each type through that ART.
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-    );
-    let teams = TeamAiIniRegistry::load_retail(&assets, &map.ini, false).unwrap();
+    let teams =
+        TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_campaign()).unwrap();
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x580BC0);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
-        .initialize_campaign_startup(1, 1, None, 0, CampaignCarryOver::CLEARED)
+        .initialize_campaign_startup(1, 1, None, 0, CampaignCarryOver::CLEARED, None)
         .unwrap();
     bootstrap::initialize_map_roster_houses(&mut sim, &roster, &rules, Some(&map.ini));
     bootstrap::initialize_campaign_current_house(&mut sim.session, &mut sim.houses, &map.ini);
-    sim.install_team_ai_registry(&teams, &rules).unwrap();
-    sim.initialize_trigger_definitions(&map, &teams, None, None);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
     sim.session.install_waypoints(&map.waypoints);
     assert_eq!(sim.spawn_from_map(&map.entities, Some(&rules)), 1);
     // Full_Init's Fill registers unattached timed Tags after the map actors;
     // definitions alone do not put Event13 into Logic's update list.
-    sim.classify_map_triggers(&rules);
-    sim.initialize_scenario_sight(UninitContext::with_rules(&rules));
-    sim.initialize_fog_of_war(UninitContext::with_rules(&rules));
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
+    initialize_scenario_sight(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        UninitContext::new(&rules),
+    );
+    sim.initialize_fog_of_war(UninitContext::new(&rules));
     let member = sim.entities().values().next().unwrap().stable_id();
     let ty = sim.interner.get("SCOUT-TEAM").unwrap();
     sim.session.publish_started();
     let runtime = SimRuntime {
         simulation: sim,
-        resources: SimResources::new(rules),
+        resources: std::sync::Arc::new(SimResources::new(rules)),
     };
     Some((runtime, member, ty))
 }

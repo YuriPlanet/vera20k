@@ -6,6 +6,9 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::sim_state_access::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 
 fn output_arrival_fixture() -> (Simulation, RuleSet) {
     use crate::map::entities::EntityCategory;
@@ -20,7 +23,7 @@ fn output_arrival_fixture() -> (Simulation, RuleSet) {
     let mut sim = Simulation::with_seed(31);
     sim.fog.set_width_for_test(32);
     sim.fog.set_height_for_test(32);
-    sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
+    *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 0,
         off_fc: -100,
         off_100: -100,
@@ -55,7 +58,7 @@ fn output_arrival_fixture() -> (Simulation, RuleSet) {
                 message,
                 RadioPayload::default(),
                 &rules,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             RadioResponse::Roger
         );
@@ -75,18 +78,24 @@ fn infantry_arrival_runs_reciprocal_clearance_then_the_existing_foot_tail() {
     use crate::sim::radio;
 
     let (mut sim, rules) = output_arrival_fixture();
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.per_cell_process(
         1,
         PerCellReason::TurnComplete,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     assert!(radio::take_transmit_log().is_empty());
     assert_eq!(
-        sim.substrate.entities.get(1).unwrap().tether.partner(),
+        sim.substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .seldom
+            .tether
+            .partner(),
         Some(2)
     );
     assert!(!sim.substrate.entities.get(1).unwrap().in_playfield());
@@ -96,7 +105,7 @@ fn infantry_arrival_runs_reciprocal_clearance_then_the_existing_foot_tail() {
         PerCellReason::Arrival,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
 
@@ -116,8 +125,8 @@ fn infantry_arrival_runs_reciprocal_clearance_then_the_existing_foot_tail() {
     );
     for id in [1, 2] {
         let entity = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(entity.tether.partner(), None);
-        assert!(entity.radio_contacts.is_empty());
+        assert_eq!(entity.seldom.tether.partner(), None);
+        assert!(entity.seldom.radio_contacts.is_empty());
     }
     let infantry = sim.substrate.entities.get(1).unwrap();
     assert_eq!(
@@ -125,14 +134,17 @@ fn infantry_arrival_runs_reciprocal_clearance_then_the_existing_foot_tail() {
         Some(NavTargetRef::cell(15, 16))
     );
     assert!(infantry.in_playfield(), "the existing Foot tail still runs");
-    assert_eq!(sim.rng_state(), rng_before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng_before
+    );
 
     sim.per_cell_process(
         1,
         PerCellReason::Arrival,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     assert!(
@@ -156,7 +168,7 @@ fn an_untethered_infantry_arrival_preserves_its_contact_and_runs_the_foot_tail()
         RadioMessage::Untether,
         RadioPayload::default(),
         &rules,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     radio::take_transmit_log();
     sim.per_cell_process(
@@ -164,15 +176,15 @@ fn an_untethered_infantry_arrival_preserves_its_contact_and_runs_the_foot_tail()
         PerCellReason::Arrival,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
 
     assert!(radio::take_transmit_log().is_empty());
     for (id, partner) in [(1, 2), (2, 1)] {
         let entity = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(entity.tether.partner(), None);
-        assert_eq!(entity.radio_contacts.slot(0), Some(partner));
+        assert_eq!(entity.seldom.tether.partner(), None);
+        assert_eq!(entity.seldom.radio_contacts.slot(0), Some(partner));
     }
     assert!(sim.substrate.entities.get(1).unwrap().in_playfield());
 }
@@ -191,7 +203,7 @@ fn a_parachute_landing_in_its_own_cell_runs_the_foot_body() {
     let mut sim = Simulation::with_seed(0);
     sim.fog.set_width_for_test(32);
     sim.fog.set_height_for_test(32);
-    sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
+    *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 0,
         off_fc: -100,
         off_100: -100,
@@ -206,7 +218,7 @@ fn a_parachute_landing_in_its_own_cell_runs_the_foot_body() {
     entity.set_falling_down_for_test(true);
     entity.set_fall_rate_for_test(-3);
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(2);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
         super::super::RevealOutcome::Revealed { .. }
@@ -217,7 +229,7 @@ fn a_parachute_landing_in_its_own_cell_runs_the_foot_body() {
         .unwrap()
         .set_in_playfield(false);
 
-    sim.advance_live_object_turn(1, &rules, techno_ai::ObjectAiCtx::default())
+    sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
 
     let entity = sim.substrate.entities.get(1).unwrap();
@@ -255,7 +267,7 @@ fn a_jumpjet_touchdown_without_a_target_runs_the_class_null_setter() {
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     assert!(matches!(
@@ -306,7 +318,12 @@ fn a_jumpjet_touchdown_without_a_target_runs_the_class_null_setter() {
     let scenario_before = sim.scenario_rng.native_state_hex();
 
     let process = sim
-        .process_air_locomotor(id, &rules, None, crate::sim::world::FrameEffects::default())
+        .process_air_locomotor(
+            id,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
         .unwrap();
 
     assert!(process.per_cell_ran, "accepted touchdown ran PerCell");

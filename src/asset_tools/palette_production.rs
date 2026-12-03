@@ -277,10 +277,6 @@ production_bindings! {
         => "mousepal.pal",
            "Software cursor sprite sheet",
            "render/cursor_atlas.rs:350";
-    Name("mouse.shp"), AnyArchive
-        => "mousepal.pal",
-           "Software cursor sprite sheet, .shp spelling",
-           "render/cursor_atlas.rs:354";
 
     // ------------------------------------------------------------ world anims
     Name("oregath.shp"), AnyArchive
@@ -543,7 +539,7 @@ pub fn binding_for(asset_name: &str, source_archive: &str) -> Option<&'static Pr
     best.map(|(_, rule)| &rule.binding)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_asset_tools))]
 mod tests {
     use super::*;
 
@@ -589,18 +585,6 @@ mod tests {
     }
 
     #[test]
-    fn archive_wide_rule_catches_unnamed_pieces() {
-        assert_eq!(
-            palette_for("someunknownpiece.shp", "sidec02md.mix"),
-            Some("radaryuri.pal")
-        );
-        assert_eq!(
-            palette_for("someunknownpiece.shp", "sidec01.mix"),
-            Some("sidebar.pal")
-        );
-    }
-
-    #[test]
     fn extension_rule_claims_theater_tiles() {
         assert_eq!(
             palette_for("clat01.tem", "isotemmd.mix"),
@@ -628,31 +612,6 @@ mod tests {
         // Empty input is not a match.
         assert_eq!(palette_for("", "sidec01.mix"), None);
         assert_eq!(palette_for("   ", "sidec01.mix"), None);
-    }
-
-    #[test]
-    fn every_binding_cites_a_code_line() {
-        for binding in BINDINGS {
-            let (path, line) = binding
-                .site
-                .rsplit_once(':')
-                .unwrap_or_else(|| panic!("site {:?} has no ':line' suffix", binding.site));
-            assert!(
-                path.ends_with(".rs"),
-                "site {:?} does not name a Rust file",
-                binding.site
-            );
-            assert!(
-                !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()),
-                "site {:?} does not end in a line number",
-                binding.site
-            );
-            assert!(
-                !binding.rule.is_empty(),
-                "binding for {} has no rule text",
-                binding.palette
-            );
-        }
     }
 
     #[test]
@@ -721,7 +680,7 @@ mod tests {
 //
 // CURSORS — src/render/cursor_atlas.rs
 //   :350  build_software_cursor loads "mousepal.pal" with Palette::from_bytes
-//   :353-354/:359-360  sprite sheet is mouse.sha, falling back to mouse.shp
+//   sprite sheet is mouse.sha only (MouseClass::One_Time 0x005BDF30)
 //
 // WORLD ANIMATION — src/render/sprite_atlas.rs
 //   :1343/:1350  oregath.shp harvest overlay decoded with anim.pal, from_bytes

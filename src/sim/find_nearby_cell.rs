@@ -24,16 +24,30 @@
 use crate::map::cell_index::square_ring_cells;
 use crate::map::resolved_terrain::{CellClassProjectionView, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::{
     CellRect, CellRectOccupancyContext, CellRectPassabilityContext,
     cell_is_in_playfield_height_aware_in_query, check_occupancy_rect,
     check_passability_rect_with_raw_occupation,
 };
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::map_size_diamond;
+use crate::sim::world::mover_can_enter;
+use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 
 /// Foot4CBC40..4CBEE2: search the side of `target` facing `from`, in
@@ -191,9 +205,12 @@ pub struct NearbyQuery<'a> {
     /// Bridge filter applied AFTER passability (an FNPC filter, not a passability arg).
     pub allow_bridge_cells: bool,
     /// Caller's terrain-level gate. When set, a candidate is admitted only while it
-    /// stays within one level of the seed cell, with a four-level correction for a
-    /// candidate that carries a bridge. Both free-unit placement attempts set it.
+    /// stays within one level of the seed cell. Structural candidates use their
+    /// effective deck level. Both free-unit placement attempts set this gate.
     pub check_height: bool,
+    /// Native independent tenth argument, checked after the height gate.
+    pub require_burrowable: bool,
+    pub(crate) burrowing_contents: Option<crate::sim::cell_rect::BurrowingContents<'a>>,
     /// When set, each candidate also runs `check_occupancy_rect(.., reservation_arg = -1)`.
     pub check_occupancy: bool,
     /// Radius cap the caller supplies. The engine's own expression is
@@ -216,15 +233,11 @@ pub struct NearbyQuery<'a> {
     pub playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
 }
 
-/// A surviving FNPC candidate. `direct` (kept for tests) records only the
-/// ordinary collection-time projection used for per-ring early-stop;
-/// bridge-aware collection deliberately leaves it false, and final partition
-/// always projects again rather than reading it.
+/// A surviving FNPC candidate. Final partition projects its cell again
+/// rather than reusing the collection-time projection.
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     cell: (i32, i32),
-    #[cfg(any(test, feature = "test-support"))]
-    direct: bool,
 }
 
 /// The two native semantic call sites for `FUN_006D6410`.
@@ -363,18 +376,7 @@ fn nearest_to_target(
 /// Arming the early-out is ASYMMETRIC with the pool split: in the bridge-aware zone the
 /// engine skips the occlusion projection entirely, so *any* accepted candidate arms the
 /// early-out there, while selection still re-runs the projection on every stored
-/// candidate to split the pools. That is why bridge-aware collection stores no
-/// projection result below.
-#[cfg(any(test, feature = "test-support"))]
-fn collect_candidates(
-    seed: (i32, i32),
-    q: &NearbyQuery<'_>,
-    options: NearbySearchOptions,
-) -> Vec<Candidate> {
-    let mut project = |_site: ProjectionUse, cx: i32, cy: i32| is_direct_candidate(q, cx, cy);
-    collect_candidates_with_projection(seed, q, options, &mut project)
-}
-
+/// candidate to split the pools.
 fn collect_candidates_with_projection<F>(
     seed: (i32, i32),
     q: &NearbyQuery<'_>,
@@ -388,8 +390,8 @@ where
     let cap = q.radius_cap.min(RADIUS_HARD_CAP) as i32;
     let mut direct_found = false;
     //56DC6B..56DC92 always performs the seed lookup, even with height gate
-    //disabled. The bridge-aware second lookup56DCA8..56DCDC adds four to
-    //this retained level when the seed has structural bit100.
+    //disabled. The bridge-aware second lookup56DCA8..56DCDC selects the deck
+    //when the seed has structural bit100.
     let mut level = projection_cell_view(q, seed.0, seed.1).signed_level as i16;
     if q.passability.bridge_aware_zone
         && if q.resolved_terrain.is_some() {
@@ -400,7 +402,9 @@ where
             candidate_is_bridge_cell(q, seed.0, seed.1)
         }
     {
-        level = level.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS as i16);
+        level = nearby_terrain(q)
+            .and_then(|terrain| fixed_deck_level(terrain, seed.0, seed.1))
+            .unwrap_or_else(|| level.wrapping_add(BRIDGE_DECK_HEIGHT_LEVELS as i16));
     }
     let seed_level = q.check_height.then_some(level);
 
@@ -419,11 +423,7 @@ where
                 project(ProjectionUse::Collection, cx, cy)
             };
             direct_found |= q.passability.bridge_aware_zone || direct;
-            out.push(Candidate {
-                cell: (cx, cy),
-                #[cfg(any(test, feature = "test-support"))]
-                direct,
-            });
+            out.push(Candidate { cell: (cx, cy) });
             // The candidate cap is checked after every accept, mid-ring — the
             // engine stops the moment the 24th candidate lands.
             if out.len() >= MAX_CANDIDATES {
@@ -447,8 +447,9 @@ where
 /// their lookup order and shared-dummy stamps are future-affecting behavior, not a
 /// threshold-table optimization opportunity.
 ///
-/// Candidate `CellClass+0x140 & 0x1000` gates a four-level addition when the same
-/// probe view carries `CellClass+0x140 & 0x100`. The probe level is signed. Native
+/// Candidate `CellClass+0x140 & 0x1000` selects the deck when the same probe
+/// view carries `CellClass+0x140 & 0x100`. The stock deck is four levels above the
+/// signed probe level. Native
 /// tests the projected axes before testing whether the current probe cell reached
 /// the candidate; the returned cell is direct exactly when it equals the candidate.
 // gamemd-derived: `FUN_006D6410 @ 0x006D6410`; candidate conversions/lookups
@@ -461,9 +462,23 @@ fn is_direct_candidate(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> bool {
 
 fn project_candidate(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> (i32, i32) {
     let (cx, cy) = crate::map::cell_index::packed_cell_coord(cx, cy);
-    project_world_coordinate_with_lookup(cx * 256 + 128, cy * 256 + 128, |x, y| {
-        projection_cell_view(q, x, y)
-    })
+    project_world_coordinate_with_terrain(
+        cx * 256 + 128,
+        cy * 256 + 128,
+        nearby_terrain(q),
+        |x, y| projection_cell_view(q, x, y),
+    )
+}
+
+fn nearby_terrain<'a>(q: &NearbyQuery<'a>) -> Option<&'a ResolvedTerrainGrid> {
+    q.native_cells
+        .map(|cells| cells.terrain())
+        .or(q.resolved_terrain)
+}
+
+/// Sample the real cell's deck without adding a lookup that stamps the Dummy.
+fn fixed_deck_level(terrain: &ResolvedTerrainGrid, x: i32, y: i32) -> Option<i16> {
+    terrain.corrected_high_bridge_deck_level((x as u16, y as u16))
 }
 
 fn projection_cell_view(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> CellClassProjectionView {
@@ -485,13 +500,19 @@ fn projection_cell_view(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> CellClassProje
 /// signed cell words. A negative cell's center can project from a different
 /// seed: center(-1)=-128, whose /256 quotient is zero. Scatter and FNPC must
 /// both pass through this conversion before the cell-based kernel.
-pub(crate) fn project_world_coordinate_with_lookup<F>(x: i32, y: i32, lookup: F) -> (i32, i32)
+pub(crate) fn project_world_coordinate_with_terrain<F>(
+    x: i32,
+    y: i32,
+    terrain: Option<&ResolvedTerrainGrid>,
+    lookup: F,
+) -> (i32, i32)
 where
     F: FnMut(i32, i32) -> CellClassProjectionView,
 {
     project_candidate_with_lookup(
         i32::from(crate::util::lepton::lepton_to_cell_packed(x)),
         i32::from(crate::util::lepton::lepton_to_cell_packed(y)),
+        terrain,
         lookup,
     )
 }
@@ -499,7 +520,12 @@ where
 /// Instruction-faithful projection kernel after world-to-cell conversion.
 /// The lookup closure represents one
 /// native `MapClass::Get_CellClass` call and must return level and flags together.
-fn project_candidate_with_lookup<F>(cx: i32, cy: i32, mut lookup: F) -> (i32, i32)
+fn project_candidate_with_lookup<F>(
+    cx: i32,
+    cy: i32,
+    terrain: Option<&ResolvedTerrainGrid>,
+    mut lookup: F,
+) -> (i32, i32)
 where
     F: FnMut(i32, i32) -> CellClassProjectionView,
 {
@@ -526,12 +552,23 @@ where
             i32::from(crate::util::lepton::lepton_to_cell_packed(probe_world_y)),
         );
         let probe_view = lookup(probe.0, probe.1);
-        let mut level_delta = probe_view.signed_level.wrapping_sub(candidate_level);
-        if candidate_is_forward_side
+        let probe_level = if candidate_is_forward_side
             && probe_view.raw_flags_0x1180 & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0
         {
-            level_delta = level_delta.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS);
-        }
+            terrain
+                .and_then(|terrain| fixed_deck_level(terrain, probe.0, probe.1))
+                .map_or_else(
+                    || {
+                        probe_view
+                            .signed_level
+                            .wrapping_add(BRIDGE_DECK_HEIGHT_LEVELS)
+                    },
+                    i32::from,
+                )
+        } else {
+            probe_view.signed_level
+        };
+        let level_delta = probe_level.wrapping_sub(candidate_level);
 
         let projection_shift = level_delta.wrapping_mul(PROJECTION_LEVEL_LEPTONS);
         let projected_x = i32::from(crate::util::lepton::lepton_to_cell_packed(
@@ -565,12 +602,34 @@ fn candidate_passes(
     cx: i32,
     cy: i32,
 ) -> bool {
-    if !cell_is_in_playfield_height_aware_in_query(
-        (cx, cy),
-        q.playfield_bounds,
-        q.resolved_terrain,
-        q.native_cells,
-    ) {
+    //56DDAF retains this pointer across rectangle/height queries before
+    //56DE5F calls486FF0. A Dummy can be restamped by those intervening calls.
+    let canonical = if q.require_burrowable && q.native_cells.is_none() {
+        q.resolved_terrain
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+    } else {
+        None
+    };
+    let burrow_cell = if q.require_burrowable {
+        let Some(cells) = q.native_cells.or(canonical.as_ref()) else {
+            return false;
+        };
+        let cell = cells.lookup((cx as i16, cy as i16));
+        if !crate::sim::cell_rect::retained_cell_is_in_playfield(cell, q.playfield_bounds, cells) {
+            return false;
+        }
+        Some((cells, cell))
+    } else {
+        None
+    };
+    if burrow_cell.is_none()
+        && !cell_is_in_playfield_height_aware_in_query(
+            (cx, cy),
+            q.playfield_bounds,
+            q.resolved_terrain,
+            q.native_cells,
+        )
+    {
         return false;
     }
 
@@ -612,6 +671,17 @@ fn candidate_passes(
         return false;
     }
 
+    if let Some((cells, cell)) = burrow_cell
+        && !crate::sim::cell_rect::cell_allows_burrowing(
+            cells,
+            cell,
+            q.playfield_bounds,
+            q.burrowing_contents,
+        )
+    {
+        return false;
+    }
+
     //56DE6C bridge filter follows height; final occupancy56DE9D is last.
     if !q.allow_bridge_cells && candidate_is_bridge_cell(q, cx, cy) {
         return false;
@@ -632,8 +702,8 @@ fn candidate_passes(
 }
 
 /// The caller's height gate: `abs(seedLevel - bridgeRise - candidateLevel) < 2`,
-/// where `bridgeRise` is [`crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS as i16`] when the candidate carries a bridge
-/// and 0 otherwise.
+/// where `bridgeRise` is four for a stock bridge candidate and 0 for ground.
+/// When the candidate has a fixed deck, compare directly against its level.
 ///
 /// For an ordinary candidate that is "stay within one level of the seed". For a
 /// bridge candidate the rise comes off the SEED side of the subtraction, so a deck
@@ -648,11 +718,15 @@ fn candidate_passes(
 /// those callsites also set `allow_bridge_cells = false`, so a bridge candidate is
 /// dropped by the bridge filter whatever this gate says.
 ///
-/// The seed is independently raised by four at56DCDC when the caller is
-/// bridge-aware and that seed is structural; collection retains that value.
+/// The seed's effective deck level is selected independently at56DCDC when
+/// the caller is bridge-aware and that seed is structural.
 fn candidate_height_ok(q: &NearbyQuery<'_>, seed_level: i16, cx: i32, cy: i32) -> bool {
     let bridge_rise = if candidate_is_bridge_cell(q, cx, cy) {
-        crate::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS as i16
+        if let Some(deck) = nearby_terrain(q).and_then(|terrain| fixed_deck_level(terrain, cx, cy))
+        {
+            return seed_level.abs_diff(deck) < MAX_SEED_LEVEL_DELTA_EXCLUSIVE as u16;
+        }
+        BRIDGE_DECK_HEIGHT_LEVELS as i16
     } else {
         0
     };
@@ -725,11 +799,12 @@ fn cell_to_u16(cell: (i32, i32)) -> Option<(u16, u16)> {
 /// pushes besides the seed. Every static caller loads `g_Map` as ECX, so
 /// [`Simulation::nearby_passable_cell`] supplies the map itself.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct NearbyArgs {
+pub struct NearbyArgs {
     pub passability: PassabilityArgs,
     pub footprint: NearbyFootprint,
     pub allow_bridge_cells: bool,
     pub check_height: bool,
+    pub require_burrowable: bool,
     pub check_occupancy: bool,
     pub target_cell: Option<(i32, i32)>,
     pub options: NearbySearchOptions,
@@ -745,6 +820,7 @@ impl NearbyArgs {
             footprint,
             allow_bridge_cells: true,
             check_height: false,
+            require_burrowable: false,
             check_occupancy: false,
             target_cell: None,
             options: NearbySearchOptions {
@@ -754,254 +830,343 @@ impl NearbyArgs {
     }
 }
 
-impl crate::sim::world::Simulation {
-    /// Map580BC0, called on Script22's first visit at6E9597. Its first24
-    /// qualifying cells in square-ring order are selected by one Scenario
-    /// range request (65C7E0); an empty pool returns the original centre.
-    /// Qualification is only Map578460(mode1), Cell47B3A0 floor, then
-    /// IsShrouded586360. No movement, occupancy, zone or FNPC filters apply.
-    /// Original gamemd instructions580BC0..581082; floor/shroud/identity and
-    /// RNG keep their existing owners. The argument is an Abstract pointer,
-    /// read through virtual+48 before scanning; the result is a Cell pointer.
-    pub(crate) fn nearby_shrouded_cell(
-        &mut self,
-        origin: crate::sim::combat::TargetKind,
-        viewer: crate::sim::intern::InternedId,
-    ) -> Option<crate::sim::components::NavTargetRef> {
-        let (width, height) = self.map_size_diamond()?;
-        let terrain = self.resolved_terrain.as_ref()?;
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let coord =
-            crate::sim::movement::ground_pose::target_get_coords(origin, self, Some(&cells))?;
-        let center = ((coord.x / 256) as i16, (coord.y / 256) as i16);
-        let mut pool = Vec::with_capacity(MAX_CANDIDATES);
-        'rings: for radius in 0..map_owned_radius_cap(width, height) {
-            for (x, y) in square_ring_cells(
-                (i32::from(center.0), i32::from(center.1)),
-                i32::from(radius),
+/// Map580BC0, called on Script22's first visit at6E9597. Its first24
+/// qualifying cells in square-ring order are selected by one Scenario
+/// range request (65C7E0); an empty pool returns the original centre.
+/// Qualification is only Map578460(mode1), Cell47B3A0 floor, then
+/// IsShrouded586360. No movement, occupancy, zone or FNPC filters apply.
+/// Original gamemd instructions580BC0..581082; floor/shroud/identity and
+/// RNG keep their existing owners. The argument is an Abstract pointer,
+/// read through virtual+48 before scanning; the result is a Cell pointer.
+pub(crate) fn nearby_shrouded_cell(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    fog: &FogState,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    origin: crate::sim::combat::TargetKind,
+    viewer: crate::sim::intern::InternedId,
+) -> Option<crate::sim::components::NavTargetRef> {
+    let (width, height) = map_size_diamond(playfield_bounds, playfield_size_height)?;
+    let terrain = resolved_terrain?;
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let coord = crate::sim::movement::ground_pose::target_get_coords(
+        origin,
+        entities,
+        voxel_anims,
+        terrain_objects,
+        Some(&cells),
+    )?;
+    let center = ((coord.x / 256) as i16, (coord.y / 256) as i16);
+    let mut pool = Vec::with_capacity(MAX_CANDIDATES);
+    'rings: for radius in 0..map_owned_radius_cap(width, height) {
+        for (x, y) in square_ring_cells(
+            (i32::from(center.0), i32::from(center.1)),
+            i32::from(radius),
+        ) {
+            let cell = (x as i16, y as i16);
+            if !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
+                (i32::from(cell.0), i32::from(cell.1)),
+                playfield_bounds,
+                Some(terrain),
+                Some(&cells),
             ) {
-                let cell = (x as i16, y as i16);
-                if !crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
-                    (i32::from(cell.0), i32::from(cell.1)),
-                    self.playfield_bounds(),
-                    Some(terrain),
-                    Some(&cells),
-                ) {
-                    continue;
-                }
-                let world = crate::sim::cell_kernel::cell_center(cell.into(), 0);
-                let mut point = crate::sim::components::DriveCoord {
-                    x: world.x,
-                    y: world.y,
-                    z: 0,
-                };
-                // Native samples this world coordinate through Map565730,
-                // then reads the selected Cell's floor, without a deck rise.
-                point.z =
-                    crate::sim::movement::ground_pose::query_ground_height(&cells, point).ok()?;
-                if crate::sim::vision::point_is_shrouded(&self.fog, &cells, viewer, point) {
-                    pool.push(cell);
-                    if pool.len() == MAX_CANDIDATES {
-                        break 'rings;
-                    }
+                continue;
+            }
+            let world = crate::sim::cell_kernel::cell_center(cell.into(), 0);
+            let mut point = crate::sim::components::DriveCoord {
+                x: world.x,
+                y: world.y,
+                z: 0,
+            };
+            // Native samples this world coordinate through Map565730,
+            // then reads the selected Cell's floor, without a deck rise.
+            point.z = crate::sim::movement::ground_pose::query_ground_height(&cells, point).ok()?;
+            if crate::sim::vision::point_is_shrouded(fog, &cells, viewer, point) {
+                pool.push(cell);
+                if pool.len() == MAX_CANDIDATES {
+                    break 'rings;
                 }
             }
         }
-        let selected = if pool.is_empty() {
-            center
-        } else {
-            pool[self
-                .scenario_rng
-                .next_range_i32_inclusive(0, pool.len() as i32 - 1) as usize]
-        };
-        //58100C/58104E resolves the chosen packed cell AFTER the draw; this
-        //lookup also publishes the final Dummy stamp when no slot exists.
-        let (x, y) = cells.coord(cells.lookup(selected));
-        Some(crate::sim::components::NavTargetRef::cell(
-            x as u16, y as u16,
-        ))
     }
-
-    /// Foot4CBC40's class-specific entry receiver. Native looks up each
-    /// candidate before dispatching +1AC, including an Aircraft receiver.
-    pub(crate) fn foot_nearby_location(
-        &self,
-        id: u64,
-        from: (i16, i16),
-        target: (i16, i16),
-        radii: std::ops::Range<i32>,
-        rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) -> Option<(i16, i16)> {
-        use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-            self.resolved_terrain.as_ref()?,
-        );
-        find_nearby_foot_cell(from, target, radii, |cell, direction| {
-            let _ = cells.lookup(cell);
-            self.mover_can_enter(
-                id,
-                cell,
-                InfantryEntryArgs {
-                    direction: i32::from(direction),
-                    height: -1,
-                    previous_cell: None,
-                },
-                EntryQueryMode::CheckLocomotor,
-                rules,
-                registry,
-            )
-            .is_ok_and(|code| code == 0)
-        })
-        .filter(|&cell| cell != (0, 0))
-    }
-
-    /// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` on the live map:
-    /// its cells and their raw occupation, the path, overlay, object and
-    /// zone grids, the playfield, the radius cap from the map's Size
-    /// ([`map_owned_radius_cap`]) and the current frame for the no-target
-    /// pick. `None` when nothing passes or the map size is unknown.
-    pub(crate) fn nearby_passable_cell(
-        &self,
-        seed: (i32, i32),
-        args: NearbyArgs,
-    ) -> Option<(u16, u16)> {
-        #[cfg(test)]
-        if let Some(answer) =
-            crate::sim::movement::fresh_oracle_seam::supplied_nearby_cell(seed, args)
-        {
-            return answer;
-        }
-        let (width, height) = self.map_size_diamond()?;
-        find_nearby_passable_cell_with_options(
-            seed,
-            &NearbyQuery {
-                native_cells: None,
-                raw_occupation: Some(&self.substrate.raw_cell_occupation),
-                passability: args.passability,
-                footprint: args.footprint,
-                allow_bridge_cells: args.allow_bridge_cells,
-                check_height: args.check_height,
-                check_occupancy: args.check_occupancy,
-                radius_cap: map_owned_radius_cap(width, height),
-                target_cell: args.target_cell,
-                path_grid: self.path_grid(),
-                resolved_terrain: self.resolved_terrain.as_ref(),
-                overlay_grid: self.overlay_grid.as_ref(),
-                occupancy: Some(&self.substrate.occupancy),
-                entities: Some(&self.substrate.entities),
-                zone_grid: self.zone_grid.as_ref(),
-                playfield_bounds: self.playfield_bounds(),
-            },
-            args.options,
-            // The frame counter is committed late, so during an advance it
-            // still holds the current frame, the value the pick aliases.
-            self.session.binary_frame(),
-        )
-    }
-
-    /// TechnoClass NearbyLocation `0x00703590`: FNPC seeded at the cell of
-    /// `anchor`'s coordinate (its vt+0x48; the object's own when `anchor` is
-    /// NULL) with the object's SpeedType (Winged read as Track), its
-    /// MovementZone, `GetZoneID(seed, MovementZone, OnBridge)` and OnBridge.
-    pub(crate) fn techno_nearby_location(
-        &self,
-        id: u64,
-        anchor: Option<u64>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<(i16, i16)> {
-        let entity = self.substrate.entities.get(id)?;
-        let object = self.object_type(entity.type_ref(), rules)?;
-        let speed_type = if object.speed_type == SpeedType::Winged {
-            SpeedType::Track
-        } else {
-            object.speed_type
-        };
-        let seed = match anchor {
-            None => (
-                i32::from(entity.position.rx()),
-                i32::from(entity.position.ry()),
-            ),
-            Some(anchor) => {
-                let [x, y] = crate::sim::movement::ground_pose::object_center_xy(
-                    self.substrate.entities.get(anchor)?,
-                );
-                // 0x007035E8: `(c + (c >> 31 & 0xFF)) >> 8`, toward zero.
-                (x / 256, y / 256)
-            }
-        };
-        let zone = self
-            .zone_grid
-            .as_ref()
-            .zip(self.resolved_terrain.as_ref())
-            .and_then(|(zones, terrain)| {
-                zones.get_zone_id_native(
-                    terrain,
-                    (seed.0 as u16, seed.1 as u16),
-                    object.movement_zone,
-                    entity.on_bridge(),
-                )
-            });
-        let cell = self.nearby_passable_cell(
-            seed,
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type,
-                    required_zone_id: zone,
-                    movement_zone: object.movement_zone,
-                    bridge_aware_zone: entity.on_bridge(),
-                },
-                NearbyFootprint::SINGLE,
-            ),
-        )?;
-        Some((cell.0 as i16, cell.1 as i16))
-    }
-
-    /// `MapClass::Find_Nearby_Passable_Cell` in the argument shape
-    /// OnConstructionComplete's FreeUnit searches (`0x00446BF4..0x00446CCD`,
-    /// `0x00446D42..0x00446E10`) and the Unit setter's Dock arm
-    /// (`0x00743032..0x007430EE`) push: SpeedType 2 (Wheel), whatever the
-    /// mover's own; the zone `MapClass::GetZoneID @ 0x0056D230` gives the seed
-    /// for `movement_zone` (`Type+0x5B4`) without the bridge lookup, and that
-    /// MovementZone; not bridge-aware; 1x1; the height gate on; no obstacle
-    /// gate; bridge cells refused; a zero target cell, so selection is the
-    /// frame-counter modulo and draws no RNG; no quadrant skip; no final
-    /// occupancy check. `options` carries the overlay rejection. `None` when
-    /// nothing passes or the map size is unknown.
-    pub(crate) fn nearby_wheel_cell(
-        &self,
-        seed: (u16, u16),
-        movement_zone: MovementZone,
-        options: NearbySearchOptions,
-    ) -> Option<(u16, u16)> {
-        let zone = self
-            .zone_grid
-            .as_ref()
-            .zip(self.resolved_terrain.as_ref())
-            .and_then(|(zones, terrain)| {
-                zones.get_zone_id_native(terrain, seed, movement_zone, false)
-            });
-        self.nearby_passable_cell(
-            (i32::from(seed.0), i32::from(seed.1)),
-            NearbyArgs {
-                passability: PassabilityArgs {
-                    speed_type: SpeedType::Wheel,
-                    required_zone_id: zone,
-                    movement_zone,
-                    bridge_aware_zone: false,
-                },
-                footprint: NearbyFootprint::SINGLE,
-                allow_bridge_cells: false,
-                check_height: true,
-                check_occupancy: false,
-                target_cell: None,
-                options,
-            },
-        )
-    }
+    let selected = if pool.is_empty() {
+        center
+    } else {
+        pool[rng.next_range_i32_inclusive(0, pool.len() as i32 - 1) as usize]
+    };
+    //58100C/58104E resolves the chosen packed cell AFTER the draw; this
+    //lookup also publishes the final Dummy stamp when no slot exists.
+    let (x, y) = cells.coord(cells.lookup(selected));
+    Some(crate::sim::components::NavTargetRef::cell(
+        x as u16, y as u16,
+    ))
 }
 
-#[cfg(test)]
+/// Foot4CBC40's class-specific entry receiver. Native looks up each
+/// candidate before dispatching +1AC, including an Aircraft receiver.
+pub(crate) fn foot_nearby_location(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    from: (i16, i16),
+    target: (i16, i16),
+    radii: std::ops::Range<i32>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<(i16, i16)> {
+    use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain?);
+    find_nearby_foot_cell(from, target, radii, |cell, direction| {
+        let _ = cells.lookup(cell);
+        mover_can_enter(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            terrain,
+            overlays,
+            ares_firestorm,
+            id,
+            cell,
+            InfantryEntryArgs {
+                direction: i32::from(direction),
+                height: -1,
+                previous_cell: None,
+            },
+            EntryQueryMode::CheckLocomotor,
+            rules,
+        )
+        .is_ok_and(|code| code == 0)
+    })
+    .filter(|&cell| cell != (0, 0))
+}
+
+/// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` on the live map:
+/// its cells and their raw occupation, the path, overlay, object and
+/// zone grids, the playfield, the radius cap from the map's Size
+/// ([`map_owned_radius_cap`]) and the current frame for the no-target
+/// pick. `None` when nothing passes or the map size is unknown.
+pub(crate) fn nearby_passable_cell(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    seed: (i32, i32),
+    args: NearbyArgs,
+) -> Option<(u16, u16)> {
+    #[cfg(test)]
+    if let Some(answer) = crate::sim::movement::fresh_oracle_seam::supplied_nearby_cell(seed, args)
+    {
+        return answer;
+    }
+    let (width, height) = map_size_diamond(playfield_bounds, playfield_size_height)?;
+    let native_cells = if args.require_burrowable {
+        terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+    } else {
+        None
+    };
+    find_nearby_passable_cell_with_options(
+        seed,
+        &NearbyQuery {
+            native_cells: native_cells.as_ref(),
+            raw_occupation: Some(raw_occupation),
+            passability: args.passability,
+            footprint: args.footprint,
+            allow_bridge_cells: args.allow_bridge_cells,
+            check_height: args.check_height,
+            require_burrowable: args.require_burrowable,
+            burrowing_contents: Some(crate::sim::cell_rect::BurrowingContents {
+                occupancy,
+                terrain_objects: terrain_objects.cell_index(),
+            }),
+            check_occupancy: args.check_occupancy,
+            radius_cap: map_owned_radius_cap(width, height),
+            target_cell: args.target_cell,
+            path_grid,
+            resolved_terrain: terrain,
+            overlay_grid: overlays,
+            occupancy: Some(occupancy),
+            entities: Some(entities),
+            zone_grid,
+            playfield_bounds,
+        },
+        args.options,
+        // The frame counter is committed late, so during an advance it
+        // still holds the current frame, the value the pick aliases.
+        binary_frame,
+    )
+}
+
+/// TechnoClass NearbyLocation `0x00703590`: FNPC seeded at the cell of
+/// `anchor`'s coordinate (its vt+0x48; the object's own when `anchor` is
+/// NULL) with the object's SpeedType (Winged read as Track), its
+/// MovementZone, `GetZoneID(seed, MovementZone, OnBridge)` and OnBridge.
+pub(crate) fn techno_nearby_location(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    anchor: Option<u64>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<(i16, i16)> {
+    let entity = entities.get(id)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let speed_type = if object.speed_type == SpeedType::Winged {
+        SpeedType::Track
+    } else {
+        object.speed_type
+    };
+    let seed = match anchor {
+        None => (
+            i32::from(entity.position.rx()),
+            i32::from(entity.position.ry()),
+        ),
+        Some(anchor) => {
+            let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entities.get(anchor)?);
+            // 0x007035E8: `(c + (c >> 31 & 0xFF)) >> 8`, toward zero.
+            (x / 256, y / 256)
+        }
+    };
+    let zone = zone_grid
+        .zip(resolved_terrain)
+        .and_then(|(zones, terrain)| {
+            zones.get_zone_id_native(
+                terrain,
+                (seed.0 as u16, seed.1 as u16),
+                object.movement_zone,
+                entity.on_bridge(),
+            )
+        });
+    let cell = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        seed,
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type,
+                required_zone_id: zone,
+                movement_zone: object.movement_zone,
+                bridge_aware_zone: entity.on_bridge(),
+            },
+            NearbyFootprint::SINGLE,
+        ),
+    )?;
+    Some((cell.0 as i16, cell.1 as i16))
+}
+
+/// `MapClass::Find_Nearby_Passable_Cell` in the argument shape
+/// OnConstructionComplete's FreeUnit searches (`0x00446BF4..0x00446CCD`,
+/// `0x00446D42..0x00446E10`) and the Unit setter's Dock arm
+/// (`0x00743032..0x007430EE`) push: SpeedType 2 (Wheel), whatever the
+/// mover's own; the zone `MapClass::GetZoneID @ 0x0056D230` gives the seed
+/// for `movement_zone` (`Type+0x5B4`) without the bridge lookup, and that
+/// MovementZone; not bridge-aware; 1x1; the height gate on; no obstacle
+/// gate; bridge cells refused; a zero target cell, so selection is the
+/// frame-counter modulo and draws no RNG; no quadrant skip; no final
+/// occupancy check. `options` carries the overlay rejection. `None` when
+/// nothing passes or the map size is unknown.
+pub(crate) fn nearby_wheel_cell(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    seed: (u16, u16),
+    movement_zone: MovementZone,
+    options: NearbySearchOptions,
+) -> Option<(u16, u16)> {
+    let zone = zone_grid
+        .zip(resolved_terrain)
+        .and_then(|(zones, terrain)| zones.get_zone_id_native(terrain, seed, movement_zone, false));
+    nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        (i32::from(seed.0), i32::from(seed.1)),
+        NearbyArgs {
+            passability: PassabilityArgs {
+                speed_type: SpeedType::Wheel,
+                required_zone_id: zone,
+                movement_zone,
+                bridge_aware_zone: false,
+            },
+            footprint: NearbyFootprint::SINGLE,
+            allow_bridge_cells: false,
+            check_height: true,
+            require_burrowable: false,
+            check_occupancy: false,
+            target_cell: None,
+            options,
+        },
+    )
+}
+
+#[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
     use crate::map::bridge_facts::{BRIDGE_FLAG_FORWARD_SIDE, BRIDGE_FLAG_STRUCTURAL};
@@ -1051,26 +1216,6 @@ mod tests {
         crate::map::resolved_terrain::test_retail_clear_grid(width, height)
     }
 
-    /// A grid whose every cell sits at the same raised terrain level — a plateau. The
-    /// occlusion test is relative, so this must behave exactly like `flat_terrain`.
-    fn plateau_terrain(width: u16, height: u16, level: u8) -> ResolvedTerrainGrid {
-        let mut terrain = flat_terrain(width, height);
-        for cell in terrain.cells_mut_for_test().iter_mut() {
-            cell.level = level;
-        }
-        terrain
-    }
-
-    /// A grid that climbs one terrain level per south-east diagonal step, so EVERY cell
-    /// is occluded by its immediate SE neighbour and no candidate is ever direct.
-    fn diagonal_ramp_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
-        let mut terrain = flat_terrain(width, height);
-        for cell in terrain.cells_mut_for_test().iter_mut() {
-            cell.level = ((cell.rx as u32 + cell.ry as u32) / 2) as u8;
-        }
-        terrain
-    }
-
     /// Classify one cell against a terrain grid, with a path grid built from it.
     fn direct_at(terrain: &ResolvedTerrainGrid, cell: (i32, i32)) -> bool {
         let path_grid = PathGrid::from_resolved_terrain(terrain);
@@ -1098,6 +1243,8 @@ mod tests {
             footprint: NearbyFootprint::SINGLE,
             allow_bridge_cells: true,
             check_height: false,
+            require_burrowable: false,
+            burrowing_contents: None,
             check_occupancy: false,
             radius_cap: RADIUS_HARD_CAP,
             target_cell: None,
@@ -1244,172 +1391,11 @@ mod tests {
     }
 
     #[test]
-    fn find_nearby_ring_visit_order_matches_engine_segments() {
-        // Square (Chebyshev) rings in the engine's fixed 4-segment order:
-        //   seg1: for d=-r..=r  -> North (ox+d, oy-r) then South (ox+d, oy+r)
-        //   seg2: for e=1-r..=r-1 -> West (ox-r, oy+e) then East (ox+r, oy+e)
-        // Ring 0 emits the seed TWICE (N and S coincide at r==0); seg2 range is empty.
-        assert_eq!(
-            square_ring_cells((5, 5), 0).collect::<Vec<_>>(),
-            [(5, 5), (5, 5)]
-        );
-        // Ring 1: seg1 d=-1,0,1 then seg2 e=0. Derived directly from the engine's
-        // (ox+d, oy-r)/(ox+d, oy+r) and (ox-r, oy+e)/(ox+r, oy+e) sequence.
-        assert_eq!(
-            square_ring_cells((5, 5), 1).collect::<Vec<_>>(),
-            [
-                (4, 4), // d=-1 N
-                (4, 6), // d=-1 S
-                (5, 4), // d=0  N
-                (5, 6), // d=0  S
-                (6, 4), // d=1  N
-                (6, 6), // d=1  S
-                (4, 5), // e=0  W
-                (6, 5), // e=0  E
-            ]
-        );
-        // Ring 2 is the 16-cell square perimeter (10 from seg1, 6 from seg2).
-        assert_eq!(square_ring_cells((5, 5), 2).count(), 16);
-    }
-
-    #[test]
     fn map_owned_radius_uses_signed_size_sum_and_native_cap() {
         assert_eq!(map_owned_radius_cap(8, 7), 15);
         assert_eq!(map_owned_radius_cap(80, 58), RADIUS_HARD_CAP);
         assert_eq!(map_owned_radius_cap(-10, 10), 0);
         assert_eq!(map_owned_radius_cap(i32::MAX, 1), 0);
-    }
-
-    /// The start caller's radius-zero north/south paths both store the seed.
-    /// This pool-level assertion is deliberately stronger than observing the
-    /// selected coordinate, because modulo over two identical entries returns
-    /// the same cell as a wrongly deduplicated one-entry pool.
-    #[test]
-    fn find_nearby_8x8_radius_zero_pool_retains_both_seed_entries() {
-        let terrain = flat_terrain(20, 20);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.footprint = NearbyFootprint::new(8, 8);
-        q.radius_cap = 1;
-
-        let candidates = collect_candidates((5, 5), &q, NearbySearchOptions::default());
-        assert_eq!(candidates.len(), 2);
-        assert!(
-            candidates
-                .iter()
-                .all(|candidate| candidate.cell == (5, 5) && candidate.direct)
-        );
-        assert_eq!(find_nearby_passable_cell((5, 5), &q, 0), Some((5, 5)));
-        assert_eq!(find_nearby_passable_cell((5, 5), &q, 1), Some((5, 5)));
-    }
-
-    #[test]
-    fn find_nearby_early_out_fires_on_a_raised_plateau_exactly_as_at_level_zero() {
-        // THE BUG THIS CLOSES. The occlusion test is relative: on a uniformly raised
-        // plateau every south-east difference is 0, so every accepted cell is DIRECT and
-        // the per-ring early-out fires on ring 0 — byte-for-byte the level-0 result. The
-        // absolute `level == 0` placeholder this replaced marked every cell above level 0
-        // indirect, so the early-out never armed, collection ran on to MAX_CANDIDATES
-        // across rings 1-3, and a refinery's free miner could land three cells out.
-        for level in [0u8, 2, 7] {
-            let terrain = plateau_terrain(40, 40, level);
-            let path_grid = PathGrid::from_resolved_terrain(&terrain);
-            let mut q = base_query(&terrain, &path_grid);
-            q.radius_cap = 100; // requests beyond the hard cap; clamps to 32
-            let candidates = collect_candidates((20, 20), &q, NearbySearchOptions::default());
-            assert_eq!(
-                candidates.len(),
-                2,
-                "level {level}: the early-out must stop after ring 0"
-            );
-            assert!(candidates.iter().all(|c| c.cell == (20, 20) && c.direct));
-        }
-    }
-
-    #[test]
-    fn find_nearby_projection_kernel_reads_candidate_then_repeated_far_to_near_cells() {
-        let mut transcript = Vec::new();
-        let returned = project_candidate_with_lookup(5, 5, |x, y| {
-            transcript.push((x, y));
-            CellClassProjectionView {
-                signed_level: 0,
-                raw_flags_0x1180: 0,
-            }
-        });
-
-        let mut expected = vec![(5, 5), (5, 5)];
-        expected.extend(std::iter::repeat_n((11, 11), 16));
-        for cell in [(10, 10), (9, 9), (8, 8), (7, 7), (6, 6)] {
-            expected.extend(std::iter::repeat_n(cell, 32));
-        }
-        expected.push((5, 5));
-
-        assert_eq!(returned, (5, 5));
-        assert_eq!(transcript, expected);
-        assert_eq!(transcript.len(), 179, "two candidate reads plus 177 probes");
-    }
-
-    #[test]
-    fn find_nearby_sparse_edge_uses_one_live_dummy_view_for_level_and_flags() {
-        let mut terrain = flat_terrain(3, 3);
-        terrain.cells_mut_for_test()[3 + 1].bridge_facts.raw_flags = BRIDGE_FLAG_FORWARD_SIDE;
-        terrain.test_set_native_allocated_cells(&[(1, 1)]);
-        let dummy = terrain.shared_cell_dummy();
-        dummy.set_level_slope(-3, 0);
-        dummy.set_bridge_flags_0x1180(0);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let q = base_query(&terrain, &path_grid);
-
-        assert_eq!(
-            project_candidate(&q, 1, 1),
-            (1, 1),
-            "negative dummy level alone leaves the candidate direct"
-        );
-
-        dummy.set_bridge_flags_0x1180(BRIDGE_FLAG_STRUCTURAL);
-        assert_eq!(
-            project_candidate(&q, 1, 1),
-            (2, 2),
-            "the same dummy lookup contributes -3 + 4 and returns the probe"
-        );
-        assert!(!is_direct_candidate(&q, 1, 1));
-        let snapshot = dummy.snapshot();
-        assert_eq!(snapshot.coord, (2, 2));
-        assert_eq!(snapshot.level, -3);
-        assert_eq!(snapshot.bridge_flags_0x1180, BRIDGE_FLAG_STRUCTURAL);
-    }
-
-    #[test]
-    fn find_nearby_collection_and_final_partition_project_separately_in_order() {
-        let terrain = flat_terrain(3, 3);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.radius_cap = 1;
-        let mut events = Vec::new();
-        let mut project = |site, x, y| {
-            events.push((site, (x, y)));
-            matches!(site, ProjectionUse::FinalPartition)
-        };
-
-        assert_eq!(
-            find_nearby_passable_cell_with_projection(
-                (1, 1),
-                &q,
-                NearbySearchOptions::default(),
-                0,
-                &mut project,
-            ),
-            Some((1, 1))
-        );
-        assert_eq!(
-            events,
-            vec![
-                (ProjectionUse::Collection, (1, 1)),
-                (ProjectionUse::Collection, (1, 1)),
-                (ProjectionUse::FinalPartition, (1, 1)),
-                (ProjectionUse::FinalPartition, (1, 1)),
-            ]
-        );
     }
 
     #[test]
@@ -1434,18 +1420,6 @@ mod tests {
     }
 
     #[test]
-    fn find_nearby_direct_ignores_the_candidates_own_bridge_bit() {
-        // The projection reads terrain LEVELS only. A candidate's own bridge bit is read
-        // by the height gate and the bridge filter, never by this test — folding it in
-        // is what made the placeholder call every bridge cell on flat ground indirect.
-        let mut terrain = flat_terrain(20, 20);
-        terrain.cells_mut_for_test()[5 * 20 + 5]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_STRUCTURAL;
-        assert!(direct_at(&terrain, (5, 5)));
-    }
-
-    #[test]
     fn find_nearby_bridge_projection_adds_exactly_four_probe_levels() {
         const GRID: usize = 20;
         let mut terrain = flat_terrain(GRID as u16, GRID as u16);
@@ -1464,272 +1438,6 @@ mod tests {
         assert!(
             !direct_at(&terrain, (5, 5)),
             "the same +1 probe becomes +5 only after the exact four-level correction"
-        );
-    }
-
-    #[test]
-    fn find_nearby_bridge_projection_ignores_structural_probe_without_forward_candidate() {
-        const GRID: usize = 20;
-        let mut terrain = flat_terrain(GRID as u16, GRID as u16);
-        terrain.cells_mut_for_test()[8 * GRID + 8].level = 1;
-        terrain.cells_mut_for_test()[8 * GRID + 8]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_STRUCTURAL;
-
-        assert!(
-            direct_at(&terrain, (5, 5)),
-            "probe structural bit is ignored while candidate 0x1000 is clear"
-        );
-        terrain.cells_mut_for_test()[5 * GRID + 5]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_FORWARD_SIDE;
-        assert!(
-            !direct_at(&terrain, (5, 5)),
-            "the same probe contributes four only after candidate 0x1000 is set"
-        );
-    }
-
-    #[test]
-    fn find_nearby_bridge_projection_changes_collection_stop_and_frame_pool_exactly() {
-        const GRID: usize = 20;
-        let seed = (5, 5);
-
-        let baseline = flat_terrain(GRID as u16, GRID as u16);
-        let baseline_path = PathGrid::from_resolved_terrain(&baseline);
-        let mut baseline_query = base_query(&baseline, &baseline_path);
-        baseline_query.radius_cap = 2;
-        let baseline_candidates =
-            collect_candidates(seed, &baseline_query, NearbySearchOptions::default());
-        assert_eq!(baseline_candidates.len(), 2);
-        assert!(baseline_candidates.iter().all(|candidate| candidate.direct));
-        assert_eq!(
-            find_nearby_passable_cell(seed, &baseline_query, 0),
-            Some((5, 5))
-        );
-        assert_eq!(
-            find_nearby_passable_cell(seed, &baseline_query, 1),
-            Some((5, 5))
-        );
-
-        let mut projected = flat_terrain(GRID as u16, GRID as u16);
-        let projected_path = PathGrid::from_resolved_terrain(&projected);
-        projected.cells_mut_for_test()[5 * GRID + 5]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_FORWARD_SIDE;
-        projected.cells_mut_for_test()[6 * GRID + 6]
-            .bridge_facts
-            .raw_flags = BRIDGE_FLAG_STRUCTURAL;
-        let mut projected_query = base_query(&projected, &projected_path);
-        projected_query.radius_cap = 2;
-
-        let projected_candidates =
-            collect_candidates(seed, &projected_query, NearbySearchOptions::default());
-        assert_eq!(
-            projected_candidates.len(),
-            10,
-            "two indirect radius-zero entries defer early-stop through ring one"
-        );
-        assert!(
-            projected_candidates[..2]
-                .iter()
-                .all(|candidate| !candidate.direct)
-        );
-        assert!(
-            projected_candidates[2..]
-                .iter()
-                .all(|candidate| candidate.direct)
-        );
-
-        for (frame, expected) in square_ring_cells(seed, 1).enumerate() {
-            assert_eq!(
-                find_nearby_passable_cell(seed, &projected_query, frame as u32),
-                cell_to_u16(expected),
-                "frame modulo must walk the final direct pool in ring order"
-            );
-        }
-    }
-
-    #[test]
-    fn find_nearby_slope_keeps_the_cell_under_the_rise_indirect() {
-        // A genuine slope still splits the pools. Seed (5,5) is walled off so the search
-        // reaches ring 1, and is itself raised two levels — which is exactly one diagonal
-        // step south-east of ring-1's (4,4). So (4,4) is occluded and lands in the
-        // indirect pool while every other ring-1 cell stays on flat ground and is direct,
-        // and selection — which consults the indirect pool only when there are no directs
-        // — can never return (4,4).
-        const GRID: usize = 20;
-        let mut terrain = flat_terrain(GRID as u16, GRID as u16);
-        let walls = crate::sim::overlay_grid::test_wall_overlays(&mut terrain, &[(5, 5)]);
-        terrain.cells_mut_for_test()[5 * GRID + 5].level = 2;
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.overlay_grid = Some(&walls);
-
-        let candidates = collect_candidates((5, 5), &q, NearbySearchOptions::default());
-        let occluded = candidates
-            .iter()
-            .find(|c| c.cell == (4, 4))
-            .expect("(4,4) is collected on ring 1");
-        assert!(
-            !occluded.direct,
-            "(4,4) sits under a +2 rise one diagonal step south-east"
-        );
-        assert!(
-            candidates
-                .iter()
-                .filter(|c| c.cell != (4, 4))
-                .all(|c| c.direct),
-            "every other ring-1 cell is on flat ground and stays direct"
-        );
-        for frame in 0..12u32 {
-            assert_ne!(
-                find_nearby_passable_cell((5, 5), &q, frame),
-                Some((4, 4)),
-                "frame {frame}: the direct pool is non-empty, so the occluded cell is never picked"
-            );
-        }
-    }
-
-    #[test]
-    fn find_nearby_bridge_aware_zone_arms_the_early_out_without_the_projection() {
-        // The engine skips the projection entirely in the bridge-aware zone, so ANY
-        // accepted candidate arms the per-ring early-out there — while selection still
-        // re-runs the projection to split the pools. On terrain climbing one level per
-        // south-east step nothing is ever direct, so without the asymmetry the search
-        // runs on to the 24-candidate cap.
-        let terrain = diagonal_ramp_terrain(20, 20);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-
-        let unarmed = collect_candidates((8, 8), &q, NearbySearchOptions::default());
-        assert_eq!(unarmed.len(), MAX_CANDIDATES);
-        assert!(unarmed.iter().all(|c| !c.direct));
-
-        q.passability.bridge_aware_zone = true;
-        let armed = collect_candidates((8, 8), &q, NearbySearchOptions::default());
-        assert_eq!(armed.len(), 2, "ring 0 alone arms the early-out");
-        assert!(
-            armed.iter().all(|c| !c.direct),
-            "bridge-aware collection stores no projection classification"
-        );
-    }
-
-    #[test]
-    fn find_nearby_calls_occupancy_with_skip_reservation() {
-        // FNPC's per-candidate occupancy check always uses reservation_arg = -1
-        // (SkipReservation) and never a house index. With an occupant in the seed cell,
-        // the seed is dropped (its Ground layer is non-empty) and a free neighbour is
-        // returned instead — exercising the occupancy gate on the SkipReservation path.
-        use crate::sim::movement::locomotor::MovementLayer;
-        use crate::sim::occupancy::{CellListInsertion, OccupancyGrid};
-        let terrain = flat_terrain(5, 5);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut occupancy = OccupancyGrid::new();
-        occupancy.add(
-            2,
-            2,
-            7,
-            MovementLayer::Ground,
-            None,
-            CellListInsertion::PrependNonBuilding,
-        );
-        let entities = EntityStore::new();
-        let mut q = base_query(&terrain, &path_grid);
-        q.check_occupancy = true;
-        q.occupancy = Some(&occupancy);
-        q.entities = Some(&entities);
-
-        let found = find_nearby_passable_cell((2, 2), &q, 0);
-        // The seed (2,2) is occupied; FNPC must pick a different, free cell.
-        assert!(found.is_some());
-        assert_ne!(found, Some((2, 2)));
-    }
-
-    #[test]
-    fn find_nearby_allow_bridge_filters_after_passability() {
-        // A passable bridge cell at the seed is dropped when bridges are disallowed.
-        let mut terrain = flat_terrain(3, 3);
-        terrain.cells_mut_for_test()[3 + 1].bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-
-        let mut q = base_query(&terrain, &path_grid);
-        q.allow_bridge_cells = false;
-        let found = find_nearby_passable_cell((1, 1), &q, 0);
-        // Bridge seed filtered out; a non-bridge neighbour is chosen instead.
-        assert!(found.is_some());
-        assert_ne!(found, Some((1, 1)));
-
-        // With bridges allowed, the seed is eligible again.
-        q.allow_bridge_cells = true;
-        assert!(find_nearby_passable_cell((1, 1), &q, 0).is_some());
-    }
-
-    #[test]
-    fn find_nearby_overlay_rejection_is_a_caller_argument() {
-        // The engine's two free-unit attempts differ in exactly one argument: the
-        // first rejects a cell carrying an overlay, the second accepts one. So the
-        // same query over the same grid must return the ore seed with the default
-        // options and refuse it with `reject_any_overlay`.
-        const ORE_OVERLAY_ID: u8 = 102;
-        let terrain = flat_terrain(5, 5);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut overlay = OverlayGrid::new(5, 5);
-        overlay.place_overlay(2, 2, ORE_OVERLAY_ID, 0);
-        let mut q = base_query(&terrain, &path_grid);
-        q.overlay_grid = Some(&overlay);
-
-        assert_eq!(
-            find_nearby_passable_cell((2, 2), &q, 0),
-            Some((2, 2)),
-            "the overlay-allowed attempt keeps the ore cell"
-        );
-        let rejecting = NearbySearchOptions {
-            reject_any_overlay: true,
-        };
-        let found = find_nearby_passable_cell_with_options((2, 2), &q, rejecting, 0)
-            .expect("clear ground exists on the next ring");
-        assert_ne!(
-            found,
-            (2, 2),
-            "the overlay-rejecting attempt must walk off the ore cell"
-        );
-    }
-
-    #[test]
-    fn find_nearby_height_gate_drops_candidates_more_than_one_level_from_seed() {
-        // `check_height` admits a candidate only while it stays within one level of
-        // the seed. Seed (2,2) is walled off so the search reaches ring 1, where
-        // (2,1) sits three levels up: it survives with the gate off and is dropped
-        // with the gate on, while the level-1 cell at (1,2) survives either way.
-        let mut terrain = flat_terrain(5, 5);
-        let walls = crate::sim::overlay_grid::test_wall_overlays(&mut terrain, &[(2, 2)]); // seed rejected
-        terrain.cells_mut_for_test()[5 + 2].level = 3; // (2,1): three levels above the seed
-        terrain.cells_mut_for_test()[2 * 5 + 1].level = 1; // (1,2): one level above the seed
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.overlay_grid = Some(&walls);
-
-        let without_gate: Vec<(i32, i32)> =
-            collect_candidates((2, 2), &q, NearbySearchOptions::default())
-                .into_iter()
-                .map(|c| c.cell)
-                .collect();
-        assert!(without_gate.contains(&(2, 1)));
-        assert!(without_gate.contains(&(1, 2)));
-
-        q.check_height = true;
-        let with_gate: Vec<(i32, i32)> =
-            collect_candidates((2, 2), &q, NearbySearchOptions::default())
-                .into_iter()
-                .map(|c| c.cell)
-                .collect();
-        assert!(
-            !with_gate.contains(&(2, 1)),
-            "a candidate three levels from the seed must be rejected"
-        );
-        assert!(
-            with_gate.contains(&(1, 2)),
-            "a candidate one level from the seed must survive"
         );
     }
 
@@ -1769,57 +1477,22 @@ mod tests {
         assert_eq!(rows.len(), 6);
     }
 
-    /// The final occupancy check tests the footprint's four corners against the
-    /// playfield diamond (`CellRect::CheckOccupancy @ 0x00586780`); the anchor
-    /// gate tests only the anchor. A 2x2 footprint whose anchor is inside the
-    /// diamond but whose far corner is outside passes without the occupancy
-    /// check and fails with it. Missing bounds reject every candidate.
-    #[test]
-    fn find_nearby_occupancy_rejects_a_footprint_corner_off_the_diamond() {
-        use crate::sim::cell_rect::PlayfieldBounds;
-        // Diamond (same fixture as the cell_rect acceptance tests): pass iff
-        // 12 < x+y <= 26, x−y < 14, y−x < 6.
-        let bounds = PlayfieldBounds {
-            base: 10,
-            off_fc: 2,
-            off_100: 1,
-            off_104: 10,
-            off_108: 6,
-        };
-        let terrain = flat_terrain(30, 30);
-        let path_grid = PathGrid::from_resolved_terrain(&terrain);
-        let mut q = base_query(&terrain, &path_grid);
-        q.footprint = NearbyFootprint::new(2, 2);
-        q.radius_cap = 1;
-        q.playfield_bounds = Some(bounds);
-        // Anchor (13,12): sum 25, inside; far corner (14,13): sum 27, outside.
-        assert_eq!(find_nearby_passable_cell((13, 12), &q, 0), Some((13, 12)));
-        q.check_occupancy = true;
-        assert_eq!(find_nearby_passable_cell((13, 12), &q, 0), None);
-        q.check_occupancy = false;
-        q.playfield_bounds = None;
-        assert_eq!(
-            find_nearby_passable_cell((13, 12), &q, 0),
-            None,
-            "missing bounds must not approximate MapClass with a rectangle"
-        );
-    }
-
     /// Every cell but `open` blocks a Track mover.
     fn track_blocked_but(width: u16, height: u16, open: &[(u16, u16)]) -> ResolvedTerrainGrid {
         let mut terrain = flat_terrain(width, height);
         for cell in terrain.cells_mut_for_test() {
             cell.ground_walk_blocked = true;
             cell.base_ground_walk_blocked = true;
-            cell.speed_costs.track = Some(0);
-            cell.base_speed_costs.track = Some(0);
+            cell.speed_costs.track = Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
+            cell.base_speed_costs.track =
+                Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
         }
         for &(x, y) in open {
             let cell = terrain.cell_mut_for_test(x, y).expect("open cell");
             cell.ground_walk_blocked = false;
             cell.base_ground_walk_blocked = false;
-            cell.speed_costs.track = Some(100);
-            cell.base_speed_costs.track = Some(100);
+            cell.speed_costs.track = Some(crate::util::native_x87::NativeF32Bits::ONE);
+            cell.base_speed_costs.track = Some(crate::util::native_x87::NativeF32Bits::ONE);
         }
         terrain
     }

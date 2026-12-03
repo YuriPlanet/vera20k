@@ -6,6 +6,8 @@ use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::particles::gas::spawn_gas_particle;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::world::UninitContext;
 use serde_json::Value;
@@ -29,7 +31,7 @@ fn bits(value: &Value) -> NativeF32Bits {
 }
 fn setup(rules: &RuleSet, input: &Value, location: IVec3) -> (Simulation, u64) {
     let mut sim = Simulation::with_seed(1);
-    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
     let cells = (0..64)
         .flat_map(|y| {
             (0..64).map(move |x| {
@@ -44,19 +46,28 @@ fn setup(rules: &RuleSet, input: &Value, location: IVec3) -> (Simulation, u64) {
             })
         })
         .collect();
-    sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
-    sim.overlay_grid = Some(OverlayGrid::new(64, 64));
-    let system = sim
-        .spawn_particle_system(
-            rules.ps_type_id_by_name("GasCloudSys").unwrap(),
-            location,
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    *sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
+    let system = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules.ps_type_id_by_name("GasCloudSys").unwrap(),
+        location,
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     // The native fixture explicitly installs this system in DAT_A8ED78.
     sim.substrate.particle_systems.gas_cloud_system = Some(system);
     (sim, system)
@@ -172,8 +183,12 @@ fn gas_system_motion_lifetime_replacement_and_rng_match_original_histories() {
                 kind,
                 coords(&prior["coords"]),
                 IVec3::ZERO,
-                rules.particle_type(kind),
-                &mut sim,
+                &rules,
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
             );
             p.motion = std::array::from_fn(|i| bits(&prior["direction_bits"][i]));
             p.velocity = bits(&prior["velocity_bits"]);
@@ -193,7 +208,7 @@ fn gas_system_motion_lifetime_replacement_and_rng_match_original_histories() {
         }
         // The original case supplies RNG AFTER construction and explicit
         // prior EC/DC/drift writes. Only subsequent original AI is compared.
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(case["scenario_before"].as_str().unwrap());
         let other_rng = (sim.main_rng.logical_state(), sim.mapgen_rng.logical_state());
         for visit in case["visits"].as_array().unwrap() {
@@ -203,7 +218,7 @@ fn gas_system_motion_lifetime_replacement_and_rng_match_original_histories() {
                 &mut sim,
                 &rules,
                 system,
-                UninitContext::with_rules(&rules)
+                UninitContext::new(&rules)
             ));
             assert_system(&sim, system, &visit["state"], name);
         }
@@ -225,12 +240,27 @@ fn one_and_three_explicit_gas_births_match_original_constructors_and_rng() {
     let rules = rules(&Value::Null);
     for case in corpus()["constructors"].as_array().unwrap() {
         let (mut sim, system) = setup(&rules, &Value::Null, coords(&case["state"]["coords"]));
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(case["scenario_before"].as_str().unwrap());
         let kind = rules.p_type_id_by_name("VirusCloud1").unwrap();
         for _ in 0..case["count"].as_u64().unwrap() {
-            sim.spawn_gas_particle(kind, IVec3::new(11392, 12416, 0), &rules)
-                .unwrap();
+            spawn_gas_particle(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                kind,
+                IVec3::new(11392, 12416, 0),
+                &rules,
+            )
+            .unwrap();
         }
         assert_system(&sim, system, &case["state"], "explicit births");
         assert_eq!(sim.scenario_rng.native_state_hex(), case["scenario_after"]);

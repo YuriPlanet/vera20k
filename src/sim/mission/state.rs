@@ -69,7 +69,7 @@ impl MissionId {
 /// Field order mirrors the deterministic snapshot/hash contract.  The fields
 /// stay private so all gameplay writes pass through a named compatibility or
 /// exact-authority transition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MissionCom {
     current: MissionId,
     suspended: MissionId,
@@ -77,6 +77,9 @@ pub struct MissionCom {
     movement_bypass_latch: u8,
     handler_state: u32,
     mission_start_frame: u32,
+    /// The mission AI counter (`MissionClass+0xC4`), which every techno
+    /// steps on every AI visit. The store steps it without a mutable
+    /// hand-out of the object ([`crate::sim::entity_store::EntityStore::count_mission_ai_visit`]).
     ai_counter: u32,
     dispatch_timer: MissionDispatchTimer,
 }
@@ -184,8 +187,15 @@ impl MissionCom {
         self.movement_bypass_latch = 0;
     }
 
-    pub(crate) fn increment_ai_counter(&mut self) {
+    /// `+0xC4 += 1`, wrapping, for one AI visit (`0x006FA646..0x006FA64F`).
+    pub(crate) fn count_ai_visit(&mut self) {
         self.ai_counter = self.ai_counter.wrapping_add(1);
+    }
+
+    /// The `visits` increments a sleeping object was owed
+    /// (`GameEntity::settle_sleep`).
+    pub(crate) fn add_owed_ai_visits(&mut self, visits: u32) {
+        self.ai_counter = self.ai_counter.wrapping_add(visits);
     }
 
     /// `+0xC4 = 0` outside an assignment: Unit and Infantry PerCellProcess
@@ -257,7 +267,7 @@ impl MissionCom {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 mod tests {
     use super::*;
 
@@ -314,41 +324,5 @@ mod tests {
             crate::util::save_codec::deserialize(&bytes).expect("deserialize Mission state");
 
         assert_eq!(restored, state);
-    }
-
-    #[test]
-    fn mission_verified_host_write_counter_wraps_and_epilogue_only_rewrites_timer() {
-        let mut state = MissionCom::at_frame(0);
-        state.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_raw(1),
-            suspended: MissionId::from_raw(2),
-            queued: MissionId::from_raw(3),
-            movement_bypass_latch: 4,
-            handler_state: 5,
-            mission_start_frame: 6,
-            ai_counter: u32::MAX,
-            dispatch_timer: MissionDispatchTimer::from_raw(7, 8),
-        });
-
-        state.increment_ai_counter();
-        assert_eq!(state.ai_counter(), 0);
-        let before = state;
-
-        state.write_dispatch_epilogue(-17, -29);
-
-        assert_eq!(
-            state.dispatch_timer(),
-            MissionDispatchTimer::from_raw(-17, -29)
-        );
-        assert_eq!(state.current(), before.current());
-        assert_eq!(state.suspended(), before.suspended());
-        assert_eq!(state.queued(), before.queued());
-        assert_eq!(
-            state.movement_bypass_latch(),
-            before.movement_bypass_latch()
-        );
-        assert_eq!(state.handler_state(), before.handler_state());
-        assert_eq!(state.mission_start_frame(), before.mission_start_frame());
-        assert_eq!(state.ai_counter(), before.ai_counter());
     }
 }

@@ -34,7 +34,10 @@ impl ZoneBatchHost for BatchTrace<'_, '_> {
         self.recalcs.push(actual);
         ZoneBatchHost::recalc_at(self.live, coord)
     }
-    fn fine_zone(&self, coord: CellCoord) -> Result<u16, String> {
+    fn fine_zone(
+        &self,
+        coord: CellCoord,
+    ) -> Result<crate::sim::pathfinding::zone_map::ZoneId, String> {
         ZoneBatchHost::fine_zone(self.live, coord)
     }
     fn patch_hierarchy(&mut self, coord: CellCoord) -> Result<(), String> {
@@ -69,7 +72,7 @@ fn bridge_batch_simulation(case: &serde_json::Value) -> Simulation {
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| v.as_u64().unwrap() as u16)
+            .map(|v| v.as_u64().unwrap() as crate::sim::pathfinding::zone_map::ZoneId)
             .collect();
     }
     crate::map::resolved_terrain::install_bridge_batch_test_catalog(
@@ -110,13 +113,13 @@ fn bridge_batch_simulation(case: &serde_json::Value) -> Simulation {
         label,
     );
     let mut sim = Simulation::with_seed(0x586990);
-    sim.playfield_bounds = Some(bounds);
-    sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    *sim.playfield_bounds = Some(bounds);
+    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         &terrain, true, 300, size,
     ));
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(width, width));
-    sim.path_grid = Some(Arc::new(path));
-    sim.zone_grid = Some(zones);
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(width, width));
+    *sim.map.path_grid = Some(Arc::new(path));
+    *sim.map.zone_grid = Some(zones.into());
     sim.install_resolved_terrain_for_new_map(terrain);
     sim
 }
@@ -128,8 +131,6 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
     ))
     .unwrap();
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
-    let registry =
-        crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&IniFile::from_str(""), None);
     let mut checked = 0;
     for case in corpus["cases"].as_array().unwrap() {
         let input = &case["input"];
@@ -143,7 +144,7 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
         }
         let label = input["name"].as_str().unwrap();
         let mut sim = bridge_batch_simulation(case);
-        let width = sim.resolved_terrain.as_ref().unwrap().width();
+        let width = sim.map.resolved_terrain.as_ref().unwrap().width();
         let size = (
             input["size"][0].as_i64().unwrap() as i32,
             input["size"][1].as_i64().unwrap() as i32,
@@ -155,7 +156,7 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
             .zip(case["states"].as_array().unwrap())
         {
             if let Some(bounds) = action.get("bounds") {
-                sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+                *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
                     base: size.0,
                     off_fc: bounds[0].as_i64().unwrap() as i32,
                     off_100: bounds[1].as_i64().unwrap() as i32,
@@ -171,14 +172,13 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                         frame_effects: crate::sim::world::FrameEffects::default(),
                         sim: &mut sim,
                         rules: &rules,
-                        registry: Some(&registry),
                         collapsed: false,
                     };
                     let cell = live.lookup(coord);
                     live.write_raw_bridge_level(cell, value.as_u64().unwrap() as u8)
                         .unwrap();
                 }
-                let terrain = sim.resolved_terrain.as_mut().unwrap();
+                let terrain = sim.map.resolved_terrain.as_mut().unwrap();
                 if let Some(value) = change.get("tile") {
                     terrain.cells_mut_for_test()[i].final_tile_index =
                         value.as_i64().unwrap() as i32;
@@ -195,7 +195,7 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                         .collect();
                     terrain.test_set_native_allocated_cells(&allocated);
                 }
-                let zones = sim.zone_grid.as_mut().unwrap();
+                let zones = sim.map.zone_grid.as_mut().unwrap();
                 let base = zones.base_topology_mut_for_test();
                 if let Some(value) = change.get("class") {
                     base.movement_classes_mut_for_test()[i] = value.as_u64().unwrap() as u8;
@@ -204,7 +204,8 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                     base.levels_mut_for_test()[i] = value.as_u64().unwrap() as u8;
                 }
                 if let Some(value) = change.get("base_id") {
-                    base.zone_ids_mut_for_test()[i] = value.as_u64().unwrap() as u16;
+                    base.zone_ids_mut_for_test()[i] =
+                        value.as_u64().unwrap() as crate::sim::pathfinding::zone_map::ZoneId;
                 }
                 if change["clear_level0"] == true {
                     let (_, hierarchy) = zones.base_and_hierarchy_mut();
@@ -223,7 +224,6 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                 frame_effects: crate::sim::world::FrameEffects::default(),
                 sim: &mut sim,
                 rules: &rules,
-                registry: Some(&registry),
                 collapsed: false,
             };
             let mut trace = BatchTrace {
@@ -250,8 +250,8 @@ fn live_bridge_batch_matches_original_order_recalc_cache_and_hierarchy() {
                 "{label}: current fine IDs select patches"
             );
             let recalcs = trace.recalcs;
-            let terrain = sim.resolved_terrain.as_ref().unwrap();
-            let zones = sim.zone_grid.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+            let zones = sim.map.zone_grid.as_mut().unwrap();
             assert_native_hierarchy_graphs(
                 zones.hierarchy_for(MovementZone::Normal).unwrap(),
                 terrain,
@@ -333,19 +333,17 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
     let mut sim = bridge_batch_simulation(case);
     let before_path = sim.path_grid_snapshot().unwrap();
     let before = sim
+        .map
         .zone_grid
         .as_mut()
         .unwrap()
         .base_topology_mut_for_test()
         .clone();
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
-    let registry =
-        crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&IniFile::from_str(""), None);
     let mut live = LivePublication {
         frame_effects: crate::sim::world::FrameEffects::default(),
         sim: &mut sim,
         rules: &rules,
-        registry: Some(&registry),
         collapsed: false,
     };
     let cell = live.lookup((12, 10));
@@ -358,9 +356,12 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
         ),
         "the actual raw Cell+11B writer publishes its value before later sampling"
     );
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     assert_eq!(terrain.cell(12, 10).unwrap().level, 4);
-    assert_eq!(sim.dynamic_terrain_cells.get(&(12, 10)).unwrap().level, 4);
+    assert_eq!(
+        sim.map.dynamic_terrain_cells.get(&(12, 10)).unwrap().level,
+        4
+    );
     assert_eq!(
         sim.path_grid().unwrap().cell(12, 10).unwrap().ground_level,
         4
@@ -374,7 +375,7 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
         sim.path_grid().unwrap().cell(11, 10),
         before_path.cell(11, 10)
     );
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     assert_native_hierarchy_graphs(
         zones.hierarchy_for(MovementZone::Normal).unwrap(),
         terrain,
@@ -390,13 +391,12 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
         frame_effects: crate::sim::world::FrameEffects::default(),
         sim: &mut sim,
         rules: &rules,
-        registry: Some(&registry),
         collapsed: false,
     };
     live.recalculate_bridge_zones(&[(10, 10), (12, 10)])
         .unwrap();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     let expected = &case["states"][0];
     assert_native_hierarchy_graphs(
         zones.hierarchy_for(MovementZone::Normal).unwrap(),
@@ -412,13 +412,13 @@ fn live_raw_bridge_height_keeps_retained_cache_until_native_batch_publication() 
         frame_effects: FrameEffects::default(),
         sim: &mut sim,
         rules: &rules,
-        registry: Some(&registry),
         collapsed: false,
     };
     // The earlier native batch input uses an invalid tile index. Supply a
     // registered entry for this additional level-override publication check.
     let resolved = live
         .sim
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -455,7 +455,6 @@ fn live_raw_bridge_height_preserves_native_signed_deck_byte_and_dummy_identity()
         frame_effects: crate::sim::world::FrameEffects::default(),
         sim: &mut sim,
         rules: &rules,
-        registry: None,
         collapsed: false,
     };
     let cell = live.lookup((12, 10));
@@ -520,28 +519,29 @@ fn live_bridge_batch_recovers_rust_append_capacity_without_replacing_base_connec
         .find(|case| case["input"]["name"] == "clear_local")
         .unwrap();
     let mut sim = bridge_batch_simulation(case);
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     let before = zones.base_topology_mut_for_test().clone();
     let (_, hierarchy) = zones.base_and_hierarchy_mut();
     let fine = &mut hierarchy.levels_mut()[0];
     while let Ok(id) = u16::try_from(fine.record_slot_count()) {
-        assert!(fine.append_record(ZoneRecord::new(id, 0, 0)));
+        assert!(fine.append_record(ZoneRecord::new(
+            id as crate::sim::pathfinding::zone_map::ZoneId,
+            0,
+            0
+        )));
     }
     assert_eq!(fine.record_slot_count(), usize::from(u16::MAX) + 1);
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
-    let registry =
-        crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&IniFile::from_str(""), None);
     LivePublication {
         frame_effects: crate::sim::world::FrameEffects::default(),
         sim: &mut sim,
         rules: &rules,
-        registry: Some(&registry),
         collapsed: false,
     }
     .recalculate_bridge_zones(&[(10, 10)])
     .unwrap();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
-    let zones = sim.zone_grid.as_mut().unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let zones = sim.map.zone_grid.as_mut().unwrap();
     // The supplied invalid TMP leaves class/height unchanged, so complete
     // reconstruction must reproduce the original native full-build snapshot.
     assert_native_hierarchy_graphs(

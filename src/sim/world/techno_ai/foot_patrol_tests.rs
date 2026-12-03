@@ -4,6 +4,10 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 /// Parsed MISSION column -> concrete scenario placement -> ordinary object-AI
 /// frames. This cropped arena does not claim an original ScenarioLoad replay.
 #[test]
@@ -14,11 +18,12 @@ fn map_authored_patrol_acquires_and_returns_during_ordinary_frames() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let placements = crate::map::entities::parse_map_entities(&IniFile::from_str(
-        "[Units]\n0=Americans,MTNK,256,10,10,0,Patrol,None,0,-1,0,0,1,1\n",
-    ));
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    let placements = crate::map::entities::parse_map_entities(
+        &IniFile::from_str("[Units]\n0=Americans,MTNK,256,10,10,0,Patrol,None,0,-1,0,0,1,1\n"),
+        4,
+    );
     assert_eq!(placements[0].mission, Some(MissionType::Patrol));
     assert_eq!(sim.spawn_from_map(&placements, Some(&rules)), 1);
     let id = sim.substrate.entities.iter_sorted().next().unwrap().0;
@@ -39,8 +44,7 @@ fn map_authored_patrol_acquires_and_returns_during_ordinary_frames() {
             id,
             Some(NavTargetRef::cell(12, 14)),
             &rules,
-            None,
-            Default::default()
+            &mut Default::default(),
         )
         .is_ok()
     );
@@ -59,7 +63,7 @@ fn map_authored_patrol_acquires_and_returns_during_ordinary_frames() {
                 actor.attack_target.target(),
                 Some(TargetKind::Entity(enemy))
             );
-            assert!(actor.patrol_post.cell().is_some());
+            assert!(actor.seldom.patrol_post.cell().is_some());
             assert_eq!(actor.archive_target(), Some(TargetKind::Cell(12, 14)));
             acquired = true;
             break;
@@ -77,7 +81,7 @@ fn map_authored_patrol_acquires_and_returns_during_ordinary_frames() {
                 .frame_committed
         );
         let actor = sim.substrate.entities.get(id).unwrap();
-        if actor.patrol_post.cell().is_none()
+        if actor.seldom.patrol_post.cell().is_none()
             && actor.archive_target().is_none()
             && actor.navigation.nav_com().is_none()
             && (actor.position.rx(), actor.position.ry()) == (12, 14)
@@ -123,8 +127,8 @@ fn stock_sniper_patrol_scans_then_approaches_through_the_existing_owners() {
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
         sim.session.set_game_mode(ScenarioGameMode::Skirmish);
         sim.session.game_options_mut_for_test().short_game = false;
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         let id = sim
             .spawn_object(kind, "Americans", 10, 10, 0, &rules)
             .unwrap();
@@ -138,8 +142,9 @@ fn stock_sniper_patrol_scans_then_approaches_through_the_existing_owners() {
             &mut sim,
             id,
             &rules,
-            ObjectAiCtx::default(),
-        );
+            &mut ObjectAiCtx::default(),
+        )
+        .unwrap();
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.mission.handler_state(), 1, "{kind}");
         assert_eq!(
@@ -147,7 +152,7 @@ fn stock_sniper_patrol_scans_then_approaches_through_the_existing_owners() {
             Some(TargetKind::Entity(enemy)),
             "{kind}"
         );
-        let post = actor.patrol_post.cell();
+        let post = actor.seldom.patrol_post.cell();
         assert!(post.is_some());
         assert_eq!(actor.archive_target(), Some(TargetKind::Cell(10, 10)));
         set_patrol(&mut sim, id, 1);
@@ -155,8 +160,9 @@ fn stock_sniper_patrol_scans_then_approaches_through_the_existing_owners() {
             &mut sim,
             id,
             &rules,
-            ObjectAiCtx::default(),
-        );
+            &mut ObjectAiCtx::default(),
+        )
+        .unwrap();
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.mission.handler_state(), 1, "{kind}");
         assert_eq!(
@@ -164,7 +170,7 @@ fn stock_sniper_patrol_scans_then_approaches_through_the_existing_owners() {
             Some(TargetKind::Entity(enemy)),
             "{kind}"
         );
-        assert_eq!(actor.patrol_post.cell(), post);
+        assert_eq!(actor.seldom.patrol_post.cell(), post);
     }
 }
 
@@ -175,8 +181,8 @@ fn continuation_world(state: u32) -> (Simulation, RuleSet, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let id = sim
         .spawn_object("MOVER", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -184,6 +190,7 @@ fn continuation_world(state: u32) -> (Simulation, RuleSet, u64, u64) {
         .spawn_object("MOVER", "Russians", 12, 10, 0, &rules)
         .unwrap();
     let post = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -191,7 +198,7 @@ fn continuation_world(state: u32) -> (Simulation, RuleSet, u64, u64) {
         .map(NativeCellIdentity::Real);
     set_patrol(&mut sim, id, state);
     let actor = sim.substrate.entities.get_mut(id).unwrap();
-    actor.patrol_post.cell = post;
+    actor.seldom.patrol_post.cell = post;
     actor
         .attack_target
         .set_for_test((state == 1).then_some(TargetKind::Entity(target)));
@@ -214,23 +221,52 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
         let (mut live, rules, id, _) = continuation_world(state);
         // Native Load689470 resets Scenario RNG to Seed(0). The reference
         // side starts at that same post-load cursor, not its saved Seed(1).
-        live.scenario_rng = crate::sim::rng::SimRng::new(0);
-        let terrain = live.resolved_terrain.as_ref().unwrap().clone();
+        *live.scenario_rng = crate::sim::rng::SimRng::new(0);
+        let terrain = live.map.resolved_terrain.as_ref().unwrap().clone();
         let bytes = crate::sim::snapshot::GameSnapshot::save(&live, 0, 0, "patrol.map", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
         restored.restore_after_snapshot_load().unwrap();
-        restored.rebuild_caches_after_load(terrain, Default::default(), &rules);
-        assert!(restored.rebuild_dynamic_navigation(&rules));
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.map.resolved_terrain,
+            &restored.map.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
+            terrain,
+            Default::default(),
+            &rules,
+        );
+        assert!(rebuild_dynamic_navigation(
+            restored.playfield_bounds(),
+            &restored.substrate.entities,
+            &restored.interner,
+            &mut restored.map.zone_grid,
+            &mut restored.map.path_grid,
+            &mut restored.map.structure_navigation_cells,
+            restored.map.resolved_terrain.as_ref(),
+            restored.map.bridge_state.as_ref(),
+            restored.map.overlay_grid.as_ref(),
+            &rules
+        ));
         assert_eq!(
-            restored.substrate.entities.get(id).unwrap().patrol_post,
-            live.substrate.entities.get(id).unwrap().patrol_post
+            restored
+                .substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .seldom
+                .patrol_post,
+            live.substrate.entities.get(id).unwrap().seldom.patrol_post
         );
         assert!(
             !live
+                .map
                 .shared_cell_dummy
-                .same_identity(&restored.shared_cell_dummy)
+                .same_identity(&restored.map.shared_cell_dummy)
         );
         // State1 uses actual Approach on the retained quarry; state2 scans
         // an unarmed actor, then hands back the archive. No query seam.
@@ -239,21 +275,23 @@ fn patrol_saved_pursuit_and_return_continue_in_independent_worlds() {
                 &mut live,
                 id,
                 &rules,
-                ObjectAiCtx::default(),
-            );
+                &mut ObjectAiCtx::default(),
+            )
+            .unwrap();
             super::super::mission_handlers::dispatch_foot_mission(
                 &mut restored,
                 id,
                 &rules,
-                ObjectAiCtx::default(),
-            );
+                &mut ObjectAiCtx::default(),
+            )
+            .unwrap();
             let a = live.substrate.entities.get(id).unwrap();
             let b = restored.substrate.entities.get(id).unwrap();
             assert!(
                 b.mission.dispatch_timer().delay() > 0,
                 "the due Patrol handler must actually run"
             );
-            assert_eq!(a.patrol_post, b.patrol_post, "state{state}");
+            assert_eq!(a.seldom.patrol_post, b.seldom.patrol_post, "state{state}");
             assert_eq!(a.attack_target.target(), b.attack_target.target());
             assert_eq!(a.archive_target(), b.archive_target());
             assert_eq!(a.navigation.nav_com(), b.navigation.nav_com());

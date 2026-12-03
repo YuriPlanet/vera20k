@@ -142,6 +142,7 @@ fn hit_by(
         None,
         rules,
         None,
+        &mut Vec::new(),
     );
 }
 
@@ -234,6 +235,7 @@ fn computer_crusher_charges_a_crushable_attacker() {
             .entities
             .get_mut(rhino)
             .unwrap()
+            .seldom
             .tether
             .set_for_test(Some(gi));
         gi
@@ -323,14 +325,16 @@ fn damaged_computer_miner_heads_for_its_refinery() {
         let tank = spawn(&mut sim, &rules, "MTNK", "Americans", (12, 14));
         let entity = sim.substrate.entities.get_mut(miner).unwrap();
         entity.health.set_for_test(health);
-        entity.miner.as_mut().unwrap().set_cargo_for_test(vec![
-            CargoBale {
-                tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                resource_type: ResourceType::Ore,
-                value: 25,
-            };
-            bales
-        ]);
+        sim.substrate.update_miner(miner, |record| {
+            record.set_cargo_for_test(vec![
+                CargoBale {
+                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                    resource_type: ResourceType::Ore,
+                    value: 25,
+                };
+                bales
+            ]);
+        });
         setup(&mut sim, miner, refinery);
         hit(&mut sim, &rules, miner, tank, 1);
         let contact = sim
@@ -338,6 +342,7 @@ fn damaged_computer_miner_heads_for_its_refinery() {
             .entities
             .get(miner)
             .unwrap()
+            .seldom
             .radio_contacts
             .slot(0);
         (queued(&sim, miner) == ENTER, contact == Some(refinery))
@@ -348,7 +353,7 @@ fn damaged_computer_miner_heads_for_its_refinery() {
     assert_eq!(retreat(10, strength - 10, &alone), (false, false));
     let in_contact = |sim: &mut Simulation, miner: u64, refinery: u64| {
         let entity = sim.substrate.entities.get_mut(miner).unwrap();
-        entity.radio_contacts.insert(refinery).unwrap();
+        entity.seldom.radio_contacts.insert(refinery).unwrap();
     };
     assert_eq!(retreat(10, strength / 2, &in_contact), (false, true));
     let nearer_garefn = |sim: &mut Simulation, _: u64, _: u64| {
@@ -362,6 +367,7 @@ fn damaged_computer_miner_heads_for_its_refinery() {
 /// ammo-pip corpus supplies these changed outcomes; the old Storage>0
 /// approximation refused a loaded zero-storage miner.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn damaged_miner_retreat_consumes_original_signed_storage_fill() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;
@@ -393,14 +399,16 @@ fn damaged_miner_retreat_consumes_original_signed_storage_fill() {
             entity
                 .health
                 .set_for_test(rules.object("HARV").unwrap().strength / 2);
-            entity.miner.as_mut().unwrap().set_cargo_for_test(vec![
-                CargoBale {
-                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                    resource_type: ResourceType::Ore,
-                    value: 25
-                };
-                total as usize
-            ]);
+            sim.substrate.update_miner(miner, |record| {
+                record.set_cargo_for_test(vec![
+                    CargoBale {
+                        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                        resource_type: ResourceType::Ore,
+                        value: 25
+                    };
+                    total as usize
+                ]);
+            });
             hit(&mut sim, rules, miner, tank, 1);
             let positive = row["result"].as_i64().unwrap() > 0;
             assert_eq!(queued(&sim, miner) == ENTER, positive, "{row}");
@@ -409,6 +417,7 @@ fn damaged_miner_retreat_consumes_original_signed_storage_fill() {
                     .entities
                     .get(miner)
                     .unwrap()
+                    .seldom
                     .radio_contacts
                     .slot(0)
                     == Some(refinery),
@@ -445,7 +454,7 @@ fn vehicle_inside_its_war_factory_takes_no_hit() {
         let entity = sim.substrate.entities.get_mut(rhino).unwrap();
         entity.position.set_rx_for_test(inside.0);
         entity.position.set_ry_for_test(inside.1);
-        entity.radio_contacts.insert(factory).unwrap();
+        entity.seldom.radio_contacts.insert(factory).unwrap();
         let before = entity.health.current();
         hit_with(&mut sim, &rules, rhino, gi, 50, ignore_defenses);
         before - sim.substrate.entities.get(rhino).unwrap().health.current()
@@ -479,7 +488,7 @@ fn damage_starts_the_radar_combat_flash() {
         sim.substrate
             .entities
             .get(rhino)
-            .map(|rhino| rhino.radar_combat_flash.remaining(frame))
+            .map(|rhino| rhino.seldom.radar_combat_flash.remaining(frame))
     };
     assert_eq!(flash(10), Some(49));
     assert_eq!(flash(0), Some(0), "a hit that does no damage");

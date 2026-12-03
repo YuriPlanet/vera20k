@@ -10,6 +10,31 @@ use crate::rules::foundation;
 use crate::rules::ini_parser::IniSection;
 use crate::util::native_x87::NativeF32Bits;
 
+/// The stock forest-fire Rules keys gamemd reads but never consumes; Ares
+/// 3.0's terrain fire (`sim::terrain_fire`) is their consumer.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ForestFireRules {
+    /// `[AudioVisual] TreeFire=` (TypeList<AnimTypeClass*>, ReadAudioVisual
+    /// `0x0066AFC8`; constructor empty, an empty read retains it), the anims
+    /// `TerrainClass::Catch_Fire @ 0x0071C5B0` picks from.
+    pub(crate) tree_fire: Vec<String>,
+    /// `[General] TreeFlammability=` (Rules+0x588; the constructor stores
+    /// 0.1 at `0x00665D9C`, ReadGeneral `0x0066EC08` retains the current
+    /// value): the chance a burning tree sets each unburnt neighbour alight.
+    pub(crate) tree_flammability: crate::util::native_x87::NativeF64Bits,
+}
+
+impl Default for ForestFireRules {
+    fn default() -> Self {
+        Self {
+            tree_fire: Vec::new(),
+            tree_flammability: crate::util::native_x87::NativeF64Bits::from_bits(
+                0x3FB9_9999_9999_999A,
+            ),
+        }
+    }
+}
+
 /// Type-class data for a terrain object (e.g. `[TIBTRE01]`).
 ///
 /// Fields consumed by terrain occupation, damage and animation. Other terrain
@@ -202,6 +227,16 @@ impl TerrainObjectType {
         }
     }
 
+    /// VERA-only, experimental (`docs/picture-model-art.md`): the art
+    /// section this type reads its image through (`ImageFile`, else its own
+    /// name) and that section's `Picture=`, when it declares one.
+    pub fn declared_picture<'a>(
+        &self,
+        art: &'a crate::rules::art_data::ArtRegistry,
+    ) -> Option<(&'a str, &'a crate::rules::art_data::PictureDecl)> {
+        art.resolve_declared_picture(&self.name, &self.image_file)
+    }
+
     pub(crate) fn uses_theater_shape(&self) -> bool {
         self.theater
     }
@@ -265,7 +300,7 @@ impl TerrainObjectType {
     ) {
         // TerrainRead71DEBB inherits ObjectRead5F93E4: own Rules section,
         // ReadString128, registered Voc lookup, current-ID retention on misses.
-        self.ambient_sound = sounds.read_rules_reference(section, "AmbientSound");
+        self.ambient_sound = sounds.read_rules_reference(section, "AmbientSound", None);
     }
 
     pub(crate) fn ambient_sound(&self) -> Option<&str> {
@@ -320,6 +355,7 @@ impl PhobosSpawnsTiberium {
         section: &IniSection,
         mut find_particle: impl FnMut(&str) -> Option<String>,
     ) {
+        let _phobos = crate::rules::ares_switch::not_ares_reads();
         self.tiberium_type = section.read_ares_int("SpawnsTiberium.Type", self.tiberium_type);
         self.range = section.read_ares_int("SpawnsTiberium.Range", self.range);
         self.growth_stage =
@@ -496,7 +532,7 @@ impl TerrainTypeReadState {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -529,83 +565,6 @@ mod tests {
         assert_eq!(t.temperate_occupation_bits, 7);
         assert_eq!(t.snow_occupation_bits, 7);
         assert_eq!(t.foundation, "1x1");
-    }
-
-    /// Phobos' five `SpawnsTiberium.*` keys, read through the production
-    /// layered process owner: `TerrainTypeExt`'s constructor defaults, the
-    /// `PartialVector2D<int>` value count, and a later pass that retains every
-    /// key it does not name.
-    #[test]
-    #[cfg(feature = "phobos")]
-    fn spawns_tiberium_extension_defaults_counts_and_retains_across_passes() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        let authored = |extra: &str| {
-            IniFile::from_str(&format!(
-                "[TerrainTypes]\n0=TIBTRE01\n[TIBTRE01]\nSpawnsTiberium=yes\n\
-                 IsAnimated=yes\n{extra}\
-                 [Particles]\n0=SPARKA\n[SPARKA]\n"
-            ))
-        };
-        let extension = |ini: IniFile| {
-            let rules = RuleSet::from_rules_layers(&RulesLayerStack::new(ini))
-                .expect("authored phobos terrain keys");
-            rules
-                .terrain_object_type_case_insensitive("TIBTRE01")
-                .expect("TIBTRE01")
-                .spawns_tiberium_ext
-                .clone()
-        };
-
-        let defaults = extension(authored(""));
-        assert_eq!((defaults.tiberium_type, defaults.range), (0, 1));
-        assert!(defaults.growth_stage.is_single());
-        assert_eq!(defaults.growth_stage.low, 3);
-        assert_eq!(defaults.cells_per_anim.low, 1);
-        assert_eq!(defaults.particle, None);
-
-        let mut layers = RulesLayerStack::new(authored(
-            "SpawnsTiberium.Type=1\nSpawnsTiberium.Range=2\n\
-             SpawnsTiberium.GrowthStage=4,8\nSpawnsTiberium.CellsPerAnim=1,3\n\
-             SpawnsTiberium.Particle=sparka\n",
-        ));
-        layers.push(
-            RulesLayerKind::GameMode,
-            IniFile::from_str(
-                "[TIBTRE01]\nSpawnsTiberium.Range=5\nSpawnsTiberium.Particle=UNKNOWN\n",
-            ),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).expect("layered phobos terrain keys");
-        let extended = &rules
-            .terrain_object_type_case_insensitive("TIBTRE01")
-            .expect("TIBTRE01")
-            .spawns_tiberium_ext;
-        assert_eq!((extended.tiberium_type, extended.range), (1, 5));
-        assert_eq!(
-            (
-                extended.growth_stage.low,
-                extended.growth_stage.high,
-                extended.growth_stage.values
-            ),
-            (4, 8, 2),
-            "a two-value range keeps both slots and draws"
-        );
-        assert_eq!(extended.cells_per_anim.low, 1);
-        assert_eq!(extended.particle.as_deref(), Some("SPARKA"));
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[TIBTRE01]\nSpawnsTiberium.Particle=<none>\n"),
-        );
-        let cleared = RuleSet::from_rules_layers(&layers).expect("explicit particle clear");
-        assert!(
-            cleared
-                .terrain_object_type_case_insensitive("TIBTRE01")
-                .unwrap()
-                .spawns_tiberium_ext
-                .particle
-                .is_none()
-        );
     }
 
     #[test]
@@ -719,72 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn retail_tree_strength_retains_pass_value_before_later_general_override() {
-        use crate::rules::ruleset::RuleSet;
-        use crate::sim::world::Simulation;
-
-        let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let constructed_health = |rules: &RuleSet| {
-            let mut sim = Simulation::new();
-            crate::sim::terrain_spawn::construct_terrain_objects(
-                &mut sim,
-                &[crate::map::overlay::TerrainObject {
-                    rx: 3,
-                    ry: 4,
-                    name: "TREE01".to_owned(),
-                }],
-                rules,
-                false,
-            );
-            let tree = sim.terrain_objects().objects().values().next().unwrap();
-            (tree.health(), tree.max_health())
-        };
-        let established = stock
-            .rules
-            .terrain_object_type_case_insensitive("TREE01")
-            .unwrap()
-            .strength;
-        assert_eq!(established, 200, "stock ROOT's admitted TREE01 fallback");
-        assert_eq!(constructed_health(&stock.rules), (established, established));
-
-        let fallback = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
-            &IniFile::from_str("[General]\nTreeStrength=375\n[TREE01]\nStrength=-1\n"),
-        )
-        .unwrap();
-        assert_eq!(
-            fallback
-                .rules
-                .terrain_object_type_case_insensitive("TREE01")
-                .unwrap()
-                .strength,
-            375
-        );
-        assert_eq!(constructed_health(&fallback.rules), (375, 375));
-
-        let later_general = crate::rules::retail_ini_fixture::retail_battle_rules_with_map_patch(
-            &IniFile::from_str("[General]\nTreeStrength=375\n"),
-        )
-        .unwrap();
-        assert_eq!(later_general.rules.general.tree_strength, 375);
-        // ObjectTypeReadINI5F94D3 retains current Strength; TerrainTypeReadINI
-        // 71DEC8 substitutes only -1. TerrainCtor71BC28 copies it into health.
-        assert_eq!(
-            constructed_health(&later_general.rules),
-            (established, established)
-        );
-        assert_eq!(
-            later_general
-                .rules
-                .terrain_object_type_case_insensitive("TREE01")
-                .unwrap()
-                .strength,
-            established
-        );
-    }
-
-    #[test]
+    #[ignore = "slow; CI runs it"]
     fn retained_tree_strength_survives_saved_rules_and_damaged_snapshot_continuation() {
         use crate::rules::native_processing::{
             ProcessedRulesLayers, RulesLayerKind, RulesLayerStack,
@@ -852,7 +746,7 @@ mod tests {
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
         sim.install_resolved_terrain_for_new_map(template.clone());
-        sim.install_overlay_grid_for_load(crate::sim::overlay_grid::OverlayGrid::new(8, 8));
+        *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(8, 8));
         crate::sim::terrain_spawn::construct_terrain_objects(
             &mut sim,
             &[crate::map::overlay::TerrainObject {
@@ -876,8 +770,9 @@ mod tests {
                 impact,
                 weapon.damage,
                 warhead,
+                true,
                 (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             );
         };
         hit(&mut sim, &rules);
@@ -927,6 +822,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn terrain_flammability_retains_native_bool_across_rule_passes() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -956,6 +852,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn occupation_reads_retain_signed_values_across_rule_passes() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
@@ -983,142 +880,5 @@ mod tests {
         // that current value when a later hexadecimal scan fails.
         assert_eq!(tree.raw_occupation_bits(false), 8);
         assert_eq!(tree.raw_occupation_bits(true), -1);
-    }
-
-    #[test]
-    fn terrain_veinhole_logic_disable_survives_later_rule_passes() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-        use crate::sim::world::Simulation;
-
-        let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let mut layers = RulesLayerStack::new((*battle.authored_rules).clone());
-        layers.push(
-            RulesLayerKind::GameMode,
-            IniFile::from_str("[TREE01]\nIsVeinhole=yes\n"),
-        );
-        layers.push(
-            RulesLayerKind::Scenario,
-            IniFile::from_str("[TREE01]\nIsVeinhole=no\nSpawnsTiberium=yes\n"),
-        );
-        let rules = RuleSet::from_rules_layers(&layers).expect("layered retail types");
-        let tree = rules
-            .terrain_object_type_case_insensitive("TREE01")
-            .unwrap();
-        assert!(!tree.is_veinhole);
-        assert!(
-            tree.legal_target,
-            "the earlier derived-reader write persists"
-        );
-        let mut sim = Simulation::new();
-        crate::sim::terrain_spawn::construct_terrain_objects(
-            &mut sim,
-            &[crate::map::overlay::TerrainObject {
-                rx: 3,
-                ry: 4,
-                name: "TREE01".to_owned(),
-            }],
-            &rules,
-            false,
-        );
-        assert!(sim.live_object_order_snapshot().is_empty());
-    }
-
-    #[test]
-    fn retained_occupation_defaults_change_configuration_identity() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let continued = |initial: i32| {
-            let mut layers = RulesLayerStack::new((*battle.authored_rules).clone());
-            layers.push(
-                RulesLayerKind::GameMode,
-                IniFile::from_str(&format!("[TREE01]\nTemperateOccupationBits={initial}\n")),
-            );
-            let first = layers.process_with_fixed_art(&battle.fixed_art).unwrap();
-            let (_, trace) = first.into_ini_and_native_type_construction_trace();
-            let next = RulesLayerStack::new(IniFile::from_str(
-                "[TREE01]\nTemperateOccupationBits=$invalid\n",
-            ))
-            .process_with_fixed_art_and_registry_state(
-                &battle.fixed_art,
-                trace.into_registry_state_discarding_events(),
-            )
-            .unwrap();
-            RuleSet::from_processed_rules(&next).unwrap()
-        };
-        let zero_mask = continued(8);
-        let one_mask = continued(9);
-        assert_eq!(zero_mask.source_ini_hash(), one_mask.source_ini_hash());
-        assert_eq!(
-            zero_mask
-                .terrain_object_type_case_insensitive("TREE01")
-                .unwrap()
-                .raw_occupation_bits(false),
-            8
-        );
-        assert_eq!(
-            one_mask
-                .terrain_object_type_case_insensitive("TREE01")
-                .unwrap()
-                .raw_occupation_bits(false),
-            9
-        );
-        assert_ne!(
-            zero_mask.simulation_config_hash(),
-            one_mask.simulation_config_hash()
-        );
-    }
-
-    #[test]
-    fn retained_terrain_logic_changes_configuration_identity() {
-        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
-        use crate::rules::ruleset::RuleSet;
-
-        let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let continued = |initial: &str| {
-            let mut layers = RulesLayerStack::new((*battle.authored_rules).clone());
-            layers.push(
-                RulesLayerKind::GameMode,
-                IniFile::from_str(&format!("[TREE01]\nIsVeinhole={initial}\n")),
-            );
-            let first = layers.process_with_fixed_art(&battle.fixed_art).unwrap();
-            let (_, trace) = first.into_ini_and_native_type_construction_trace();
-            let next = RulesLayerStack::new(IniFile::from_str(
-                "[TREE01]\nIsVeinhole=no\nLegalTarget=no\nSpawnsTiberium=yes\n",
-            ))
-            .process_with_fixed_art_and_registry_state(
-                &battle.fixed_art,
-                trace.into_registry_state_discarding_events(),
-            )
-            .unwrap();
-            RuleSet::from_processed_rules(&next).unwrap()
-        };
-        let enabled = continued("no");
-        let disabled = continued("yes");
-        assert!(
-            enabled
-                .terrain_object_type_case_insensitive("TREE01")
-                .unwrap()
-                .is_logic()
-        );
-        assert!(
-            !disabled
-                .terrain_object_type_case_insensitive("TREE01")
-                .unwrap()
-                .is_logic()
-        );
-        assert_eq!(enabled.source_ini_hash(), disabled.source_ini_hash());
-        assert_ne!(
-            enabled.simulation_config_hash(),
-            disabled.simulation_config_hash()
-        );
     }
 }

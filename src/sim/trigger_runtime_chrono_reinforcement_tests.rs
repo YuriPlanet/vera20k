@@ -9,6 +9,7 @@ use crate::rules::terrain_rules::TerrainRules;
 use crate::sim::components::DriveCoord;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
 use crate::sim::team_script_vm::reinforcements_tests::reinforcement_world;
 use crate::sim::world::ObjectAiCtx;
@@ -190,7 +191,8 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
             )
         })
         .collect();
-    sim.resolved_terrain
+    sim.map
+        .resolved_terrain
         .as_mut()
         .unwrap()
         .test_set_native_allocated_cells(&allocated);
@@ -222,7 +224,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
                 0,
                 4,
                 &rules,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         sim.substrate
@@ -239,13 +241,13 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
                     crate::sim::world::PlacementEvidence::FootEntryAdmitted,
                     &rules,
                     Some(&overlays),
-                    FrameEffects::default(),
+                    &mut FrameEffects::default(),
                 )
             })
             .is_some()
         );
     }
-    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(number(
+    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(number(
         &rows[0]["id_before"],
     ) as u32));
     let first_stream = |name: &str| {
@@ -253,9 +255,9 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
             .as_str()
             .unwrap()
     };
-    sim.scenario_rng = SimRng::from_native_state_hex_for_test(first_stream("scenario"));
-    sim.main_rng = SimRng::from_native_state_hex_for_test(first_stream("main")).into();
-    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(first_stream("mapgen"));
+    *sim.scenario_rng = SimRng::from_native_state_hex_for_test(first_stream("scenario"));
+    *sim.main_rng = SimRng::from_native_state_hex_for_test(first_stream("main"));
+    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(first_stream("mapgen"));
     for input in &definitions {
         sim.trigger_runtime
             .definitions
@@ -305,7 +307,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
         }
         assert_streams(&sim, &corpus, &row["rng_before"]);
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(number(&row["id_before"]) as u32)
         );
         sim.session
@@ -336,7 +338,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
         let mut action = sim
             .trigger_runtime
             .definitions
-            .resolve_action(entry, None, None);
+            .resolve_action(entry, None, None, None);
         if let Some(waypoint) = input["waypoint_override"].as_i64() {
             action.entry.waypoint_index = Some(waypoint as u32);
         }
@@ -352,7 +354,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
             &mut effects,
             &rules,
             Some(&overlays),
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert_eq!(returned, number(&row["returned"]) != 0, "{}", input["name"]);
         let expected_ids: Vec<_> = row["created_ids"]
@@ -374,7 +376,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
             expected_ids
         );
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(number(&row["id_after"]) as u32)
         );
         for (&id, native) in ids.iter().zip(row["members"].as_array().unwrap()) {
@@ -422,8 +424,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
                 ids[0],
                 Some(crate::sim::combat::TargetKind::Entity(target)),
                 &rules,
-                Some(&overlays),
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         }
@@ -443,7 +444,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
             sim.process_chrono_warp(
                 id,
                 &rules,
-                ObjectAiCtx {
+                &mut ObjectAiCtx {
                     overlay_registry: Some(&overlays),
                     ..ObjectAiCtx::default()
                 },

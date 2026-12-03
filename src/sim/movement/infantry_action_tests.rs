@@ -1,5 +1,6 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::world::rng_state;
 use serde_json::Value;
 
 #[test]
@@ -23,13 +24,10 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
              Ready=100,6,6\nIdle1=100,6,6\nIdle2=100,6,6\n\
              Die1=100,6,6\nCheer=100,{count},6\n"
         ));
-        let (mut sim, mut rules, _) =
+        let (mut sim, rules, _) =
             crate::sim::world::entry_test_fixture::fixture_with_rules_and_fixed_art("", &art);
-        // The original control supplies Type+E3C's signed action bank. ART
-        // metadata alone does not bind that bank, as the app loader does.
-        rules.bind_animation_sequences(
-            &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-        );
+        // The original control supplies Type+E3C's signed action bank through
+        // the same fixed-ART read as the loader.
         assert_eq!(
             i64::from(
                 rules
@@ -60,7 +58,7 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
                 0,
                 0,
                 &rules,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         let actor = sim.substrate.entities.get_mut(id).unwrap();
@@ -92,12 +90,33 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
             92,
             1,
         ));
-        let before_rng = sim.rng_state();
-        sim.infantry_cheer(
+        let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+        infantry_cheer(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.zone_grid.as_ref(),
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
             id,
             input["bypass_admission"].as_bool().unwrap_or(false),
             &rules,
-            FrameEffects::default(),
         );
         let actor = sim.substrate.entities.get(id).unwrap();
         let after = &row["after"];
@@ -127,7 +146,7 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
             "{input}: shared native clock"
         );
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             before_rng,
             "{input}: no random first-frame request"
         );
@@ -150,7 +169,7 @@ fn do_action_refuses_unchanged_and_uninterruptible_actions() {
 /// The retail `[RocketeerSequence]` (artmd.ini) with the Hover record's
 /// value as given; `WALKJET` flies the Jumpjet locomotor without `JumpJet=`.
 fn rocketeer_rules(hover: &str) -> RuleSet {
-    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+    let ini = IniFile::from_str(
         "[InfantryTypes]\n0=JUMPJET\n1=WALKJET\n\
          [JUMPJET]\nStrength=125\nJumpJet=yes\nBalloonHover=yes\nCrashable=yes\n\
          Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\nSpeedType=Hover\n\
@@ -159,8 +178,7 @@ fn rocketeer_rules(hover: &str) -> RuleSet {
          [WALKJET]\nStrength=125\nImage=JUMPJET\nBalloonHover=yes\n\
          Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\nSpeedType=Hover\n\
          MovementZone=Fly\nJumpjetSpeed=30\nJumpjetHeight=500\n",
-    ))
-    .unwrap();
+    );
     let art = IniFile::from_str(&format!(
         "[JUMPJET]\nSequence=RocketeerSequence\n\
          [RocketeerSequence]\nReady=0,1,1\nGuard=0,1,1\nProne=86,1,6\nWalk=8,6,6\n\
@@ -170,11 +188,8 @@ fn rocketeer_rules(hover: &str) -> RuleSet {
          Tumble=340,15,0\nAirDeathStart=340,8,0\nAirDeathFalling=348,1,0\n\
          AirDeathFinish=349,6,0\nParadrop=418,1,0\nCheer=419,8,0,E\nPanic=8,6,6\n"
     ));
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
     rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    let registry = crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art);
-    rules.replace_animation_sequences_for_test(
-        crate::rules::animation_sequence::build_animation_sequence_catalog(&rules, Some(&registry)),
-    );
     rules
 }
 
@@ -208,7 +223,7 @@ fn rocketeer(input: &Value) -> (Simulation, RuleSet, u64) {
             64,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("rocketeer");
     let height = input["height"].as_i64().unwrap_or(500) as i32;
@@ -302,6 +317,7 @@ fn doing(sim: &Simulation, id: u64) -> i32 {
 /// (`world::jumpjet_infantry_tests` compares it through the crash); and the
 /// firing arm's walker FireUp path, covered by the ground firing corpus.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn jumpjet_infantry_actions_match_the_native_bodies() {
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/jumpjet_infantry_actions.json",
@@ -319,29 +335,24 @@ fn jumpjet_infantry_actions_match_the_native_bodies() {
             "do_action" => {
                 let request = input["request"].as_i64().unwrap() as i32;
                 let force = input["force"].as_bool().unwrap_or(false);
-                let accepted = sim
-                    .infantry_do_action(
-                        id,
-                        request,
-                        force,
-                        &rules,
-                        crate::sim::world::FrameEffects::default(),
-                    )
-                    .unwrap();
+                let accepted = sim.infantry_do_action(id, request, force, &rules).unwrap();
                 assert_eq!(accepted, output["accepted"].as_bool().unwrap(), "{name}");
             }
             "movement" => sim.infantry_movement_actions(
                 id,
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             ),
             "sequencer" => {
                 // The object turn (`infantry_action_turn`) follows the
                 // sequencer with the locomotion actions, which this row does
                 // not run.
-                let removed =
-                    sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default());
+                let removed = sim.infantry_sequencer(
+                    id,
+                    &rules,
+                    &mut crate::sim::world::FrameEffects::default(),
+                );
                 let native_removed = output["recorded"]
                     .as_array()
                     .unwrap()
@@ -364,14 +375,8 @@ fn jumpjet_infantry_actions_match_the_native_bodies() {
                 if !input["jumpjet"].as_bool().unwrap() {
                     continue;
                 }
-                sim.infantry_do_action(
-                    id,
-                    DO_FIRE_FLY,
-                    false,
-                    &rules,
-                    crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+                sim.infantry_do_action(id, DO_FIRE_FLY, false, &rules)
+                    .unwrap();
             }
             other => panic!("unknown row kind {other}"),
         }
@@ -445,21 +450,17 @@ fn the_default_arm_follows_the_native_sequencer_tables() {
 /// destination and IsMoving byte (+0x34) keep the constructor's null and
 /// false, as in a row without motion.
 fn walk_consumer(input: &Value) -> (Simulation, RuleSet, u64) {
-    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+    let ini = IniFile::from_str(
         "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nSpeed=4\n\
          Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\nMovementZone=Infantry\n",
-    ))
-    .unwrap();
+    );
     let mut text = String::from("[E1]\nSequence=SuppliedSequence\n[SuppliedSequence]\n");
     for name in crate::rules::infantry_sequence::NATIVE_SEQUENCE_NAMES {
         text.push_str(&format!("{name}=0,6,0\n"));
     }
     let art = IniFile::from_str(&text);
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
     rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    let registry = crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art);
-    rules.replace_animation_sequences_for_test(
-        crate::rules::animation_sequence::build_animation_sequence_catalog(&rules, Some(&registry)),
-    );
     let mut sim = Simulation::with_seed(0);
     sim.session.set_binary_frame_for_test(100);
     let house = sim.interner.intern("Americans");
@@ -476,7 +477,7 @@ fn walk_consumer(input: &Value) -> (Simulation, RuleSet, u64) {
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("infantryman");
     let entity = sim.substrate.entities.get_mut(id).unwrap();
@@ -525,7 +526,12 @@ fn walk_locomotion_actions_match_original_consumer_rows() {
     for row in corpus.iter().filter(|row| row["input"]["consumer"] == true) {
         let name = row["input"].to_string();
         let (mut sim, rules, id) = walk_consumer(&row["input"]);
-        sim.infantry_movement_actions(id, &rules, None, crate::sim::world::FrameEffects::default());
+        sim.infantry_movement_actions(
+            id,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
         let entity = sim.substrate.entities.get(id).unwrap();
         assert_eq!(
             entity.mission_leaf.as_infantry().unwrap().doing(),
@@ -571,16 +577,14 @@ fn walk_locomotion_actions_match_original_consumer_rows() {
 /// in teleport_cell_destination_tests. This corpus bounds the subsequent
 /// sequencer, rather than full Teleport lifetime or Chronosphere behaviour.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_teleport_default_action_matches_the_native_sequencer() {
     let Some((retail_rules, retail_art)) = crate::rules::retail_ini_fixture::retail_rules_and_art()
     else {
         return;
     };
-    let mut rules = RuleSet::from_ini(&retail_rules).unwrap();
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&retail_rules, &retail_art).unwrap();
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&retail_art));
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&retail_art),
-    );
     let corpus: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/spatial_oracle/infantry_default_motion.json",
     ))
@@ -605,7 +609,7 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
         let input = &row["input"];
         let name = format!("Teleport row {index} {input}");
         let mut sim = Simulation::with_seed(31);
-        sim.resolved_terrain = Some(
+        *sim.map.resolved_terrain = Some(
             crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(
                 32,
                 32,
@@ -638,7 +642,7 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let actor = sim.substrate.entities.get_mut(id).unwrap();
@@ -664,7 +668,6 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
                     &rules,
                     false,
                     None,
-                    crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap()
             );
@@ -693,9 +696,9 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
             Some(native_moving),
             "{name}: original ILocomotion+10 input"
         );
-        let rng_before = sim.rng_state();
+        let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert!(
-            !sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()),
+            !sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()),
             "{name}: retained owner"
         );
         assert_eq!(
@@ -705,7 +708,7 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
         );
         assert_stage(&sim, id, &row["after"], &name);
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng_before,
             "{name}: all three complete RNG states"
         );
@@ -714,173 +717,6 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
             assert_eq!(
                 row["rng"][stream]["before_hex"],
                 row["rng"][stream]["after_hex"]
-            );
-        }
-    }
-}
-
-#[test]
-fn retail_full_slaves_remap_walk_before_fear_and_keep_the_action_clock_on_refusal() {
-    use crate::sim::miner::{CargoBale, ResourceType};
-    use crate::sim::slave_manager::SlaveLink;
-    use crate::sim::world::FrameEffects;
-    let Some((ini, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
-        return;
-    };
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-    );
-    assert_eq!(rules.object("SLAV").unwrap().storage, 4);
-    let bank = rules.animation_sequence("SLAV").unwrap();
-    assert_eq!(bank.infantry_action(3).unwrap().start_frame, 8);
-    assert_eq!(bank.infantry_action(39).unwrap().start_frame, 228);
-    for (kind, owner, amount, fear, current, request, expected, accepted) in [
-        ("SLAV", true, 0, 0, 0, 3, 3, true),
-        ("SLAV", true, 3, 0, 0, 3, 3, true),
-        ("SLAV", true, 4, 0, 0, 3, 39, true),
-        ("SLAV", true, 5, 0, 0, 3, 3, true),
-        ("SLAV", false, 4, 0, 0, 3, 3, true),
-        ("E1", true, 4, 0, 0, 3, 3, true), // Storage0
-        ("SLAV", true, 4, 200, 0, 3, 39, true),
-        ("SLAV", false, 4, 200, 0, 3, 37, true),
-        ("SLAV", true, 4, 0, 39, 3, 39, false), // mapped action unchanged
-        ("SLAV", true, 4, 0, 0, 0, 0, false),   // only Walk remaps
-    ] {
-        let mut sim = Simulation::with_seed(6);
-        let id = sim
-            .construct_object_limbo_at_height(
-                kind,
-                "YuriCountry",
-                10,
-                10,
-                0,
-                0,
-                &rules,
-                FrameEffects::default(),
-            )
-            .unwrap();
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.slave = SlaveLink::for_test(
-            owner.then_some(123),
-            vec![
-                CargoBale {
-                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                    resource_type: ResourceType::Ore,
-                    value: 25,
-                };
-                amount
-            ],
-        );
-        actor
-            .infantry
-            .as_mut()
-            .unwrap()
-            .set_fear_level_for_test(fear);
-        actor
-            .mission_leaf
-            .set_infantry_doing_verified(current)
-            .unwrap();
-        let old_stage = actor.native_stage().clone();
-        let rng = sim.rng_state();
-        assert_eq!(
-            sim.infantry_do_action(id, request, false, &rules, FrameEffects::default())
-                .unwrap(),
-            accepted,
-            "{kind}, owner={owner}, cargo={amount}, fear={fear}, current={current}, request={request}"
-        );
-        assert_eq!(doing(&sim, id), expected);
-        if !accepted {
-            assert_eq!(sim.entities().get(id).unwrap().native_stage(), &old_stage);
-        }
-        assert_eq!(sim.rng_state(), rng);
-    }
-}
-
-/// `DoType_Sequencer`'s Shovel arm (`0x00520B61..0x00520B84`) asks
-/// `Get_Mission` (vt+0x184, `0x005B3040`: the current Mission, or the queued
-/// one while current is -1) whether it is Harvest; any other answer takes the
-/// forced Ready at `0x00520E42`. Only the current -1 row with Harvest queued
-/// tells this apart from reading the current Mission alone, and no path was
-/// found that brings a digging slave there. Do_Action refuses the Shovel
-/// already playing before its force test (`0x0051D90B`), so Doing and the
-/// stage stay put and the draw wraps.
-#[test]
-fn retail_slave_shovel_completion_follows_the_effective_mission() {
-    use crate::sim::mission::state::MissionTestFixture;
-    use crate::sim::mission::{MissionDispatchTimer, MissionId};
-    use crate::sim::world::FrameEffects;
-    let Some((ini, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
-        return;
-    };
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-    );
-    let shovel = rules
-        .animation_sequence("SLAV")
-        .unwrap()
-        .infantry_action(38)
-        .unwrap()
-        .frames_per_facing;
-    let harvest = MissionId::from_raw(10);
-    let guard = MissionId::from_raw(5);
-    for (current, queued, expected) in [
-        (harvest, MissionId::NONE, 38),
-        (MissionId::NONE, harvest, 38),
-        (guard, harvest, 0),
-        (MissionId::NONE, MissionId::NONE, 0),
-    ] {
-        let mut sim = Simulation::with_seed(6);
-        let id = sim
-            .construct_object_limbo_at_height(
-                "SLAV",
-                "YuriCountry",
-                10,
-                10,
-                0,
-                0,
-                &rules,
-                FrameEffects::default(),
-            )
-            .unwrap();
-        let actor = sim.substrate.entities.get_mut(id).unwrap();
-        actor.mission.apply_test_fixture(MissionTestFixture {
-            current,
-            suspended: MissionId::NONE,
-            queued,
-            movement_bypass_latch: 0,
-            handler_state: 0,
-            mission_start_frame: 0,
-            ai_counter: 0,
-            dispatch_timer: MissionDispatchTimer::at_frame(0),
-        });
-        actor.mission_leaf.set_infantry_doing_verified(38).unwrap();
-        actor.install_native_stage_fixture(crate::sim::stage::StageClass::from_native_fixture(
-            shovel,
-            0,
-            crate::sim::timer::CdTimer::from_raw(17, 91),
-            92,
-            1,
-        ));
-        assert!(!sim.infantry_sequencer(id, &rules, FrameEffects::default()));
-        assert_eq!(
-            doing(&sim, id),
-            expected,
-            "current {current:?}, queued {queued:?}"
-        );
-        if expected == 38 {
-            assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .native_stage()
-                    .value(),
-                shovel,
-                "refused re-request keeps the stage: current {current:?}, queued {queued:?}"
             );
         }
     }

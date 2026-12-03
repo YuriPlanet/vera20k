@@ -16,12 +16,19 @@ fn frames(sim: &Simulation, rules: &RuleSet, carrier: u64, hover: Option<u64>) -
         sim.main_rng().native_state_hex(),
         sim.scenario_rng().native_state_hex(),
         sim.mapgen_rng().native_state_hex(),
-        entity.spawn_manager.clone(),
+        entity.spawn_manager().cloned(),
     );
-    let result = super::ui_overlays::scale_pip_draws(sim, entity, hover, Some(OWNER), rules)
-        .into_iter()
-        .map(|pip| pip.frame)
-        .collect();
+    let frame = crate::app::presentation::frame::PresentationFrame::of_test(sim, rules);
+    let result = super::ui_overlays::scale_pip_draws(
+        sim,
+        frame.object(carrier).unwrap(),
+        hover,
+        sim.interner().get(OWNER),
+        rules,
+    )
+    .into_iter()
+    .map(|pip| pip.frame)
+    .collect();
     assert_eq!(
         before,
         (
@@ -29,7 +36,7 @@ fn frames(sim: &Simulation, rules: &RuleSet, carrier: u64, hover: Option<u64>) -
             sim.main_rng().native_state_hex(),
             sim.scenario_rng().native_state_hex(),
             sim.mapgen_rng().native_state_hex(),
-            entity.spawn_manager.clone(),
+            entity.spawn_manager().cloned(),
         ),
         "drawing reads retained nodes without advancing RNG, timers or targets"
     );
@@ -63,6 +70,7 @@ fn native_frames(count: usize) -> Vec<usize> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
@@ -97,8 +105,7 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
         .entities()
         .get(carrier)
         .unwrap()
-        .spawn_manager
-        .as_ref()
+        .spawn_manager()
         .unwrap()
         .slots()
         .iter()
@@ -137,10 +144,9 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
             .advance_app_frame(
                 &[],
                 rules,
-                None,
                 33,
                 crate::sim::world::TickLane::Ordinary,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("ordinary stock Carrier frame");
         fired |= result
@@ -151,8 +157,7 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
             .entities()
             .get(carrier)
             .unwrap()
-            .spawn_manager
-            .as_ref()
+            .spawn_manager()
             .unwrap();
         let count = manager.count_docked_spawns();
         counts.insert(count);
@@ -206,6 +211,7 @@ fn stock_carrier_pips_follow_construction_sortie_recall_reload_and_selection() {
 /// An authored stock-unit scenario through the normal skirmish loader. This
 /// reaches the parent Spawner FireAt before any Hornet can disclose the ship.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
     use crate::sim::combat::TargetKind;
     use crate::sim::command::CommandEnvelope;
@@ -277,10 +283,7 @@ fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
         weapon.spawner && weapon.reveal_on_fire,
         "actual layered stock weapon"
     );
-    let manager = firer
-        .spawn_manager
-        .as_ref()
-        .expect("constructor-owned pool");
+    let manager = firer.spawn_manager().expect("constructor-owned pool");
     assert_eq!(manager.slots().len(), 3);
     assert!(manager.slots().iter().all(|slot| {
         slot.state() == SpawnSlotState::ReadyDocked
@@ -321,7 +324,7 @@ fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
                 &commands,
                 crate::app::types::SIM_TICK_MS,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         let manager = scene
@@ -329,8 +332,7 @@ fn stock_carrier_spawner_fire_reveals_to_its_human_victim() {
             .entities()
             .get(carrier)
             .unwrap()
-            .spawn_manager
-            .as_ref()
+            .spawn_manager()
             .unwrap();
         if manager.queued_target() == Some(TargetKind::Entity(target))
             || manager.current_target() == Some(TargetKind::Entity(target))

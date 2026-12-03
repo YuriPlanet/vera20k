@@ -6,19 +6,26 @@ use super::{FrameEffects, Simulation, TickLane};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
+use crate::sim::combat::parasite::parasite_can_infect;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::util::fixed_math::SimFixed;
 
 fn ordinary_frame(sim: &mut Simulation, rules: &RuleSet) -> Vec<super::SimFireEvent> {
-    let commands = sim.take_due_commands();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     let output = sim
         .advance_app_frame(
             &commands,
             rules,
-            None,
             33,
             TickLane::Ordinary,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .expect("ordinary retail Drone combat frame");
     assert!(output.tick.frame_committed);
@@ -75,9 +82,14 @@ impl DroneScene {
                 serde_json::from_value(input["lighting"]["normal_profile"].clone()).unwrap(),
             );
         }
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        sim.resolve_rule_animation_lists(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        resolve_rule_animation_lists(
+            &mut sim.interner,
+            &mut sim.bridge_explosions,
+            &mut sim.metallic_debris,
+            &rules,
+        );
         let mut actors = Vec::new();
         for (index, (name, house, cell)) in [
             ("DRON", "Americans", (24, 24)),
@@ -88,7 +100,7 @@ impl DroneScene {
         {
             let (rx, ry, facing) = if let Some(input) = native {
                 let prior = &input["actor_admissions"][index];
-                sim.native_unique_ids = Some(
+                *sim.native_unique_ids = Some(
                     crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(
                         (prior["native_id"].as_u64().unwrap() as u32).wrapping_sub(1),
                     ),
@@ -128,14 +140,22 @@ impl DroneScene {
         sim.fog.mark_visible_for_owner(owner, 25, 24);
         sim.fog.mark_visible_for_owner(opponent, 24, 24);
         if native.is_none() {
-            sim.queue_command(CommandEnvelope::new(
-                owner,
-                1,
-                Command::Attack {
-                    attacker_id: drone,
-                    target_id: tank,
-                },
-            ));
+            queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                CommandEnvelope::new(
+                    owner,
+                    1,
+                    Command::Attack {
+                        attacker_id: drone,
+                        target_id: tank,
+                    },
+                ),
+            );
         }
 
         Some(Self {
@@ -248,8 +268,12 @@ impl DroneScene {
                 arg6: true,
             },
         );
-        self.sim
-            .commit_direct_damage_receiver(&self.rules, None, event, FrameEffects::default());
+        self.sim.commit_direct_damage_receiver(
+            &self.rules,
+            None,
+            event,
+            &mut FrameEffects::default(),
+        );
     }
 
     fn assert_linked_and_mobile(&self) {
@@ -565,17 +589,35 @@ fn stock_terror_drone_internal_restore_keeps_rock_and_restarts_its_bite_timer() 
         .sim;
     // Explicit process-stream continuation input for this internal Rust
     // state test; no app/native SaveGame or RNG persistence claim.
-    loaded.scenario_rng = scene.sim.scenario_rng.clone();
-    loaded.main_rng = scene.sim.main_rng.snapshot_for_test().into();
-    loaded.mapgen_rng = scene.sim.mapgen_rng.clone();
+    *loaded.scenario_rng = (*scene.sim.scenario_rng).clone();
+    *loaded.main_rng = (*scene.sim.main_rng).clone();
+    *loaded.mapgen_rng = (*scene.sim.mapgen_rng).clone();
     loaded.restore_after_snapshot_load().unwrap();
-    loaded.rebuild_caches_after_load(
-        scene.sim.resolved_terrain.clone().unwrap(),
-        scene.sim.terrain_speed_config.clone(),
+    rebuild_caches_after_load(
+        &mut loaded.interner,
+        &loaded.terrain_objects,
+        &mut loaded.map.resolved_terrain,
+        &loaded.map.shared_cell_dummy,
+        &mut loaded.bridge_explosions,
+        &mut loaded.metallic_debris,
+        &mut loaded.terrain_speed_config,
+        (*scene.sim.map.resolved_terrain).clone().unwrap(),
+        (*scene.sim.terrain_speed_config).clone(),
         &scene.rules,
     );
-    loaded.resolve_type_handles(&scene.rules);
-    assert!(loaded.rebuild_dynamic_navigation(&scene.rules));
+    resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &scene.rules);
+    assert!(rebuild_dynamic_navigation(
+        loaded.playfield_bounds(),
+        &loaded.substrate.entities,
+        &loaded.interner,
+        &mut loaded.map.zone_grid,
+        &mut loaded.map.path_grid,
+        &mut loaded.map.structure_navigation_cells,
+        loaded.map.resolved_terrain.as_ref(),
+        loaded.map.bridge_state.as_ref(),
+        loaded.map.overlay_grid.as_ref(),
+        &scene.rules
+    ));
     scene.sim = loaded;
     assert_eq!(scene.rates(), rates);
     assert_eq!(scene.angles(), angles);
@@ -767,10 +809,10 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
     assert_eq!(initial["model_input"]["joined_is_voxel_al"], 1);
     let mtnk = scene.rules.type_handle("MTNK").unwrap();
     assert!(scene.rules.object_has_loaded_voxel(mtnk));
-    let (body, _) =
-        crate::rules::voxel_asset_catalog::load_main_voxel(&assets, "MTNK", Some(&scene.rules))
+    let model =
+        crate::rules::voxel_asset_catalog::load_voxel_model(&assets, "MTNK", Some(&scene.rules))
             .unwrap();
-    let section = &body.vxl().limbs[0];
+    let section = &model.main().unwrap().vxl().limbs[0];
     assert_eq!(
         json!([section.size_x, section.size_y, section.size_z]),
         initial["model_input"]["first_section_size"]
@@ -783,12 +825,7 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
             format!("{:016x}", object.weight.to_num::<f64>().to_bits()),
             expected["weight_bits"].as_str().unwrap()
         );
-        let flh = scene.rules.art().get(&object.image).unwrap().weapon_flh(
-            object.turret_count,
-            object.weapon_count,
-            0,
-            false,
-        );
+        let flh = object.weapon_flh(0, false);
         assert_eq!(
             json!([flh.forward, flh.lateral, flh.height]),
             expected["primary_flh"]
@@ -866,7 +903,7 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
         .set_binary_frame_for_test(initial["frame"].as_u64().unwrap() as u32);
     scene.sim.techno_limbo_with_context(
         scene.drone,
-        super::UninitContext::with_rules(&scene.rules).with_effects(FrameEffects::default()),
+        super::UninitContext::new(&scene.rules).with_effects(&mut FrameEffects::default()),
     );
     for (index, id) in [(0, scene.drone), (1, scene.tank)] {
         compare_drone_actor(
@@ -876,16 +913,19 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
             &initial["attach_entry"][index],
         );
     }
-    assert!(
-        scene
-            .sim
-            .parasite_can_infect(scene.drone, Some(scene.tank), &scene.rules)
-    );
+    assert!(parasite_can_infect(
+        &scene.sim.substrate.entities,
+        &scene.sim.interner,
+        scene.sim.map.resolved_terrain.as_ref(),
+        scene.drone,
+        Some(scene.tank),
+        &scene.rules
+    ));
     scene.sim.parasite_attach(
         scene.drone,
         Some(scene.tank),
         &scene.rules,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     for (index, id) in [(0, scene.drone), (1, scene.tank)] {
         compare_drone_actor(
@@ -896,15 +936,14 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
         );
     }
     let rows = corpus["rows"].as_array().unwrap();
-    scene.sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+    *scene.sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
         initial["native_cursor"].as_u64().unwrap() as u32,
     ));
-    scene.sim.main_rng =
-        SimRng::from_native_state_hex_for_test(rows[0]["rng_before"]["main"].as_str().unwrap())
-            .into();
-    scene.sim.scenario_rng =
+    *scene.sim.main_rng =
+        SimRng::from_native_state_hex_for_test(rows[0]["rng_before"]["main"].as_str().unwrap());
+    *scene.sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(rows[0]["rng_before"]["scenario"].as_str().unwrap());
-    scene.sim.mapgen_rng =
+    *scene.sim.mapgen_rng =
         SimRng::from_native_state_hex_for_test(rows[0]["rng_before"]["mapgen"].as_str().unwrap());
     let mut compared = 0;
     for frame in 0..=corpus["visits_end"].as_u64().unwrap() as u32 {
@@ -938,7 +977,7 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
                 scene.tank,
                 &scene.rules,
                 None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             );
         });
         let births: Vec<_> = scene
@@ -1009,7 +1048,11 @@ fn stock_drone_monotonic_bites_match_native_state_rng_spark_births_and_flh() {
             }
             let target = scene.sim.substrate.entities.get(scene.tank).unwrap();
             let flh = crate::sim::combat::fire_coord::fire_coordinate(
-                &scene.sim,
+                &scene.sim.substrate.entities,
+                &scene.sim.interner,
+                &scene.sim.terrain_objects,
+                scene.sim.map.resolved_terrain.as_ref(),
+                scene.sim.session.binary_frame(),
                 &scene.rules,
                 &crate::sim::combat::fire_coord::FireSource::of_entity(target),
                 scene.rules.object("MTNK").unwrap(),

@@ -19,23 +19,49 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::object_type::ObjectType;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+#[cfg(feature = "phobos")]
+use crate::sim::attach_effect::weapon_attach_effects_allow;
+use crate::sim::bomb::bomb_detachable;
+use crate::sim::capture_manager::can_capture;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{
     object_center_xy, position_world_coord, query_object_cell,
 };
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectState;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::touch_log::live_read_check_enabled;
 use crate::sim::vision::FireFog;
-use crate::sim::world::Simulation;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::world::ares_prism_breaks_support;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::shared_owned_by_current_house;
 
 /// One firer, target and weapon slot, as GetFireError sees them.
 pub(crate) struct FireSubject<'a> {
-    pub world: &'a Simulation,
+    pub occupancy: &'a OccupancyGrid,
+    pub entities: &'a EntityStore,
+    pub voxel_anims: &'a VoxelAnimStore,
+    pub interner: &'a StringInterner,
+    pub terrain_objects: &'a TerrainObjectStore,
+    pub session: &'a ScenarioSession,
+    pub alliances: &'a HouseAlliances,
+    pub active_wave_links: &'a ActiveWaveLinks,
+    pub houses: &'a Houses,
+    pub terrain: Option<&'a ResolvedTerrainGrid>,
+    pub overlays: Option<&'a OverlayGrid>,
+    pub power_states: &'a PowerStates,
     pub rules: &'a RuleSet,
-    pub overlay_registry: Option<&'a OverlayTypeRegistry>,
     pub fog: Option<FireFog<'a>>,
     pub firer: &'a GameEntity,
     pub obj: &'a ObjectType,
@@ -48,6 +74,9 @@ pub(crate) struct FireSubject<'a> {
 /// it compares with the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FirerPart {
+    ares: bool,
+    npatch: bool,
+    kratos: bool,
     class: FirerClass,
     frame: i32,
     /// Every link to the target unset: [`Self::facts`] sets them.
@@ -87,6 +116,9 @@ impl FirerPart {
         firer.locomotor_target = link(self.locomotor_target);
         firer.temporal = self.temporal_target.map(link);
         FireFacts {
+            ares: self.ares,
+            npatch: self.npatch,
+            kratos: self.kratos,
             class: self.class,
             frame: self.frame,
             weapon_index,
@@ -142,36 +174,32 @@ impl<'a> FireSubject<'a> {
     /// The target object and its type, resolved once per question.
     fn resolve_target(&self) -> ResolvedTarget<'a> {
         let entity = match self.target {
-            Some(TargetKind::Entity(id)) => self.world.substrate.entities.get(id),
+            Some(TargetKind::Entity(id)) => self.entities.get(id),
             _ => None,
         };
         let terrain = match self.target {
             Some(TargetKind::Entity(id)) if entity.is_none() => {
-                self.world.terrain_objects.objects().get(&id)
+                self.terrain_objects.objects().get(&id)
             }
             _ => None,
         };
         ResolvedTarget {
             entity,
             terrain,
-            obj: entity.and_then(|target| {
-                self.world
-                    .interner
-                    .object_type(target.type_ref(), self.rules)
-            }),
+            obj: entity.and_then(|target| self.interner.object_type(target.type_ref(), self.rules)),
         }
     }
 
     fn terrain(&self) -> Option<&ResolvedTerrainGrid> {
-        self.world.resolved_terrain.as_ref()
+        self.terrain
     }
 
     fn frame(&self) -> u32 {
-        self.world.session.binary_frame()
+        self.session.binary_frame()
     }
 
     fn speed_rules(&self) -> crate::sim::movement::SpeedRules<'_> {
-        crate::sim::movement::SpeedRules::new(self.rules, &self.world.interner, &self.world.houses)
+        crate::sim::movement::SpeedRules::new(self.rules, self.interner, self.houses)
     }
 
     /// GetWeapon (vt+0x3F8) at an index ([`combat_weapon::get_weapon`]): an
@@ -182,18 +210,15 @@ impl<'a> FireSubject<'a> {
             self.firer,
             self.obj,
             index,
-            &self.world.substrate.entities,
+            self.entities,
             self.rules,
-            &self.world.interner,
+            self.interner,
         )
     }
 
     fn weapon_facts(&self, weapon: &WeaponType, target_obj: Option<&ObjectType>) -> WeaponFacts {
-        let warhead = combat_weapon::warhead_of(self.rules, weapon);
-        let projectile = weapon
-            .projectile
-            .as_deref()
-            .and_then(|id| self.rules.projectile(id));
+        let warhead = self.rules.weapon_warhead(weapon);
+        let projectile = self.rules.weapon_projectile(weapon);
         let armor = target_obj.map(ObjectType::armor_id);
         WeaponFacts {
             damage: weapon.damage,
@@ -212,6 +237,8 @@ impl<'a> FireSubject<'a> {
             fire_in_transport: weapon.fire_in_transport,
             area_fire: weapon.area_fire,
             is_mag_beam: weapon.is_mag_beam,
+            no_money_no_talk: weapon.no_money_no_talk,
+            dont_need_money: weapon.dont_need_money,
             warhead: warhead.map(|warhead| WarheadFacts {
                 mind_control: warhead.mind_control,
                 ivan_bomb: warhead.ivan_bomb,
@@ -220,6 +247,10 @@ impl<'a> FireSubject<'a> {
                 is_locomotor: warhead.is_locomotor,
                 psychedelic: warhead.psychedelic,
                 bomb_disarm: warhead.bomb_disarm,
+                #[cfg(feature = "phobos")]
+                airstrike: warhead.airstrike,
+                #[cfg(feature = "phobos")]
+                airstrike_targets: warhead.airstrike_targets,
                 armor_rejects_fire: armor.is_some_and(|armor| {
                     // Ares 3.0 hook100542A0 admits ForceFire OR nonzero
                     // multiplier; this is the shared GetFireError gate, not
@@ -235,11 +266,13 @@ impl<'a> FireSubject<'a> {
                     aa: false,
                     ag: true,
                     rot: 0,
+                    aa_only: false,
                 },
                 |projectile| ProjectileFacts {
                     aa: projectile.aa,
                     ag: projectile.ag,
                     rot: projectile.rot,
+                    aa_only: projectile.aa_only,
                 },
             ),
         }
@@ -257,69 +290,122 @@ impl<'a> FireSubject<'a> {
             EntityCategory::Aircraft => FirerClass::Aircraft,
             EntityCategory::Structure => FirerClass::Building,
         };
+        // T9 (`0x006FC13F`) compares the target with the firer's `+0x11C`
+        // without testing `+0x82`; T32/T33 test `+0x82` themselves
+        // (`0x006FC57D`, `0x006FC5C7`). A garrison occupant or cargo rider
+        // stores no Transporter (vera20k#3838).
         let transport = firer
-            .passenger_role
-            .inside_transport_id()
-            .and_then(|id| self.world.substrate.entities.get(id));
-        // U5 reads the `+0x418` tether byte that radio `0x18` sets, whose
-        // stand-in is the dock-entered projection (VERA owns no exact tether
-        // byte, `radio/receive.rs`), and `RadioLinks[0]`.
+            .passenger_role()
+            .transporter()
+            .and_then(|id| self.entities.get(id));
+        // U5 reads the `+0x418` tether latch (`radio::tether`) and
+        // `RadioLinks[0]`.
         let radio_link = firer
+            .seldom
             .radio_contacts
             .slot(0)
-            .and_then(|id| self.world.substrate.entities.get(id));
+            .and_then(|id| self.entities.get(id));
         let firer_facts = FirerFacts {
-            enslaved: firer.slave.owner().is_some(),
+            enslaved: firer.seldom.slave.owner().is_some(),
             warped_out: firer.is_warped_out(),
             warping_in: firer.is_warping_in(),
             robot_offline: firer.deactivated.is_offline(),
+            weapons_disabled: self.rules.ares()
+                && firer.seldom.ares.ares_disable_weapons.start_frame()
+                    != crate::sim::timer::PAUSED_START_FRAME
+                && firer
+                    .seldom
+                    .ares
+                    .ares_disable_weapons
+                    .remaining(frame as i32)
+                    > 0,
+            module_weapons_disabled: firer.module_weapons_disabled(),
             emp_remaining: firer.emp_remaining(),
+            death_frame_counter: firer.unit_death_counter.get(),
+            webbed: firer.is_webbed(frame as i32),
             on_bridge: firer.on_bridge(),
             z: self.terrain().map_or(0, |terrain| {
                 crate::sim::movement::ground_pose::object_world_z_leptons(firer, Some(terrain))
             }),
             berserk: firer.berserk.is_active(),
             falling: firer.is_falling_down(),
+            crashing: firer.crash.is_crashing(),
             sinking: firer.sinking.is_active(),
-            in_open_transport: firer.passenger_role.in_open_transport(),
+            in_open_transport: firer.passenger_role().in_open_transport(),
             // The transport being the target (T9) is [`FirerPart::facts`]'s.
             transporter: match transport {
                 None => Transporter::None,
                 Some(transport) if transport.is_warped_out() => Transporter::WarpedOut,
-                Some(transport) if transport.passenger_role.is_inside_transport() => {
+                Some(transport) if transport.passenger_role().transporter().is_some() => {
                     Transporter::Nested
                 }
                 Some(_) => Transporter::Plain,
             },
-            wave_live: self.world.active_wave_id(firer.stable_id()).is_some(),
+            transporter_gunner_open_topped: self.rules.ares()
+                && transport.is_some_and(|transport| {
+                    self.interner
+                        .object_type(transport.type_ref(), self.rules)
+                        .is_some_and(|object| object.gunner && object.open_topped)
+                }),
+            transporter_cloaked: self.rules.ares()
+                && transport.is_some_and(|transport| {
+                    transport.cloak().is_some_and(|cloak| cloak.state() != 0)
+                }),
+            wave_live: self.active_wave_links.wave_of(firer.stable_id()).is_some(),
+            // FireError reads the actual Techno+304 Fire pointer.
+            fire_particles_live: firer.seldom.fire_particle_system.system().is_some(),
             // FireError6FC6D5/6FC9C7 reads the actual Techno+308 pointer.
-            spark_particles_live: firer.spark_particle_system.system().is_some(),
+            spark_particles_live: firer.seldom.spark_particle_system.system().is_some(),
+            // FireError reads the actual Techno+314 Railgun pointer too.
+            railgun_particles_live: firer.seldom.railgun_particle_system.system().is_some(),
             // T45: the object's own rearm countdown (`+0x2EC`).
             rearming: firer
+                .seldom
                 .rearm_timer
-                .remaining(self.world.session.binary_frame() as i32)
+                .remaining(self.session.binary_frame() as i32)
                 != 0,
             ammo: firer.ammo().map_or(-1, |ammo| ammo.current()),
             firing_frame: firer.unit_firing_counter.get(),
-            cloak_state: firer.cloak.as_ref().map_or(0, |cloak| cloak.state()),
+            cloak_state: firer.cloak().map_or(0, |cloak| cloak.state()),
             current_weapon: combat_weapon::attacker_facts(firer, obj).current_weapon_number,
             draining_me: firer.drain.draining_me().is_some(),
             // [`FirerPart::facts`] links these to the target.
             drain_target: Link::None,
             locomotor_target: Link::None,
             temporal: None,
+            temporal_gunner_weapon: self.rules.ares()
+                && obj.turret_count > 0
+                && !obj.is_gattling
+                && {
+                    let entities = self.entities;
+                    let interner = self.interner;
+                    let slot = combat_weapon::what_weapon_should_i_use(
+                        self.rules,
+                        obj,
+                        &combat_weapon::attacker_facts(firer, obj),
+                        None,
+                        |slot| {
+                            combat_weapon::get_weapon(
+                                firer, obj, slot, entities, self.rules, interner,
+                            )
+                        },
+                    );
+                    combat_weapon::get_weapon(firer, obj, slot, entities, self.rules, interner)
+                        .and_then(|weapon| self.rules.weapon_warhead(weapon))
+                        .is_some_and(|warhead| warhead.temporal)
+                },
             owner_is_human: crate::sim::house_state::house_state_for_owner_id(
-                &self.world.houses,
+                self.houses,
                 firer.owner(),
             )
             .is_some_and(|house| house.is_human()),
             paralyzed: firer.parasite.is_paralyzed(frame),
-            spawns: firer.spawn_manager.as_ref().map(|manager| SpawnCounts {
+            spawns: firer.spawn_manager().map(|manager| SpawnCounts {
                 not_regenerating: manager.count_alive_spawns() as i32,
                 launched_missiles: manager.count_launched_missiles(
-                    &self.world.substrate.entities,
+                    self.entities,
                     self.rules,
-                    &self.world.interner,
+                    self.interner,
                 ) as i32,
             }),
             // `+0x388`: the body, which a Building also turns as its turret.
@@ -333,7 +419,7 @@ impl<'a> FireSubject<'a> {
             navcom: firer.navigation.nav_com().is_some(),
             moving_faster_than_tenth: firer.foot_speed.above_tenth(),
             deploying: firer.unit_deploying(),
-            tethered: firer.tether.partner().is_some(),
+            tethered: firer.seldom.tether.partner().is_some(),
             radio_link: match radio_link {
                 None => RadioLink::None,
                 Some(contact) if contact.category() == EntityCategory::Structure => {
@@ -350,12 +436,24 @@ impl<'a> FireSubject<'a> {
                 .as_infantry()
                 .map_or(-1, |leaf| leaf.doing()),
             effective_mission: firer.mission.effective().raw(),
-            delayed_fire_counter: firer.pending_building_fire.remaining_ticks(),
+            delayed_fire_counter: firer.building.pending_building_fire.remaining_ticks(),
+            building_has_turret: class == FirerClass::Building
+                && firer
+                    .building_upgrades()
+                    .has_turret(obj, self.rules, self.interner),
+            prism_breaks_support: self.rules.ares()
+                && ares_prism_breaks_support(
+                    self.entities,
+                    self.interner,
+                    firer.stable_id(),
+                    self.rules,
+                ),
             ..FirerFacts::default()
         };
         let firer_type = FirerTypeFacts {
             natural: obj.natural,
             pushy: obj.pushy,
+            naval_targeting: obj.naval_targeting,
             land_targeting: obj.land_targeting,
             mobile_fire: obj.mobile_fire,
             turret_count: obj.turret_count,
@@ -367,12 +465,18 @@ impl<'a> FireSubject<'a> {
             organic: obj.organic,
             jumpjet_turn: obj.jumpjet_turn,
             can_be_occupied: obj.can_be_occupied,
-            can_occupy_fire: obj.can_occupy_fire,
+            // `+0x157C`, or RA2 Mode's answer: original RA2 has no
+            // CanOccupyFire, and a manned CanBeOccupied building fires its
+            // own gun, where B1 would otherwise answer ILLEGAL forever.
+            can_occupy_fire: obj.occupants_fire(),
             emp_pulse_cannon: obj.emp_pulse_cannon,
             turret_anim_is_voxel: obj.turret_anim_is_voxel,
             ..FirerTypeFacts::default()
         };
         FirerPart {
+            ares: self.rules.ares(),
+            npatch: self.rules.npatch_fixes(),
+            kratos: self.rules.kratos(),
             class,
             frame: frame as i32,
             firer: firer_facts,
@@ -420,8 +524,17 @@ impl<'a> FireSubject<'a> {
                             EntityCategory::Aircraft => FireTargetKind::Aircraft,
                             EntityCategory::Structure => FireTargetKind::Building,
                         },
-                        bomb: entity.bomb.is_some(),
+                        bomb: entity.bomb().is_some(),
+                        bomb_fixed: self.rules.ares()
+                            && entity.bomb().is_some()
+                            && !bomb_detachable(
+                                self.entities,
+                                self.interner,
+                                entity.stable_id(),
+                                self.rules,
+                            ),
                         in_limbo: entity.lifecycle.in_limbo(),
+                        crashing: entity.crash.is_crashing(),
                         sinking: entity.sinking.is_active(),
                         on_bridge: entity.on_bridge(),
                         z: self.terrain().map_or(0, |terrain| {
@@ -439,6 +552,8 @@ impl<'a> FireSubject<'a> {
                         warped_out: entity.is_warped_out(),
                         chrono_warp_latch: entity.chrono_warp_latch(),
                         bunkered: entity.bunker.link().installed_in().is_some(),
+                        // T18 reads the target's `+0x418` tether latch.
+                        tethered: entity.seldom.tether.partner().is_some(),
                         health: entity.health,
                         parasite_lock_until: entity.parasite.launch_lock() as i32,
                         deploying: entity.unit_deploying(),
@@ -449,7 +564,25 @@ impl<'a> FireSubject<'a> {
                         drainable: target_obj.drainable,
                         berserk_friendly: target_obj.berserk_friendly,
                         unnatural: target_obj.unnatural,
-                        immune_to_psionics: target_obj.immune_to_psionics,
+                        // Ares TechnoClass_CanFire_PsionicsImmune (10049EF0,
+                        // hook 0x6FC417): the rank's PSIONICSIMMUNE joins the
+                        // type flag and `ImmuneToBerserk` overrides both.
+                        // A module's `ImmunityFlags` bit 6 (berserk) replaces it.
+                        immune_to_psionics: entity.module_immune(
+                            crate::sim::ext_modules::modifiers::Immunity::Berserk,
+                            if self.rules.ares() {
+                                target_obj.techno_combat().combat().immune_to_berserk(
+                                    target_obj.immune_to_psionics
+                                        || target_obj.promotion_abilities().is_some_and(
+                                            |abilities| {
+                                                abilities.psionics_immune(entity.veterancy.raw())
+                                            },
+                                        ),
+                                )
+                            } else {
+                                target_obj.immune_to_psionics
+                            },
+                        ),
                         spawned: target_obj.spawned,
                         balloon_hover: target_obj.balloon_hover,
                         jumpjet: target_obj.jumpjet,
@@ -457,6 +590,10 @@ impl<'a> FireSubject<'a> {
                         is_simple_deployer: target_obj.is_simple_deployer,
                         non_vehicle: target_obj.non_vehicle,
                         is_1x1_with_undeploy: target_obj.is_1x1_with_undeploy(),
+                        #[cfg(feature = "phobos")]
+                        allow_airstrike: target_obj.allow_airstrike,
+                        #[cfg(feature = "phobos")]
+                        can_c4: target_obj.can_c4,
                     },
                 ),
                 // GetFireError6FC177 preserves the original Object receiver
@@ -490,7 +627,12 @@ impl<'a> FireSubject<'a> {
         crate::util::fixed_math::SimFixed,
         crate::util::fixed_math::SimFixed,
     )> {
-        super::resolve_target_coords(&self.target?, self.world)
+        super::resolve_target_coords(
+            &self.target?,
+            self.entities,
+            self.terrain_objects,
+            self.terrain,
+        )
     }
 
     /// Native receives an already resolved Cell pointer. TargetKind stores the
@@ -554,11 +696,66 @@ impl FireQuery for WorldQuery<'_, '_> {
         self.target_center_cell = Some(cells.lookup_world(xy.0, xy.1));
     }
 
+    fn weapon_ammo_cost(&mut self, index: i32) -> i32 {
+        self.subject
+            .weapon_at(index)
+            .map_or(1, WeaponType::ammo_cost)
+    }
+
     fn weapon(&mut self, index: i32) -> Option<WeaponFacts> {
         let subject = self.subject;
         subject
             .weapon_at(index)
             .map(|weapon| subject.weapon_facts(weapon, self.target.obj))
+    }
+
+    /// Phobos `TechnoClass_CanFire` (`0x6FC339`): the cell arm gates the firer
+    /// with `AttachEffect.CheckOnFirer`, and the techno arm asks the target's
+    /// (or, with the same key, the firer's) effects.
+    fn attach_effect_gate(&mut self, weapon_index: i32) -> bool {
+        #[cfg(feature = "phobos")]
+        {
+            let subject = self.subject;
+            let Some(weapon) = subject.weapon_at(weapon_index) else {
+                return true;
+            };
+            if !weapon.has_attach_effect_gates() {
+                return true;
+            }
+            let firer = Some(subject.firer);
+            if weapon.attach_effect_check_on_firer
+                && !weapon_attach_effects_allow(
+                    subject.interner,
+                    subject.alliances,
+                    subject.houses,
+                    weapon,
+                    Some(subject.firer),
+                    firer,
+                    subject.rules,
+                )
+            {
+                return false;
+            }
+            if let Some(target) = self.target.entity
+                && !weapon_attach_effects_allow(
+                    subject.interner,
+                    subject.alliances,
+                    subject.houses,
+                    weapon,
+                    Some(target),
+                    firer,
+                    subject.rules,
+                )
+            {
+                return false;
+            }
+            true
+        }
+        #[cfg(not(feature = "phobos"))]
+        {
+            let _ = (weapon_index, self.subject.alliances);
+            true
+        }
     }
 
     fn in_range(&mut self) -> bool {
@@ -586,13 +783,18 @@ impl FireQuery for WorldQuery<'_, '_> {
                     cell,
                     weapon,
                     subject.rules,
-                    &subject.world.interner,
+                    subject.interner,
                     terrain,
                     &line_of_fire::LineOfFireInputs {
-                        overlay_grid: subject.world.overlay_grid.as_ref(),
-                        overlay_registry: subject.overlay_registry,
+                        overlay_grid: subject.overlays,
+                        overlay_registry: Some(subject.rules.overlay_registry()),
                         alliances: subject.fog.map(|fog| fog.alliances),
+                        buildings: Some(line_of_fire::CellBuildings::of(
+                            subject.occupancy,
+                            subject.entities,
+                        )),
                     },
+                    Some(subject.entities),
                 )
                 .unwrap_or(false)
             }
@@ -600,9 +802,10 @@ impl FireQuery for WorldQuery<'_, '_> {
                 firer,
                 &target,
                 weapon,
-                subject.world,
+                subject.entities,
+                subject.terrain_objects,
                 terrain,
-                (subject.rules, &subject.world.interner),
+                (subject.rules, subject.interner),
             )
             .is_some_and(|source| {
                 in_range::compute_in_range(
@@ -611,13 +814,18 @@ impl FireQuery for WorldQuery<'_, '_> {
                     &target,
                     weapon,
                     subject.rules,
-                    &subject.world.interner,
-                    subject.world,
+                    subject.interner,
+                    subject.entities,
+                    subject.terrain_objects,
                     terrain,
                     &line_of_fire::LineOfFireInputs {
-                        overlay_grid: subject.world.overlay_grid.as_ref(),
-                        overlay_registry: subject.overlay_registry,
+                        overlay_grid: subject.overlays,
+                        overlay_registry: Some(subject.rules.overlay_registry()),
                         alliances: subject.fog.map(|fog| fog.alliances),
+                        buildings: Some(line_of_fire::CellBuildings::of(
+                            subject.occupancy,
+                            subject.entities,
+                        )),
                     },
                 )
             }),
@@ -626,7 +834,9 @@ impl FireQuery for WorldQuery<'_, '_> {
                     Some(entity) => in_range::MaplessTarget::Techno(entity),
                     None => match crate::sim::movement::ground_pose::target_get_coords(
                         target,
-                        subject.world,
+                        subject.entities,
+                        subject.voxel_anims,
+                        subject.terrain_objects,
                         None,
                     ) {
                         Some(point) => in_range::MaplessTarget::Point(point),
@@ -638,7 +848,8 @@ impl FireQuery for WorldQuery<'_, '_> {
                     target,
                     weapon,
                     subject.rules,
-                    &subject.world.interner,
+                    subject.interner,
+                    Some(subject.entities),
                 )
             }
         }
@@ -656,8 +867,9 @@ impl FireQuery for WorldQuery<'_, '_> {
                     obj,
                     subject.terrain(),
                     self.house_allied(subject.firer.owner(), entity.owner()),
+                    subject.session.binary_frame() as i32,
                     subject.rules,
-                    &subject.world.interner,
+                    subject.interner,
                 )
             })
             .or_else(|| {
@@ -685,8 +897,9 @@ impl FireQuery for WorldQuery<'_, '_> {
             )
         });
         i32::from(target.visual_character(
-            subject.rules.general.cloaking_stages,
+            obj.cloaking_stages(subject.rules.general.cloaking_stages),
             invisible,
+            shared_owned_by_current_house(subject.session, target),
             crate::sim::cloak_disguise::VisualCharacterQuery::sensor(true, sensed, false),
         ))
     }
@@ -697,7 +910,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             crate::sim::movement::air_movement::is_high_flying(
                 target,
                 self.subject.terrain(),
-                Some((self.subject.rules, &self.subject.world.interner)),
+                Some((self.subject.rules, self.subject.interner)),
             )
         } else {
             self.target
@@ -711,7 +924,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             crate::sim::movement::air_movement::is_low_flying(
                 target,
                 self.subject.terrain(),
-                Some((self.subject.rules, &self.subject.world.interner)),
+                Some((self.subject.rules, self.subject.interner)),
             )
         } else {
             self.target
@@ -724,7 +937,7 @@ impl FireQuery for WorldQuery<'_, '_> {
         crate::sim::movement::air_movement::is_high_flying(
             self.subject.firer,
             self.subject.terrain(),
-            Some((self.subject.rules, &self.subject.world.interner)),
+            Some((self.subject.rules, self.subject.interner)),
         )
     }
 
@@ -739,7 +952,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             crate::sim::world::entity_layer(
                 target,
                 self.subject.terrain(),
-                Some((self.subject.rules, &self.subject.world.interner)),
+                Some((self.subject.rules, self.subject.interner)),
             )
             .index(),
         )
@@ -820,6 +1033,10 @@ impl FireQuery for WorldQuery<'_, '_> {
             .is_some_and(|terrain| in_range::is_on_bridge_for_firing(self.subject.firer, terrain))
     }
 
+    fn available_money(&mut self) -> i32 {
+        crate::sim::credit_income::available_money(self.subject.houses, self.subject.firer.owner())
+    }
+
     fn can_infect(&mut self) -> bool {
         let subject = self.subject;
         // CanInfect(NULL) refuses a target that is not a Foot.
@@ -835,11 +1052,14 @@ impl FireQuery for WorldQuery<'_, '_> {
     fn can_capture(&mut self) -> bool {
         let subject = self.subject;
         match subject.target {
-            Some(TargetKind::Entity(id)) => {
-                subject
-                    .world
-                    .can_capture(subject.firer.stable_id(), id, subject.rules)
-            }
+            Some(TargetKind::Entity(id)) => can_capture(
+                subject.entities,
+                subject.interner,
+                subject.session.binary_frame(),
+                subject.firer.stable_id(),
+                id,
+                subject.rules,
+            ),
             _ => false,
         }
     }
@@ -873,8 +1093,21 @@ impl FireQuery for WorldQuery<'_, '_> {
         })
     }
 
+    /// Every retail locomotor answers Ok; Tunnel's (`0x0072A1C0`) answers
+    /// FIRE_MOVING while its State is set.
     fn locomotor_can_fire(&mut self) -> FireError {
-        FireError::Ok
+        let digging = self
+            .subject
+            .firer
+            .locomotor
+            .as_ref()
+            .and_then(|locomotor| locomotor.tunnel_runtime())
+            .is_some_and(crate::sim::movement::tunnel_movement::TunnelRuntime::blocks_fire);
+        if digging {
+            FireError::Moving
+        } else {
+            FireError::Ok
+        }
     }
 
     fn jumpjet_locomotor(&mut self) -> bool {
@@ -902,14 +1135,19 @@ impl FireQuery for WorldQuery<'_, '_> {
     /// Building vt+0x408 (`0x004581F0`), the occupant count that
     /// `BuildingClass::GetFireError` (`0x00447F10`) reads.
     fn occupants(&mut self) -> i32 {
-        self.subject.firer.passenger_role.occupants().count()
+        self.subject.firer.passenger_role().occupants().count()
     }
 
     fn operational(&mut self) -> bool {
-        self.subject
-            .world
-            .building_operational_state(self.subject.firer.stable_id(), self.subject.rules)
-            .unwrap_or(true)
+        building_operational_state(
+            self.subject.entities,
+            self.subject.interner,
+            self.subject.power_states,
+            self.subject.session.binary_frame(),
+            self.subject.firer.stable_id(),
+            self.subject.rules,
+        )
+        .unwrap_or(true)
     }
 }
 
@@ -922,7 +1160,7 @@ impl WorldQuery<'_, '_> {
     ) -> bool {
         combat_weapon::is_ally_by_object(
             self.subject.fog.map(|fog| fog.alliances),
-            &self.subject.world.interner,
+            self.subject.interner,
             asker,
             other,
         )
@@ -937,7 +1175,10 @@ impl WorldQuery<'_, '_> {
         if firer.category() == EntityCategory::Structure {
             return subject.target.map_or(0, |target| {
                 super::fire_coord::building_direction_to(
-                    subject.world,
+                    subject.entities,
+                    subject.interner,
+                    subject.terrain_objects,
+                    subject.terrain,
                     subject.rules,
                     firer,
                     target,
@@ -960,11 +1201,11 @@ impl WorldQuery<'_, '_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "fire_error_world_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod terrain_target_tests {
     use super::*;
 
@@ -996,24 +1237,38 @@ mod terrain_target_tests {
         let target = TargetKind::Entity(tree_id);
         let firer = world.substrate.entities.get(firer_id).unwrap();
         let obj = world.interner.object_type(firer.type_ref(), rules).unwrap();
-        let before_rng = world.rng_state();
+        let before_rng =
+            crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng);
         let (index, weapon) = combat_weapon::select_weapon_against(
             rules,
             firer,
             obj,
             &combat_weapon::attacker_facts(firer, obj),
             Some(&target),
-            &world,
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.map.overlay_grid.as_ref(),
+            world.session.binary_frame(),
             &world.interner,
-            world.resolved_terrain.as_ref(),
-            Some(world.house_alliances.as_map()),
+            world.map.resolved_terrain.as_ref(),
+            Some(&world.house_alliances),
         )
         .expect("a live Terrain Object is a selection target");
         assert_eq!(weapon.unwrap().weapon_id, "105mm");
         let subject = FireSubject {
-            world: &world,
+            occupancy: &world.substrate.occupancy,
+            entities: &world.substrate.entities,
+            voxel_anims: &world.substrate.voxel_anims,
+            interner: &world.interner,
+            terrain_objects: &world.terrain_objects,
+            session: &world.session,
+            alliances: &world.house_alliances,
+            active_wave_links: &world.active_wave_links,
+            houses: &world.houses,
+            terrain: world.map.resolved_terrain.as_ref(),
+            overlays: world.map.overlay_grid.as_ref(),
+            power_states: &world.power_states,
             rules,
-            overlay_registry: None,
             fog: None,
             firer,
             obj,
@@ -1025,13 +1280,21 @@ mod terrain_target_tests {
         assert_eq!(facts.target.health.current(), tree.health());
         assert_eq!(
             subject.target_point(),
-            super::super::resolve_target_coords(&target, &world)
+            super::super::resolve_target_coords(
+                &target,
+                &world.substrate.entities,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref()
+            )
         );
         assert!(
             subject.in_range(),
             "the original Object coordinate reaches the shared cannon range gate"
         );
         assert_ne!(subject.fire_error(false), FireError::Illegal);
-        assert_eq!(world.rng_state(), before_rng);
+        assert_eq!(
+            crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng),
+            before_rng
+        );
     }
 }

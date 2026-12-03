@@ -1,133 +1,77 @@
-//! Zoom of the match frame.
+//! The match frame in the window.
 //!
-//! A zoomed match draws its complete frame (battlefield, sidebar, messages,
-//! tooltips, software cursor, and the active-game shells such as the pause
-//! menu) into a source target the window size divided by the zoom; this pass
-//! then scales it to the window, centred. A whole zoom (200%, 300%) copies
-//! each source pixel as a block and stays sharp. A step between (150%) blends
-//! the two source pixels a window pixel straddles by how much of it each
-//! covers, so only the seams soften and no pixel is drawn wider than its
-//! neighbours. A window that doesn't divide evenly keeps a black border
-//! narrower than one source pixel. With the original 4:3 shape the frame is
-//! the largest 4:3 rectangle that fits, centred between black bars, so the
-//! pass runs even at 100%. The front-end menus never come here: they fit the
-//! window on their own.
+//! A match lays out its frame (battlefield, sidebar, messages, cursor) in
+//! frame pixels: the window size divided by the Options zoom, in the window's
+//! shape or the original 4:3 (`ZoomGeometry`). The battlefield and the frame's
+//! interface are drawn straight at the window's pixels, into a composition
+//! the size of the frame's rect in the window (`ZoomGeometry::frame_size`):
+//! the world camera's zoom is the wheel zoom times the Options scale, and the
+//! UI camera scales frame pixels by the Options scale
+//! (`BatchRenderer::update_match_camera`, `docs/zoom-one-pass.md`). This pass
+//! holds that composition's depth ([`UpscalePass::depth_view`]) and puts the
+//! finished composition in the window, centred between black bars
+//! ([`UpscalePass::present`]). With the original 4:3 shape the frame is the
+//! largest 4:3 rectangle that fits, so the pass runs even at 100%. The
+//! front-end menus never come here: they fit the window on their own.
+//!
+//! The active-game shells (the pause menu and the like) still paint at frame
+//! pixels into the pass's source target, and the pass scales that to the
+//! window ([`UpscalePass::draw`]): a whole zoom (200%, 300%) copies each
+//! source pixel as a block and stays sharp; a step between (150%) blends the
+//! two source pixels a window pixel straddles by how much of it each covers,
+//! so only the seams soften. A shell that paints over the retained match
+//! composition takes it back at frame pixels ([`UpscalePass::shrink`]).
 //!
 //! Depends on: `render/gpu.rs` (GpuContext), `render/scaled_copy.rs` (the copy)
+//! and the Zoom setting's geometry (`ui::main_menu_dialogs::options::ZoomGeometry`).
 
 use super::gpu::GpuContext;
-use super::scaled_copy::ScaledSurface;
-
-/// The match frame's shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FrameShape {
-    /// The window's own: a wider window shows more battlefield.
-    #[default]
-    Window,
-    /// gamemd's 4:3 screen, with black bars on a window of any other shape.
-    Original,
-}
-
-/// Where a zoomed frame sits in the window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ZoomGeometry {
-    /// Window pixels per 100 source pixels, on each axis; at least 100.
-    pub percent: u32,
-    pub src_width: u32,
-    pub src_height: u32,
-    /// The window pixel where source pixel (0, 0) lands.
-    pub origin: (u32, u32),
-}
-
-impl ZoomGeometry {
-    pub fn new(window_width: u32, window_height: u32, percent: u32, shape: FrameShape) -> Self {
-        let percent = percent.max(100);
-        let mut src_width = (window_width * 100 / percent).max(1);
-        let mut src_height = (window_height * 100 / percent).max(1);
-        if shape == FrameShape::Original {
-            if src_width * 3 > src_height * 4 {
-                src_width = (src_height * 4 / 3).max(1);
-            } else {
-                src_height = (src_width * 3 / 4).max(1);
-            }
-        }
-        let zoom = Self {
-            percent,
-            src_width,
-            src_height,
-            origin: (0, 0),
-        };
-        let (frame_width, frame_height) = zoom.frame_size();
-        Self {
-            origin: (
-                window_width.saturating_sub(frame_width) / 2,
-                window_height.saturating_sub(frame_height) / 2,
-            ),
-            ..zoom
-        }
-    }
-
-    /// Window pixels per source pixel.
-    pub fn scale(self) -> f32 {
-        self.percent as f32 / 100.0
-    }
-
-    /// Whether every source pixel is a whole block of window pixels.
-    pub fn is_sharp(self) -> bool {
-        self.percent.is_multiple_of(100)
-    }
-
-    /// The scaled frame, in whole window pixels.
-    pub fn frame_size(self) -> (u32, u32) {
-        (
-            self.src_width * self.percent / 100,
-            self.src_height * self.percent / 100,
-        )
-    }
-
-    /// Whether the frame is the whole window, unscaled: no pass is needed.
-    pub fn is_whole_window(self, window_width: u32, window_height: u32) -> bool {
-        self.percent == 100 && (self.src_width, self.src_height) == (window_width, window_height)
-    }
-
-    /// A window point in source pixels. The border clamps to the frame's edge.
-    pub fn window_to_source(self, x: f32, y: f32) -> (f32, f32) {
-        let scale = self.scale();
-        (
-            ((x - self.origin.0 as f32) / scale).clamp(0.0, (self.src_width - 1) as f32),
-            ((y - self.origin.1 as f32) / scale).clamp(0.0, (self.src_height - 1) as f32),
-        )
-    }
-
-    /// A source point in window pixels.
-    pub fn source_to_window(self, x: f32, y: f32) -> (f32, f32) {
-        let scale = self.scale();
-        (
-            x * scale + self.origin.0 as f32,
-            y * scale + self.origin.1 as f32,
-        )
-    }
-}
+use super::scaled_copy::{ScaledSurface, create_depth_target};
+use crate::ui::main_menu_dialogs::options::ZoomGeometry;
 
 /// GPU resources for the zoom pass.
 pub struct UpscalePass {
+    /// The active-game shells' frame, at frame pixels, scaled into the window.
     surface: ScaledSurface,
+    /// The copy that takes a window-pixel composition back to frame pixels.
+    /// Its own 1x1 target is never drawn; it copies other textures only.
+    shrink: ScaledSurface,
+    /// Depth for the match composition, the frame's rect in the window.
+    // Kept with its view for GPU resource ownership.
+    _composition_depth_texture: wgpu::Texture,
+    composition_depth: wgpu::TextureView,
     geometry: ZoomGeometry,
 }
 
 impl UpscalePass {
-    /// Create a pass that zooms a `geometry.src_width x src_height` frame into
-    /// the window it was computed for.
+    /// Create a pass for `geometry`'s frame in the window it was computed
+    /// for.
     pub fn new(gpu: &GpuContext, geometry: ZoomGeometry) -> Self {
         let surface = ScaledSurface::new(
-            &gpu.device,
+            gpu.device(),
             "Zoom",
-            gpu.surface_format,
+            gpu.surface_format(),
             (geometry.src_width, geometry.src_height),
             None,
         );
-        place(&surface, gpu, geometry);
-        Self { surface, geometry }
+        let shrink = ScaledSurface::new(
+            gpu.device(),
+            "Zoom shrink",
+            gpu.surface_format(),
+            (1, 1),
+            None,
+        );
+        let (_composition_depth_texture, composition_depth) =
+            create_depth_target(gpu.device(), "Match composition", geometry.frame_size());
+        let pass = Self {
+            surface,
+            shrink,
+            _composition_depth_texture,
+            composition_depth,
+            geometry,
+        };
+        pass.place(gpu);
+        pass
     }
 
     pub fn geometry(&self) -> ZoomGeometry {
@@ -140,24 +84,23 @@ impl UpscalePass {
             return;
         }
         self.surface
-            .resize(&gpu.device, (geometry.src_width, geometry.src_height));
-        place(&self.surface, gpu, geometry);
+            .resize(gpu.device(), (geometry.src_width, geometry.src_height));
+        if geometry.frame_size() != self.geometry.frame_size() {
+            (self._composition_depth_texture, self.composition_depth) =
+                create_depth_target(gpu.device(), "Match composition", geometry.frame_size());
+        }
         self.geometry = geometry;
+        self.place(gpu);
     }
 
-    /// Cached view for the intermediate color render target.
-    pub fn color_view(&self) -> &wgpu::TextureView {
-        self.surface.color_view()
-    }
-
-    /// Intermediate color texture receiving the completed tactical frame.
+    /// The shells' source texture, at frame pixels.
     pub fn color_texture(&self) -> &wgpu::Texture {
         self.surface.color_texture()
     }
 
-    /// Cached view for the intermediate depth buffer.
+    /// Depth for the match composition: the frame's rect in the window.
     pub fn depth_view(&self) -> &wgpu::TextureView {
-        self.surface.depth_view()
+        &self.composition_depth
     }
 
     /// Source render width.
@@ -170,14 +113,16 @@ impl UpscalePass {
         self.geometry.src_height
     }
 
-    /// Zoom the intermediate texture into `target_view`, a window-sized target.
+    /// Zoom the shells' source texture into `target_view`, a window-sized
+    /// target.
     pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, target_view: &wgpu::TextureView) {
         self.draw_from(encoder, target_view, None);
     }
 
-    /// Draw the same zoom from an explicitly retained source.
-    /// Used only for a requested screenshot of the previously presented
-    /// cursor-free composition; ordinary frames keep the persistent bind group.
+    /// Zoom a retained frame-pixel `source` (an active-game shell's
+    /// cursor-free composition) the same way. Used only for a requested
+    /// screenshot or a modal over it; ordinary frames keep the persistent
+    /// bind group.
     pub(crate) fn draw_texture(
         &self,
         device: &wgpu::Device,
@@ -189,21 +134,60 @@ impl UpscalePass {
         self.draw_from(encoder, target_view, Some(&bind_group));
     }
 
-    fn draw_from(
+    /// Put `source`, a match composition at the window's pixels (the frame's
+    /// rect there), into the window-sized `destination` at the frame's
+    /// origin, with black outside it. A whole-pixel copy: nothing resamples.
+    pub(crate) fn present(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        target_view: &wgpu::TextureView,
-        source: Option<&wgpu::BindGroup>,
+        source: &wgpu::Texture,
+        destination: &wgpu::Texture,
     ) {
-        // The window outside the frame is black.
+        let view = destination.create_view(&Default::default());
+        drop(clear_pass(encoder, &view, "Zoom bars"));
+        let (x, y) = self.geometry.origin;
+        let width = source.width().min(destination.width().saturating_sub(x));
+        let height = source.height().min(destination.height().saturating_sub(y));
+        if width == 0 || height == 0 {
+            return;
+        }
+        encoder.copy_texture_to_texture(
+            source.as_image_copy(),
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                ..destination.as_image_copy()
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// Draw `source`, a match composition at the window's pixels, into the
+    /// frame-sized top-left corner of `destination` at frame pixels: the
+    /// retained match under a shell that paints over it at frame pixels
+    /// (`screenshot::PresentedFrameCache::encode_previous_composition`). The
+    /// copy integrates the window pixels each frame pixel covers; the rest of
+    /// `destination` is left as it is.
+    pub(crate) fn shrink(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::Texture,
+        destination: &wgpu::Texture,
+    ) {
+        let bind_group = self.shrink.bind_group_for(device, source);
+        let view = destination.create_view(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Zoom Pass"),
+            label: Some("Zoom shrink"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target_view,
+                view: &view,
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -212,94 +196,63 @@ impl UpscalePass {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        let width = self.geometry.src_width.min(destination.width());
+        let height = self.geometry.src_height.min(destination.height());
+        self.shrink
+            .draw(&mut pass, Some(&bind_group), [0, 0, width, height]);
+    }
+
+    fn draw_from(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        source: Option<&wgpu::BindGroup>,
+    ) {
+        // The window outside the frame is black.
+        let mut pass = clear_pass(encoder, target_view, "Zoom Pass");
         let (x, y) = self.geometry.origin;
         let (width, height) = self.geometry.frame_size();
         self.surface.draw(&mut pass, source, [x, y, width, height]);
     }
+
+    fn place(&self, gpu: &GpuContext) {
+        let geometry = self.geometry;
+        self.surface.place(
+            gpu.queue(),
+            (geometry.origin.0 as f32, geometry.origin.1 as f32),
+            geometry.scale(),
+            geometry.is_sharp(),
+        );
+        // At 100% (the 4:3 bars only) the shrink is a whole-pixel copy.
+        self.shrink.place(
+            gpu.queue(),
+            (0.0, 0.0),
+            1.0 / geometry.scale(),
+            geometry.percent == 100,
+        );
+    }
 }
 
-fn place(surface: &ScaledSurface, gpu: &GpuContext, geometry: ZoomGeometry) {
-    surface.place(
-        &gpu.queue,
-        (geometry.origin.0 as f32, geometry.origin.1 as f32),
-        geometry.scale(),
-        geometry.is_sharp(),
-    );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zoom_centres_whole_blocks_and_maps_points_both_ways() {
-        // An even window: the frame covers it exactly.
-        let wide = ZoomGeometry::new(3440, 1440, 200, FrameShape::Window);
-        assert_eq!(
-            (wide.src_width, wide.src_height, wide.origin),
-            (1720, 720, (0, 0))
-        );
-        // An odd window keeps a border under one block, split evenly.
-        let odd = ZoomGeometry::new(1925, 1083, 300, FrameShape::Window);
-        assert_eq!(
-            (odd.src_width, odd.src_height, odd.origin),
-            (641, 361, (1, 0))
-        );
-        assert_eq!(odd.source_to_window(10.0, 20.0), (31.0, 60.0));
-        assert_eq!(odd.window_to_source(31.0, 60.0), (10.0, 20.0));
-        // The border clamps to the frame's edge pixels.
-        assert_eq!(odd.window_to_source(0.0, 1082.0), (0.0, 360.0));
-        // 100% is the identity.
-        let plain = ZoomGeometry::new(800, 600, 100, FrameShape::Window);
-        assert_eq!(
-            (plain.src_width, plain.src_height, plain.origin),
-            (800, 600, (0, 0))
-        );
-        assert_eq!(plain.window_to_source(399.5, 299.5), (399.5, 299.5));
-        assert!(plain.is_whole_window(800, 600));
-        assert!(!wide.is_whole_window(3440, 1440));
-        assert!(wide.is_sharp() && odd.is_sharp());
-    }
-
-    #[test]
-    fn a_step_between_whole_zooms_scales_smoothly_from_the_centre() {
-        let half = ZoomGeometry::new(1920, 1080, 150, FrameShape::Window);
-        assert_eq!(
-            (half.src_width, half.src_height, half.origin),
-            (1280, 720, (0, 0))
-        );
-        assert!(!half.is_sharp());
-        assert_eq!(half.frame_size(), (1920, 1080));
-        assert_eq!(half.source_to_window(10.0, 20.0), (15.0, 30.0));
-        assert_eq!(half.window_to_source(15.0, 30.0), (10.0, 20.0));
-        // A window the step doesn't divide keeps a border under one source
-        // pixel.
-        let odd = ZoomGeometry::new(1366, 768, 150, FrameShape::Window);
-        assert_eq!((odd.src_width, odd.src_height), (910, 512));
-        assert_eq!((odd.frame_size(), odd.origin), ((1365, 768), (0, 0)));
-        assert!(!odd.is_whole_window(1366, 768));
-    }
-
-    #[test]
-    fn original_shape_keeps_a_4_3_frame_between_centred_bars() {
-        let frame = |w, h, percent| {
-            let zoom = ZoomGeometry::new(w, h, percent, FrameShape::Original);
-            (zoom.src_width, zoom.src_height, zoom.origin)
-        };
-        // A widescreen gets bars at the sides, at any zoom.
-        assert_eq!(frame(1920, 1080, 100), (1440, 1080, (240, 0)));
-        assert_eq!(frame(1920, 1080, 200), (720, 540, (240, 0)));
-        assert_eq!(frame(1920, 1080, 150), (960, 720, (240, 0)));
-        // A taller screen gets them above and below.
-        assert_eq!(frame(1280, 1024, 100), (1280, 960, (0, 32)));
-        // A 4:3 window is unchanged, and at 100% needs no pass.
-        assert_eq!(frame(1600, 1200, 200), (800, 600, (0, 0)));
-        let whole = ZoomGeometry::new(1024, 768, 100, FrameShape::Original);
-        assert!(whole.is_whole_window(1024, 768));
-        let barred = ZoomGeometry::new(1920, 1080, 100, FrameShape::Original);
-        assert!(!barred.is_whole_window(1920, 1080));
-        // The bars clamp to the frame's edge, like the zoom's own border.
-        assert_eq!(barred.window_to_source(100.0, 500.0), (0.0, 500.0));
-        assert_eq!(barred.source_to_window(0.0, 0.0), (240.0, 0.0));
-    }
+/// A pass over `view` that clears it to black.
+fn clear_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    label: &'static str,
+) -> wgpu::RenderPass<'e> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
 }

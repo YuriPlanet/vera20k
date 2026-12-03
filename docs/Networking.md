@@ -1,9 +1,3 @@
----
-layout: default
-title: "Multiplayer behavior and ownership"
-lang: en
----
-
 # Multiplayer behavior and ownership
 
 Windows, macOS and Linux builds provide LAN and online multiplayer through
@@ -35,6 +29,12 @@ password or delete it ([Accounts](lobby-protocol.md#accounts)). Players then cre
 or join a game. A host can select Easy, Normal or Hard AI from an open player slot in
 Battle or Free For All.
 
+In a desktop online room, **Choose Map → Online Maps** lets the host browse the
+same categories as the website. A map may appear in several categories, including
+after the host downloads it. A public, optional [category feed](lobby-protocol.md#map-library)
+only filters the host's picker. Mixed rooms, releases without category support and
+rollbacks use the existing room map selection and transfer messages.
+
 The HTTPS service supplies match-specific relay credentials before the same loading
 and command handoff. Both paths transfer selected authored maps or generated
 seed/preview data and verify build, rules and effective-map agreement before start.
@@ -65,6 +65,11 @@ longer carries its locals either. Loading a save keeps its saved variables. Offl
 the original game's local variable carryover. This changes no packets: mixed builds
 are refused by the existing build check, and a rollback restores the earlier
 carryover behavior.
+
+Authored LAN and online campaign stages take omitted `[SpecialFlags]` keys from
+shared scenario defaults. A player's previous match can supply those defaults in
+an offline campaign. Replays initialize ore queues with the flags recorded at
+match start. The existing [build check](#build-check) covers mixed versions.
 
 Each new LAN or online match also rebuilds mutable Rules from the frozen startup
 sources and the room's current options. This includes the country/color choices
@@ -190,7 +195,16 @@ from the retail copy; a copy from a retail
 archive (`langmd.mix`, `language.mix`, `expandmd01.mix`, `ra2md.mix`, `ra2.mix`) counts as
 the original, and another INI is compared with the retail archives' own entry, else
 `ra2md.mix`'s `localmd.mix` (`retail_sources::files_changing_shipped_inis`), found at
-startup; the message names three and counts the rest, which the log lists. Terrain files
+startup; the message names three and counts the rest, which the log lists; and last the
+retail archives themselves where they are not the original game's. Each INI the join's
+rules hash reads is held against the CRC of Yuri's Revenge with patch 1.001
+(`NativeIniCrcs::not_original`), and one that differs though no game-folder file changes
+it (nor, for a mode INI, the mode roster that names it) comes from a retail archive
+(`retail_sources::original_files`): a Rules root from
+`ra2md.mix`'s `localmd.mix` means patch 1.001 is missing (`VERA:QuickMatchUnpatched`),
+and any other names its archive, such as `expandmd01.mix`, as holding other rules
+(`VERA:QuickMatchEditedFiles`). Neither is looked for with a mod, RA2 Mode, other INI
+roots or the Ares reader, whose hashes are not the original game's anyway. Terrain files
 in the game folder do not count: Quick Match's matches read the original terrain (above). Personal
 rules, Terrain Deformation, the Superweapon Limit and the Building Production Queue
 need nothing: Quick Match's room has no
@@ -300,6 +314,28 @@ succeeds. A room-list reply cannot clear that warning. A lobby from before
 watching still answers 404 and leaves an empty watch list. Older games
 keep their previous refresh messages.
 
+The game list also shows the matches in play on the player's version that they may
+not watch, greyed and tagged Running, with a lock for a room with a password and never
+who plays. They come with the matches to watch (`running`,
+[Watching](lobby-protocol.md#watching)). Released games ignore them, and a lobby from
+before them sends none, so the list shows what it did before.
+
+Join on such a match waits for its room, so that a new game can start soon after it:
+the row is tagged Queued, the chat says so, and the player stays in the lobby. When the
+match ends and its room opens again, the game list shows the room by the `id` the match
+named (`room_id`), and the game joins it as Join on its row would, so the room must
+still admit the player (version, rules, a free seat, its password); if it does not,
+the chat names the room and says why. The join waits until the lobby page takes input,
+as Join does: not while it slides out or a popup, page or box is over it. A Quick Match
+or Quick Co-op names no room: its players never go back to it. The wait ends on Join
+on the row again, on joining or creating another game, on watching a match, on leaving
+the custom game list (Back, Quick Match, the Buddy List), and, with a line in the chat,
+when the room has been in neither list for two minutes (a starting match is in neither
+for up to one). Only `room_id` on each match is new; each
+room's `id` was sent before. A released game ignores both, a lobby from before
+`room_id` names no room and the game says its match can't be watched, and the room the
+game joins sees an ordinary join.
+
 The online lobby's Options page has a Translate Chat Into list: Off, or one of 14
 languages, saved as `[VERA] TranslateChat=`, and under it a Translate in Matches box, on
 by default and saved as `[VERA] TranslateMatches=`. With a language chosen, other
@@ -407,6 +443,37 @@ A launcher's match that names such a file does not point at the launcher, whose 
 parts leave those files out. On LAN the refusal keeps the native text without this
 list. Nothing new is exchanged and the identity stays 32 bytes.
 
+A player with a picture and model art pack ([picture and model art](picture-model-art.md):
+an Art INI that only adds `Picture=`, `PictureSize=`, `CameoPicture=`, `AltCameoPicture=`,
+`Model=`, `ModelSize=` and `ModelVoxels=`, and sections of only those; theater INIs that only
+add `PictureFileName=`; PNG, WebP, glTF and Opus files, with the SHPs, VXLs and sounds they
+replace possibly gone) plays with retail players. Every agreement on those INIs leaves the
+keys out, and a section they leave empty (`retail_sources::vera_drawing_keys`): the Art
+digest and the theater INIs' in the rules digest and its parts, the start's terrain
+digest, the room door's ARTMD CRC (`art_data::art_native_crc`, compared on LAN and in
+`ex_info` as before), and the changed game files Quick Match and a refused start name. An
+INI holding none of them, every retail one, gives the same digests and CRC as before, so
+retail games and rooms are unchanged. A section of only those keys is none to the
+simulation, as a missing one, and an art pack's INI that differs in anything else is
+changed as before. What the simulation reads from the pack's files rides in the start's
+`asset_files` part (`RuleSet::file_inputs_hash`) as facts, whatever file gave them: Buildup,
+rubble, ore-tree and animation frame counts and bounds, a scorching or cratering
+animation's middle frame size class (a picture's middle frame measured by the rectangle
+it draws, as an SHP frame stores it), which main voxel models load and their tilt half
+sizes (`ModelVoxels=X,Y` gives a VXL's own, so a model pack keeps the VXL's tilt without
+the VXL), and which overlays without a CellAnim have an image. Each fold is the fact
+itself, whether an SHP, a VXL, a picture or a model gave it, and never asks whether the
+retail file is there, so a pack that removes the SHPs and VXLs its pictures and models
+replace from repacked archives folds as the original when its facts are the original's.
+A pack whose files give the original's facts starts with retail players; one whose facts
+differ (a picture that cannot be read included) is refused at the start with the
+start-mismatch box, which names its picture or model files, and never desyncs. This
+changed the number every game folds, retail's too, which only players of one build
+compare; the rules digest, the room door and saves' and replays' rules hash
+(`RuleSet::simulation_config_hash`) are unchanged. A game before this rule counted those keys: its pack
+players were refused at the door or by the rules digest; it is another version, which
+the build check refuses first, and a rollback returns to that. Nothing new is exchanged.
+
 A snow map with `[Map] VeraIce=yes` uses the original Yuri's Revenge snow
 terrain and VERA's installed ice pack. The map agreement covers the switch, the
 painted cells and the map's weights. Both loose `Terrain` files enter the
@@ -474,6 +541,32 @@ Opening Options alone remains local. After a resume nobody can pause again for
 Shared paused time is excluded from the score-screen duration.
 A direct LAN match and a match spread over several relays cannot pause.
 
+In a match played through one relay, any player still in it can set the match's
+game speed for everyone from the Esc menu: the Game Speed slider on Game
+Controls, the page the menu opens on, runs from Slowest up to the speed the
+lobby set. In gamemd the same slider sends the GAMESPEED event for every change
+in a network game, with no limit (`0x004E1DE0`; `EventClass::Execute` type 13,
+`0x004C794B`). Closing the menu with the slider moved sends the relay a Speed
+request (relay README "Speed"); the relay appends a speed marker after its last
+committed frame and seals at that speed from there. Every game, and every
+watcher, opens the next frame with that player's GAMESPEED event, so each world
+stores the new speed, which SpeedNormalize reads for animation and action
+delays, at the same frame, and a replay does the same. Every other player then
+reads gamemd's own line, "Player <name> has changed the game speed setting.", in
+that player's colour; the player who moved it reads none, as in gamemd. The relay
+refuses a change sooner than 10 seconds after that player's last, or while the
+match is paused, and their game says why in a line. The slowdown below still
+works under it: it slows the match below the speed set and raises it back to
+that speed, never faster. The slider shows only once the relay says every
+player's game takes speed changes, and stays hidden in a match spread over
+several relays, which never changes speed; a direct LAN match keeps native
+GAMESPEED, whose line now names a sender too. These matches have no
+Connection and Speed pair on the Game Options page (FF's): the relay reads
+neither. All players and watchers run one build ([build check](#build-check)),
+so only the relay's version can differ: a relay without Speed answers nothing,
+and the slider stays hidden in matches it runs; rolling the relay back does the
+same for the matches it starts.
+
 Pushed clients use a local adaptive playout schedule based on socket receipt
 timestamps. It starts with no added buffer and can reserve at most 20 ms or one
 frame, whichever is smaller, to absorb jitter. An early receipt moves the
@@ -497,8 +590,8 @@ than the relay sealed). A hidden window, a paused or rejoining match and a world
 that ran no frames never count as behind. The relay then seals at the fastest
 Game Speed rate at most nine tenths of what that player ran, so it also drains
 the frames waiting on it: at least one row slower but never more than two rows
-below the match's own speed (60 frames a second goes no lower than 30), with at
-least five seconds between changes. A client also reports its 90th-percentile tick
+below the game speed players set, the match's own until one does (60 frames a
+second goes no lower than 30), with at least five seconds between changes. A client also reports its 90th-percentile tick
 cost: a player whose ticks would hold the rate only draws slowly and slows nobody,
 unless it stays behind for two seconds running fewer frames than the relay seals,
 when what it ran decides. Nor does the match speed up past nine tenths of what such a
@@ -506,8 +599,8 @@ player ran while behind, for five minutes, unless its ticks got a tenth quicker 
 After 30 seconds with nobody behind or
 catching up, not counting paused time, it tries one row faster; a slowdown
 within 30 seconds of that doubles the wait, up to five minutes. Every client
-shows "<player> is slowing the game down." and, once the match is back at its
-own speed, "Game speed is back to normal." A rate change is a marker in the
+shows "<player> is slowing the game down." and, once the match is back at the
+speed players set, "Game speed is back to normal." A rate change is a marker in the
 stream, so only playout pacing changes: the simulation, its saves and replays
 keep the match's own frame rate, and a replay plays at that speed. A match
 spread over several relays slows the same way; its first relay decides for all.
@@ -516,16 +609,41 @@ Native lockstep instead slows every match to its slowest player (ProcessNetwork
 
 A lobby that turns on continuous pacing (certificate flags bit 2, below) lets the
 relay seal at any whole rate instead of Game Speed rows, as lockstep LAN play
-follows its slowest player: a slow player slows the match to its holdable rate,
-nine tenths of what it ran while behind, at least one frame and at most a
-quarter slower at a time, never below 10 frames a second. A player whose frames
-keep waiting for ten seconds though it runs as many as the relay seals slows it
-a twentieth, so that backlog drains. After a third of the raise wait the match
-speeds up half the way to the slowest player's ceiling, at least one frame and
-at most a tenth of its rate at a time, up to its own speed. The ceiling is the
-player's tick cost and nineteen twentieths of what it ran in a ten-second
-backlog or when it fell behind a second time within five minutes, so a hitch of a
-few seconds holds nothing back. Messages, replays and saves are as above.
+follows its slowest player. The relay estimates what each player can run: what
+its tick cost holds and, while frames wait on it, nine tenths of what it ran. It
+holds the low point of that estimate until the player has kept up for a wait,
+then raises it once: by a fifth, or to nine tenths of the most the player has run
+since, and by a fifth again after each further wait it keeps up. A raise the
+player cannot hold doubles the wait, from 30 seconds up to two minutes; one that
+held a minute starts it over. The clock aims at the smallest estimate
+less that player's backlog over ten seconds (at most four tenths of the
+estimate), so a backlog always drains. The backlog comes from the sampled
+checksums the games already send: the newest frame when a checksum arrives,
+less the checksum's frame, less the least such gap while the player kept up.
+Every five seconds the clock moves towards that aim, and only when it is a
+twentieth or more away: down by at most half, up all the way and at most a
+quarter; never below 10 frames a second or above the game speed players set.
+Messages,
+replays and saves are as above. These rules live in the relay alone: games of
+any version play under a relay with either set, and rolling the relay back
+brings back the earlier rules for matches it starts.
+
+Slowing has limits, so the relay also tells everyone who still cannot keep up. A
+player whose game has lagged for 10 seconds (each report catching up or behind)
+and then reports it is behind is named in every player's status until their
+game has reported keeping up for 5 seconds (relay README "Behind"). The others
+read "<name> can't keep up with the match." and later "<name> has caught up.";
+that player reads "Your computer can't keep up with the match." and "Your
+computer has caught up." A player who only catches up, as after a hitch, is not
+named, and one who goes silent or leaves meanwhile has not caught up. A
+minimized, covered or rejoining game reports keeping up, so after 5 seconds of
+it the others read that its player caught up; a game rejoining or leaving shows
+its own player neither line. Watchers read neither. Pace
+reports from released games (0.4.0 and later) count, so a slow player on a
+released game is named to the others; a released game ignores the names, and an
+older relay names nobody. In a match spread over several relays, each relay
+names its own players and tells the others; players homed on an older relay are
+never named. Rolling the relay back stops the lines; it changes no match.
 
 The lobby enables continuous pacing only after every participating relay and
 every admitted game build support bit 2. An older game rejects the grant with
@@ -605,7 +723,9 @@ process skips the start barriers, loads the same world without reporting progres
 the others, and reads the whole stream from sequence 1 as ordinary catch-up. It
 learns its batch counter from that stream, so it submits nothing until the world has
 caught up; local orders given until then are dropped, and effects and voices stay
-silent. The relay refuses a different world, build or rules as an agreement mismatch.
+silent. It asks to pause or resume only once the relay's pause status has named the
+last request the process it replaces sent, and numbers its own past it. The relay
+refuses a different world, build or rules as an agreement mismatch.
 Abort Mission during this replay leaves as it does while Reconnecting.
 
 ### Diagnostic replays
@@ -619,8 +739,13 @@ playback with camera controls and Escape to close.
 `vera20k --replay-verify <replay.json> --ra2-dir <retail-directory>` reconstructs the
 accepted launch and replays the production frame transaction without connecting
 to the lobby. Startup version, rules, map bytes, seed and initial state must
-match. Playback checks the recorded state hashes. Keep a Multiplayer Campaign
-map at its recorded logical path under `campaigns/<series>/`. When names
+match. Playback checks the recorded state hashes.
+On desktop, `VERA20K_REPLAY_ACTOR=<stable object ID>` logs the drawn and committed
+screen positions of a visible unit body at each frame hand-off, including the
+selected sprite frame for SHP infantry and SHP vehicles. For aircraft
+these positions include the body offset from the flight locomotor. Playback uses
+its ordinary cadence, including pictures between logic ticks. Keep a Multiplayer
+Campaign map at its recorded logical path under `campaigns/<series>/`. When names
 collide, the loader chooses an installed copy by the recorded digest. For
 recordings with a bare map filename, the launcher can use an exact SHA-256
 match from the replay directory or its parent. Generated maps, solo campaigns and
@@ -709,6 +834,19 @@ A successful join moves them once. A lost reply retries the same command ID.
 Earlier clients leave first; a lobby without visits never offers this switch.
 The game, lobby and relay exchange the same messages.
 
+Simulation WASM modules run locally on every peer. The existing mod-file
+digest covers a selected mod's loose rules module, and an embedded module
+travels with the agreed map. Module state participates in the match checksum.
+The source-derived build identity refuses a mixed room before simulation.
+Peers on the same earlier build use its earlier behavior after a rollback.
+
+A client module (`ui.wasm`) can send up to 96 bytes to its simulation module
+through the ordinary player command stream. LAN, the relay and replays carry
+the same record. The simulation checks the sender and message limits on each
+peer. The host's `automation_allowed` launch setting defaults to off and enters the room's
+rules digest when enabled. The build check runs before peers exchange module
+messages, including after a rollback.
+
 In VERA Online game rooms, the lobby sends rank badges as part of the join. The
 newcomer sees the room's badges, and everyone already there sees the newcomer's badge
 as their name appears. Released clients use the same ladder messages. After a lobby
@@ -726,7 +864,18 @@ again without it. A lobby that lists matches to watch already supports Teams, th
 and the room rules. A refusal from it leaves the settings in place. The host checks the
 map has enough starts for the playing teams, people and AI before publishing, so they
 can change the map or the seats while keeping their room settings. A room has 2 to 15
-teams, named A to O.
+teams, named A to O. A count outside that range, from a room or a peer, leaves Teams
+Off.
+
+A room's list and its seats come from one number: the rows that admit players. That
+is the map's capacity, and the host's observer row adds one more row when the room
+has one: a WOL room holds the six rows of the original service (`0x005E6440`), or two
+in a tournament room, and the host's observer row adds a row only when the capacity
+is under that limit (`0x005EC4A3..0x005EC4EF`). The list shows exactly those rows, so
+a newcomer takes a row the list shows and the room refuses the next one, instead of
+seating a player in a row nobody sees. Nothing new travels: a player's row travels
+as before, and a room of mixed versions seats as many players as the host's rows
+allow. An older host keeps its own rows, and a rollback does again.
 
 In a VERA room whose mode has teams and Teams set, people play only on a team. A newcomer
 comes in watching while a spectator seat is open and takes a seat with a team header's
@@ -880,6 +1029,15 @@ doesn't offer it. A guest's own pick sent at the same moment carries its whole r
 wins on the host. Online, a game sends its room commands to the lobby one at a time; a
 newer options, map-status or ready command replaces an older one of the same kind that
 is still waiting, and goes out after whatever was queued before it.
+A guest's own pick travels as the `R` words the shell wrote, and the host reads them
+with the same owner the room's publication uses (`app::lan_service::picks`): a side
+(-3 while the seat watches, -2 for Random, else the country index up to 65535), a
+colour (-2 for Random, else the index up to 255), a start (-2 or -1 for Auto, else a
+waypoint below the shell's own 120 rows) and a team (-2 or -1 for no team, else the
+team index up to 255). A value outside its domain is refused rather than trimmed, so
+the row the host stores is the row the room re-applies. A guest of another build never
+reaches this path: it is refused at the build check. Online, a pick travels as the
+lobby's typed room data, not as these words, so the online wire is unchanged.
 
 ### Build check
 
@@ -887,8 +1045,11 @@ Two games play together only on one build: their `shell_network_setup::agreement
 the package version and `VERA20K_NETWORK_BUILD` joined by `:`, must be equal. build.rs hashes
 into `VERA20K_NETWORK_BUILD` the files under `src/` and `services/relay-protocol/src`, the
 manifests, `Cargo.lock` and `build.rs`, by path and content with CRLF line endings counted as
-LF, and every enabled Cargo feature but the test groups and the browser's thread pool
-(`wasm-threads`), which do not change how the game plays (`network_build::add_features`). One
+LF, and every enabled Cargo feature but the test groups, the browser's thread pool
+(`wasm-threads`) and the Android app library's `ui-fonts`, which do not change how the game
+plays (`network_build::add_features`): every other build has the fallback fonts whatever its
+features, and only the Android map-picture helper, which never plays, goes without
+([Android](android.md#hd-map-previews)). One
 commit built with the same features therefore matches on every platform, and any other
 difference keeps games apart: a default build (`dev-overlays`) never meets a
 `--no-default-features` release, APK or browser package, and a `--lan` browser package does
@@ -943,7 +1104,9 @@ are (`MatchSession::network_personal_rules`). A launcher's network game
 without the Building Production Queue, which its probe leaves out too, so a player's
 Options page cannot keep a launch from starting. The probe also reports the digest in
 [parts](spawn.md#rules-parts), which only explain a difference; a launch the digest
-refuses names this game's parts in its result. So the room's
+refuses names this game's parts in its result. The parts include the effective VERA.INI
+settings, including `WasmBudget`, so a launcher can identify and sync differences. Older
+launchers can ignore this field. The room's
 door, the native rules hash (LAN's join check, online the room's `ex_info`), leaves
 the switches out, while the rules
 digest compares the ones each game plays.
@@ -953,7 +1116,8 @@ The two checks also read different files, so they can disagree either way. The d
 every mode's INI, CoopCampMD, AIMD and ARTMD whatever mode the room plays, but no
 LANGRULE, theater INI, theater tile or other file of a mod. VERA: the original game's
 door hashes the AIMD a retail install ships, which a match that seats no computer reads
-(above). The digest
+(above), and ARTMD without VERA's drawing keys (above), which leaves a retail ARTMD's CRC
+GetCRC's. The digest
 (`ProcessAssets::multiplayer_rules_digest`) covers only the mode played, and adds
 LANGRULE, the theater INIs (a mod's with its changed tiles, else the retail copies), the
 switches and a mod's other files.
@@ -963,10 +1127,15 @@ the start. This is kept on purpose: the door is gamemd's admission check, which
 released games rely on. When the door
 still refuses a join because the rules files differ, or the digest a start, each game
 says what it changes from the original game, its mod, `config.toml`'s INI roots, its
-Ares setting where it decides which game opens and changed game files (`agreement::original_game_changes`),
+Ares setting where it decides which game opens, changed game files, and a missing patch
+1.001 or retail archives that hold other rules, with what to do about those two
+(`agreement::original_game_changes`),
 or that it plays the original (`agreement::rules_differ_text`);
 retail's text for it sends the player to Westwood. Nothing more is exchanged for
-that. A game of another build is refused at the build check first, so no released
+that. A player with either of the last two also reads it in red on opening the online
+lobby (`agreement::original_files_notice`): a host learns of it from no refused join. A
+released game names neither, and its sign-in header no retail archive, so a room with
+it names those as before; a rollback does the same. A game of another build is refused at the build check first, so no released
 game reads `host_rules`; a lobby from before it refuses the field with 400
 `invalid_options`, and the host's game drops the room's rules, says so, and its room
 plays without them. A rollback past it plays every room without them. The Superweapon Limit came later, as
@@ -982,9 +1151,24 @@ versions differ, and an older LAN guest is refused at the build check. A lobby f
 before it lists matches, so the capability check that retires the older rules cannot
 tell it apart: the host's game turns the queue off whenever the lobby refuses options
 that carry it, says so and sends its options again with its other rules
-(`shell_network_setup::lobby_refused_building_queue`). A rollback of the game plays
+(`shell_network_setup::lobby_refused_newest_option`). A rollback of the game plays
 every room without it; a rollback of the lobby refuses it again, which the host's
 game handles the same way.
+
+[No Harvester Auto-Attack](no-harvester-auto-attack.md) is a match option beside
+Harvester Truce, not one of these rules: the host ticks it on the first page of the
+room's Game Options, and every player's match plays it from the launch options, online
+as `launch.options.no_harvester_auto_attack` and on LAN as
+`body.room.options.no_harvester_auto_attack` (`true`, left out while off). It is not in
+the rules digest, which compares what each player's own game sets. Changing it retires
+the guests' acceptance, as a change of credits or speed does
+(`shell_network_setup::settings_materially_changed`). An older guest cannot read options
+that carry it, in a room that cannot start as its players' versions differ, and an
+older LAN guest is refused at the build check. A lobby from before it lists matches, so
+the host's game turns it off whenever the lobby refuses options that carry it, before
+the Building Production Queue, says so and sends its options again
+(`lobby_refused_newest_option`). A rollback of the game plays every room without it; a
+rollback of the lobby refuses it again, which the host's game handles the same way.
 
 The player's [Ares setting](ares.md#the-ares-setting) (`[VERA] Ares=`, or a launch
 file's `[Settings] Ares=`) is not a room rule: like the mod, each game reads it at start
@@ -1014,6 +1198,16 @@ the loaded scenario, which can change the eligible infantry and their art. The c
 names Kratos when it is active. Older lobbies can ignore the optional `kratos` sign-in
 detail. Older clients and a rolled-back client keep the existing version and rules
 checks; a mismatch refuses the start.
+
+NPatch follows the same rule, with its launch setting as well as its data answer.
+The rules parts are `settings.npatch` (any NPatch feature or fix plays) and
+`settings.npatch_fixes` (the NPExt fix chains play); `settings.ini.VERA.NPatch`
+carries the VERA.INI value a launcher copies. The startup agreement bytes carry
+the same two effective answers. A game with no NPatch and Auto adds none and
+keeps the previous form. On and Off are compared through what the startup rules
+play; a map or mode that changes the answer is compared at the loaded match's
+start. A mixed room with a build that has no NPatch setting is refused by the
+build check, and a rollback reads its old data-only answer.
 
 [RA2 Mode](ra2-mode.md) (`[VERA] RA2Mode=` or `-ra2`) is not a room rule either: each
 game reads it at start, and it adds its own words to the rules digest
@@ -1264,7 +1458,8 @@ command stream above is an intentional adaptation.
   which LAN packets and online batches carry alike, are laid out in
   `sim::command`: 0x30 paid superweapon, 0x31 bunker eject (still decoded so older
   recordings play; no input sends it), 0x32 producer cycle, and 0x33 explicit
-  target-House economic order. The 0x33 body is a native House slot byte, an
+  target-House economic order. Record 0x34 carries a client module message with
+  a source byte, a length byte and a 96-byte data field. The 0x33 body is a native House slot byte, an
   inner economic opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
@@ -1356,8 +1551,10 @@ reason 1; `lan-0xbb-join-timeout-return` sends no answer and waits out the norma
 600 × 16 ms join timer.
 
 After building the normal app with `--profile fast`, run the host with
-`--shell-capture lan-live-host --width 800 --height 600 --cursor-x 400 --cursor-y 300 --output <new-host-directory> --lan-bind 127.0.0.1:32100
---lan-peer 127.0.0.1:32110`. Run the guest with `lan-live-guest`, a separate output directory, and the bind/peer endpoints exchanged. The output manifest's
+`--shell-capture lan-live-host --width 800 --height 600 --cursor-x 400
+--cursor-y 300 --output <new-host-directory> --lan-bind 127.0.0.1:32100
+--lan-peer 127.0.0.1:32110`. Run the guest with `lan-live-guest`, a separate output
+directory, and the bind/peer endpoints exchanged. The output manifest's
 `lan.rounds[n].runtime.native_checksums` records per-frame checksums for each
 round. The live targets drive real Move/Stop input, results, a rematch in the
 host's reopened room and Main Menu return across two games.
@@ -1372,7 +1569,8 @@ The second round still uses `--lan-map`. Each round records `setup_catalog`
 before loading and `gameplay_rules` afterward, so the comparison can confirm
 that the history changed the first world and that its choices were then cleared.
 
-`sim-bench --state-isolation-report <new.json> --map XMP03T4.MAP --seed 73 --client-timing --isolation-mode wol --isolation-humans 1 --computers 1`
+`sim-bench --state-isolation-report <new.json> --map XMP03T4.MAP --seed 73
+--client-timing --isolation-mode wol --isolation-humans 1 --computers 1`
 provides the complementary headless comparison. Run it in separate processes,
 first without a history, then with one or more `--prior-map <map>` arguments.
 Equal `target` values cover the Rules owner, world construction and every
@@ -1468,11 +1666,13 @@ match as in gamemd. After the shared 300-frame prefix each writes
 `<output>.prefix.json` and waits for its peer's damaged FRAMEINFO checksum; each must
 then get the out-of-sync dialog, press Stop and come back to the settled LAN lobby. The
 `lan-fault-proxy` tool does the damage and is absent from game builds; build it with
-`python -m tools.cargo_run -- build --profile fast -p vera20k-core --features test-support --bin lan-fault-proxy`. Start it first with `--host-proxy
+`python -m tools.cargo_run -- build --profile fast -p vera20k-core --features
+test-support --bin lan-fault-proxy`. Start it first with `--host-proxy
 127.0.0.1:32120 --guest-proxy 127.0.0.1:32130 --host 127.0.0.1:32100 --guest
 127.0.0.1:32110 --timeout 1800`, then the host with `--lan-bind 127.0.0.1:32100
 --lan-peer 127.0.0.1:32130` and the guest with `--lan-bind 127.0.0.1:32110 --lan-peer
-127.0.0.1:32120`, so each player reaches the other only through the proxy. Once both prefix files exist, write `ARM` and a newline to the proxy's standard input: it then
+127.0.0.1:32120`, so each player reaches the other only through the proxy. Once both
+prefix files exist, write `ARM` and a newline to the proxy's standard input: it then
 flips one bit of the checksum in the next command-free FRAMEINFO each way and passes
 every other datagram unchanged. Write `STOP` after both captures finish. The proxy
 prints one JSON line per step on standard output, and exits with an error if armed

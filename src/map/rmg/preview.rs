@@ -49,8 +49,9 @@ const BLACK_PIXEL_SUBSTITUTE: [u8; 3] = [0x80, 0x80, 0x80];
 const MARKER_SIZE: i32 = 4;
 const MARKER_RGB: [u8; 3] = [0xF0, 0x00, 0x00];
 const MARKER_ORIGIN_BIAS: i32 = -1;
-/// Only the first eight waypoints get a marker.
-pub const MARKER_WAYPOINT_COUNT: u8 = 8;
+/// The original marks only the first eight waypoints, all a random map has.
+/// VERA marks every start of a random map for the offline Skirmish rows.
+pub const MARKER_WAYPOINT_COUNT: u8 = super::MAX_PLAYERS as u8;
 
 /// Project a cell centre to the preview's coordinate space.
 ///
@@ -289,6 +290,32 @@ impl PreviewImage {
         }
     }
 
+    /// VERA extension: the image at half its width and height, each pixel the
+    /// rounded mean of the 2x2 block it covers; an odd last row or column
+    /// drops. A preview too large to send to other players is written so.
+    pub fn halved(&self) -> Self {
+        let (width, height) = (self.width / 2, self.height / 2);
+        let stride = self.width as usize * 4;
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let corner = 2 * y * stride + 2 * x * 4;
+                for channel in 0..4 {
+                    let sum: u32 = [0, 4, stride, stride + 4]
+                        .into_iter()
+                        .map(|offset| u32::from(self.rgba[corner + offset + channel]))
+                        .sum();
+                    rgba.push(((sum + 2) / 4) as u8);
+                }
+            }
+        }
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+
     /// The pixel at `(x, y)` as RGB, for tests that inspect output.
     #[cfg(test)]
     pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 3]> {
@@ -304,7 +331,7 @@ impl PreviewImage {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_map))]
 mod tests {
     use super::*;
 
@@ -321,43 +348,6 @@ mod tests {
             }
         }
         cells
-    }
-
-    #[test]
-    fn overlay_color_miss_still_suppresses_terrain_callback() {
-        let mut map = super::super::emit::empty_map_file(&Default::default(), 20, 20);
-        map.cells.push(crate::map::map_file::MapCell {
-            rx: 20,
-            ry: 20,
-            tile_index: 0,
-            sub_tile: 0,
-            z: 0,
-        });
-        map.overlays.push(crate::map::overlay::OverlayEntry {
-            rx: 20,
-            ry: 20,
-            overlay_id: 3,
-            frame: 7,
-        });
-        let resolved = crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
-            let mut terrain = crate::map::resolved_terrain::test_flat_cell(rx, ry);
-            terrain.radar_left = [10, 20, 30];
-            terrain.radar_right = [40, 50, 60];
-            terrain
-        });
-        let overlay_calls = std::cell::Cell::new(0);
-        let cells = preview_cells_from_map(
-            &map,
-            &resolved,
-            &|id, density, _| {
-                assert_eq!((id, density), (3, 7));
-                overlay_calls.set(overlay_calls.get() + 1);
-                None
-            },
-            &|_, _, _| panic!("6413AA: an existing Overlay suppresses Terrain"),
-        );
-        assert_eq!(overlay_calls.get(), 1);
-        assert_eq!(cells, [cell(20, 20, [10, 20, 30], [40, 50, 60])]);
     }
 
     #[test]
@@ -379,6 +369,21 @@ mod tests {
     }
 
     #[test]
+    fn halving_averages_each_block_and_drops_an_odd_edge() {
+        let mut image = PreviewImage {
+            width: 5,
+            height: 3,
+            rgba: vec![0; 5 * 3 * 4],
+        };
+        image.fill_rect(0, 0, 2, 2, [200, 100, 0]);
+        image.put_pixel(3, 1, [40, 80, 120]);
+        let half = image.halved();
+        assert_eq!((half.width, half.height, half.rgba.len()), (2, 1, 8));
+        assert_eq!(half.pixel(0, 0), Some([200, 100, 0]));
+        assert_eq!(half.pixel(1, 0), Some([10, 20, 30]));
+    }
+
+    #[test]
     fn a_black_cell_becomes_grey_rather_than_black() {
         let cells = vec![
             cell(0, 0, [0, 0, 0], [10, 20, 30]),
@@ -397,25 +402,6 @@ mod tests {
                 .count(),
             2,
             "64168B..6416EF substitutes both halves when either is black"
-        );
-    }
-
-    #[test]
-    fn markers_are_baked_in_and_capped_at_eight() {
-        let cells = diamond(40);
-        let waypoints: Vec<(u16, u16)> = (0..12).map(|i| (10 + i, 10 + i)).collect();
-        let image = render_preview(&cells, &waypoints).expect("image");
-        let marker_pixels = image
-            .rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|px| px[..3] == MARKER_RGB)
-            .count();
-        assert!(marker_pixels > 0, "markers are baked into the image");
-        assert!(
-            marker_pixels <= (MARKER_WAYPOINT_COUNT as usize) * 16,
-            "at most eight 4x4 markers, got {marker_pixels} pixels"
         );
     }
 

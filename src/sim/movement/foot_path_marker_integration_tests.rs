@@ -2,6 +2,7 @@
 //! Native marker arithmetic/ordering has its own oracle; this fixture checks
 //! that the modern Foot Find_Path core actually consumes those owned marks.
 use super::*;
+use crate::sim::world::rng_state;
 
 #[test]
 fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
@@ -31,7 +32,7 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
             sim.playfield_bounds(),
         )
         .unwrap();
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert!(
             sim.substrate
                 .entities
@@ -51,11 +52,14 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
                 goal,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             Ok(Ok(()))
         ));
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
         let actor = sim.substrate.entities.get(id).unwrap();
         assert!(
             actor.lifecycle.cell_marked(),
@@ -102,7 +106,7 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
                     goal,
                     &rules,
                     Some(&registry),
-                    crate::sim::world::FrameEffects::default()
+                    &mut crate::sim::world::FrameEffects::default()
                 ),
                 Ok(Ok(()))
             ));
@@ -111,7 +115,10 @@ fn marked_probe_survives_modern_foot_search_and_mark_restoration() {
                 actor.navigation.path_replay().route_cells().get(1).copied(),
                 Some(probe)
             );
-            assert_eq!(sim.rng_state(), rng);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
         }
     }
 }

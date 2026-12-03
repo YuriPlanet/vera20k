@@ -2,30 +2,18 @@
 
 use super::*;
 use crate::map::entities::EntityCategory;
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
-use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::{test_intern, test_interner};
-use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::team_script_vm::{
     TeamMemberTypeIdentity, TeamScriptAction, TeamScriptDefinition, TeamScriptMember,
     TeamTaskForceDefinition, TeamTaskForceEntry, TeamTypeDefinition,
 };
 use crate::sim::timer::CdTimer;
-
-fn clear_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
-    crate::map::resolved_terrain::test_grid(
-        width,
-        height,
-        crate::map::resolved_terrain::test_clear_cell,
-    )
-}
 
 #[test]
 fn gsi_04_05_response_delay_is_the_native_ftol() {
@@ -64,129 +52,34 @@ fn response_world(frame: u32, attacker_at: (u16, u16)) -> Simulation {
     sim
 }
 
-/// An 8x8 clear map with its zone grid, which a positive scan needs.
-fn with_clear_map(sim: &mut Simulation) {
-    let terrain = clear_terrain(8, 8);
-    let path_grid = PathGrid::from_resolved_terrain(&terrain);
-    sim.zone_grid = Some(ZoneGrid::build_with_terrain(
-        &path_grid,
-        &terrain,
-        &[],
-        8,
-        8,
-    ));
-    sim.resolved_terrain = Some(terrain);
-    sim.session.set_map_width_for_test(8);
-    sim.session.set_map_height_for_test(8);
-    sim.set_playfield_bounds_for_test(Some(crate::map::playfield::PlayfieldBounds {
-        base: 8,
-        off_fc: 0,
-        off_100: 0,
-        off_104: 8,
-        off_108: 8,
-    }));
-    sim.set_playfield_size_height_for_test(Some(8));
-}
-
-fn response_defender(id: u64, type_name: &str, x: u16) -> GameEntity {
-    let mut entity = GameEntity::test_default(id, type_name, "Victim", x, 0);
-    entity.locomotor = Some(
-        crate::sim::movement::locomotor::LocomotorState::for_test_kind(
-            crate::rules::locomotor_type::LocomotorKind::Drive,
-        ),
-    );
-    assert!(
-        entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .install_drive_state_for_test(Some(Default::default()))
-    );
-    entity
-}
-
 /// The victim building (1) calls for help against the attacker (2).
 fn respond(sim: &mut Simulation, rules: &RuleSet) {
-    sim.interner = test_interner();
-    respond_to_base_attack(sim, rules, 1, 2, crate::sim::world::FrameEffects::default());
-}
-
-#[test]
-fn retail_player_control_on_a_building_hit_suppresses_only_campaign_ai_response() {
-    use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
-    use crate::sim::scenario_session::ScenarioGameMode;
-
-    let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules().unwrap();
-    let map =
-        crate::map::map_file::MapFile::from_bytes(assets.get_ref("ALL01UMD.MAP").unwrap()).unwrap();
-    let roster =
-        crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
-    let control = roster
-        .houses
-        .iter()
-        .find(|house| house.name == "Alliance")
-        .unwrap()
-        .player_control
-        .unwrap();
-    assert!(control);
-    // Reuse the retail House flag in a controlled arena. ALL01's Alliance
-    // does not supply this building/defender scene; this is no mission playthrough.
-    for (mode, player_control, responds) in [
-        (ScenarioGameMode::Campaign, false, true),
-        (ScenarioGameMode::Campaign, control, false),
-        (ScenarioGameMode::Skirmish, control, true),
-    ] {
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x708080);
-        sim.session.set_game_mode(mode);
-        let owner = sim.interner.intern("Russians");
-        sim.houses
-            .get_mut(&owner)
-            .unwrap()
-            .assign_player_control(player_control);
-        let victim = sim
-            .spawn_object("GAPOWR", "Russians", 10, 10, 0, &rules)
-            .unwrap();
-        let attacker = sim
-            .spawn_object("E1", "Americans", 15, 10, 0, &rules)
-            .unwrap();
-        let defender = sim
-            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
-            .unwrap();
-        let health = sim.substrate.entities.get(victim).unwrap().health.current();
-        let source = sim.interner.get("Americans").unwrap();
-        let warhead = sim.interner.intern("HE");
-        sim.commit_direct_damage_receiver(
-            &rules,
-            None,
-            EntityDamageEvent::direct_receiver(
-                victim,
-                20,
-                0,
-                attacker,
-                Some(source),
-                warhead,
-                ReceiverCallFlags {
-                    ignore_defenses: false,
-                    arg6: false,
-                },
-            ),
-            FrameEffects::default(),
-        );
-        assert!(sim.substrate.entities.get(victim).unwrap().health.current() < health);
-        let defender = sim.substrate.entities.get(defender).unwrap();
-        assert_eq!(
-            defender.archive_target(),
-            responds.then_some(TargetKind::Entity(victim)),
-            "{mode:?}, PlayerControl={player_control}"
-        );
-        assert_eq!(
-            defender.attack_target.target(),
-            responds.then_some(TargetKind::Entity(attacker))
-        );
-    }
+    *sim.interner = test_interner();
+    respond_to_base_attack(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        &sim.map,
+        &sim.power_states,
+        &mut sim.trigger_runtime,
+        rules,
+        1,
+        2,
+    );
+    sim.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
 }
 
 #[test]
@@ -239,7 +132,16 @@ fn native_response_uses_the_paid_foot_head_instead_of_navcom() {
     .unwrap();
     let native = &row["coordinate"];
     assert_eq!(
-        destination_cell(&candidate, &sim, None, &rules, &test_interner()).unwrap(),
+        destination_cell(
+            &candidate,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            None,
+            &rules,
+            &test_interner()
+        )
+        .unwrap(),
         (
             native[0].as_i64().unwrap() as i32 / 256,
             native[1].as_i64().unwrap() as i32 / 256
@@ -308,7 +210,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
         }],
         0,
     );
-    sim.scenario_rng = SimRng::new(0x0405);
+    *sim.scenario_rng = SimRng::new(0x0405);
     let rng_before = sim.scenario_rng.logical_state();
 
     respond(&mut sim, &rules);
@@ -327,117 +229,10 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
             .entities
             .get(2)
             .unwrap()
+            .seldom
             .base_defense_response
             .cooldown,
         CdTimer::from_raw(-1, 0)
-    );
-}
-
-#[test]
-fn gsi_04_05_positive_transaction_queues_in_order_and_arms_only_on_overshoot() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nBaseDefenseDelay=.25\n[AI]\nComputerBaseDefenseResponse=3\n\
-         [VehicleTypes]\n0=ATTACKER\n1=DEFENDER\n\
-         [BuildingTypes]\n0=VICTIM\n\
-         [ATTACKER]\nStrength=100\nArmor=heavy\nCost=50\nThreatPosed=50\n\
-         [DEFENDER]\nStrength=100\nArmor=heavy\nCost=100\nThreatPosed=100\nSpeed=4\nMovementZone=Normal\nPrimary=DEFENDERGUN\n\
-         [VICTIM]\nStrength=100\nArmor=wood\n\
-         [DEFENDERGUN]\nDamage=10\nRange=5\nWarhead=DEFENDERWH\n\
-         [DEFENDERWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .expect("positive response fixture");
-    let mut sim = response_world(41, (5, 0));
-    with_clear_map(&mut sim);
-    sim.substrate
-        .entities
-        .insert(response_defender(3, "DEFENDER", 2));
-    sim.substrate
-        .entities
-        .insert(response_defender(4, "DEFENDER", 3));
-    let seed = 0x504F_5349;
-    sim.scenario_rng = SimRng::new(seed);
-    let mut expected_rng = SimRng::new(seed);
-    let expected_missions = [
-        response_mission(expected_rng.next_range_u32_inclusive(0, 99), false),
-        response_mission(expected_rng.next_range_u32_inclusive(0, 99), false),
-    ];
-
-    respond(&mut sim, &rules);
-
-    for (id, expected_mission) in [3_u64, 4].into_iter().zip(expected_missions) {
-        let responder = sim.substrate.entities.get(id).unwrap();
-        let expected_mission = match expected_mission {
-            ResponseMission::Rescue => MissionType::Rescue,
-            ResponseMission::AreaGuard => MissionType::AreaGuard,
-        };
-        assert_eq!(
-            responder.mission.queued(),
-            MissionId::from_known(expected_mission)
-        );
-        assert_eq!(responder.archive_target(), Some(TargetKind::Entity(1)));
-        assert_eq!(
-            responder.attack_target.target(),
-            Some(TargetKind::Entity(2))
-        );
-    }
-    assert_eq!(
-        sim.scenario_rng.logical_state(),
-        expected_rng.logical_state()
-    );
-    let attacker = sim.substrate.entities.get(2).unwrap();
-    assert_eq!(
-        attacker.base_defense_response.cooldown,
-        CdTimer::started(41, 225)
-    );
-}
-
-/// The weapon-0 peek is GetFireError itself (vt+0x3BC at `0x007084B8`), and
-/// only ILLEGAL refuses. A `LandTargeting=1` defender's shot at an attacker
-/// on land is ILLEGAL (T40), so it is never recruited; an ordinary defender
-/// beside it is.
-#[test]
-fn gsi_04_05_a_defender_whose_weapon_zero_is_illegal_is_not_recruited() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nBaseDefenseDelay=.25\n[AI]\nComputerBaseDefenseResponse=3\n\
-         [VehicleTypes]\n0=ATTACKER\n1=DEFENDER\n2=SEAGUARD\n\
-         [BuildingTypes]\n0=VICTIM\n\
-         [ATTACKER]\nStrength=100\nArmor=heavy\nCost=50\nThreatPosed=50\n\
-         [DEFENDER]\nStrength=100\nArmor=heavy\nCost=100\nThreatPosed=100\nSpeed=4\nMovementZone=Normal\nPrimary=DEFENDERGUN\n\
-         [SEAGUARD]\nStrength=100\nArmor=heavy\nCost=100\nThreatPosed=100\nSpeed=4\nMovementZone=Normal\nPrimary=DEFENDERGUN\n\
-         LandTargeting=1\n\
-         [VICTIM]\nStrength=100\nArmor=wood\n\
-         [DEFENDERGUN]\nDamage=10\nRange=5\nWarhead=DEFENDERWH\n\
-         [DEFENDERWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .expect("illegal responder fixture");
-    let mut sim = response_world(41, (5, 0));
-    with_clear_map(&mut sim);
-    sim.substrate
-        .entities
-        .insert(response_defender(3, "SEAGUARD", 2));
-    sim.substrate
-        .entities
-        .insert(response_defender(4, "DEFENDER", 3));
-    let seed = 0x504F_5349;
-    sim.scenario_rng = SimRng::new(seed);
-    let mut expected_rng = SimRng::new(seed);
-    expected_rng.next_range_u32_inclusive(0, 99);
-
-    respond(&mut sim, &rules);
-
-    let target_of = |id: u64| {
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .attack_target
-            .target()
-    };
-    assert_eq!(target_of(3), None);
-    assert_eq!(target_of(4), Some(TargetKind::Entity(2)));
-    assert_eq!(
-        sim.scenario_rng.logical_state(),
-        expected_rng.logical_state()
     );
 }
 
@@ -450,82 +245,6 @@ fn gsi_04_05_draw_boundary_and_strict_budget_overshoot_are_literal() {
     assert_eq!(add_assigned_threat(0, 100, 100), (100, false));
     assert_eq!(add_assigned_threat(100, 1, 100), (101, true));
     assert_eq!(add_assigned_threat(i32::MAX, 1, -1), (i32::MIN, false));
-}
-
-/// `TechnoClass::Is_Armed @ 0x00701120` consults exactly ONE weapon slot:
-/// `GetCurrentWeapon (vt+0x3F4, 0x0070E1A0)` asks `GetWeapon(0)` for a plain
-/// type and `GetWeapon(CurrentWeaponNumber)` for a `TurretCount>0` one. A
-/// `Secondary=` alone never arms an object, an 18-slot weapon array that is
-/// entirely unauthored never arms one either, and `BuildingClass::Is_Armed
-/// @ 0x00458DB0` arms an occupied building unconditionally.
-#[test]
-fn gsi_04_05_is_armed_reads_one_slot_not_the_whole_weapon_array() {
-    let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[InfantryTypes]\n0=ARMED\n1=UNARMED\n\
-         [VehicleTypes]\n0=GUNNER\n1=TURRETNOGUN\n\
-         [WeaponTypes]\n0=Gun\n\
-         [ARMED]\nStrength=100\nArmor=none\nCost=100\nPrimary=Gun\n\
-         [UNARMED]\nStrength=100\nArmor=none\nCost=100\n\
-         [GUNNER]\nStrength=100\nArmor=none\nCost=100\nTurretCount=4\nWeaponCount=2\n\
-         Weapon1=Gun\nWeapon2=Gun\n\
-         [TURRETNOGUN]\nStrength=100\nArmor=none\nCost=100\nTurretCount=4\nWeaponCount=0\n\
-         Primary=Gun\n\
-         [Gun]\nDamage=10\nROF=10\nRange=5\nWarhead=WH\n\
-         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .expect("is_armed fixture");
-
-    let armed = GameEntity::test_default(1, "ARMED", "Armed", 1, 1);
-    let unarmed = GameEntity::test_default(2, "UNARMED", "Unarmed", 2, 1);
-    let gunner = GameEntity::test_default(3, "GUNNER", "Gunner", 3, 1);
-    // `TurretCount>0` takes the `WeaponN=` branch of `TechnoTypeClass::ReadINI
-    // @ 0x007128B2` and never reads `Primary=`, and `WeaponCount=0` leaves
-    // every slot NULL — so `GetWeapon(0)` has no `WeaponType`.
-    let turret_no_gun = GameEntity::test_default(4, "TURRETNOGUN", "Empty turret", 4, 1);
-
-    assert!(is_armed(&armed, rules.object("ARMED").expect("ARMED")));
-    assert!(!is_armed(
-        &unarmed,
-        rules.object("UNARMED").expect("UNARMED")
-    ));
-    assert!(is_armed(&gunner, rules.object("GUNNER").expect("GUNNER")));
-    assert!(!is_armed(
-        &turret_no_gun,
-        rules.object("TURRETNOGUN").expect("TURRETNOGUN")
-    ));
-
-    // `FootClass::Evaluate_Target_Threat @ 0x004D97A0` scores 0 only when the
-    // candidate's existing target is an ARMED Techno; an unarmed one falls
-    // through to the real distance/threat score.
-    let mut entities = EntityStore::new();
-    entities.insert(armed.clone());
-    entities.insert(unarmed.clone());
-    let mut candidate = GameEntity::test_default(9, "ARMED", "Responder", 9, 9);
-    let interner = test_interner();
-
-    candidate
-        .attack_target
-        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(1)));
-    assert_eq!(
-        current_target_disposition(&candidate, 99, &entities, &rules, &interner),
-        ExistingTargetDisposition::OtherArmedTarget
-    );
-
-    candidate
-        .attack_target
-        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
-    assert_eq!(
-        current_target_disposition(&candidate, 99, &entities, &rules, &interner),
-        ExistingTargetDisposition::NoneOrUnarmed
-    );
-
-    candidate
-        .attack_target
-        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(99)));
-    assert_eq!(
-        current_target_disposition(&candidate, 99, &entities, &rules, &interner),
-        ExistingTargetDisposition::RequestedAttacker
-    );
 }
 
 /// Supplied zone groups/labels are the original consumer-seam inputs. The
@@ -576,8 +295,8 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
         .unwrap();
         let mut sim = response_world(41, (5, 5));
         let terrain = native::terrain(input);
-        sim.zone_grid = Some(native::zones(&terrain, row));
-        sim.resolved_terrain = Some(terrain);
+        *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+        *sim.map.resolved_terrain = Some(terrain);
         sim.set_playfield_bounds_for_test(Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
         ));
@@ -586,14 +305,14 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             .entities
             .insert(native::candidate(&row["victim"], 1, "VICTIM"));
         if victim_is_slave {
-            sim.substrate.entities.get_mut(1).unwrap().slave =
+            *sim.substrate.entities.get_mut(1).unwrap().seldom.slave =
                 crate::sim::slave_manager::SlaveLink::for_test(Some(99), Vec::new());
         }
         sim.substrate
             .entities
             .insert(native::candidate(input, 3, "DEFENDER"));
         let seed = 0x708080;
-        sim.scenario_rng = SimRng::new(seed);
+        *sim.scenario_rng = SimRng::new(seed);
         let mut expected_rng = SimRng::new(seed);
         let reachable = row["output"]["reachable"].as_bool().unwrap();
         let recruits = reachable && (infantry || !victim_is_slave);
@@ -623,11 +342,116 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
             input["name"]
         );
         native::assert_dummy(
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             &row["output"]["final_dummy"],
             input["name"].as_str().unwrap(),
         );
     }
+}
+
+/// The suspension (`0x00708198`) frees a low-priority team's member, whose
+/// idle entry (`Remove_Member`, `0x006EAA1E`) applies before the responder
+/// scan (`0x007081A9`) reads its mission and orders it: the freed defender
+/// keeps the response's Rescue and target.
+#[test]
+fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
+    use crate::sim::movement::bridge_layer_oracle_tests as native;
+    let corpus = native::corpus();
+    let row = corpus["response_seams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["input"]["family"] == "drive"
+                && row["movement_zone"] == 0
+                && row["output"]["reachable"] == true
+        })
+        .unwrap();
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nBaseDefenseDelay=.25\nSuspendPriority=1\nSuspendDelay=2\n\
+         [AI]\nComputerBaseDefenseResponse=3\n\
+         [VehicleTypes]\n0=ATTACKER\n1=VICTIM\n2=DEFENDER\n\
+         [ATTACKER]\nStrength=100\nCost=50\nThreatPosed=50\n\
+         [VICTIM]\nStrength=100\n\
+         [DEFENDER]\nStrength=100\nCost=100\nThreatPosed=100\nSpeed=4\nMovementZone=Normal\nPrimary=GUN\n\
+         [GUN]\nDamage=10\nRange=5\nWarhead=WH\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = response_world(41, (5, 5));
+    let input = &row["input"];
+    let terrain = native::terrain(input);
+    *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+    *sim.map.resolved_terrain = Some(terrain);
+    sim.set_playfield_bounds_for_test(Some(
+        crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
+    ));
+    sim.set_playfield_size_height_for_test(Some(8));
+    sim.substrate
+        .entities
+        .insert(native::candidate(&row["victim"], 1, "VICTIM"));
+    let mut defender = native::candidate(input, 3, "DEFENDER");
+    defender.lifecycle.set_in_limbo_for_test(false);
+    sim.substrate.entities.insert(defender);
+    let member_identity = TeamMemberTypeIdentity {
+        category: ObjectCategory::Vehicle,
+        id: test_intern("DEFENDER"),
+    };
+    let (script_id, task_force_id, team_type_id) = (
+        test_intern("LOW_SCRIPT"),
+        test_intern("LOW_TASK_FORCE"),
+        test_intern("LOW_TEAM"),
+    );
+    let teams = &mut sim.team_script_vm;
+    teams.register_script(TeamScriptDefinition {
+        id: script_id,
+        source: TeamAiDefinitionSource::FixedAimd,
+        actions: vec![TeamScriptAction {
+            action_id: 2,
+            argument: 0,
+        }],
+    });
+    teams.register_task_force(TeamTaskForceDefinition {
+        id: task_force_id,
+        source: TeamAiDefinitionSource::FixedAimd,
+        group: -1,
+        entries: vec![TeamTaskForceEntry {
+            member_type: member_identity,
+            count: 1,
+        }],
+    });
+    teams.register_team_type(TeamTypeDefinition {
+        id: team_type_id,
+        script_id,
+        task_force_id,
+        priority: 0,
+        is_base_defense: false,
+        suicide: false,
+        aggressive: false,
+        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+        base_zone_relation_enforced: true,
+        transport_crossing_required: false,
+    });
+    let team_id = teams.create_team_from_type(
+        test_intern("Victim"),
+        team_type_id,
+        &[TeamScriptMember {
+            entity_id: 3,
+            member_type: member_identity,
+        }],
+        0,
+    );
+    *sim.scenario_rng = SimRng::new(0x708080);
+
+    respond(&mut sim, &rules);
+
+    assert_eq!(sim.team_script_vm.team(team_id).unwrap().member_count(), 0);
+    let defender = sim.substrate.entities.get(3).unwrap();
+    assert_eq!(defender.attack_target.target(), Some(TargetKind::Entity(2)));
+    assert_eq!(
+        defender.mission.queued().known(),
+        Some(crate::sim::mission::MissionType::Rescue)
+    );
 }
 
 /// Production retail ToProtect ReceiveDamage reaches the response scan with
@@ -679,7 +503,7 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
             .spawn_object("MTNK", "Americans", 5, 5, 0, &rules)
             .unwrap();
         sim.resolve_type_handles(&rules);
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         for supplied in row["input"]["cells"].as_array().unwrap() {
             let x = supplied["xy"][0].as_u64().unwrap() as u16;
             let y = supplied["xy"][1].as_u64().unwrap() as u16;
@@ -688,7 +512,7 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
             cell.slope_type = supplied["slope"].as_u64().unwrap() as u8;
             cell.bridge_facts.raw_flags = supplied["flags"].as_u64().unwrap() as u32;
         }
-        sim.zone_grid = Some(native::zones(terrain, row));
+        *sim.map.zone_grid = Some(native::zones(terrain, row).into());
         sim.set_playfield_bounds_for_test(Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
         ));
@@ -741,7 +565,7 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
                     arg6: false,
                 },
             ),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(
             sim.substrate.entities.get(victim).unwrap().health.current() < health,

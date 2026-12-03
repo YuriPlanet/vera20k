@@ -7,9 +7,9 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::MainRng;
 use crate::sim::world::ObjectSubstrate;
 
 /// Foot+0x53C and signed dword+0x540. The sound may have finished (or playback
@@ -48,10 +48,12 @@ impl Simulation {
     /// Ordinary unlinked SQD is covered; linked actors can retain/start a
     /// sound and spend a Main draw wrongly.
     /// Held locomotor routes retain their existing moving-now/cadence limits.
+    /// The Main stream and the sound channel are written only by a draw or
+    /// an event (`util::forked`).
     pub(super) fn tick_move_sound_after_process(
         interner: &StringInterner,
         session: &ScenarioSession,
-        main_rng: &MainRng,
+        main_rng: &mut SimRng,
         substrate: &mut ObjectSubstrate,
         sound_events: &mut FrameChannel<SimSoundEvent>,
         houses: &Houses,
@@ -74,7 +76,13 @@ impl Simulation {
         // Native +8D/+425. A retained parachute object alone is not this gate.
         let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
         let state = entity.move_sound;
-        if changed_or_moving && !falling_or_crashing {
+        // NPatch (NPExt bug-fix changelog item 19, issue #2956): a unit the
+        // Magnetron lifts is not self-propelled — held locomotion plays no
+        // move sounds. Native `FootClass::AI @ 0x004DA530` reads no lift
+        // field and plays the victim's own move-sound tail. The skip also
+        // skips that tail's Main RNG draw (`0x004DAACB`).
+        let magnetron_held = rules.npatch_fixes() && entity.lift.source().is_some();
+        if changed_or_moving && !falling_or_crashing && !magnetron_held {
             let sounds = interner
                 .object_type(entity.type_ref(), rules)
                 .map_or(&[][..], |object| object.move_sound.as_slice());
@@ -91,16 +99,19 @@ impl Simulation {
                 let index = main_rng.next_u32() as usize % sounds.len();
                 sound_events.emit(SimSoundEvent::AnimationStarted {
                     anim_id: stable_id,
-                    sound_id: sounds[index].clone(),
+                    sound_id: rules.sound_name(&sounds[index]),
                     world,
                 });
                 // 0x4DAAE7 does not depend on PlayAt's device/admission result.
                 started = true;
             }
-            let entity = substrate.entities.get_mut(stable_id).unwrap();
-            entity.move_sound.active = state.active || started;
             // 0x4DAA87 reaches this even when the configured vector is empty.
-            entity.move_sound.countdown = 3;
+            // A sound already running with a full countdown keeps both.
+            if started || state.countdown != 3 {
+                let entity = substrate.entities.get_mut(stable_id).unwrap();
+                entity.move_sound.active = state.active || started;
+                entity.move_sound.countdown = 3;
+            }
         } else if state.active {
             let entity = substrate.entities.get_mut(stable_id).unwrap();
             if state.countdown == 0 || falling_or_crashing {

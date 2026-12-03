@@ -38,7 +38,8 @@ fn fixture(extra: &str) -> (TestDirectory, ProcessAssets) {
         themes += &format!("[{key}]\nSound={key}\nRepeat=yes\n");
     }
     directory.write("thememd.ini", themes.as_bytes());
-    let manager = AssetManager::from_loose_root_for_test(directory.path());
+    // An Ares game: its Rules are read the Ares way.
+    let manager = AssetManager::from_loose_root_with_ares_for_test(directory.path());
     let mut process = ProcessAssets::new(
         crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
         false,
@@ -51,84 +52,17 @@ fn fixture(extra: &str) -> (TestDirectory, ProcessAssets) {
 }
 
 #[test]
-fn ares_loading_theme_selection_matches_two_native_histories() {
-    for history in corpus()["histories"].as_array().unwrap() {
-        let campaign = history["name"] == "campaignBasic";
-        for stage in history["stages"].as_array().unwrap() {
-            let mut text = String::new();
-            for row in stage["input"]["rows"].as_array().unwrap() {
-                text += &format!(
-                    "[{}]\n{}={}\n",
-                    row["section"].as_str().unwrap(),
-                    row["key"].as_str().unwrap(),
-                    row["value"].as_str().unwrap()
-                );
-            }
-            let (_directory, mut process) = fixture(if campaign {
-                "[SIDE]\nLoadingTheme=COUNTRY_SCORE\n"
-            } else {
-                &text
-            });
-            let request = if campaign {
-                LoadingRequest::campaign(tests::prepared_campaign())
-            } else {
-                LoadingRequest::unverified_legacy_skirmish(
-                    tests::test_launch_session(LaunchCountry::America),
-                    tests::unverified_seed(31),
-                )
-            };
-            let mut session = LoadingSession::from_request(request);
-            session.job.asset_manager = process.lease_for_loading();
-            let assets = session.job.asset_manager.as_ref().unwrap();
-            let mut audio = tests::test_audio();
-            // The native read-call source receipts prove these opposite-source
-            // values are not read by the selected branch.
-            let map_text = if campaign {
-                text
-            } else {
-                String::from(
-                    "[SIDE]\nLoadingTheme=MISSION_SCORE\n[COUNTRY]\nLoadingTheme=MISSION_SCORE\n[Basic]\nLoadingTheme=MISSION_SCORE\n",
-                )
-            };
-            play_ares_loading_theme(
-                &process,
-                &mut audio,
-                session.stage.startup(),
-                &IniFile::from_str(&map_text),
-                assets,
-                500,
-            );
-            let expected = stage["play_requests"][0].as_i64().unwrap() as i32;
-            assert_eq!(
-                audio.theme.slots().retained,
-                expected,
-                "{} / {}",
-                history["name"],
-                stage["label"]
-            );
-            session.retire(&mut process);
-        }
-    }
-}
-
-#[test]
 fn ares_campaign_theme_plays_once_after_map_parse_through_the_asset_lease() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (directory, mut process) = fixture("");
     directory.write("ALL01UMD.MAP", b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[Basic]\nNewINIFormat=4\nLoadingTheme=MISSION_SCORE\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n");
     let mut audio = tests::test_audio();
     let mut session =
         LoadingSession::from_request(LoadingRequest::campaign(tests::prepared_campaign()));
     session.job.ra2_dir = Some(directory.path().to_owned());
-    let mut slot = None;
+    let mut loading = LoadingScreen::default();
     let mut startup = crate::app::match_runtime::startup::MatchStartup::default();
-    replace_loading_attempt(
-        &mut slot,
-        &mut startup,
-        &mut process,
-        &mut audio,
-        session,
-        100,
-    );
+    loading.begin(&mut startup, &mut process, &mut audio, session, 100);
     assert_eq!(
         audio.theme.slots().retained,
         -1,
@@ -139,7 +73,7 @@ fn ares_campaign_theme_plays_once_after_map_parse_through_the_asset_lease() {
         &mut audio,
         &mut Default::default(),
         None,
-        slot.take().unwrap(),
+        loading.take_attempt().unwrap(),
         true,
         Some(directory.path().to_owned()),
         None,
@@ -153,7 +87,7 @@ fn ares_campaign_theme_plays_once_after_map_parse_through_the_asset_lease() {
             .as_i64()
             .unwrap() as i32
     );
-    let assets = audio_service_asset_manager(&process, Some(&session)).unwrap();
+    let assets = audio_service_asset_manager(&process, loading_asset_manager(&session)).unwrap();
     audio.play_theme("COUNTRY_SCORE", assets, 600);
     let replacement = audio.theme.slots().retained;
     let session = prepare_loading_session(

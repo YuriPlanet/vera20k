@@ -4,228 +4,320 @@
 //! it is a family page (right panel, heading, status line, slides). Back
 //! (result 2) tears it down and state 1 recreates Single Player.
 
-use crate::ui::shell::list::ListMetrics;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use winit::keyboard::KeyCode;
-
-use super::{App, AppState};
+use super::App;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::frontend::shell_layout::load_saved_game_layout;
+use crate::app::frontend::state::FrontendState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::SaveRepository;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::state::MatchPresentationState;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
-use crate::ui::shell::saved_file_input::{self, BrowserInputResult};
-use crate::ui::shell::saved_games::{LOAD_SAVED_GAME_PAGE, MainMenuSavedGameLayout};
-use crate::ui::skirmish_shell::seed_list::SeedListGeometry;
-use crate::ui::skirmish_shell::{
-    SavedSeedBrowserState, SavedSeedMode, SavedSeedOutcome, SavedSeedPrompt, SavedSeedPromptPurpose,
-};
+use crate::app::strings::Strings;
+use crate::render::gpu::GpuContext;
+use crate::ui::game_screen::GameScreen;
+use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::saved_file_input::BrowserInputResult;
+use crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE;
+use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
 
 impl App {
     /// State 9: `0x00558F2E` creates `0xB7` with the rows `0x005596A0`
     /// scanned, and `0x00558FC8..0x00558FE5` enables Load from the row count.
-    pub(super) fn open_load_saved_game_page(state: &mut AppState) {
-        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(state);
-        crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(state);
+    /// Returns what the first pointer message asks of the saved-game loop,
+    /// for the caller to apply.
+    #[must_use]
+    pub(super) fn open_load_saved_game_page(
+        renderer: &RendererState,
+        shell_art: &mut ShellArt,
+        frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        match_state: &MatchState,
+        process_assets: &ProcessAssets,
+        strings: &Strings,
+        settings: &RetailOptionsProfile,
+        repository: &SaveRepository,
+        saved_games: &mut SavedGamesPage,
+    ) -> Vec<BrowserInputResult<PathBuf>> {
+        Self::destroy_current_shell_dialog(frontend, dialogs);
         // The error message box paints from the skirmish chrome atlas.
-        let _ = Self::ensure_skirmish_shell_chrome(state);
-        let layout = Self::load_saved_game_layout(state);
-        let rows = SeedListGeometry::new(
-            layout.browser.list,
-            0,
-            0,
-            ListMetrics::scaled(layout.browser.scale),
-        )
-        .visible_rows;
-        let browser = Self::open_saved_game_rows(state, SavedSeedMode::Load, rows);
-        state.frontend.load_saved_game = Some(browser);
-        state.frontend.shell_route = ShellRoute::LoadSavedGame;
-        state
-            .frontend
-            .shell_controller
-            .reset_to(LOAD_SAVED_GAME_PAGE.dialog, false);
+        let _ = Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
+        let rows = super::shell_saved_seeds::saved_browser_rows(
+            &load_saved_game_layout(&renderer.gpu, saved_games, shell_layout).browser,
+        );
+        let browser = Self::open_saved_game_rows(
+            match_state,
+            strings,
+            repository,
+            SavedSeedMode::Load,
+            rows,
+            None,
+        );
+        saved_games.show_rows(browser);
+        // The status help is the cursor's from the first frame.
+        let results = Self::load_saved_game_pointer(
+            &renderer.gpu,
+            shell_layout,
+            &match_state.input,
+            saved_games,
+            None,
+        );
+        let dialog = LOAD_SAVED_GAME_PAGE.dialog;
+        Self::show_shell_page(frontend, dialogs, ShellRoute::LoadSavedGame, dialog);
+        results
     }
 
     /// Back's teardown has run: state 9 returns false and state 1 recreates
     /// Single Player (`0x0052E0F9`).
-    pub(super) fn commit_load_saved_game_back(state: &mut AppState) {
-        state.frontend.load_saved_game = None;
-        Self::open_single_player_shell(state);
+    pub(super) fn commit_load_saved_game_back(
+        saved_games: &mut SavedGamesPage,
+        frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        repository: &SaveRepository,
+    ) {
+        saved_games.close();
+        Self::open_single_player_shell(frontend, dialogs, repository);
     }
 
-    pub(super) fn load_saved_game_active(state: &AppState) -> bool {
-        state.frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-            && state.frontend.shell_route.load_saved_game()
-            && state.frontend.load_saved_game.is_some()
+    /// One pointer message on the page (`down`: `None` moves), and what it
+    /// asks of the saved-game loop.
+    fn load_saved_game_pointer(
+        gpu: &GpuContext,
+        shell_layout: &ShellLayout,
+        input: &MatchInputState,
+        saved_games: &mut SavedGamesPage,
+        down: Option<bool>,
+    ) -> Vec<BrowserInputResult<PathBuf>> {
+        let layout = load_saved_game_layout(gpu, saved_games, shell_layout);
+        let extent = (gpu.config().width, gpu.config().height);
+        let pointer = input.cursor_px();
+        saved_games.pointer(&layout.browser, extent, pointer, down)
     }
 
-    pub(crate) fn load_saved_game_layout(state: &AppState) -> MainMenuSavedGameLayout {
-        crate::app::frontend::shell_layout::load_saved_game_layout(state)
+    /// A press or release on the page, and what it asks of the saved-game
+    /// loop, for the caller to apply.
+    #[must_use]
+    pub(super) fn handle_load_saved_game_mouse(
+        gpu: &GpuContext,
+        shell_layout: &ShellLayout,
+        input: &MatchInputState,
+        saved_games: &mut SavedGamesPage,
+        pressed: bool,
+    ) -> Vec<BrowserInputResult<PathBuf>> {
+        Self::load_saved_game_pointer(gpu, shell_layout, input, saved_games, Some(pressed))
     }
 
-    pub(super) fn handle_load_saved_game_mouse(state: &mut AppState, pressed: bool) {
-        let layout = Self::load_saved_game_layout(state);
-        let extent = (
-            state.renderer.gpu.config.width,
-            state.renderer.gpu.config.height,
-        );
-        let pointer = state.match_state.input.cursor_px();
-        let Some(browser) = state.frontend.load_saved_game.as_mut() else {
-            return;
-        };
-        let result = if pressed {
-            saved_file_input::mouse_down(
-                browser,
-                &layout.browser,
-                extent,
-                pointer,
-                std::time::Instant::now(),
-                saved_file_input::host_double_click_limits(),
-            )
-        } else {
-            saved_file_input::mouse_up(browser, &layout.browser, extent, pointer)
-        };
-        Self::apply_load_saved_game_input(state, result);
-    }
-
-    pub(super) fn handle_load_saved_game_mouse_move(state: &mut AppState) {
-        Self::update_load_saved_game_scroll(state, true);
+    /// A pointer move on the page, and what it asks of the saved-game loop,
+    /// for the caller to apply.
+    #[must_use]
+    pub(super) fn handle_load_saved_game_mouse_move(
+        gpu: &GpuContext,
+        frontend: &mut FrontendState,
+        shell_layout: &ShellLayout,
+        input: &MatchInputState,
+        saved_games: &mut SavedGamesPage,
+    ) -> Vec<BrowserInputResult<PathBuf>> {
+        let results = Self::load_saved_game_pointer(gpu, shell_layout, input, saved_games, None);
         // Every hover message repaints the status line (0x00615EF7).
-        state.frontend.shell_status_line.repaint();
-        state.platform.window.request_redraw();
+        frontend.shell_status_line.repaint();
+        results
     }
 
-    /// Enter and Escape reach the proc as IDOK/IDCANCEL, which it ignores;
-    /// they answer the error message box while it is up.
-    pub(super) fn handle_load_saved_game_key(state: &mut AppState, code: KeyCode) {
-        if let Some(browser) = state.frontend.load_saved_game.as_mut() {
-            let result = saved_file_input::key(browser, Some(code), None);
-            Self::apply_load_saved_game_input(state, result);
-        }
+    /// The name edit and its error box get Escape before the shell menu.
+    pub(super) fn load_saved_game_leaves_escape(
+        load_saved_game: Option<&SavedSeedBrowserState<PathBuf>>,
+    ) -> bool {
+        load_saved_game
+            .is_some_and(|browser| browser.prompt.is_none() && !browser.is_naming_conversion())
     }
 
-    /// Scrollbar drag and arrow repeat (`0x0061C690`).
-    pub(super) fn update_load_saved_game_scroll(state: &mut AppState, pointer_moved: bool) {
-        if !Self::load_saved_game_active(state) {
+    /// Scrollbar arrow repeat (`0x0061C690`), each frame the page shows.
+    pub(super) fn update_load_saved_game_scroll(
+        renderer: &RendererState,
+        saved_games: &mut SavedGamesPage,
+        shell_layout: &ShellLayout,
+    ) {
+        let layout = load_saved_game_layout(&renderer.gpu, saved_games, shell_layout);
+        let extent = (renderer.gpu.config().width, renderer.gpu.config().height);
+        let font = &renderer.bit_font;
+        saved_games.scroll(&layout.browser, extent, |text| font.text_width(text));
+    }
+
+    /// 559D60 shares Load67E440 with the in-game browser. Failure keeps the
+    /// current browser rows and selection.
+    pub(crate) fn finish_load_saved_game_from_menu(
+        screen: &GameScreen,
+        saved_games: &mut SavedGamesPage,
+        presentation: &mut MatchPresentationState,
+        strings: &Strings,
+        path: &Path,
+        result: Result<(), crate::app::persistence::PreparedLoadError>,
+    ) {
+        let Err(error) = result else {
+            saved_games.close();
             return;
-        }
-        let layout = Self::load_saved_game_layout(state);
-        let (_, y) = state.match_state.input.cursor_px();
-        if let Some(browser) = state.frontend.load_saved_game.as_mut() {
-            saved_file_input::update_scroll(
-                browser,
-                &layout.browser,
-                y,
-                pointer_moved,
-                std::time::Instant::now(),
-            );
-        }
-    }
-
-    fn apply_load_saved_game_input(state: &mut AppState, result: BrowserInputResult<PathBuf>) {
-        match result {
-            BrowserInputResult::None => {}
-            // Owner-draw buttons play GUIMainButtonSound on the press
-            // (0x00613667..0x00613771).
-            BrowserInputResult::ButtonPressed | BrowserInputResult::PromptButtonPressed => {
-                Self::play_main_menu_button_sound(state)
-            }
-            BrowserInputResult::RowClicked => Self::play_generic_click_sound(state),
-            BrowserInputResult::PromptAnswer(_) => {
-                if let Some(browser) = state.frontend.load_saved_game.as_mut() {
-                    browser.pressed_control = None;
-                    browser.prompt = None;
-                }
-            }
-            BrowserInputResult::Outcome(SavedSeedOutcome::Close) => Self::leave_shell_dialog(
-                state,
-                crate::app::frontend::shell_transition::ShellExitThen::LoadSavedGameBack,
-            ),
-            BrowserInputResult::Outcome(SavedSeedOutcome::Load(path)) => {
-                Self::load_saved_game_from_menu(state, &path)
-            }
-            BrowserInputResult::Outcome(_) => {}
-        }
-    }
-
-    /// 559D60 shares Load67E440 with the in-game browser. Failure keeps
-    /// the existing sorted rows/selection; it never rescans the directory.
-    fn load_saved_game_from_menu(state: &mut AppState, path: &std::path::Path) {
-        match crate::app::persistence::commands::try_load_save_file(state, path) {
-            Ok(()) => {
-                state.frontend.load_saved_game = None;
-                state.platform.window.request_redraw();
-                return;
-            }
-            Err(error) => log::warn!("Load Saved Game: {}: {error}", path.display()),
-        }
-        let body = Self::csf_label(state, "TXT_ERROR_LOADING_GAME", "Error loading game.");
-        let affirmative = Self::csf_label(state, "TXT_OK", "OK");
-        if let Some(browser) = state.frontend.load_saved_game.as_mut() {
-            browser.pressed_control = None;
-            browser.scroll_repeat_at = None;
-            browser.prompt = Some(SavedSeedPrompt {
-                purpose: SavedSeedPromptPurpose::Error,
-                body,
-                affirmative,
-                negative: None,
-            });
-        }
+        };
+        Self::report_saved_game_load_error(
+            screen,
+            saved_games,
+            presentation,
+            strings,
+            path,
+            &error,
+        );
     }
 
     /// Status help of the control under the cursor (`0x006040B0`): the list,
     /// Load or Back, enabled or not.
-    pub(crate) fn load_saved_game_status_key(state: &AppState) -> Option<&'static str> {
-        use crate::ui::skirmish_shell::SavedSeedControl;
-        let browser = state.frontend.load_saved_game.as_ref()?;
-        if browser.prompt.is_some() {
-            return None;
-        }
-        let layout = Self::load_saved_game_layout(state);
-        let (x, y) = state.match_state.input.cursor_px();
-        match crate::ui::skirmish_shell::saved_seed_control_at(&layout.browser, x, y)? {
-            SavedSeedControl::List => Some(crate::ui::shell::saved_games::LOAD_LIST_HELP_KEY),
-            SavedSeedControl::Action => Some(LOAD_SAVED_GAME_PAGE.stacked[0].tooltip_key),
-            SavedSeedControl::Back0x686 => Some(LOAD_SAVED_GAME_PAGE.back.tooltip_key),
-            _ => None,
+    pub(crate) fn load_saved_game_status_key(
+        load_saved_game: Option<&SavedSeedBrowserState<PathBuf>>,
+    ) -> Option<String> {
+        (load_saved_game?.hovered_help()).map(str::to_owned)
+    }
+
+    /// The description a new save of the running match gets by default.
+    /// Pause Save4F1416 selects retained Scenario+13DA in GameMode0.
+    pub(super) fn current_save_description(match_state: &MatchState, strings: &Strings) -> String {
+        if match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Campaign {
+            match_state.campaign_names.save_title()
+        } else {
+            strings.label("GUI:SkirmishGame", "Skirmish Game")
         }
     }
 
     /// Rows for a saved-game browser: every readable save with its header
     /// description, newest first (`0x005596A0`).
     pub(super) fn open_saved_game_rows(
-        state: &AppState,
+        match_state: &MatchState,
+        strings: &Strings,
+        repository: &SaveRepository,
         mode: SavedSeedMode,
         visible_rows: usize,
+        conversion_source: Option<PathBuf>,
     ) -> SavedSeedBrowserState<PathBuf> {
-        let entries = state
-            .persistence
-            .repository
+        let other_version = crate::i18n::tr("VERA:SaveFromOtherVersion");
+        let mut description = if conversion_source.is_some() {
+            String::new()
+        } else {
+            Self::current_save_description(match_state, strings)
+        };
+        let entries = repository
             .browser_entries()
             .into_iter()
-            .map(
-                |(entry, last_write_time)| crate::ui::skirmish_shell::SavedSeedBrowserRow {
-                    visible: entry.header.is_compatible(),
-                    file_name: Some(entry.path),
-                    description: entry.header.description.into(),
-                    last_write_time,
-                },
-            )
+            .map(|(entry, last_write_time)| {
+                if conversion_source.as_ref() == Some(&entry.path) {
+                    description = entry.header.description.clone();
+                }
+                let mut row = saved_game_row(entry, last_write_time, mode, &other_version);
+                // The conversion chooser lists old saves as read-only alongside writable slots.
+                row.visible |= conversion_source.is_some();
+                row
+            })
             .collect();
-        // Pause Save4F1416 selects retained Scenario+13DA in GameMode0.
         // Existing rows still keep their own saved descriptions.
-        let current = if state.match_state.session_mode()
-            == crate::app::match_runtime::session::SessionMode::Campaign
-        {
-            state.match_state.campaign_names.save_title()
-        } else {
-            Self::csf_label(state, "GUI:SkirmishGame", "Skirmish Game")
-        };
-        let empty = Self::csf_label(state, "TXT_EMPTY_SLOT", "[EMPTY SLOT]");
-        SavedSeedBrowserState::open_rows(
+        let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
+        let mut browser = SavedSeedBrowserState::open_rows(
             mode,
             entries,
-            current.into(),
+            description.into(),
             empty.into(),
-            crate::map::rmg::saved_seeds::new_slot_file_time(std::time::SystemTime::now()),
+            crate::map::rmg::saved_seeds::new_slot_file_time(crate::util::time::SystemTime::now()),
             visible_rows,
-        )
+        );
+        if let Some(source) = conversion_source {
+            browser.set_conversion_source(source, visible_rows);
+        }
+        browser
+    }
+}
+
+/// One saved game's browser row. gamemd hides a save whose internal version
+/// differs (`0x005599DF`), and its version never changes; every VERA build
+/// that changes a saved type has a new layout id, so hiding would empty the
+/// list after an update. VERA-only: Load and Delete keep such a row, marked
+/// with `other_version` and not loadable. Save still hides it, so its marked
+/// text never becomes a new save's description.
+fn saved_game_row(
+    entry: crate::app::persistence::SaveEntry,
+    last_write_time: u64,
+    mode: SavedSeedMode,
+    other_version: &str,
+) -> crate::ui::skirmish_shell::SavedSeedBrowserRow<PathBuf> {
+    let loadable = entry.header.is_compatible();
+    let migratable = mode == SavedSeedMode::Load
+        && crate::app::persistence::SaveRepository::can_migrate(&entry.header);
+    let description = if loadable {
+        entry.header.description
+    } else {
+        format!("{} {other_version}", entry.header.description)
+    };
+    crate::ui::skirmish_shell::SavedSeedBrowserRow {
+        visible: loadable || mode != SavedSeedMode::Save,
+        loadable,
+        migratable,
+        file_name: Some(entry.path),
+        description: description.into(),
+        last_write_time,
+    }
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::ui::skirmish_shell::SavedSeedBrowserState;
+
+    #[test]
+    fn a_save_from_another_build_stays_listed_for_load_and_delete_but_not_loadable() {
+        let bytes = GameSnapshot::save_validated(
+            &crate::sim::world::Simulation::new(),
+            0,
+            0,
+            "Old campaign",
+            0,
+        );
+        let mut header = GameSnapshot::read_header(&bytes).unwrap();
+        header.layout = 0;
+        let path = PathBuf::from("old.bin");
+        let open = |mode| {
+            let entry = crate::app::persistence::SaveEntry {
+                path: path.clone(),
+                header: header.clone(),
+            };
+            SavedSeedBrowserState::open_rows(
+                mode,
+                vec![saved_game_row(entry, 5, mode, "(other version)")],
+                "Current".into(),
+                "[EMPTY SLOT]".into(),
+                9,
+                4,
+            )
+        };
+        for mode in [SavedSeedMode::Load, SavedSeedMode::Delete] {
+            let browser = open(mode);
+            let row = browser.selected_entry().expect("the old save is listed");
+            assert_eq!(row.file_name.as_ref(), Some(&path));
+            assert!(!row.loadable);
+            assert!(!row.migratable);
+            assert_eq!(
+                row.description.display_text(),
+                "Old campaign (other version)"
+            );
+        }
+        assert!(
+            open(SavedSeedMode::Save)
+                .entries
+                .iter()
+                .all(|row| row.file_name.is_none()),
+            "Save offers only the new slot"
+        );
     }
 }

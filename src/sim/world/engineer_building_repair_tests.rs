@@ -11,6 +11,8 @@ use super::{EngineerBuildingAction, SimSoundEvent, Simulation, entry_test_fixtur
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_art::set_building_damage_state;
 use crate::sim::combat::Health;
 use crate::sim::command::Command;
 use crate::sim::components::{DriveCoord, NavTargetRef};
@@ -19,6 +21,7 @@ use crate::sim::house_state::{HouseState, MatchStatistics};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::movement::run_walk_boundary;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellListInsertion;
@@ -45,9 +48,10 @@ fn coord(value: &Value) -> DriveCoord {
 }
 
 fn install_rng(sim: &mut Simulation, native: &Value) {
-    sim.main_rng = SimRng::from_native_state_hex_for_test(native["main"].as_str().unwrap()).into();
-    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(native["mapgen"].as_str().unwrap());
-    sim.scenario_rng = SimRng::from_native_state_hex_for_test(native["scenario"].as_str().unwrap());
+    *sim.main_rng = SimRng::from_native_state_hex_for_test(native["main"].as_str().unwrap());
+    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(native["mapgen"].as_str().unwrap());
+    *sim.scenario_rng =
+        SimRng::from_native_state_hex_for_test(native["scenario"].as_str().unwrap());
 }
 
 fn assert_rng(sim: &Simulation, native: &Value, boundary: &str) {
@@ -173,9 +177,6 @@ impl Fixture {
             &IniFile::from_str(&extra),
             &crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(&sounds)),
         );
-        rules.bind_animation_sequences(
-            &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-        );
         // The native packet also carries constructor inputs for other
         // buildings and debris. This bounded fixture installs only GAPOWR's
         // normal/damaged ART, so bind its native SHP counts alone.
@@ -220,7 +221,7 @@ impl Fixture {
             sim.house_alliances_mut_for_test()
                 .insert("SECOND".into(), ["AMERICANS".into()].into_iter().collect());
         }
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(999));
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(999));
         let building = sim
             .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
             .unwrap();
@@ -231,13 +232,73 @@ impl Fixture {
             entity.position.put_location(coord(&before["position"]));
             entity.health.set_for_test(int(&before["actual_hp"]));
             entity.estimated_health.reset(int(&before["estimated_hp"]));
-            entity.repairing.set_for_test(before["paid_repair"] == 1);
+            entity
+                .building
+                .repairing
+                .set_for_test(before["paid_repair"] == 1);
             entity.sample_building_health_for_power();
         }
-        sim.set_building_anim_slot(building, 3, true, false, 0, &rules)
-            .unwrap();
-        sim.set_building_damage_state(building, true, &rules);
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1));
+        set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            building,
+            3,
+            true,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
+        set_building_damage_state(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            building,
+            true,
+            &rules,
+        );
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1));
         let mut engineers = Vec::new();
         for (index, command) in route["commands"].as_array().unwrap().iter().enumerate() {
             let id = sim
@@ -251,16 +312,20 @@ impl Fixture {
                 sim.engineer_building_action(id, building, &rules),
                 Some(EngineerBuildingAction::Repair(true))
             );
-            assert!(sim.apply_command_with_overlays(
-                "Americans",
-                &Command::CaptureBuilding {
-                    engineer_id: id,
-                    target_building_id: building,
-                },
-                &rules,
-                Some(&registry),
-                crate::sim::world::FrameEffects::default()
-            ));
+            assert!(
+                (sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &Command::CaptureBuilding {
+                        engineer_id: id,
+                        target_building_id: building,
+                    },
+                    &rules,
+                    Some(&registry),
+                    &mut crate::sim::world::FrameEffects::default()
+                ))
+                .is_ok()
+            );
             // The native command witness follows Event4C6CB0 with the
             // ordinary Mission5B3570 Commence receiver before its snapshot.
             sim.substrate.mission_commence_exact(id, 0).unwrap();
@@ -290,11 +355,14 @@ impl Fixture {
                 new_owner,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
             let entity = sim.substrate.entities.get_mut(building).unwrap();
-            entity.repairing.set_for_test(before["paid_repair"] == 1);
-            entity.has_been_captured.set_for_test(false);
+            entity
+                .building
+                .repairing
+                .set_for_test(before["paid_repair"] == 1);
+            entity.building.has_been_captured.set_for_test(false);
             // The preceding fixture transfer is supplied setup, not this
             // arrival. Consume its identical idle request through the owner.
             entity.apply_queued_building_body(0, sim.session.game_options());
@@ -391,7 +459,13 @@ impl Fixture {
         // for its admitted Building. Restore that prior after installing the
         // coherent ownership indexes, never after the compared arrival.
         let history = &before["discovery"];
-        let discovery = &mut sim.substrate.entities.get_mut(building).unwrap().discovery;
+        let discovery = &mut sim
+            .substrate
+            .entities
+            .get_mut(building)
+            .unwrap()
+            .seldom
+            .discovery;
         discovery.set_owned_by_current_house_for_test(history["owned_by_current_house"] == 1);
         discovery
             .set_discovered_by_current_house_for_test(history["discovered_by_current_house"] == 1);
@@ -426,7 +500,7 @@ impl Fixture {
             "{boundary}: retained HP sample"
         );
         assert_eq!(
-            entity.repairing.is_on(),
+            entity.building.repairing.is_on(),
             native["paid_repair"] == 1,
             "{boundary}: paid repair"
         );
@@ -446,17 +520,17 @@ impl Fixture {
         );
         let history = &native["discovery"];
         assert_eq!(
-            entity.discovery.owned_by_current_house(),
+            entity.seldom.discovery.owned_by_current_house(),
             history["owned_by_current_house"] == 1,
             "{boundary}: native41A owner classification"
         );
         assert_eq!(
-            entity.discovery.discovered_by_current_house(),
+            entity.seldom.discovery.discovered_by_current_house(),
             history["discovered_by_current_house"] == 1,
             "{boundary}: native41B current-viewer history"
         );
         assert_eq!(
-            entity.discovery.discovered_by_other_house(),
+            entity.seldom.discovery.discovered_by_other_house(),
             history["discovered_by_other_house"] == 1,
             "{boundary}: native41C other-viewer history"
         );
@@ -471,7 +545,7 @@ impl Fixture {
             "{boundary}: ART foundation"
         );
         assert_eq!(
-            ground_pose::object_get_coords(entity, self.sim.resolved_terrain.as_ref()),
+            ground_pose::object_get_coords(entity, self.sim.map.resolved_terrain.as_ref()),
             coord(&native["get_coords"]),
             "{boundary}: Building GetCoords"
         );
@@ -590,7 +664,22 @@ impl Fixture {
         // Same supplied head and <17-lepton pre-arrival distance as original
         // walk_arrival. This does not purport to compare a whole route search.
         let head = DriveCoord::cell(10, 10 + index as u16, 0);
-        self.sim.run_walk_boundary(
+        run_walk_boundary(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.session,
+            &self.sim.fog,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.houses,
+            &mut self.sim.map.zone_grid,
+            &mut self.sim.map.path_grid,
+            &self.sim.map.structure_navigation_cells,
+            &mut self.sim.map.resolved_terrain,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.power_states,
+            &self.sim.trigger_runtime,
             id,
             DriveCoord {
                 x: head.x - 16,
@@ -598,7 +687,6 @@ impl Fixture {
             },
             &self.rules,
             Some(&self.registry),
-            crate::sim::world::FrameEffects::default(),
         );
         let entity = self.sim.substrate.entities.get_mut(id).unwrap();
         install_mission(entity, &native["engineer"]);
@@ -723,6 +811,8 @@ impl Fixture {
     }
 }
 
+/// Ares replaces the hostile arm (hooks `0x51E5BB`, `0x51E5E1`; see
+/// `sim::ares_rubble`'s tests).
 #[test]
 fn original_half_threshold_and_friendly_repair_object_actions() {
     let native = corpus();
@@ -740,7 +830,7 @@ fn original_half_threshold_and_friendly_repair_object_actions() {
         enemy,
         &fixture.rules,
         Some(&fixture.registry),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     for row in controls["enemy_rows"].as_array().unwrap() {
         fixture
@@ -810,7 +900,7 @@ fn original_nine_routes_ten_walk_arrivals_repair_capture_and_deferred_cleanup() 
                         head,
                         &fixture.rules,
                         Some(&fixture.registry),
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap()
             });
@@ -849,7 +939,7 @@ fn original_nine_routes_ten_walk_arrivals_repair_capture_and_deferred_cleanup() 
                     "{boundary}: raw RNG word/order"
                 );
             }
-            let played = fixture.sim.sound_events[sound_start..].iter().filter(|event| matches!(event, SimSoundEvent::VocAt { sound_id, .. } if sound_id == "BuildingRepaired")).count();
+            let played = fixture.sim.sound_events[sound_start..].iter().filter(|event| matches!(event, SimSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&fixture.rules) == "BuildingRepaired")).count();
             let expected = arrival["lifecycle"]
                 .as_array()
                 .unwrap()
@@ -867,8 +957,7 @@ fn original_nine_routes_ten_walk_arrivals_repair_capture_and_deferred_cleanup() 
         }
         fixture.sim.process_pending_delete_with(
             &fixture.rules,
-            Some(&fixture.registry),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
             1,
             false,
         );
@@ -946,12 +1035,26 @@ fn original_engineer_receiver_terminal_branches_return_before_foot_tail() {
         for (index, arrival) in route["arrivals"].as_array().unwrap().iter().enumerate() {
             let head = fixture.prepare_paid_arrival(index, &arrival["before"]);
             let id = fixture.engineers[index];
-            fixture.sim.run_walk_boundary(
+            run_walk_boundary(
+                fixture.sim.playfield_bounds(),
+                fixture.sim.object_placement_scope_depth(),
+                &mut fixture.sim.substrate,
+                &fixture.sim.interner,
+                &fixture.sim.session,
+                &fixture.sim.fog,
+                &mut fixture.sim.lifecycle_test_events,
+                &mut fixture.sim.houses,
+                &mut fixture.sim.map.zone_grid,
+                &mut fixture.sim.map.path_grid,
+                &fixture.sim.map.structure_navigation_cells,
+                &mut fixture.sim.map.resolved_terrain,
+                &mut fixture.sim.map.overlay_grid,
+                &mut fixture.sim.power_states,
+                &fixture.sim.trigger_runtime,
                 id,
                 head,
                 &fixture.rules,
                 Some(&fixture.registry),
-                crate::sim::world::FrameEffects::default(),
             );
             fixture
                 .sim
@@ -969,7 +1072,7 @@ fn original_engineer_receiver_terminal_branches_return_before_foot_tail() {
                     id,
                     &fixture.rules,
                     Some(&fixture.registry),
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             let foot_tail = arrival["trace"]

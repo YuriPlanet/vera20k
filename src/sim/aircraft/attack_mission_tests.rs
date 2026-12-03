@@ -8,7 +8,11 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ammo::TechnoAmmo;
 use crate::sim::mission::MissionType;
 use crate::sim::rng::SimRng;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::append_house_base_building_for_test;
 use crate::sim::world::edge_cell;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -167,6 +171,7 @@ fn strike_rows(payload: &Value) -> impl Iterator<Item = &Value> {
 /// the latch and pending bytes, Ammo, the ordered effects (queries, facings,
 /// shots, Scatters, destinations, Uncloak, draws) and the next Scenario draw.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_attack_state_rows() {
     let payload = oracle();
     let defaults = &payload["defaults"];
@@ -355,7 +360,12 @@ fn original_state10_rows() {
                 ammo: ammo.current(),
                 target: get("target").as_bool().unwrap(),
                 leaves_map: get("flag_3d4").as_i64().unwrap() != 0,
-                human: house.is_controlled_by_human(get("game_mode").as_i64().unwrap() != 0),
+                human: house.is_controlled_by_human(
+                    crate::sim::scenario_session::ScenarioGameMode::from_game_mode(
+                        get("game_mode").as_i64().unwrap() as i32,
+                    )
+                    .stock_rule_policy(None),
+                ),
                 airstrike: get("airstrike").as_bool().unwrap(),
             };
             let mut host = ExitReplay {
@@ -474,13 +484,14 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
                 EntityCategory::Structure,
             );
             // Construction stamps the type's `Foundation=2x2`.
-            pad.type_facts
+            pad.seldom
+                .type_facts
                 .set_foundation_for_test("2x2".to_string().into());
             pad.lifecycle.set_in_limbo_for_test(false);
             sim.substrate.entities.insert(pad);
         }
         // After `test_default` interned the names.
-        sim.interner = crate::sim::intern::test_interner();
+        *sim.interner = crate::sim::intern::test_interner();
         let owner = sim.interner.intern("Americans");
         sim.houses
             .register(crate::sim::house_state::HouseState::new(
@@ -490,17 +501,16 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
         if airfield {
             // Find_Docking_Bay walks the house's buildings and its tracked
             // counts, which construction fills.
-            sim.append_house_base_building_for_test(2);
-            Simulation::update_house_tracking(
+            append_house_base_building_for_test(&sim.substrate, &mut sim.houses, 2);
+            crate::sim::house_tracking::HouseTracking::register_object(
                 &mut sim.substrate,
                 &mut sim.houses,
                 2,
-                crate::sim::house_tracking::HouseTracking::add_tracking,
             );
         }
         plane.set_category_for_test(EntityCategory::Aircraft);
         // The RadioClass constructor's one contact slot (`0x0065A764`).
-        plane.radio_contacts.set_capacity(1);
+        plane.seldom.radio_contacts.set_capacity(1);
         plane.mission_leaf = MissionLeafState::aircraft_raw_for_test(1, 1);
         plane
             .mission
@@ -528,7 +538,14 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
         plane.position.set_exact_z_leptons_for_test(Some(1500));
         plane.lifecycle.set_cell_marked_for_test(true);
         sim.substrate.entities.insert(plane);
-        sim.set_logic_order_for_test(vec![1]);
+        set_logic_order_for_test(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.map.smudge_grid.as_ref(),
+            vec![1],
+        );
         let mut expected_rng = sim.scenario_rng.clone();
         let edge = edge_cell::find_paradrop_edge_cell(
             Some(bounds),
@@ -576,7 +593,10 @@ fn an_empty_fighter_lets_go_heads_for_its_edge_and_idles() {
     let (sim, edge) = exit("HARR", true, true);
     let plane = sim.substrate.entities.get(1).unwrap();
     assert_eq!(plane.mission.current().known(), Some(MissionType::Enter));
-    assert!(plane.radio_contacts.contains(2), "HELLO linked the dock");
+    assert!(
+        plane.seldom.radio_contacts.contains(2),
+        "HELLO linked the dock"
+    );
     assert_eq!(
         plane.navigation.nav_com(),
         Some(NavTargetRef::Object { id: 2 }),

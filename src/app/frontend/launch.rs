@@ -17,12 +17,24 @@ use crate::app::diagnostics::tactical_capture::profile::{
     CHECKPOINT_RADAR_ONLINE_V2, SealedJsonFile, TacticalCaptureContract, TacticalCaptureProfile,
     validate_new_output_directory,
 };
-use crate::app::frontend::startup_options::{RetailStartupOptions, consume_retail_switches};
+use crate::app::frontend::startup_options::{
+    RetailStartupOptions, StartupExit, consume_retail_switches,
+};
 use crate::skirmish_launch::SkirmishLaunchSession;
 
 use crate::app::diagnostics::tactical_capture::session::MapCaptureProfile;
 
 const TACTICAL_CAPTURE_FLAG: &str = "--tactical-capture";
+/// Hidden replay-to-video run; its values are sealed from the retail switch
+/// table just like the capture harnesses'. Built only with `--features video`.
+#[cfg(feature = "video")]
+const REPLAY_VIDEO_FLAG: &str = "--replay-video";
+#[cfg(feature = "video")]
+const REPLAY_VIDEO_USAGE: &str = "\
+usage: vera20k --replay-video --replay <replay.json> --ra2-dir <retail-directory> \
+--out <new.mp4> [--width <px>] [--height <px>] [--every <ticks>] \
+[--max-ticks <n>] [--ffmpeg <program>] [--full-map] \
+[--hide-ui] [--hide-cursor]";
 
 /// Standalone replay verification runs before window, audio, profile or online
 /// service startup. Retail bytes are opened read-only by the existing loader.
@@ -46,7 +58,10 @@ where
             "unexpected replay verification argument"
         );
         let replay = crate::sim::replay::ReplayLog::load(&path)?;
-        let receipt = crate::sim::replay::ReplayRunner::verify(&retail_dir, &replay)?;
+        let map_sha256 = replay.standalone_startup()?.map_sha256();
+        let map_beside = map_beside_replay(&path, &replay.header.map_name, map_sha256)?;
+        let receipt =
+            crate::sim::replay::ReplayRunner::verify(&retail_dir, &replay, map_beside.as_deref())?;
         println!("{}", serde_json::to_string(&receipt)?);
         Ok(0)
     })())
@@ -77,6 +92,207 @@ where
     })())
 }
 
+/// `vera20k --check-language <vera20k.<tag>.ini>`: print what a language file
+/// leaves untranslated or gets wrong ([`crate::i18n::check`]). Exits 0 when it
+/// is complete, 1 otherwise.
+pub fn try_language_check<I>(args: I) -> Option<Result<i32>>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut args = args.into_iter();
+    if args.next().as_deref() != Some(OsStr::new("--check-language")) {
+        return None;
+    }
+    Some((|| {
+        let path = PathBuf::from(
+            args.next()
+                .context("usage: vera20k --check-language <vera20k.<tag>.ini>")?,
+        );
+        ensure!(args.next().is_none(), "--check-language takes one file");
+        let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+        let text = String::from_utf8(bytes)
+            .with_context(|| format!("{} is not UTF-8 text", path.display()))?;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let report = crate::i18n::check(&name, &text);
+        print!("{report}");
+        Ok(if report.complete() { 0 } else { 1 })
+    })())
+}
+
+/// `vera20k --version` (docs/spawn.md, "Version"): print the build's version
+/// as one JSON line and exit, without a game folder. Headless, like `--probe`.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn try_version<I>(args: I) -> Option<Result<i32>>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut args = args.into_iter();
+    if args.next().as_deref() != Some(OsStr::new("--version")) {
+        return None;
+    }
+    Some((|| {
+        ensure!(args.next().is_none(), "usage: vera20k --version");
+        print_version()
+    })())
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn print_version() -> Result<i32> {
+    let report = crate::app::spawn_probe::version_report();
+    println!("{}", serde_json::to_string(&report)?);
+    Ok(0)
+}
+
+/// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/spawn.md): print
+/// one JSON object describing what a spawn launch on this installation is
+/// checked against, then exit. Headless: no logger, window or audio. `--mod
+/// <folder>` and `--no-mod` choose the mod as they do for that launch, and
+/// `--ares <Auto|On|Off>` the Ares setting spawn.ini's `[Settings] Ares=` will.
+/// `vera20k --probe --version` prints what `--version` does: a launcher asks
+/// that way because a build from before `--version` refuses the probe
+/// argument instead of starting the game.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn try_probe<I>(args: I) -> Option<Result<i32>>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut args = args.into_iter();
+    if args.next().as_deref() != Some(OsStr::new("--probe")) {
+        return None;
+    }
+    let args: Vec<OsString> = args.collect();
+    if args.iter().any(|arg| arg == OsStr::new("--version")) {
+        return Some((|| {
+            ensure!(args.len() == 1, "usage: vera20k --probe --version");
+            print_version()
+        })());
+    }
+    Some((|| {
+        let (mod_switch, mut args) = crate::app::mods::take_switch(args)?;
+        let ares = match args.iter().position(|arg| arg == OsStr::new("--ares")) {
+            Some(at) => {
+                let setting = args
+                    .get(at + 1)
+                    .and_then(|value| value.to_str())
+                    .and_then(crate::util::ares_launch::AresSetting::parse)
+                    .context("\"--ares\" needs Auto, On or Off")?;
+                args.drain(at..=at + 1);
+                Some(setting)
+            }
+            None => None,
+        };
+        let (ra2_dir, map) = parse_probe_args(args.into_iter())?;
+        let report = crate::app::spawn_probe::run_desktop(
+            ra2_dir.as_deref(),
+            map.as_deref(),
+            mod_switch.as_ref(),
+            ares,
+        )?;
+        println!("{}", serde_json::to_string(&report)?);
+        Ok(0)
+    })())
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn parse_probe_args(
+    args: impl Iterator<Item = OsString>,
+) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
+    const USAGE: &str = "usage: vera20k --probe [--ra2-dir <retail-directory>] [--map <map-file>]";
+    let mut args = args;
+    let (mut ra2_dir, mut map) = (None, None);
+    while let Some(flag) = args.next() {
+        let slot = if flag == OsStr::new("--ra2-dir") {
+            &mut ra2_dir
+        } else if flag == OsStr::new("--map") {
+            &mut map
+        } else {
+            bail!("unexpected probe argument {flag:?}; {USAGE}");
+        };
+        ensure!(slot.is_none(), "{flag:?} given twice; {USAGE}");
+        *slot =
+            Some(PathBuf::from(args.next().with_context(|| {
+                format!("{flag:?} needs a value; {USAGE}")
+            })?));
+    }
+    Ok((ra2_dir, map))
+}
+
+/// `vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <path>`
+/// (docs/spawn.md, "Random maps"): write the random map a share code or
+/// `.SED` file describes to `output` and print one JSON line reporting it.
+/// Headless, like `--probe`; `--mod <folder>` and `--no-mod` choose the mod.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn try_generate_map<I>(args: I) -> Option<Result<i32>>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut args = args.into_iter();
+    if args.next().as_deref() != Some(OsStr::new("--generate-map")) {
+        return None;
+    }
+    Some((|| {
+        let (mod_switch, args) = crate::app::mods::take_switch(args.collect())?;
+        let (input, output) = parse_generate_map_args(args.into_iter())?;
+        let input = match input {
+            GenerateMapInput::Code(code) => code,
+            GenerateMapInput::Sed(path) => {
+                let bytes =
+                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+                String::from_utf8(bytes)
+                    .with_context(|| format!("{} is not UTF-8 text", path.display()))?
+            }
+        };
+        let report =
+            crate::app::random_map_file::run_desktop(&input, &output, mod_switch.as_ref())?;
+        println!("{}", serde_json::to_string(&report)?);
+        Ok(0)
+    })())
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[derive(Debug, PartialEq, Eq)]
+enum GenerateMapInput {
+    Code(String),
+    Sed(PathBuf),
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn parse_generate_map_args(
+    args: impl Iterator<Item = OsString>,
+) -> Result<(GenerateMapInput, PathBuf)> {
+    const USAGE: &str = "usage: vera20k --generate-map (--code <VR1-…> | --sed <file>) \
+                         --output <map-file> [--no-mod]";
+    let mut args = args;
+    let (mut input, mut output) = (None, None);
+    while let Some(flag) = args.next() {
+        let value = args
+            .next()
+            .with_context(|| format!("{flag:?} needs a value; {USAGE}"))?;
+        let given = if flag == OsStr::new("--code") {
+            let code = value
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("the share code is not Unicode text; {USAGE}"))?;
+            input.replace(GenerateMapInput::Code(code)).is_some()
+        } else if flag == OsStr::new("--sed") {
+            input
+                .replace(GenerateMapInput::Sed(PathBuf::from(value)))
+                .is_some()
+        } else if flag == OsStr::new("--output") {
+            output.replace(PathBuf::from(value)).is_some()
+        } else {
+            bail!("unexpected argument {flag:?}; {USAGE}");
+        };
+        ensure!(!given, "give one --code or --sed and one --output; {USAGE}");
+    }
+    Ok((
+        input.with_context(|| format!("give --code or --sed; {USAGE}"))?,
+        output.with_context(|| format!("give --output; {USAGE}"))?,
+    ))
+}
+
 #[derive(Debug)]
 pub enum AppLaunchMode {
     /// Ordinary launch, carrying whatever the retail switch table decided.
@@ -85,11 +301,17 @@ pub enum AppLaunchMode {
     Spawn(RetailStartupOptions),
     /// Watch a strictly reconstructed recording through the normal renderer.
     Replay(ReplayLaunchRequest),
-    /// A help switch: print usage and terminate before any window is created,
-    /// exactly as native's switch parser makes `WinMain` bail.
-    Usage,
+    /// Render one recorded match into a video in a hidden window.
+    #[cfg(feature = "video")]
+    ReplayVideo(ReplayVideoRequest),
+    /// A help switch or an invalid `-X` tail: print its text and terminate
+    /// before any window is created, exactly as native's switch parser makes
+    /// `WinMain` bail.
+    Exit(StartupExit),
     ShellCapture(ShellCaptureRequest),
     TacticalCapture(TacticalCaptureRequest),
+    /// A hidden run that draws one map's picture for the setup screens.
+    MapPicture(crate::app::map_picture::MapPictureRequest),
 }
 
 #[derive(Debug)]
@@ -98,6 +320,63 @@ pub struct ReplayLaunchRequest {
     pub(crate) retail_dir: PathBuf,
     pub(crate) capture_output: Option<PathBuf>,
     pub(crate) replay_sha256: String,
+    /// The recorded map beside the replay file or one folder up: a -SPAWN
+    /// game's map exists in no game folder. A file with other bytes is ignored.
+    pub(crate) map_beside: Option<String>,
+    /// A hidden replay-video launch reuses this request for its retail folder;
+    /// its own session owns the encoder and the frame loop.
+    #[cfg(feature = "video")]
+    pub(crate) video: Option<ReplayVideoRequest>,
+}
+
+/// Sealed options of `--replay-video`. The replay bytes and the map are the
+/// same ones the visible replay launch resolves; only the output differs.
+#[cfg(feature = "video")]
+#[derive(Debug, Clone)]
+pub struct ReplayVideoRequest {
+    pub(crate) replay: std::sync::Arc<crate::sim::replay::ReplayLog>,
+    /// The `--replay` file's name, printed in the watermark. The log itself
+    /// has no path.
+    pub(crate) replay_name: String,
+    pub(crate) retail_dir: PathBuf,
+    pub(crate) map_beside: Option<String>,
+    pub(crate) replay_sha256: String,
+    pub(crate) output: PathBuf,
+    pub(crate) ffmpeg: String,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    /// Recorded ticks between retained frames. The output rate is the
+    /// replay's own tick rate divided by this number.
+    pub(crate) every: u32,
+    pub(crate) max_ticks: Option<u64>,
+    /// Frame the whole playable map instead of following the recorded camera.
+    pub(crate) full_map: bool,
+    /// Omit the sidebar, command bar and other screen-fixed HUD from frames.
+    pub(crate) hide_ui: bool,
+    /// Omit the in-game software cursor from frames.
+    pub(crate) hide_cursor: bool,
+}
+
+/// The replay's own folder, then the one above it. A `-SPAWN` launch keeps
+/// its map beside `spawn.ini` in the folder it runs in (`resolve_client_map`),
+/// and the game writes its replays to `replays/` there.
+fn map_beside_replay(replay: &Path, map_name: &str, map_sha256: &str) -> Result<Option<String>> {
+    // A rooted path's scenario name is only its file name, so a logical
+    // name with a directory must keep resolving through the game folder.
+    if map_name.contains(['/', '\\']) {
+        return Ok(None);
+    }
+    Ok(replay
+        .canonicalize()?
+        .ancestors()
+        .skip(1)
+        .take(2)
+        .map(|directory| directory.join(map_name))
+        .find(|map| {
+            std::fs::read(map)
+                .is_ok_and(|bytes| crate::util::sha256::sha256_hex(&bytes) == map_sha256)
+        })
+        .and_then(|map| map.to_str().map(str::to_owned)))
 }
 
 fn parse_replay_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
@@ -148,12 +427,188 @@ fn parse_replay_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
     };
     ensure!(args.next().is_none(), "unexpected replay argument");
     let (replay, replay_sha256) = crate::sim::replay::ReplayLog::load_bound(&path)?;
-    replay.standalone_startup()?;
+    let map_sha256 = replay.standalone_startup()?.map_sha256();
+    let map_beside = map_beside_replay(&path, &replay.header.map_name, map_sha256)?;
     Ok(AppLaunchMode::Replay(ReplayLaunchRequest {
+        map_beside,
         replay: std::sync::Arc::new(replay),
         retail_dir,
         capture_output,
         replay_sha256,
+        #[cfg(feature = "video")]
+        video: None,
+    }))
+}
+
+/// Parse the hidden replay-to-video harness. Capture values bypass the retail
+/// switch table so a path containing `-CD` cannot be eaten by its substring
+/// search.
+#[cfg(feature = "video")]
+fn parse_replay_video_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
+    let mut args = args.into_iter();
+    ensure!(
+        args.next().as_deref() == Some(OsStr::new(REPLAY_VIDEO_FLAG)),
+        "--replay-video must be first; {REPLAY_VIDEO_USAGE}"
+    );
+    let mut replay = None;
+    let mut retail_dir = None;
+    let mut output = None;
+    let mut ffmpeg = "ffmpeg".to_owned();
+    let mut width = 1920_u32;
+    let mut height = 1080_u32;
+    let mut every = 3_u32;
+    let mut max_ticks = None;
+    let mut full_map = false;
+    let mut hide_ui = false;
+    let mut hide_cursor = false;
+    let number = |flag: &str, value: OsString| -> Result<u64> {
+        let text = value
+            .to_str()
+            .with_context(|| format!("{flag} must be UTF-8"))?;
+        text.parse()
+            .with_context(|| format!("{flag} must be a number"))
+    };
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--replay") => {
+                let value = PathBuf::from(args.next().context("--replay needs a file")?);
+                ensure!(
+                    replay.replace(value).is_none(),
+                    "duplicate --replay; {REPLAY_VIDEO_USAGE}"
+                );
+            }
+            Some("--ra2-dir") => {
+                let value = PathBuf::from(args.next().context("--ra2-dir needs a directory")?);
+                ensure!(
+                    retail_dir.replace(value).is_none(),
+                    "duplicate --ra2-dir; {REPLAY_VIDEO_USAGE}"
+                );
+            }
+            Some("--out") => {
+                let value = PathBuf::from(args.next().context("--out needs a new .mp4 file")?);
+                ensure!(
+                    output.replace(value).is_none(),
+                    "duplicate --out; {REPLAY_VIDEO_USAGE}"
+                );
+            }
+            Some("--ffmpeg") => {
+                let value = args.next().context("--ffmpeg needs a program name")?;
+                ffmpeg = value.to_str().context("--ffmpeg must be UTF-8")?.to_owned();
+            }
+            Some("--width") => {
+                let value = number("--width", args.next().context("--width needs a number")?)?;
+                width = u32::try_from(value).context("--width is too large")?;
+            }
+            Some("--height") => {
+                let value = number("--height", args.next().context("--height needs a number")?)?;
+                height = u32::try_from(value).context("--height is too large")?;
+            }
+            Some("--every") => {
+                let value = number("--every", args.next().context("--every needs a number")?)?;
+                every = u32::try_from(value).context("--every is too large")?;
+            }
+            Some("--max-ticks") => {
+                let value = number(
+                    "--max-ticks",
+                    args.next().context("--max-ticks needs a number")?,
+                )?;
+                ensure!(
+                    max_ticks.replace(value).is_none(),
+                    "duplicate --max-ticks; {REPLAY_VIDEO_USAGE}"
+                );
+            }
+            Some("--full-map") => {
+                ensure!(!full_map, "duplicate --full-map; {REPLAY_VIDEO_USAGE}");
+                full_map = true;
+            }
+            Some("--hide-ui") => {
+                ensure!(!hide_ui, "duplicate --hide-ui; {REPLAY_VIDEO_USAGE}");
+                hide_ui = true;
+            }
+            Some("--hide-cursor") => {
+                ensure!(
+                    !hide_cursor,
+                    "duplicate --hide-cursor; {REPLAY_VIDEO_USAGE}"
+                );
+                hide_cursor = true;
+            }
+            Some("--help") | Some("-h") => bail!("{REPLAY_VIDEO_USAGE}"),
+            _ => bail!("unexpected replay-video argument {flag:?}; {REPLAY_VIDEO_USAGE}"),
+        }
+    }
+    let path = replay.context(REPLAY_VIDEO_USAGE)?;
+    let retail_dir = retail_dir
+        .context(REPLAY_VIDEO_USAGE)?
+        .canonicalize()
+        .context("replay video retail directory")?;
+    ensure!(
+        retail_dir.is_dir(),
+        "replay video retail path is not a directory"
+    );
+    let output = output.context(REPLAY_VIDEO_USAGE)?;
+    ensure!(
+        output.is_absolute() && output.extension() == Some(OsStr::new("mp4")),
+        "--out must be an absolute .mp4 path; {REPLAY_VIDEO_USAGE}"
+    );
+    let parent = output
+        .parent()
+        .context("video output parent")?
+        .canonicalize()
+        .context("video output parent")?;
+    ensure!(
+        !parent.ancestors().any(|dir| dir.join(".git").exists()),
+        "video output must be outside a source checkout"
+    );
+    ensure!(
+        !output.exists(),
+        "video output already exists: {}",
+        output.display()
+    );
+    ensure!(!ffmpeg.is_empty(), "--ffmpeg needs a program name");
+    ensure!(
+        width > 0 && height > 0 && width <= 8192 && height <= 8192,
+        "video dimensions must be within 1..8192"
+    );
+    ensure!(
+        width % 2 == 0 && height % 2 == 0,
+        "video dimensions must be even for yuv420p"
+    );
+    ensure!(
+        every > 0 && every <= 1000,
+        "--every must be between 1 and 1000"
+    );
+    ensure!(
+        max_ticks.is_none_or(|n| n > 0),
+        "--max-ticks must be positive"
+    );
+    let (replay_log, replay_sha256) = crate::sim::replay::ReplayLog::load_bound(&path)?;
+    let tick_hz = replay_log.header.tick_hz;
+    ensure!(
+        tick_hz > 0 && tick_hz % every == 0,
+        "--every {every} does not divide the replay's {tick_hz} Hz tick rate"
+    );
+    let map_sha256 = replay_log.standalone_startup()?.map_sha256();
+    let map_beside = map_beside_replay(&path, &replay_log.header.map_name, map_sha256)?;
+    let replay_name = path
+        .file_name()
+        .context("--replay must name a file")?
+        .to_string_lossy()
+        .into_owned();
+    Ok(AppLaunchMode::ReplayVideo(ReplayVideoRequest {
+        replay: std::sync::Arc::new(replay_log),
+        replay_name,
+        retail_dir,
+        map_beside,
+        replay_sha256,
+        output: parent.join(output.file_name().context("video output filename")?),
+        ffmpeg,
+        width,
+        height,
+        every,
+        max_ticks,
+        full_map,
+        hide_ui,
+        hide_cursor,
     }))
 }
 
@@ -192,11 +647,18 @@ pub struct TacticalCaptureRequest {
     profile: CaptureProfile,
     contract: SealedJsonFile<TacticalCaptureContract>,
     output_dir: PathBuf,
+    /// `--ares`: the Ares setting this start uses, as a `-SPAWN` launch's
+    /// `[Settings] Ares=` gives one; a capture reads no VERA.INI.
+    ares: Option<crate::util::ares_launch::AresSetting>,
 }
 
 impl TacticalCaptureRequest {
     pub fn checkpoint(&self) -> TacticalCaptureCheckpoint {
         self.checkpoint
+    }
+
+    pub(crate) fn ares_setting(&self) -> Option<crate::util::ares_launch::AresSetting> {
+        self.ares
     }
 
     pub(crate) fn profile(&self) -> Result<&TacticalCaptureProfile> {
@@ -283,6 +745,14 @@ where
     I: IntoIterator<Item = OsString>,
 {
     let args: Vec<OsString> = args.into_iter().collect();
+    // The menus start this run with a map name that must reach it untouched.
+    if crate::app::map_picture::is_invocation(args.iter().cloned()) {
+        return crate::app::map_picture::parse_args(args).map(AppLaunchMode::MapPicture);
+    }
+    #[cfg(feature = "video")]
+    if args.iter().any(|arg| arg == OsStr::new(REPLAY_VIDEO_FLAG)) {
+        return parse_replay_video_args(args);
+    }
     if args
         .iter()
         .any(|arg| arg == OsStr::new("--replay") || arg == OsStr::new("--replay-capture"))
@@ -309,8 +779,8 @@ where
     }
     // This is the only process-argument owner for retail startup decisions.
     let (retail_options, args) = consume_retail_switches(args);
-    if retail_options.usage_requested {
-        return Ok(AppLaunchMode::Usage);
+    if let Some(exit) = retail_options.exit {
+        return Ok(AppLaunchMode::Exit(exit));
     }
     let spawn_count = args
         .iter()
@@ -353,6 +823,7 @@ fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
     let mut profile_path = None;
     let mut contract_path = None;
     let mut output_dir = None;
+    let mut ares = None;
 
     while let Some(flag) = args.next() {
         let flag = flag
@@ -382,6 +853,15 @@ fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
                         .ok_or_else(|| anyhow::anyhow!("missing value after --output"))?,
                 ),
                 "--output",
+            )?,
+            "--ares" => set_once(
+                &mut ares,
+                crate::util::ares_launch::AresSetting::parse(&next_utf8(
+                    &mut args,
+                    "value after --ares",
+                )?)
+                .context("\"--ares\" needs Auto, On or Off")?,
+                "--ares",
             )?,
             _ => bail!("unknown tactical-capture option {flag:?}"),
         }
@@ -418,6 +898,7 @@ fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
         profile,
         contract,
         output_dir,
+        ares,
     }))
 }
 
@@ -437,12 +918,60 @@ fn set_once<T>(slot: &mut Option<T>, value: T, flag: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_frontend))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+    #[test]
+    fn version_dispatch_is_strict_and_only_first() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(try_version(args(&["-WIN", "--version"])).is_none());
+        assert!(try_version(args(&["--probe", "--version"])).is_none());
+        assert!(
+            try_version(args(&["--version", "--extra"]))
+                .unwrap()
+                .is_err()
+        );
+        assert!(
+            try_probe(args(&["--probe", "--version", "--no-mod"]))
+                .unwrap()
+                .is_err()
+        );
+        assert!(
+            try_probe(args(&["--probe", "--map", "m.ini", "--version"]))
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn generate_map_takes_one_input_and_an_output() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(try_generate_map(args(&["--probe"])).is_none());
+        for bad in [
+            &["--code", "VR1-A"][..],
+            &["--output", "m.yrm"],
+            &["--code", "VR1-A", "--sed", "s.sed", "--output", "m.yrm"],
+            &["--code", "VR1-A", "--output"],
+            &["--code", "VR1-A", "--output", "m.yrm", "--map", "x"],
+        ] {
+            assert!(
+                parse_generate_map_args(args(bad).into_iter()).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            parse_generate_map_args(args(&["--output", "m.yrm", "--sed", "s.sed"]).into_iter())
+                .unwrap(),
+            (
+                GenerateMapInput::Sed(PathBuf::from("s.sed")),
+                PathBuf::from("m.yrm")
+            )
+        );
+    }
 
     #[test]
     fn standalone_replay_dispatch_is_strict_and_does_not_enter_interactive_startup() {
@@ -465,7 +994,7 @@ mod tests {
         let root = test_directory("replay-cd-values");
         let path = root.join("record-cd.json");
         let log = crate::sim::replay::ReplayLog::new(crate::sim::replay::ReplayHeader {
-            version: 2,
+            version: crate::sim::replay::REPLAY_VERSION,
             tick_hz: 45,
             seed: 7,
             map_name: "XMP03T4.MAP".into(),
@@ -499,6 +1028,59 @@ mod tests {
         );
         assert_eq!(std::fs::read(output).unwrap(), b"preserve");
         assert!(parse_launch_args([OsString::from("--replay-capture")]).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_replay_uses_the_map_beside_it_only_when_present() {
+        let root = test_directory("replay-map-beside");
+        let replay = root.join("replay.json");
+        std::fs::write(&replay, b"{}").unwrap();
+        let sha256 = crate::util::sha256::sha256_hex(b"map");
+        assert_eq!(
+            map_beside_replay(&replay, "spawnmap.ini", &sha256).unwrap(),
+            None
+        );
+        std::fs::create_dir(root.join("Maps")).unwrap();
+        std::fs::write(root.join("Maps/spawnmap.ini"), b"map").unwrap();
+        assert_eq!(
+            map_beside_replay(&replay, "Maps/spawnmap.ini", &sha256).unwrap(),
+            None
+        );
+        let map = root.join("spawnmap.ini");
+        std::fs::write(&map, b"other").unwrap();
+        assert_eq!(
+            map_beside_replay(&replay, "spawnmap.ini", &sha256).unwrap(),
+            None
+        );
+        std::fs::write(&map, b"map").unwrap();
+        let found = map_beside_replay(&replay, "spawnmap.ini", &sha256)
+            .unwrap()
+            .unwrap();
+        assert_eq!(PathBuf::from(found), map.canonicalize().unwrap());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A `-SPAWN` game saves its replay to `replays/` in the folder that
+    /// holds its `spawnmap.ini`; two folders up is not searched.
+    #[test]
+    fn a_spawn_games_replay_finds_the_map_in_the_folder_above() {
+        let root = test_directory("replay-map-above");
+        std::fs::create_dir_all(root.join("game/replays")).unwrap();
+        let replay = root.join("game/replays/replay_tick90_1.json");
+        std::fs::write(&replay, b"{}").unwrap();
+        let sha256 = crate::util::sha256::sha256_hex(b"map");
+        std::fs::write(root.join("spawnmap.ini"), b"map").unwrap();
+        assert_eq!(
+            map_beside_replay(&replay, "spawnmap.ini", &sha256).unwrap(),
+            None
+        );
+        let map = root.join("game/spawnmap.ini");
+        std::fs::write(&map, b"map").unwrap();
+        let found = map_beside_replay(&replay, "spawnmap.ini", &sha256)
+            .unwrap()
+            .unwrap();
+        assert_eq!(PathBuf::from(found), map.canonicalize().unwrap());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -552,104 +1134,22 @@ mod tests {
         );
         assert_eq!(request.map_profile().unwrap().value.ticks, 30);
         assert!(request.profile().is_err());
+        assert_eq!(request.ares_setting(), None);
+        let mut off = args.clone();
+        off.extend(["--ares".into(), "off".into()]);
+        let AppLaunchMode::TacticalCapture(request) = parse_launch_args(off.clone()).unwrap()
+        else {
+            panic!("wrong capture lifecycle");
+        };
+        assert_eq!(
+            request.ares_setting(),
+            Some(crate::util::ares_launch::AresSetting::Off)
+        );
+        off.extend(["--ares".into(), "On".into()]);
+        assert!(parse_launch_args(off).is_err());
         std::fs::create_dir(&output).unwrap();
         assert!(parse_launch_args(args).is_err());
         std::fs::remove_dir(&output).unwrap();
         std::fs::remove_dir(parent).unwrap();
-    }
-
-    #[test]
-    fn cncnet_spawn_rejects_duplicate_and_conflicting_modes() {
-        for args in [
-            vec!["-SPAWN", "-spawn"],
-            vec!["-SPAWN", "--typo"],
-            vec!["-SPAWN", "--shell-capture"],
-            vec!["-SPAWN", "--tactical-capture"],
-        ] {
-            assert!(parse_launch_args(args.into_iter().map(OsString::from)).is_err());
-        }
-    }
-
-    #[test]
-    fn a_capture_option_value_containing_cd_is_not_stripped() {
-        // The retail table matches `-CD` as a substring, so a capture value
-        // like this would lose its `--output` argument if the table ran over
-        // capture vectors. The tactical parser must still see the path.
-        let parent = test_directory("cd-compare");
-        let output = parent.join("shell-cd-compare");
-        let launch = parse_launch_args(tactical_args(&output)).expect("parse");
-        let AppLaunchMode::TacticalCapture(request) = launch else {
-            panic!("a -CD-containing output path must stay a tactical capture");
-        };
-        assert_eq!(request.output_dir(), output);
-        let app = crate::app::App::new_tactical_capture(request);
-        assert_eq!(
-            app.startup_options.media_archive_mode,
-            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
-        );
-        std::fs::remove_dir(parent).expect("remove test directory");
-    }
-
-    #[test]
-    fn tactical_parser_loads_exact_profile_contract_and_new_output() {
-        let parent = test_directory("valid");
-        let output = parent.join("capture");
-        let launch = parse_launch_args(tactical_args(&output)).expect("parse");
-        let AppLaunchMode::TacticalCapture(request) = launch else {
-            panic!("wrong launch mode");
-        };
-        assert_eq!(
-            request.checkpoint(),
-            TacticalCaptureCheckpoint::RadarOnlineV2
-        );
-        assert_eq!(
-            request.profile().unwrap().profile_id,
-            "soviet-radar-online-v3"
-        );
-        assert_eq!(request.width(), 800);
-        assert_eq!(request.height(), 600);
-        assert_eq!(request.output_dir(), output);
-        assert_eq!(
-            request.launch_session().selected_map_file.as_deref(),
-            Some("Fight.MAP")
-        );
-        std::fs::remove_dir(parent).expect("remove test directory");
-    }
-
-    #[test]
-    fn tactical_parser_rejects_duplicates_mixed_flags_and_relative_output() {
-        let parent = test_directory("invalid");
-        let output = parent.join("capture");
-        let mut duplicate = tactical_args(&output);
-        duplicate.extend(["--output".into(), parent.join("other").into_os_string()]);
-        assert!(
-            parse_launch_args(duplicate)
-                .expect_err("duplicate")
-                .to_string()
-                .contains("duplicate tactical-capture option --output")
-        );
-
-        let mut mixed = tactical_args(&output);
-        mixed.extend(["--shell-capture".into(), "main-menu-0xe2-steady".into()]);
-        assert!(
-            parse_launch_args(mixed)
-                .expect_err("mixed")
-                .to_string()
-                .contains("unknown tactical-capture option")
-        );
-
-        let mut relative = tactical_args(&output);
-        let index = relative
-            .iter()
-            .position(|value| value == &OsString::from("--output"))
-            .expect("output flag");
-        relative[index + 1] = OsString::from("relative-capture");
-        assert!(
-            parse_launch_args(relative)
-                .expect_err("relative")
-                .to_string()
-                .contains("--output must be an absolute path")
-        );
-        std::fs::remove_dir(parent).expect("remove test directory");
     }
 }

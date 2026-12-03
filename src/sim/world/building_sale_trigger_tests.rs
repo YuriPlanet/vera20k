@@ -10,14 +10,22 @@ use super::{DefinitionReference, TagAttachment};
 use crate::headless_scenario::HeadlessScenario;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::map::tile_variant_selector::TileVariantSelectorCache;
-use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::MissionType;
+use crate::sim::native_identity::construct_native_map_tubes;
+use crate::sim::scenario_bootstrap::terrain_load_draws;
 use crate::sim::scenario_bootstrap::{
     FreshScenarioPrefix, NativeStartBounds, ScenarioBootstrapRng,
 };
 use crate::sim::scenario_session::ScenarioDescriptor;
+use crate::sim::trigger_runtime::lifecycle::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::lifecycle::install_team_ai_registry;
+use crate::sim::world::FrameEffects;
 use crate::sim::world::UninitContext;
+use crate::sim::world::bind_shared_cell_dummy;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::map_cell_in_bounds;
 
 const MAP: &str = "ALL01UMD.MAP";
 const TAG: &str = "0BE0AB4C";
@@ -48,20 +56,22 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
                 .expect("optional campaign basename INI")
                 .ini
         });
-    let (mut rules, rules_ini, art_ini, native_rules_receipt) = native_rules
+    let (mut rules, _, art_ini, native_rules_receipt) = native_rules
         .load_scenario(
             crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(named.as_ref()),
             &map.ini,
         )
         .expect("campaign Rules process prefix")
         .into_parts();
-    let teams = crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, &map.ini, false)
-        .expect("campaign AI definitions");
+    let teams = crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(
+        &assets,
+        &map.ini,
+        RulePolicy::stock_campaign(),
+    )
+    .expect("campaign AI definitions");
     let theater =
         crate::map::theater::load_theater(&mut assets, &map.header.theater).expect("ALL01 theater");
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
-    let sequences = crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art_ini);
-    let overlays = OverlayTypeRegistry::from_ini(&rules_ini, Some(&art_ini));
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let lighting = crate::map::lighting::parse_lighting_profiles(&map.ini);
@@ -71,7 +81,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         seed: 0x44A1_EF,
         map_name: map_name.into(),
         theater: map.header.theater.clone(),
-        game_mode_nonzero: false,
+        rule_policy: crate::rules::rule_policy::RulePolicy::stock_campaign(),
         free_radar: map.basic.free_radar.unwrap_or(false),
         ignore_global_ai_triggers: map.basic.ignore_global_ai_triggers.unwrap_or(false),
         train_crate: map.basic.train_crate.unwrap_or(false),
@@ -90,6 +100,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         .into_fresh_staged_simulation(
             &descriptor,
             FreshScenarioPrefix::Campaign {
+                network: None,
                 native_rules_receipt,
                 rules: &rules,
                 map_data: &map,
@@ -108,15 +119,22 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
     );
     let dummy = SharedCellDummy::fresh();
     dummy.reconstruct_for_map_resize();
-    sim.bind_shared_cell_dummy(dummy.clone());
+    bind_shared_cell_dummy(
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        dummy.clone(),
+    );
     sim.session.install_waypoints(&map.waypoints);
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &teams,
         Some(audio.eva()),
         Some(audio.sounds().as_ref()),
+        None,
     );
-    let (mut fill_rng, main_rng) = sim.terrain_load_draws();
+    let (mut fill_rng, main_rng) = terrain_load_draws(&mut sim.scenario_rng, &mut sim.main_rng);
     let mut fill_draw = |lo, hi| fill_rng.next_range_u32_inclusive(lo, hi);
     let mut variant_draw = move || main_rng.next_u32();
     let mut cache = TileVariantSelectorCache::default();
@@ -127,7 +145,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
             Some(&theater),
             Some(&assets),
             Some(&rules.terrain_rules),
-            Some(&overlays),
+            Some(rules.overlay_registry()),
             true,
             rules.general.cliff_back_impassability,
             &mut fill_draw,
@@ -135,14 +153,12 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
             dummy,
         );
     drop(variant_draw);
-    let mut roots = crate::map::resolved_terrain::scheduler_anim_roots(&rules, &overlays, &[]);
+    let mut roots = crate::map::resolved_terrain::scheduler_anim_roots(&rules, &[]);
     roots.extend(crate::map::actions::trigger_anim_class_roots(
         &rules,
         &map.actions,
     ));
-    rules
-        .bind_scheduler_anim_assets(&roots, &assets, theater.extension, &map.header.theater)
-        .expect("physical scheduler animation assets");
+    rules.bind_scheduler_anim_assets(&roots, &assets, theater.extension, &map.header.theater);
     let tolerant = crate::rules::effect_asset_catalog::tolerant_anim_class_roots(&rules);
     rules.bind_anim_class_assets(&tolerant, &assets, theater.extension, &map.header.theater);
     rules.populate_anim_frame_dims(&assets, theater.extension, &map.header.theater);
@@ -154,18 +170,17 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         theater.extension,
         crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Fresh,
     );
-    rules.bind_animation_sequences(&sequences);
-    let overlay_shps = crate::rules::effect_asset_catalog::resolved_overlay_shp_ids(
-        &overlays,
-        &assets,
-        theater.extension,
-        &map.header.theater,
-    );
-    sim.construct_native_map_tubes(&map.ini)
-        .expect("authored Tubes");
+    let overlay_shps =
+        rules.resolved_overlay_shp_ids(&assets, theater.extension, &map.header.theater);
+    construct_native_map_tubes(
+        &mut sim.native_unique_ids,
+        &mut sim.native_map_tubes,
+        &map.ini,
+    )
+    .expect("authored Tubes");
     let format = map.basic.new_ini_format.unwrap_or(0);
     let cliff = rules.general.cliff_back_impassability;
-    let output = crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+    crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
         &mut sim,
         &mut map,
         terrain_fill,
@@ -173,7 +188,6 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         &assets,
         &mut rules,
         &mut native_rules,
-        &overlays,
         &overlay_shps,
         format,
         true,
@@ -185,19 +199,25 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         |_, _| {}, // FreshScenarioPrefix already constructed the authored House roster.
     )
     .expect("physical terrain, objects and their authored Tags");
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&teams, &rules)
-        .expect("resolved stock team AI");
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
     let post = crate::sim::runtime::finalize_constructed_scenario(
         &mut sim,
         &map,
         &rules,
-        &overlays,
-        output.overlay_grid,
         &roster,
+        crate::rules::rule_policy::RulePolicy::stock_campaign(),
         None,
-    );
+        None,
+    )
+    .unwrap();
     assert!(post.navigation_published && sim.path_grid().is_some());
     if remove_home {
         assert_eq!((map.header.width, map.header.height), (65, 120));
@@ -211,11 +231,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         },
         runtime: crate::sim::runtime::SimRuntime {
             simulation: sim,
-            resources: crate::sim::runtime::SimResources {
-                overlay_registry: overlays,
-                terrain_template: None,
-                rules,
-            },
+            resources: std::sync::Arc::new(crate::sim::runtime::SimResources::new(rules)),
         },
         map,
     }
@@ -265,7 +281,10 @@ fn stock_all01_spy_satellite_sale_reshrouds_then_reveals_waypoint() {
     let player = sim.session.current_house().expect("campaign Player");
     assert_eq!(sim.interner.resolve(player), "Americans");
     assert!(!sim.session.game_mode_nonzero());
-    assert!(sim.houses[&player].is_controlled_by_human(false));
+    assert!(
+        sim.houses[&player]
+            .is_controlled_by_human(crate::rules::rule_policy::RulePolicy::stock_campaign())
+    );
     assert_eq!(
         sim.session.waypoint_cell(496),
         Some((WAYPOINT.0 as i16, WAYPOINT.1 as i16))
@@ -303,7 +322,7 @@ fn stock_all01_spy_satellite_sale_reshrouds_then_reveals_waypoint() {
     let trigger_type = trigger.type_index;
     let definition = &sim.trigger_runtime.definitions.trigger_types[trigger_type];
     assert_eq!(definition.events.len(), 1);
-    assert_eq!(definition.events[0].kind, 48);
+    assert_eq!(definition.events[0].condition.kind, 48);
     assert_eq!(
         definition
             .actions
@@ -336,7 +355,14 @@ fn stock_all01_spy_satellite_sale_reshrouds_then_reveals_waypoint() {
     );
     assert_eq!(rules.general.refund_percent.bits(), 0.5_f64.to_bits());
     assert_eq!(
-        crate::sim::production::techno_refund(sim, rules, id),
+        crate::sim::production::techno_refund(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            rules,
+            id
+        ),
         Some(750)
     );
     assert!(crate::sim::production::can_sell_building(sim, rules, id));
@@ -352,15 +378,19 @@ fn stock_all01_spy_satellite_sale_reshrouds_then_reveals_waypoint() {
             let distance = (i32::from(cell.rx) - i32::from(WAYPOINT.0)).abs()
                 + (i32::from(cell.ry) - i32::from(WAYPOINT.1)).abs();
             (distance > 60
-                && sim.map_cell_in_bounds((cell.rx as i16, cell.ry as i16))
+                && map_cell_in_bounds(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    (cell.rx as i16, cell.ry as i16),
+                )
                 && !sim.fog.is_cell_visible(player, cell.rx, cell.ry))
             .then_some((cell.rx, cell.ry))
         })
         .expect("allocated cell outside friendly sight and waypoint reveal");
-    sim.reveal_entire_map(
-        Some(player),
-        UninitContext::new(rules, Some(&runtime.resources.overlay_registry)),
-    );
+    sim.reveal_entire_map(Some(player), UninitContext::new(rules));
+    // What the reveal's discoveries left for the world (their openings)
+    // runs after it, as a frame's producer applies it.
+    sim.apply_world_follow_ups(rules, &mut FrameEffects::default());
     assert!(sim.fog.is_ground_unshrouded(player, far.0, far.1));
     assert!(sim.fog.is_ground_unshrouded(player, WAYPOINT.0, WAYPOINT.1));
     sim.trigger_runtime.action_trace.clear();
@@ -465,7 +495,7 @@ fn stock_all02_hidden_player_flak_waits_for_discovery() {
     let barricade = find(&scene, "CABARR02", (137, 103));
     let entity = scene.sim().entities().get(flak).unwrap();
     assert!(!entity.in_playfield());
-    assert!(!entity.discovery.discovered_by_current_house());
+    assert!(!entity.seldom.discovery.discovered_by_current_house());
     assert!(
         !entity.building_art.actually_placed(),
         "unseen player turret must not GrandOpen"
@@ -498,15 +528,16 @@ fn stock_all02_hidden_player_flak_waits_for_discovery() {
         Some(MissionType::Guard)
     );
     let runtime = &mut scene.runtime;
-    runtime.simulation.reveal_entire_map(
-        Some(player),
-        UninitContext::new(
-            &runtime.resources.rules,
-            Some(&runtime.resources.overlay_registry),
-        ),
-    );
+    runtime
+        .simulation
+        .reveal_entire_map(Some(player), UninitContext::new(&runtime.resources.rules));
+    // The discovery's opening is a world follow-up, applied right after the
+    // reveal as a frame's producer applies it.
+    runtime
+        .simulation
+        .apply_world_follow_ups(&runtime.resources.rules, &mut FrameEffects::default());
     let entity = runtime.simulation.entities().get(flak).unwrap();
-    assert!(entity.discovery.discovered_by_current_house());
+    assert!(entity.seldom.discovery.discovered_by_current_house());
     assert!(
         entity.building_art.actually_placed(),
         "real discovery must run the shared opening"

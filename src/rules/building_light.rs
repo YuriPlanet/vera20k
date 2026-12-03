@@ -71,7 +71,7 @@ fn read_units(section: &IniSection, key: &str, current: i32) -> i32 {
     )))
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_a_n))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -172,6 +172,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn retail_sound_only_map_pass_clears_only_the_overridden_lamps() {
         let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
             return;

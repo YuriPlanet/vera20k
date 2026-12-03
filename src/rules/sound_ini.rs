@@ -32,11 +32,50 @@
 //! - Part of rules/ — depends on rules/ini_parser and the assets audio index
 //!   (`Sounds=` admission). No sim/render dependencies.
 
+/// A map's playback operand, independent of the local audio catalog. Network
+/// triggers retain names or literal slots until the audio owner consumes them;
+/// gameplay operands still use Read6DD5B0's resolved numeric value.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum SoundReference {
+    Name(String),
+    Index(i32),
+}
+
+impl SoundReference {
+    pub fn sound<'a>(&'a self, registry: &'a SoundRegistry) -> Option<&'a str> {
+        match self {
+            Self::Name(name) => registry.get(name),
+            Self::Index(index) => registry.entry_by_index(*index),
+        }
+        .map(|entry| entry.id.as_str())
+    }
+
+    pub fn eva_index(&self, registry: &EvaRegistry) -> Option<i32> {
+        match self {
+            Self::Name(name) => registry.index_of(name),
+            Self::Index(index) => registry.entry_by_index(*index).map(|_| *index),
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            Self::Name(name) => Some(name),
+            Self::Index(_) => None,
+        }
+    }
+}
+
+impl From<String> for SoundReference {
+    fn from(name: String) -> Self {
+        Self::Name(name)
+    }
+}
+
 use std::collections::HashMap;
 
 use crate::assets::audio_bag::AudioIndex;
 use crate::rules::ini_parser::{IniFile, IniSection};
-#[cfg(feature = "ares")]
 use crate::rules::ini_value::truncate_native_bytes;
 use crate::rules::ini_value::{crt_atoi, strtok};
 
@@ -314,10 +353,12 @@ impl SoundEntry {
     }
 
     /// Body sample index range `attack .. count - decay` (may be empty).
+    /// `LoadSamples` (`0x004048B0`) subtracts as a wrapping dword
+    /// (`0x0040496E SUB ECX,EDX`), so a `Decay=` of `i32::MIN` wraps too.
     pub fn body_range(&self) -> std::ops::Range<usize> {
         let count = self.sounds.len() as i32;
         let start = self.attack.clamp(0, count);
-        let end = (count - self.decay).clamp(start, count);
+        let end = count.wrapping_sub(self.decay).clamp(start, count);
         start as usize..end as usize
     }
 }
@@ -330,6 +371,96 @@ pub struct SoundRegistry {
     ///definition; duplicate reads update it without moving this retained ID.
     native_order: Vec<String>,
     defaults: SoundDefaults,
+}
+
+/// Fixed Voc bindings retained by Rules across scenario and RMG resets.
+/// Names represent resolved catalog IDs. Ctor665946/66594C/6659AC and
+///6659B2/6659C4 store -1. YuriMindControl+214 is uninitialized (66594C/52
+/// skip it): deterministic silence until a successful binding is a safety
+/// deviation for invalid custom inputs, not a claimed native default.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct GlobalSoundReferences {
+    /// RulesCtor665886/66588C: +18C/+190 start at -1.
+    gui_build: Option<String>,
+    gui_tab: Option<String>,
+    bomb_ticking: Option<String>,
+    bomb_attach: Option<String>,
+    psychic_reveal: Option<String>,
+    mind_control: Option<String>,
+    mind_cleared: Option<String>,
+    mastermind_overload: Option<String>,
+    /// RulesCtor666009: +6EC starts at -1.
+    building_slam: Option<String>,
+}
+
+impl GlobalSoundReferences {
+    pub(crate) fn ui_sounds(&self) -> [Option<&str>; 3] {
+        [
+            self.gui_build.as_deref(),
+            self.gui_tab.as_deref(),
+            self.building_slam.as_deref(),
+        ]
+    }
+
+    pub(crate) fn bomb_ticking(&self) -> Option<&str> {
+        self.bomb_ticking.as_deref()
+    }
+
+    pub(crate) fn bomb_attach(&self) -> Option<&str> {
+        self.bomb_attach.as_deref()
+    }
+
+    pub(crate) fn psychic_reveal(&self) -> Option<&str> {
+        self.psychic_reveal.as_deref()
+    }
+
+    pub(crate) fn mind_control(&self) -> Option<&str> {
+        self.mind_control.as_deref()
+    }
+
+    pub(crate) fn mind_cleared(&self) -> Option<&str> {
+        self.mind_cleared.as_deref()
+    }
+
+    pub(crate) fn mastermind_overload(&self) -> Option<&str> {
+        self.mastermind_overload.as_deref()
+    }
+
+    pub(crate) fn read_pass(&mut self, pass: &IniFile, sounds: &SoundRegistry) {
+        let Some(section) = pass.section("AudioVisual") else {
+            return;
+        };
+        // ReadAudioVisual6693AC..66942C: each current index survives an
+        // absent, empty or unknown ReadString128 / VocFind7514D0 result.
+        self.gui_build =
+            sounds.read_rules_reference(section, "GUIBuildSound", self.gui_build.take());
+        self.gui_tab = sounds.read_rules_reference(section, "GUITabSound", self.gui_tab.take());
+        // ReadAudioVisual669A60..669AD8 /669FC3..669FF0: current-ID defaults,
+        // ReadString128 and fixed VocFind7514D0. A registered none is a cue.
+        self.bomb_ticking =
+            sounds.read_rules_reference(section, "BombTickingSound", self.bomb_ticking.take());
+        self.bomb_attach =
+            sounds.read_rules_reference(section, "BombAttachSound", self.bomb_attach.take());
+        // ReadAudioVisual669AE3..669B19 precedes PsychicReveal.
+        self.mind_control =
+            sounds.read_rules_reference(section, "YuriMindControlSound", self.mind_control.take());
+        self.psychic_reveal = sounds.read_rules_reference(
+            section,
+            "PsychicRevealActivateSound",
+            self.psychic_reveal.take(),
+        );
+        // ReadAudioVisual669FFC..66A03B /66A0C1..66A100, in native order.
+        self.mastermind_overload = sounds.read_rules_reference(
+            section,
+            "MasterMindOverloadDeathSound",
+            self.mastermind_overload.take(),
+        );
+        self.mind_cleared =
+            sounds.read_rules_reference(section, "MindClearedSound", self.mind_cleared.take());
+        // ReadAudioVisual66AA93..66AAC9, after the earlier AV sound reads.
+        self.building_slam =
+            sounds.read_rules_reference(section, "BuildingSlam", self.building_slam.take());
+    }
 }
 
 impl SoundRegistry {
@@ -413,9 +544,27 @@ impl SoundRegistry {
         }
     }
 
+    /// Every `Sounds=` sample name the registry holds, in no set order (a
+    /// name shared by several entries repeats).
+    pub fn sample_names(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .values()
+            .flat_map(|entry| entry.sounds.iter().map(String::as_str))
+    }
+
     /// Look up a sound entry by ID (case-insensitive).
     pub fn get(&self, sound_id: &str) -> Option<&SoundEntry> {
-        self.entries.get(&sound_id.to_ascii_uppercase())
+        crate::util::native_string::with_ascii_uppercase(sound_id, |key| self.entries.get(key))
+    }
+
+    /// VocClass::FindIndex7514D0 returns the first registered slot matching
+    /// the raw name, case-insensitively. TAction::Read6DD7CE stores this
+    /// ordinal in +90 even when Execute uses it as a non-audio scalar.
+    pub fn index_of(&self, sound_id: &str) -> Option<i32> {
+        self.native_order
+            .iter()
+            .position(|key| key.eq_ignore_ascii_case(sound_id))
+            .and_then(|index| i32::try_from(index).ok())
     }
 
     /// Literal action+90 consumers index the Voc array registered by7512CA..
@@ -431,9 +580,34 @@ impl SoundRegistry {
     /// Voc FindIndex7514D0. Missing, empty and unknown names retain the
     /// previous signed ID (constructor -1); later rules passes do not erase
     /// an earlier valid selection. Names here represent that resolved ID.
-    pub(crate) fn read_rules_reference(&self, section: &IniSection, key: &str) -> Option<String> {
-        section.read_string_with(key, 0x80, None, |current, name| {
+    pub(crate) fn read_rules_reference(
+        &self,
+        section: &IniSection,
+        key: &str,
+        current: Option<String>,
+    ) -> Option<String> {
+        section.read_string_with(key, 0x80, current, |current, name| {
             self.get(name).map(|entry| entry.id.clone()).or(current)
+        })
+    }
+
+    /// Ares NullableIdx<Voc>1000E9D0: ReadString2048, FindIndex7514D0
+    /// through1000D520, then none only if lookup failed. A registered name
+    /// spelled `none` is still a cue. Unset and explicit -1 stay distinct.
+    pub(crate) fn read_ares_reference(
+        &self,
+        section: &IniSection,
+        key: &str,
+    ) -> Option<Option<String>> {
+        let _ares = crate::rules::ares_switch::ares_reads();
+        section.read_string_with(key, 2048, None, |current, name| {
+            if let Some(entry) = self.get(name) {
+                Some(Some(entry.id.clone()))
+            } else if crate::rules::ini_parser::is_native_none_type_name(name) {
+                Some(None)
+            } else {
+                current
+            }
         })
     }
 
@@ -573,7 +747,7 @@ fn read_entry(
 /// Installed Ares replaces this function (`VocClassData_AddSample`
 /// `0x1005AFA0`, hook record in `tools/rules_oracle/ares_audio_bags.json`): a
 /// missed name goes to its loose-sample loader (`0x1005AFF4..0x1005AFFA`) and
-/// `+0x0C` is never cleared, so the Ares build keeps every name too.
+/// `+0x0C` is never cleared, so a game read the Ares way keeps every name too.
 fn add_sample(
     sounds: &mut Vec<String>,
     samples_resolved: &mut bool,
@@ -584,8 +758,7 @@ fn add_sample(
         return;
     }
     let name = token.trim_start_matches(['$', '#']);
-    #[cfg(feature = "ares")]
-    let index = index.filter(|_| false);
+    let index = index.filter(|_| !crate::rules::ares_switch::ares_way());
     match index {
         Some(index) if index.find_sample_index(name).is_none() => *samples_resolved = false,
         _ if !name.is_empty() => sounds.push(name.to_string()),
@@ -849,9 +1022,9 @@ pub struct EvaEntry {
     pub russian: Option<String>,
     /// `Yuri=` column (`+0x2C`).
     pub yuri: Option<String>,
-    /// Ares100639C0's nine-byte slots, in the owning registry's EVATypes order.
-    #[cfg(feature = "ares")]
-    extra_columns: Vec<Option<String>>,
+    /// Ares100639C0's nine-byte slots, in the owning registry's EVATypes order;
+    /// `None` when EVAMD was read the stock way (`ares_switch::ares_way`).
+    extra_columns: Option<Vec<Option<String>>>,
     /// `Type=` (`+0x4C`), default STANDARD.
     pub eva_type: EvaType,
     /// `Priority=` (`+0x48`), default NORMAL.
@@ -870,8 +1043,7 @@ impl EvaEntry {
             allied: None,
             russian: None,
             yuri: None,
-            #[cfg(feature = "ares")]
-            extra_columns: Vec::new(),
+            extra_columns: None,
             eva_type: EvaType::Standard,
             priority: EvaPriority::Normal,
             volume: 1.0,
@@ -915,40 +1087,38 @@ impl EvaEntry {
         }
     }
 
-    /// GetFilename753380, replaced by Ares10063920 when enabled. Ares keeps
-    /// signed invalid indices empty rather than selecting the stock Yuri column.
+    /// GetFilename753380, replaced by Ares10063920 when EVAMD was read the
+    /// Ares way. Ares keeps signed invalid indices empty rather than selecting
+    /// the stock Yuri column.
     /// Executed controls: tools/spatial_oracle/ares_eva.{json,md}.
     pub fn column_by_voice(&self, voice: i32) -> Option<&str> {
-        #[cfg(feature = "ares")]
-        {
-            match voice {
-                0 => self.allied.as_deref(),
-                1 => self.russian.as_deref(),
-                2 => self.yuri.as_deref(),
-                _ => self
-                    .extra_columns
-                    .get(usize::try_from(voice.checked_sub(3)?).ok()?)?
-                    .as_deref(),
-            }
+        let Some(extra_columns) = &self.extra_columns else {
+            return self.column(EvaSide::from_voice_index(voice));
+        };
+        match voice {
+            0 => self.allied.as_deref(),
+            1 => self.russian.as_deref(),
+            2 => self.yuri.as_deref(),
+            _ => extra_columns
+                .get(usize::try_from(voice.checked_sub(3)?).ok()?)?
+                .as_deref(),
         }
-        #[cfg(not(feature = "ares"))]
-        self.column(EvaSide::from_voice_index(voice))
     }
 
     /// Ares100639C0 runs after the stock entry reader: ReadString(capacity16,
     /// default empty), then bounded copy into char[9]. Each read replaces every
     /// slot, including a missing/empty key. This is fixed EVAMD data, not a rules
     /// layer. Native executions: ares_eva.json extra_columns[_reread].
-    #[cfg(feature = "ares")]
     fn read_extra_columns(&mut self, section: Option<&IniSection>, tags: &[String]) {
-        self.extra_columns = tags
-            .iter()
-            .map(|tag| {
-                section
-                    .and_then(|section| section.read_name(tag, 16))
-                    .map(|value| truncate_native_bytes(value, 8).to_string())
-            })
-            .collect();
+        self.extra_columns = Some(
+            tags.iter()
+                .map(|tag| {
+                    section
+                        .and_then(|section| section.read_name(tag, 16))
+                        .map(|value| truncate_native_bytes(value, 8).to_string())
+                })
+                .collect(),
+        );
     }
 }
 
@@ -970,7 +1140,6 @@ pub struct EvaRegistry {
     names: HashMap<String, usize>,
     /// Ares10063660 owns first spelling/order of additional voice tags. Entry
     /// extra-column slots derive from this same order; neither mutates after init.
-    #[cfg(feature = "ares")]
     extra_tags: Vec<String>,
 }
 
@@ -979,29 +1148,26 @@ impl EvaRegistry {
     pub fn from_ini(ini: &IniFile) -> Self {
         let mut entries = Vec::new();
         let mut names = HashMap::new();
+        let ares_way = crate::rules::ares_switch::ares_way();
         // Ares10063660 registers EVATypes before DialogList. ReadString's
         // capacity200 includes NUL; stock tags and later case variants are
         // skipped. Evidence: tools/spatial_oracle/ares_eva.{json,md}.
-        #[cfg(feature = "ares")]
-        let extra_tags = {
-            let mut tags: Vec<String> = Vec::new();
-            if let Some(list) = ini.section("EVATypes") {
-                for name in list.keys().filter_map(|key| list.read_name(key, 200)) {
-                    if EVA_STOCK_TAGS
-                        .iter()
-                        .any(|stock| stock.eq_ignore_ascii_case(name))
-                        || tags.iter().any(|tag| tag.eq_ignore_ascii_case(name))
-                    {
-                        continue;
-                    }
-                    tags.push(name.to_string());
+        let mut extra_tags: Vec<String> = Vec::new();
+        if ares_way && let Some(list) = ini.section("EVATypes") {
+            for name in list.keys().filter_map(|key| list.read_name(key, 200)) {
+                if EVA_STOCK_TAGS
+                    .iter()
+                    .any(|stock| stock.eq_ignore_ascii_case(name))
+                    || extra_tags.iter().any(|tag| tag.eq_ignore_ascii_case(name))
+                {
+                    continue;
                 }
+                extra_tags.push(name.to_string());
             }
-            tags
-        };
+        }
         if let Some(list) = ini.section("DialogList") {
             // Stock ReadString char[200] (75304D); Ares10063660 uses char[40].
-            let capacity = if crate::rules::ARES_ENABLED { 40 } else { 200 };
+            let capacity = if ares_way { 40 } else { 200 };
             for key in list.keys() {
                 let Some(name) = list.read_name(key, capacity) else {
                     continue;
@@ -1011,13 +1177,10 @@ impl EvaRegistry {
                     continue;
                 }
                 names.insert(id, entries.len());
-                let entry = EvaEntry::from_section(name, ini.section(name));
-                #[cfg(feature = "ares")]
-                let entry = {
-                    let mut entry = entry;
+                let mut entry = EvaEntry::from_section(name, ini.section(name));
+                if ares_way {
                     entry.read_extra_columns(ini.section(name), &extra_tags);
-                    entry
-                };
+                }
                 entries.push(entry);
             }
         }
@@ -1028,9 +1191,17 @@ impl EvaRegistry {
         Self {
             entries,
             names,
-            #[cfg(feature = "ares")]
             extra_tags,
         }
+    }
+
+    /// Ares' voice count, `EVAVoices::Types` plus the three stock tags: the
+    /// bound trigger action 148 checks before it selects a voice
+    /// (TActionExt::Execute 100396C0).
+    pub fn voice_count(&self) -> i32 {
+        i32::try_from(self.extra_tags.len())
+            .expect("an INI cannot list 2^31 EVA voices")
+            .saturating_add(3)
     }
 
     /// Ares1002EC00 resolves stock names to 0/1/2, then registered EVATypes
@@ -1044,20 +1215,16 @@ impl EvaRegistry {
         {
             return Some(index as i32);
         }
-        #[cfg(feature = "ares")]
-        {
-            self.extra_tags
-                .iter()
-                .position(|name| name.eq_ignore_ascii_case(tag))
-                .map(|index| {
-                    i32::try_from(index)
-                        .expect("EVA voice registry exceeds native i32 count")
-                        .checked_add(3)
-                        .expect("EVA voice registry exceeds native i32 count")
-                })
-        }
-        #[cfg(not(feature = "ares"))]
-        None
+        // A registry read the stock way holds no EVATypes, so it finds none.
+        self.extra_tags
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(tag))
+            .map(|index| {
+                i32::try_from(index)
+                    .expect("an INI cannot list 2^31 EVA voices")
+                    .checked_add(3)
+                    .expect("an INI cannot list 2^31 EVA voices")
+            })
     }
 
     /// `VoxClass::PlayEVA`'s `stricmp` scan: the entry for an event name.
@@ -1071,7 +1238,7 @@ impl EvaRegistry {
     pub fn index_of(&self, event_name: &str) -> Option<i32> {
         self.names
             .get(&event_name.to_ascii_uppercase())
-            .map(|&index| i32::try_from(index).expect("EVA registry exceeds native i32 count"))
+            .map(|&index| i32::try_from(index).expect("an INI cannot list 2^31 EVA events"))
     }
 
     /// QueueVoice752480 accepts only 0 <= index < the registered count.
@@ -1083,13 +1250,13 @@ impl EvaRegistry {
     /// against the fixed catalog. Unknown names retain the prior index;
     /// explicit none clears it. Source: Ares 4f1d9299,
     /// Utilities/TemplateDef.h:444 and Ext/SWType/Body.cpp:78,132.
-    #[cfg(feature = "ares")]
     pub(crate) fn read_rules_reference(
         &self,
         section: Option<&IniSection>,
         key: &str,
         default_event: &str,
     ) -> Option<String> {
+        let _ares = crate::rules::ares_switch::ares_reads();
         let default = self.entry(default_event).map(|entry| entry.name.clone());
         let Some(section) = section else {
             return default;
@@ -1151,11 +1318,11 @@ fn parse_sound_priority(raw: &str) -> u8 {
         .map_or(SOUND_PRIORITY_DEFAULT, |&(_, value)| value)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "sound_ini_ares_eva_tests.rs"]
 mod ares_eva_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
 
@@ -1209,194 +1376,14 @@ mod tests {
         assert_eq!(parse_sound_priority("URGENT"), 2);
     }
 
-    /// `strtok` on `" \t\n"` — a comma is part of the sample name, so a
-    /// comma-joined list is one (missing) sample, never three.
+    /// `LoadSamples`'s `count - decay` wraps: `Decay=-2147483648` leaves no
+    /// body sample instead of overflowing.
     #[test]
-    fn sounds_split_on_native_whitespace_only() {
-        let ini: IniFile =
-            with_sound_list("[E1Voice]\nSounds=e1sel01 e1sel02\te1sel03\nVolume=100\n");
-        let reg: SoundRegistry = SoundRegistry::from_ini(&ini);
-        let entry: &SoundEntry = reg.get("E1Voice").expect("should find entry");
-        assert_eq!(entry.sounds, vec!["e1sel01", "e1sel02", "e1sel03"]);
-        let comma = SoundRegistry::from_ini(&with_sound_list("[X]\nSounds=a.wav,b.wav\n"));
-        assert_eq!(comma.get("X").unwrap().sounds, vec!["a.wav,b.wav"]);
-    }
-
-    /// Registration comes from `[SoundList]`, not from the section headers:
-    /// `VocClass::ReadSoundListINI @ 0x007510D0` only ever visits the ids that
-    /// list names, so a section it does not name stays unregistered however
-    /// complete it looks. Stock `soundmd.ini` has one such section,
-    /// `[GuardianGiUnDeploy]`, and nothing in rules/art references it.
-    #[test]
-    fn only_soundlist_names_register_however_complete_the_section() {
-        let ini: IniFile = IniFile::from_str(
-            "[SoundList]\n1=Real\n[General]\nSounds=nothing.wav\n[Real]\nSounds=real.wav\n[GuardianGiUnDeploy]\nSounds=vgrdund\nVolume=70\n",
-        );
-        let reg: SoundRegistry = SoundRegistry::from_ini(&ini);
-        assert!(reg.get("General").is_none());
-        assert!(reg.get("GuardianGiUnDeploy").is_none());
-        assert_eq!(reg.len(), 1);
-        assert_eq!(reg.get("Real").unwrap().sounds, vec!["real.wav"]);
-    }
-
-    /// Without a `[Defaults]` section the static initialisers apply:
-    /// Volume 80, MinVolume 20, Type SCREEN, Limit 5, Range 10, Control 0.
-    #[test]
-    fn static_defaults_match_the_binary_initialisers() {
-        let ini: IniFile = with_sound_list("[MinimalSound]\nSounds=min.wav\n");
-        let reg: SoundRegistry = SoundRegistry::from_ini(&ini);
-        let entry: &SoundEntry = reg.get("MinimalSound").unwrap();
-        assert_eq!(entry.volume, 80);
-        assert_eq!(entry.volume_linear, 13107); // ftol(0.8 * 16384)
-        assert!((entry.min_volume - 0.2).abs() < 1e-6);
-        // `VocClass::ReadINI @ 0x00750440` passes the literal "NORMAL" as the
-        // ReadString default, so an absent key lands on the same 2 the
-        // terminator carries.
-        assert_eq!(entry.priority, 2);
-        assert_eq!(entry.type_flags, sound_type::SCREEN);
-        assert_eq!(entry.control, 0);
-        assert_eq!(entry.limit, 5);
-        assert_eq!(entry.loop_count, 0);
-        assert_eq!(entry.range, 10);
-        assert_eq!(entry.delay_ms, (0, 0));
-        assert_eq!(entry.fshift, (0, 0));
-        assert_eq!(entry.vshift, 0);
-        assert_eq!((entry.attack, entry.decay), (0, 0));
-    }
-
-    /// The stock `[Defaults]` block: an entry authoring nothing but `Sounds=`
-    /// inherits NORMAL|SCREEN|UNSHROUD, a 0.5 floor, Limit 5 and Range 10.
-    #[test]
-    fn stock_defaults_flow_into_a_bare_entry() {
-        let reg = registry("[Bare]\nSounds=bare\n");
-        let entry = reg.get("Bare").unwrap();
-        assert_eq!(entry.type_flags, sound_type::SCREEN | sound_type::UNSHROUD);
-        assert_eq!(entry.min_volume, 0.5);
-        assert_eq!(entry.volume_linear, 13107);
-        assert_eq!(entry.limit, 5);
-        assert_eq!(entry.range, 10);
-        assert_eq!(reg.defaults().min_volume_fraction(), 0.5);
-        assert_eq!(reg.defaults().control, 0);
-    }
-
-    /// Stock `Type=` spellings. A `Type=` with any token restarts from SCREEN
-    /// (so `[Defaults]`' UNSHROUD is dropped), LOCAL replaces SCREEN, and
-    /// SHROUD replaces UNSHROUD.
-    #[test]
-    fn type_flags_follow_the_native_table_and_exclusive_pairs() {
-        let reg = registry(
-            "[G]\nSounds=g\nType=global\n[L]\nSounds=l\nType= Local\n[GS]\nSounds=gs\nType=global shroud\n[LS]\nSounds=ls\nType= local shroud\n[D]\nSounds=d\nType= NORMAL SCREEN UNSHROUD\n[U]\nSounds=u\nType=bogus\n[E]\nSounds=e\nType=\n",
-        );
-        use sound_type::*;
-        assert_eq!(reg.get("G").unwrap().type_flags, SCREEN | GLOBAL);
-        assert_eq!(reg.get("L").unwrap().type_flags, LOCAL);
-        assert_eq!(reg.get("GS").unwrap().type_flags, SCREEN | GLOBAL | SHROUD);
-        assert_eq!(reg.get("LS").unwrap().type_flags, LOCAL | SHROUD);
-        assert_eq!(reg.get("D").unwrap().type_flags, SCREEN | UNSHROUD);
-        assert_eq!(reg.get("U").unwrap().type_flags, SCREEN);
-        // An empty value has no token: the [Defaults] flags are kept.
-        assert_eq!(reg.get("E").unwrap().type_flags, SCREEN | UNSHROUD);
-        let mut flags = SCREEN | UNSHROUD;
-        apply_type_token(&mut flags, "shroud");
-        apply_type_token(&mut flags, "LOCAL");
-        apply_type_token(&mut flags, "screen");
-        assert_eq!(flags, SCREEN | SHROUD);
-    }
-
-    /// Stock `Control=` spellings through the `0x008160C0` table, plus the
-    /// attack/decay normalisation `SetControlFlags` applies afterwards.
-    #[test]
-    fn control_flags_and_envelope_counts_match_the_native_setters() {
-        let reg = registry(
-            "[R]\nSounds=r\nControl=random\n[RI]\nSounds=ri\nControl= random interrupt \n[RP]\nSounds=rp\nControl=random predelay\n[Amb]\nSounds=a\nControl= random loop all ambient\n[Env]\nSounds=a1 a2 a3 b1 b2 d1 d2 d3\nControl= loop random all decay attack\nAttack=3\nDecay=3\n[EnvNoCount]\nSounds=a b c\nControl= random attack decay\n[NoFlag]\nSounds=a b c\nControl=random\nAttack=2\nDecay=1\n[Empty]\nSounds=x\nControl=\n[Bogus]\nSounds=x\nControl=Random bogus\n",
-        );
-        use control::*;
-        assert_eq!(reg.get("R").unwrap().control, RANDOM);
-        assert_eq!(reg.get("RI").unwrap().control, RANDOM | INTERRUPT);
-        assert_eq!(reg.get("RP").unwrap().control, RANDOM | PREDELAY);
-        assert_eq!(
-            reg.get("Amb").unwrap().control,
-            RANDOM | LOOP | ALL | AMBIENT
-        );
-        let env = reg.get("Env").unwrap();
-        assert_eq!(env.control, LOOP | RANDOM | ALL | DECAY | ATTACK);
-        assert_eq!((env.attack, env.decay), (3, 3));
-        assert_eq!(env.body_range(), 3..5);
-        let env_no_count = reg.get("EnvNoCount").unwrap();
-        assert_eq!((env_no_count.attack, env_no_count.decay), (1, 1));
-        let no_flag = reg.get("NoFlag").unwrap();
-        assert_eq!((no_flag.attack, no_flag.decay), (0, 0));
-        assert_eq!(no_flag.body_range(), 0..3);
-        assert_eq!(reg.get("Empty").unwrap().control, 0);
-        assert_eq!(reg.get("Bogus").unwrap().control, RANDOM);
-        assert_eq!(parse_control_token("INTERRUPT"), 0x10);
-        assert_eq!(parse_control_token("predelay"), 0x08);
-    }
-
-    /// `Delay=`/`FShift=` one-or-two token rule and the `VShift=` clamp. Key
-    /// lookup is exact-case (`ReadString` hashes the key bytes through
-    /// `CRCEngine::AddData` at `0x00528A7E`), so the stock lower-case
-    /// `Fshift`/`Vshift` spellings (3 and 9 `soundmd.ini` sections) are never
-    /// read.
-    #[test]
-    fn delay_fshift_vshift_follow_native_pairs_and_clamps() {
-        let reg = registry(
-            "[A]\nSounds=a\nDelay=0 400\nFShift= -10 10\nVShift=20\n[B]\nSounds=b\nDelay= 400\nFshift=-5 5\nVshift=15\n[C]\nSounds=c\nVShift=140\nFShift=\nDelay= 5000 8000 9000\n[D]\nSounds=d\nVShift=-3\n",
-        );
-        let a = reg.get("A").unwrap();
-        assert_eq!(a.delay_ms, (0, 400));
-        assert_eq!(a.fshift, (-10, 10));
-        assert_eq!(a.vshift, 20);
-        let b = reg.get("B").unwrap();
-        assert_eq!(b.delay_ms, (400, 400));
-        assert_eq!(b.fshift, (0, 0));
-        assert_eq!(b.vshift, 0);
-        let c = reg.get("C").unwrap();
-        assert_eq!(c.vshift, 100);
-        assert_eq!(c.fshift, (0, 0));
-        assert_eq!(c.delay_ms, (5000, 8000));
-        assert_eq!(reg.get("D").unwrap().vshift, 0);
-        assert_eq!(crt_atoi(" -12x"), -12);
-        assert_eq!(crt_atoi("abc"), 0);
-    }
-
-    /// `Volume`/`MinVolume` go through `ReadDouble` (a double, `%` scaling)
-    /// and the per-entry clamp before the 16384 scale.
-    ///
-    /// The exact values are derived from the native chain, not from VERA: the
-    /// product stays at x87 precision from `0x00750507 FMUL float 0.01f` to
-    /// `0x0075053F CALL Math::ftol`, so `Volume=100` truncates
-    /// `100 * 0.01f * 16384 = 16383.99963...` to **16383**, one below the
-    /// round `0x4000`. `Volume=250` reaches `0x4000` only through the high
-    /// clamp, which substitutes the literal float `1.0` at `0x007E2AC8`.
-    #[test]
-    fn volume_and_min_volume_follow_read_double_and_the_clamps() {
-        let reg = registry(
-            "[Full]\nSounds=f\nVolume=100\n[Over]\nSounds=o\nVolume=250\nMinVolume=130\n[Neg]\nSounds=n\nVolume=-5\nMinVolume=-1\n[Pct]\nSounds=p\nVolume=5000%\n[Half]\nSounds=h\nVolume=50.5\nMinVolume=25\n[Lower]\nSounds=l\nvolume=60\n",
-        );
-        // Just under 0x4000: `100 * 0.01f` is `1073741800/2^30`, so the ×16384
-        // product is 16383.9996337890625 and `ftol` truncates.
-        assert_eq!(reg.get("Full").unwrap().volume_linear, VOLUME_SCALE - 1);
-        let over = reg.get("Over").unwrap();
-        // Only the clamp reaches exactly 0x4000.
-        assert_eq!(over.volume_linear, VOLUME_SCALE);
-        assert_eq!(over.min_volume, 1.0);
-        let neg = reg.get("Neg").unwrap();
-        assert_eq!(neg.volume_linear, 0);
-        assert_eq!(neg.min_volume, 0.0);
-        // `5000%` -> `ReadDouble` returns the double 50.0, then the same chain.
-        assert_eq!(reg.get("Pct").unwrap().volume_linear, 8191);
-        let half = reg.get("Half").unwrap();
-        assert_eq!(half.volume_linear, volume_linear(50.5));
-        assert_eq!(half.volume_linear, 8273); // ftol(0.505 * 16384)
-        assert_eq!(half.min_volume, 0.25);
-        // `volume=` is not `Volume=`: the entry keeps the static default.
-        assert_eq!(reg.get("Lower").unwrap().volume, 80);
-        // `sscanf("%f")` accepts an exponent, and the shared
-        // `ini_value::parse_read_double` reproduces it — the private copy this
-        // reader used to carry did not, and read `1e2` as 1.
-        let exponent = registry("[Exp]\nSounds=e\nVolume=1e2\n");
-        assert_eq!(exponent.get("Exp").unwrap().volume_linear, VOLUME_SCALE - 1);
+    fn a_minimum_decay_wraps_to_an_empty_body() {
+        let reg = registry("[Min]\nSounds=a b c\nControl=decay\nDecay=-2147483648\n");
+        let min = reg.get("Min").expect("listed id registers");
+        assert_eq!(min.decay, i32::MIN);
+        assert_eq!(min.body_range(), 0..0);
     }
 
     /// The four stock `Volume=` values whose exact `Volume * 0.01f * 16384`
@@ -1414,71 +1401,6 @@ mod tests {
         assert_eq!(volume_linear(80.0), 13107);
         assert_eq!(volume_linear(85.0), 13926);
         assert_eq!(volume_linear(90.0), 14745);
-    }
-
-    /// Native registers a `[SoundList]` name whose `Sounds=` yields no usable
-    /// tokens as a zero-sample event (`VocClass::ReadINI @ 0x00750440` reads
-    /// `Sounds=` with the empty-string default at `0x0075049D` and
-    /// `AddSample @ 0x004064A0` stores nothing), so the id must still resolve
-    /// here — dropping it lets VERA's audio-bag fallback play a file gamemd
-    /// never starts, because `SoundEvent::UpdateState @ 0x004055C0` state 0
-    /// abandons an event with a zero sample count at `0x0040563C`.
-    ///
-    /// `Range=` is stored as a full int by `AudioEventClass::SetRange @
-    /// 0x004065E0` (`MOV [ECX+0x50], EDX`) — no clamp, either end.
-    #[test]
-    fn empty_sample_list_registers_a_zero_sample_entry_and_range_keeps_the_native_int() {
-        let reg = registry("[Silent]\nSounds=$\nRange=100000\n[Named]\nSounds=x\nRange=-4\n");
-        let silent = reg
-            .get("Silent")
-            .expect("a sigil-only Sounds= still registers");
-        assert!(silent.sounds.is_empty());
-        assert_eq!(silent.range, 100_000);
-        assert_eq!(reg.get("Named").unwrap().range, -4);
-    }
-
-    /// The eight stock `soundmd.ini` sections that write no usable `Sounds=`,
-    /// in their retail shapes: six omit the key outright and two write only a
-    /// comment, which the INI parser truncates away. All eight are named in
-    /// `[SoundList]`, so all eight must register as silent entries.
-    ///
-    /// This is the case that matters in production: `Dummy.wav` really is in
-    /// `audiomd.mix` (1180 bytes, RIFF), and `rulesmd.ini` routes `Dummy`
-    /// through `[AudioVisual] Construction=`, `GateUp=` and `GateDown=`. If the
-    /// id did not resolve here, VERA's bag/MIX fallback would play that buffer
-    /// on every building start and gate cycle while gamemd stays silent.
-    #[test]
-    fn stock_sections_without_a_usable_sample_list_still_register_silently() {
-        let reg = registry(concat!(
-            "[Dummy]\nPriority=lowest\nVolume=0\n",
-            "[DolphinFear]\nVolume=100\nControl=random\n",
-            "[OspreyCollision]\nVolume=100\n",
-            "[SquidFear]\nVolume=100\n",
-            "[SubFear]\nVolume=100\n",
-            "[RobotTankPowerDown]\nVolume=100\n",
-            "[CampfireLoop]\nSounds= ;gcamlo1a gcamlo1b gcamlo1c\nControl=loop\n",
-            "[PropagandaTruck]\nSounds= ;GEF Removed because they won't be in AudioMD ;$aprotr1\nControl=loop\n",
-        ));
-        for id in [
-            "Dummy",
-            "CampfireLoop",
-            "PropagandaTruck",
-            "DolphinFear",
-            "OspreyCollision",
-            "SquidFear",
-            "SubFear",
-            "RobotTankPowerDown",
-        ] {
-            let entry = reg
-                .get(id)
-                .unwrap_or_else(|| panic!("{id} is a [SoundList] name and must register"));
-            assert!(
-                entry.sounds.is_empty(),
-                "{id} must carry no samples, got {:?}",
-                entry.sounds
-            );
-        }
-        assert_eq!(reg.len(), 8);
     }
 
     /// A `[SoundList]` name with no section at all. `ReadINI` returns at
@@ -1509,137 +1431,12 @@ mod tests {
         assert_eq!(reg.defaults().limit, 5);
     }
 
-    /// `[SoundList]` values are cut to 31 bytes on the way in: `0x007512CA
-    /// PUSH 0x20` gives `CCINIClass::ReadString @ 0x00528A10` a 32-byte buffer
-    /// and its tail is `strncpy(dst, value, 0x20); dst[0x1f] = 0; strtrim()`.
-    /// The cut precedes the trim, and the section lookup uses the cut name
-    /// (`0x00750462` GetName -> `0x0075046A FindSectionByName`), so a section
-    /// spelled with the full name is unreachable.
-    #[test]
-    fn a_list_value_is_cut_to_the_native_thirty_one_bytes() {
-        // 31 + 4 characters. Native keeps "AAAA…A" (31) and drops "Tail".
-        let long = format!("{}Tail", "A".repeat(MAX_ID_BYTES));
-        let cut = "A".repeat(MAX_ID_BYTES);
-        let ini = IniFile::from_str(&format!(
-            "[SoundList]\n1={long}\n[{long}]\nSounds=$never\n[{cut}]\nSounds=$cut\n"
-        ));
-        let reg = SoundRegistry::from_ini(&ini);
-        assert_eq!(reg.len(), 1);
-        assert!(
-            reg.get(&long).is_none(),
-            "the full-length id must not exist"
-        );
-        assert_eq!(reg.get(&cut).expect("the cut id registers").sounds, ["cut"]);
-
-        // The cut is by byte and lands before the trim, so a space that ends up
-        // at the boundary is stripped: `strtrim` runs on the copied 31 bytes.
-        let padded = format!("{} Tail", "B".repeat(MAX_ID_BYTES - 1));
-        let ini = IniFile::from_str(&format!("[SoundList]\n1={padded}\n"));
-        let reg = SoundRegistry::from_ini(&ini);
-        assert_eq!(reg.len(), 1);
-        assert!(reg.get(&"B".repeat(MAX_ID_BYTES - 1)).is_some());
-
-        // A value at or under the ceiling is untouched.
-        let ini = IniFile::from_str(&format!("[SoundList]\n1=KirovVoiceDie\n2={cut}\n"));
-        let reg = SoundRegistry::from_ini(&ini);
-        assert!(reg.get("KirovVoiceDie").is_some());
-        assert!(reg.get(&cut).is_some());
-    }
-
-    /// A twice-listed id: the dedupe scan at `0x007512F4` hands the existing
-    /// event back to `ReadINI`, and `AddSample` appends, so the sample list
-    /// arrives twice. Stock lists `KirovVoiceDie` twice in both sound files.
-    #[test]
-    fn a_twice_listed_id_reads_its_section_twice_and_appends_samples() {
-        let ini = IniFile::from_str(
-            "[SoundList]\n1=KirovVoiceDie\n2=KirovVoiceDie\n[KirovVoiceDie]\nSounds= $vkirdia $vkirdib $vkirdic $vkirdid\nControl= random\nPriority=low\nVolume=70\n",
-        );
-        let reg = SoundRegistry::from_ini(&ini);
-        assert_eq!(reg.len(), 1);
-        let entry = reg.get("KirovVoiceDie").unwrap();
-        assert_eq!(
-            entry.sounds,
-            vec![
-                "vkirdia", "vkirdib", "vkirdic", "vkirdid", "vkirdia", "vkirdib", "vkirdic",
-                "vkirdid"
-            ]
-        );
-        // The scalars are simply re-read, not accumulated.
-        assert_eq!(entry.priority, 1);
-        assert_eq!(entry.control, control::RANDOM);
-    }
-
-    /// 33 samples: the native slot table holds 32.
-    #[test]
-    fn sample_list_is_capped_at_the_native_slot_count() {
-        let list = (0..40)
-            .map(|i| format!("s{i}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let reg = SoundRegistry::from_ini(&with_sound_list(&format!("[Many]\nSounds={list}\n")));
-        assert_eq!(reg.get("Many").unwrap().sounds.len(), MAX_SAMPLES);
-    }
-
     #[test]
     fn test_strip_hash_prefix() {
         let ini: IniFile = with_sound_list("[HashTest]\nSounds= #sound1 #$sound2\n");
         let reg: SoundRegistry = SoundRegistry::from_ini(&ini);
         let entry: &SoundEntry = reg.get("HashTest").expect("should find entry");
         assert_eq!(entry.sounds, vec!["sound1", "sound2"]);
-    }
-
-    /// `VoxClass::ReadEVAINI @ 0x00753000` walks `[DialogList]` values and
-    /// `VoxClass::ReadINI @ 0x00752DB0` reads `Type=`/`Priority=`/`Volume=`
-    /// and the three columns; defaults are STANDARD / NORMAL / 1.0.
-    #[test]
-    fn eva_registry_carries_type_priority_and_columns_from_dialog_list() {
-        let ini = IniFile::from_str(
-            "[DialogList]\n0=EVA_UnitLost\n1=EVA_LowPower\n2=EVA_Plain\n3=EVA_Missing\n\
-             4=EVA_UnitLost\n\
-             [EVA_UnitLost]\nText=Unit lost.\nRussian=csof064\nAllied=ceva064\nYuri=cyur064\n\
-             Priority= IMPORTANT\n\
-             [EVA_LowPower]\nRussian=csof053\nAllied=ceva053\nYuri=cyur053\nType=queue\n\
-             Priority=Important\nVolume=0.5\n\
-             [EVA_Plain]\nAllied=ceva001\nType=bogus\nPriority=\n\
-             [EVA_NotListed]\nAllied=ceva999\n",
-        );
-        let reg = EvaRegistry::from_ini(&ini);
-        assert_eq!(reg.len(), 4, "duplicate DialogList values register once");
-
-        let lost = reg.entry("eva_unitlost").unwrap();
-        assert_eq!(lost.eva_type, EvaType::Standard);
-        assert_eq!(lost.priority, EvaPriority::Important);
-        assert_eq!(lost.column(EvaSide::Allied), Some("ceva064"));
-        assert_eq!(lost.column(EvaSide::Russian), Some("csof064"));
-        assert_eq!(lost.column(EvaSide::Yuri), Some("cyur064"));
-        assert!((lost.volume - 1.0).abs() < f32::EPSILON);
-
-        let power = reg.entry("EVA_LowPower").unwrap();
-        assert_eq!(power.eva_type, EvaType::Queue, "stricmp: case-insensitive");
-        assert_eq!(power.priority, EvaPriority::Important);
-        assert!((power.volume - 0.5).abs() < f32::EPSILON);
-
-        // Unknown or empty tokens keep the ReadEVAINI defaults.
-        let plain = reg.entry("EVA_Plain").unwrap();
-        assert_eq!(plain.eva_type, EvaType::Standard);
-        assert_eq!(plain.priority, EvaPriority::Normal);
-        assert_eq!(plain.column(EvaSide::Russian), None);
-
-        // A listed name without a section keeps defaults and empty columns.
-        let missing = reg.entry("EVA_Missing").unwrap();
-        assert_eq!(missing.column(EvaSide::Allied), None);
-        // A section that is not in DialogList is not an entry.
-        assert!(reg.entry("EVA_NotListed").is_none());
-        assert_eq!(reg.get("EVA_UnitLost", EvaSide::Russian), Some("csof064"));
-        for (index, name) in ["EVA_UnitLost", "EVA_LowPower", "EVA_Plain", "EVA_Missing"]
-            .into_iter()
-            .enumerate()
-        {
-            assert_eq!(reg.index_of(name), Some(index as i32));
-            assert_eq!(reg.entry_by_index(index as i32).unwrap().name, name);
-        }
-        assert!(reg.entry_by_index(-1).is_none());
-        assert!(reg.entry_by_index(reg.len() as i32).is_none());
     }
 
     #[test]

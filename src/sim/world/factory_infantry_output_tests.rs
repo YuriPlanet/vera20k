@@ -27,10 +27,20 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::ground_pose;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::production::ProductionCategory;
 use crate::sim::radio::{self, TransmitRecord};
+use crate::sim::world::command_schedule::issue_local_command;
+use crate::sim::world::command_schedule::pending_command_snapshot;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::move_cell_input::cell_click_destination;
+use crate::sim::world::object_entry::foot_can_enter;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 const TICK_MS: u32 = 67;
@@ -151,7 +161,6 @@ fn ground_command_fixture(
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &retail.fixed_art)
             .expect("original non-Deployer component prior parses");
         rules.install_art_data(retail.rules.art().clone());
-        rules.replace_animation_sequences_for_test(retail.rules.animation_sequences().clone());
         rules
     } else {
         retail.rules
@@ -192,8 +201,8 @@ fn ground_command_fixture(
     let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let terrain_rules = TerrainRules::from_ini(&retail.processed_rules);
     let mut sim = Simulation::with_seed(2);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     install_ground(
         &mut sim,
         &rules,
@@ -245,12 +254,7 @@ fn ground_command_fixture(
         .expect("observed retail actor enters the supplied original clear ground");
     // Retain the observed subcell Location without leaving a competing raw
     // occupation projection. These setup calls are outside the comparison.
-    assert!(sim.foot_mark_remove(
-        id,
-        &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_remove_for_test(id, &rules, Some(&registry)));
     ground_pose::foot_set_location(
         &mut sim.substrate.entities,
         id,
@@ -258,11 +262,25 @@ fn ground_command_fixture(
         &rules,
         &sim.interner,
     );
-    assert!(sim.foot_mark_put(
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &sim.map.structure_navigation_cells,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         id,
         &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default()
+        Some(&registry)
     ));
     if unit && state["target"] != 0 {
         // Recreate the observed admitted GAPOWR TarCom prior. The owner label
@@ -317,8 +335,7 @@ fn ground_command_fixture(
             id,
             Some(TargetKind::Entity(target)),
             &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     }
@@ -383,6 +400,7 @@ fn ground_command_fixture(
             state["deploy_bytes"][2] != 0,
         );
         actor
+            .seldom
             .setter_force_reassign
             .set_for_test(state["force_reassign"] != 0);
         assert_eq!(
@@ -554,7 +572,7 @@ fn ground_command_fixture(
         assert_eq!(target_actor.lifecycle.cell_marked(), ambient["marked"] != 0);
         assert_eq!(target_actor.on_bridge(), ambient["on_bridge"] != 0);
         assert_eq!(
-            target_actor.in_logic_vector.is_member(),
+            target_actor.seldom.in_logic_vector.is_member(),
             ambient["logic_registered"] != 0
         );
         assert_eq!(
@@ -629,14 +647,14 @@ fn ground_command_fixture(
             .expect("observed original retained navigation inputs parse");
         zones
             .finish_native_load(
-                sim.path_grid.as_deref().unwrap(),
-                sim.resolved_terrain.as_ref().unwrap(),
+                sim.map.path_grid.as_deref().unwrap(),
+                sim.map.resolved_terrain.as_ref().unwrap(),
                 &[],
-                sim.playfield_bounds,
+                *sim.playfield_bounds,
             )
             .expect("the existing load owner binds the supplied flat map");
-        sim.zone_grid = Some(zones);
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        *sim.map.zone_grid = Some(zones.into());
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         for cell in map["cells"].as_array().unwrap() {
             let (rx, ry) = fixture_cell(&cell["xy"]);
             let actual = terrain.cell(rx, ry).unwrap();
@@ -664,11 +682,11 @@ fn ground_command_fixture(
             }
         }
     }
-    sim.main_rng =
-        SimRng::from_native_state_hex_for_test(ground_command_rng_hex(row, state, "main")).into();
-    sim.mapgen_rng =
+    *sim.main_rng =
+        SimRng::from_native_state_hex_for_test(ground_command_rng_hex(row, state, "main"));
+    *sim.mapgen_rng =
         SimRng::from_native_state_hex_for_test(ground_command_rng_hex(row, state, "mapgen"));
-    sim.scenario_rng =
+    *sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(ground_command_rng_hex(row, state, "scenario"));
     Some((sim, rules, registry, id))
 }
@@ -706,7 +724,7 @@ fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &
             "{context}: Unit deploy bytes"
         );
         assert_eq!(
-            actor.setter_force_reassign.is_raised(),
+            actor.seldom.setter_force_reassign.is_raised(),
             state["force_reassign"] != 0,
             "{context}: force reassign"
         );
@@ -935,28 +953,6 @@ fn assert_ground_command_fields(sim: &Simulation, id: u64, row: &Value, state: &
     }
 }
 
-/// Real original input -> MegaMission -> class51AA40 returns, joined twice in
-/// Rust without an intervening AI visit. The later-frame control advances
-/// only the recorded frame, not whole AI. The Shift producer/codec choice is
-/// separately checked by the app input test; decoded Cell commands here have
-/// native ordinary (flag1) semantics regardless of the physical modifier.
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn initialized_gi_reissues_match_original_command_returns() {
-    check_initialized_ground_reissues(
-        &[
-            "plain_A_B",
-            "shift_A_B",
-            "other12_A_B",
-            "plain_A_A",
-            "plain_A_later_B",
-            "attack_same_A",
-            "prone_A_A",
-        ],
-        simulation_ground_command,
-    );
-}
-
 /// The upper-layer boundary tests supply their real producer/codec here;
 /// this fixture retains all simulation setup and native field comparisons.
 pub(crate) type GroundCommandProducer = fn(
@@ -967,29 +963,6 @@ pub(crate) type GroundCommandProducer = fn(
     (u16, u16),
     bool,
 ) -> CommandEnvelope;
-
-fn simulation_ground_command(
-    sim: &Simulation,
-    rules: &RuleSet,
-    owner: crate::sim::intern::InternedId,
-    id: u64,
-    clicked: (u16, u16),
-    shift: bool,
-) -> CommandEnvelope {
-    let cell = sim
-        .cell_click_destination(owner, id, clicked, shift, rules, None)
-        .unwrap()
-        .unwrap();
-    CommandEnvelope::new(
-        owner,
-        sim.session.tick(),
-        Command::Move {
-            entity_id: id,
-            target_rx: cell.0,
-            target_ry: cell.1,
-        },
-    )
-}
 
 /// Actual Unit query2/Shift on allocated Cell4,20 fails Map578460's
 /// height-aware LocalSize gate. Original Foot4DE1D0/FNPC56DC20 chooses4,19
@@ -1072,15 +1045,7 @@ pub fn check_initialized_ground_reissues(names: &[&str], produce: GroundCommandP
                     .find(|boundary| boundary["label"] == "actual_GI_DoAction_Down")
                     .unwrap();
                 assert_eq!(down["args"], json!([5, 1, 0]));
-                let _ = sim
-                    .infantry_do_action(
-                        id,
-                        5,
-                        true,
-                        &rules,
-                        crate::sim::world::FrameEffects::default(),
-                    )
-                    .unwrap();
+                let _ = sim.infantry_do_action(id, 5, true, &rules).unwrap();
                 assert_ground_command_fields(&sim, id, row, &down["after"]);
             }
             sim.session.set_binary_frame_for_test(
@@ -1108,13 +1073,17 @@ pub fn check_initialized_ground_reissues(names: &[&str], produce: GroundCommandP
             assert_eq!(entity_id, id);
             let expected = ground_command_nav_target(&dispatch["after"]).unwrap();
             assert_eq!(NavTargetRef::cell(target_rx, target_ry), expected);
-            assert!(sim.apply_command_with_overlays(
-                "Americans",
-                &decoded.payload,
-                &rules,
-                Some(&registry),
-                crate::sim::world::FrameEffects::default()
-            ));
+            assert!(
+                (sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &decoded.payload,
+                    &rules,
+                    Some(&registry),
+                    &mut crate::sim::world::FrameEffects::default()
+                ))
+                .is_ok()
+            );
             assert_ground_command_fields(&sim, id, row, &dispatch["after"]);
         }
     }
@@ -1149,13 +1118,17 @@ pub fn check_initialized_unit_paid_reissues(produce: GroundCommandProducer) {
             return;
         };
         if let Some(stop) = stop {
-            assert!(sim.apply_command_with_overlays(
-                "Americans",
-                &Command::Stop { entity_id: id },
-                &rules,
-                Some(&registry),
-                crate::sim::world::FrameEffects::default()
-            ));
+            assert!(
+                (sim.apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &Command::Stop { entity_id: id },
+                    &rules,
+                    Some(&registry),
+                    &mut crate::sim::world::FrameEffects::default()
+                ))
+                .is_ok()
+            );
             assert_ground_command_fields(&sim, id, row, &stop["after"]);
         }
         let input = row["inputs"].as_array().unwrap().last().unwrap();
@@ -1169,13 +1142,17 @@ pub fn check_initialized_unit_paid_reissues(produce: GroundCommandProducer) {
             false,
         );
         assert!(matches!(decoded.payload, Command::Move { .. }));
-        assert!(sim.apply_command_with_overlays(
-            "Americans",
-            &decoded.payload,
-            &rules,
-            Some(&registry),
-            crate::sim::world::FrameEffects::default()
-        ));
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &decoded.payload,
+                &rules,
+                Some(&registry),
+                &mut crate::sim::world::FrameEffects::default()
+            ))
+            .is_ok()
+        );
         let dispatch = boundaries
             .iter()
             .rfind(|boundary| boundary["label"] == "actual_local_OutList_DoList_dispatch")
@@ -1216,7 +1193,8 @@ fn initialized_unit_delayed_move_reaches_original_class_refusal() {
         panic!("original emitted Move destination is a Cell");
     };
     assert!(
-        sim.apply_command_with_overlays(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
             "Americans",
             &Command::Move {
                 entity_id: id,
@@ -1225,8 +1203,9 @@ fn initialized_unit_delayed_move_reaches_original_class_refusal() {
             },
             &rules,
             Some(&registry),
-            crate::sim::world::FrameEffects::default()
-        ),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok(),
         "the void class refusal is still an executed Move"
     );
     assert_ground_command_fields(&sim, id, row, &dispatch["after"]);
@@ -1258,98 +1237,36 @@ fn initialized_gi_move_clears_original_archive_before_destination() {
     );
     let owner = sim.interner.get("Americans").unwrap();
     let input = row["inputs"].as_array().unwrap().last().unwrap();
-    let resolved = sim
-        .cell_click_destination(
-            owner,
-            id,
-            fixture_cell(&input["clicked"]),
-            ground_command_shift(input),
-            &rules,
-            Some(&registry),
-        )
-        .unwrap()
-        .unwrap();
-    assert!(sim.apply_command_with_overlays(
-        "Americans",
-        &Command::Move {
-            entity_id: id,
-            target_rx: resolved.0,
-            target_ry: resolved.1,
-        },
+    let resolved = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        id,
+        fixture_cell(&input["clicked"]),
+        ground_command_shift(input),
         &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default()
-    ));
-    assert_ground_command_fields(&sim, id, row, &row["final"]);
-}
-
-/// The preceding whole original51BAB0 visit owns the actual paid head and
-/// RNG advances. Import that boundary for paid-head controls; the separate
-/// prone control executes the existing DoAction owner against original Down5.
-/// The raw-word contrast imports an explicit component prior. Stop is the
-/// class51DAF0 method boundary, not keyboard/event Stop ingress.
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn initialized_gi_retained_priors_and_stop_reissues_match_original_returns() {
-    let corpus = ground_command_corpus();
-    for name in [
-        "paid_head_B",
-        "paid_head_Stop_B",
-        "prone_B",
-        "current_cell_raw20_B",
-    ] {
-        let row = ground_command_history(&corpus, name);
-        let boundaries = row["boundaries"].as_array().unwrap();
-        let prior = if name == "prone_B" {
-            &row["initial"]
-        } else if name == "current_cell_raw20_B" {
-            &boundaries
-                .iter()
-                .rfind(|boundary| boundary["label"] == "actual_GI_CellClick")
-                .unwrap()["before"]
-        } else {
-            &boundaries
-                .iter()
-                .find(|boundary| boundary["label"] == "whole_original_GI_AI_1")
-                .unwrap()["after"]
-        };
-        let Some((mut sim, rules, registry, id)) = ground_command_fixture(row, prior) else {
-            return;
-        };
-        if name == "prone_B" {
-            let down = boundaries
-                .iter()
-                .find(|boundary| boundary["label"] == "actual_GI_DoAction_Down")
-                .unwrap();
-            assert_eq!(down["args"], json!([5, 1, 0]));
-            let _ = sim
-                .infantry_do_action(
-                    id,
-                    5,
-                    true,
-                    &rules,
-                    crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
-            assert_ground_command_fields(&sim, id, row, &down["after"]);
-        }
-        if name == "paid_head_Stop_B" {
-            replay_original_stop(&mut sim, &rules, &registry, id, row);
-        }
-        let input = row["inputs"].as_array().unwrap().last().unwrap();
-        let owner = sim.interner.get("Americans").unwrap();
-        let resolved = sim
-            .cell_click_destination(
-                owner,
-                id,
-                fixture_cell(&input["clicked"]),
-                ground_command_shift(input),
-                &rules,
-                Some(&registry),
-            )
-            .unwrap()
-            .unwrap();
-        assert!(sim.apply_command_with_overlays(
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
             "Americans",
             &Command::Move {
                 entity_id: id,
@@ -1358,36 +1275,11 @@ fn initialized_gi_retained_priors_and_stop_reissues_match_original_returns() {
             },
             &rules,
             Some(&registry),
-            crate::sim::world::FrameEffects::default()
-        ));
-        assert_ground_command_fields(&sim, id, row, &row["final"]);
-    }
-}
-
-/// The recorded `actual_GI_Stop` on a fixture built from the state before it,
-/// checked against the state after it. Its paid-head result (head set, no
-/// destination, still moving) exists only after a Stop.
-fn replay_original_stop(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    registry: &OverlayTypeRegistry,
-    id: u64,
-    row: &Value,
-) {
-    let stop = row["boundaries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|boundary| boundary["label"] == "actual_GI_Stop")
-        .unwrap();
-    sim.infantry_stop_driver(
-        id,
-        rules,
-        Some(registry),
-        crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-    assert_ground_command_fields(sim, id, row, &stop["after"]);
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
+    assert_ground_command_fields(&sim, id, row, &row["final"]);
 }
 
 /// Actual4D3CC7/4D3DF9 redirects from the initialized original GI. Compare
@@ -1408,7 +1300,7 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
             .unwrap();
         assert_eq!(class["args"][1], 1);
         assert_eq!(class["true_ret8_bytes"], "c20800");
-        let Some((mut sim, rules, registry, id)) = ground_command_fixture(row, &class["before"])
+        let Some((mut sim, rules, _registry, id)) = ground_command_fixture(row, &class["before"])
         else {
             return;
         };
@@ -1418,13 +1310,34 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
             .unwrap();
         let xy = fixture_cell(&target["cell"]["xy"]);
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .native_cell_identity((xy.0.try_into().unwrap(), xy.1.try_into().unwrap()));
-        let answer = sim
-            .foot_can_enter(id, cell, InfantryEntryArgs::REPAIR, &rules, Some(&registry))
-            .unwrap();
+        let answer = foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            id,
+            cell,
+            InfantryEntryArgs::REPAIR,
+            &rules,
+        )
+        .unwrap();
         let native_entry = calls
             .iter()
             .find(|call| call["kind"] == "GI_CanEnter")
@@ -1439,8 +1352,6 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
                 crate::sim::components::DriveCoord::cell(xy.0, xy.1, 0),
                 answer,
                 &rules,
-                Some(&registry),
-                crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let native_near = calls
@@ -1456,165 +1367,11 @@ fn initialized_gi_findpath_redirects_match_original_class_returns() {
     }
 }
 
-/// Every recorded original What_Action on the clicked Cell (GI `0x0051F800`,
-/// MTNK `0x007404B0`, each through Foot `0x004DDDE0` and Techno `0x00700600`)
-/// gives the same action through [`Simulation::cell_move_action`] from the
-/// state saved before the query: plain, Shift and Alt clicks, a Cell outside
-/// the playfield, a foreign House, Berserk, the Unit deployment bytes and
-/// Doing27 for a Deployer and a non-Deployer.
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn initialized_cell_what_action_matches_every_original_query() {
-    let corpus = ground_command_corpus();
-    let mut compared = 0;
-    for row in corpus["gi_reissue"].as_array().unwrap() {
-        let name = row["name"].as_str().unwrap();
-        let inputs = row["inputs"].as_array().unwrap();
-        let boundaries = row["boundaries"].as_array().unwrap();
-        let queries: Vec<_> = boundaries
-            .iter()
-            .enumerate()
-            .filter(|(_, boundary)| {
-                boundary["label"] == "actual_GI_WhatAction"
-                    || boundary["label"] == "actual_Unit_WhatAction"
-            })
-            .collect();
-        assert_eq!(queries.len(), inputs.len(), "{name}");
-        for ((position, boundary), input) in queries.into_iter().zip(inputs) {
-            //A query after the recorded Stop starts from the Stop's own replay.
-            let stopped = boundaries[..position]
-                .iter()
-                .any(|boundary| boundary["label"] == "actual_GI_Stop");
-            let prior = if stopped {
-                &boundaries
-                    .iter()
-                    .find(|boundary| boundary["label"] == "whole_original_GI_AI_1")
-                    .unwrap()["after"]
-            } else {
-                &boundary["before"]
-            };
-            let Some((mut sim, rules, registry, id)) = ground_command_fixture(row, prior) else {
-                return;
-            };
-            if stopped {
-                replay_original_stop(&mut sim, &rules, &registry, id, row);
-            }
-            let owner = sim.interner.get("Americans").unwrap();
-            let action = sim
-                .cell_move_action(
-                    owner,
-                    id,
-                    fixture_cell(&input["clicked"]),
-                    crate::sim::world::CellActionQuery {
-                        mouse_over: false,
-                        shift: ground_command_shift(input),
-                    },
-                    &rules,
-                    Some(&registry),
-                )
-                .unwrap();
-            assert_eq!(
-                json!(action.native()),
-                input["queried_action"],
-                "{name}: {input}"
-            );
-            compared += 1;
-        }
-    }
-    assert_eq!(compared, 54);
-}
-
-/// Original input emits no Move for the recorded local-house, Berserk and
-/// Deployer/Doing contexts. Action0 can return CellClick AL1 without issuing
-/// an order; the latter's query2 has a different refusal path.51AA40 owns its
-/// separate later human-class guard. Unit query7404B0 and click738910 have
-/// their own pre-Event guards: explicit native byte priors exercise them
-/// without claiming that MTNK's retail type can itself produce deployment
-/// transitions.
-#[test]
-#[ignore = "slow; run when changing what it covers"]
-fn initialized_gi_and_unit_cell_input_no_order_contexts_match_original_state() {
-    check_initialized_no_order_contexts(&[
-        "human_Doing27_B",
-        "human_Doing27_shift_B",
-        "mode5_current_mismatch_B",
-        "mode5_current_nonhuman_Doing27_input_class_B",
-        "berserk_B",
-        "unit_owner_mismatch_B",
-        "unit_berserk_B",
-        "unit_deployed_B",
-        "unit_deploying_B",
-        "unit_undeploying_B",
-    ]);
-}
-
-fn check_initialized_no_order_contexts(names: &[&str]) {
-    let corpus = ground_command_corpus();
-    for &name in names {
-        let row = ground_command_history(&corpus, name);
-        let unit = row["initial"].get("drive").is_some();
-        let click = row["boundaries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|boundary| {
-                boundary["label"]
-                    == if unit {
-                        "actual_Unit_CellClick"
-                    } else {
-                        "actual_GI_CellClick"
-                    }
-            })
-            .unwrap();
-        let Some((sim, rules, registry, id)) = ground_command_fixture(row, &click["before"]) else {
-            return;
-        };
-        if !unit {
-            assert!(
-                rules.object("E1").unwrap().deployer,
-                "original layered E1 Deployer=yes"
-            );
-        }
-        if name.contains("Doing27") {
-            assert_eq!(row["inputs"][0]["queried_action"], 2);
-        }
-        assert!(
-            !row["ordered_calls"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|call| call["kind"] == "Event_Construct")
-        );
-        // Production order: the click producer keeps only the objects whose
-        // ClickedAction can send (`click_order_receivers`, the Berserk
-        // refusal), then resolves the Cell, which the class What_Action and
-        // ClickedAction refuse.
-        let berserk_refused = sim.click_order_receivers(&[id]).is_empty();
-        assert_eq!(berserk_refused, name.contains("berserk"), "{name}");
-        if !berserk_refused {
-            let input = &row["inputs"][0];
-            let owner = sim.interner.get("Americans").unwrap();
-            assert_eq!(
-                sim.cell_click_destination(
-                    owner,
-                    id,
-                    fixture_cell(&input["clicked"]),
-                    ground_command_shift(input),
-                    &rules,
-                    Some(&registry),
-                ),
-                Ok(None),
-                "{name}: original input emits no Move event"
-            );
-        }
-        assert_ground_command_fields(&sim, id, row, &click["after"]);
-    }
-}
-
 /// Original Type+EC8=0 is a component contrast after retail initialization.
 /// With Doing27, the input query can emit Move while the independent human
 /// destination-class guard refuses. Compare the actual Event/class outcome.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
     let corpus = ground_command_corpus();
     let row = ground_command_history(&corpus, "nonDeployer_Doing27_B");
@@ -1629,28 +1386,48 @@ fn initialized_gi_non_deployer_input_reaches_original_class_refusal() {
     };
     assert!(!rules.object("E1").unwrap().deployer);
     let owner = sim.interner.get("Americans").unwrap();
-    let resolved = sim
-        .cell_click_destination(
-            owner,
-            id,
-            fixture_cell(&row["inputs"][0]["clicked"]),
-            false,
+    let resolved = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        id,
+        fixture_cell(&row["inputs"][0]["clicked"]),
+        false,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::Move {
+                entity_id: id,
+                target_rx: resolved.0,
+                target_ry: resolved.1,
+            },
             &rules,
             Some(&registry),
-        )
-        .unwrap()
-        .unwrap();
-    assert!(sim.apply_command_with_overlays(
-        "Americans",
-        &Command::Move {
-            entity_id: id,
-            target_rx: resolved.0,
-            target_ry: resolved.1,
-        },
-        &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default(),
-    ));
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     assert_ground_command_fields(&sim, id, row, &row["final"]);
 }
 
@@ -1687,7 +1464,7 @@ fn initialized_gi_deploy_class_contexts_match_original_returns() {
                 requested,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert_ground_command_fields(&sim, id, row, &call["after"]);
@@ -1767,23 +1544,44 @@ pub(super) fn install_ground(
     let local = observed_map.map_or([0, 0, 16, 16], |map| {
         std::array::from_fn(|index| map["local_size"][index].as_i64().unwrap() as i32)
     });
-    sim.playfield_bounds = Some(
+    *sim.playfield_bounds = Some(
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
             size.0, local[0], local[1], local[2], local[3],
         ),
     );
-    sim.playfield_size_height = Some(size.1);
+    *sim.playfield_size_height = Some(size.1);
     sim.session.set_map_width_for_test(side);
     sim.session.set_map_height_for_test(side);
-    sim.overlay_grid = Some(OverlayGrid::new(side, side));
-    sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    *sim.map.overlay_grid = Some(OverlayGrid::new(side, side));
+    *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         &terrain,
         true,
         rules.bridge_rules.strength,
         size,
     ));
-    sim.install_resolved_terrain_for_new_map(terrain);
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        terrain,
+    );
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules
+    ));
 }
 
 fn local_state(sim: &Simulation, id: u64) -> Value {
@@ -1798,8 +1596,8 @@ fn local_state(sim: &Simulation, id: u64) -> Value {
         "queued": entity.mission.queued().raw(),
         "nav_is_set": entity.navigation.nav_com().is_some(),
         "archive_is_set": entity.archive_target().is_some(),
-        "tether": entity.tether.partner().is_some(),
-        "contact_count": entity.radio_contacts.len(),
+        "tether": entity.seldom.tether.partner().is_some(),
+        "contact_count": entity.seldom.radio_contacts.len(),
         "doing": entity.mission_leaf.as_infantry().unwrap().doing(),
         "idle_entry_latch": entity.mission_leaf.foot_idle_entry_latch(),
         "paid_head_is_set": walk.step_head().is_some(),
@@ -1865,6 +1663,7 @@ enum OutputRoute {
 /// first, and Exit443C60 copies the new Archive to the retained GI instead of
 /// its previous value.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn two_paid_gi_walk_out_without_a_rally_or_with_one_set_before_place() {
     for route in [
         OutputRoute::NoRally,
@@ -1897,8 +1696,8 @@ fn joined_two_paid_gi(route: OutputRoute) {
     let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let terrain_rules = TerrainRules::from_ini(&retail.processed_rules);
     let mut sim = Simulation::with_seed(2);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     install_ground(&mut sim, &rules, &terrain_rules, None);
     let owner = sim.interner.intern("Americans");
     // Human/currentHouse/difficulty0 and cash10000 are retained native priors.
@@ -1958,7 +1757,17 @@ fn joined_two_paid_gi(route: OutputRoute) {
                 producer_ids: vec![producer],
             },
         );
-        assert!(sim.issue_local_command(command));
+        assert!(issue_local_command(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+            command
+        ));
         sim.advance_tick(&[], Some(&rules), None, Some(&registry), TICK_MS);
         assert_eq!(
             sim.substrate.entities.get(producer).unwrap().rally_cell(),
@@ -2016,19 +1825,17 @@ fn joined_two_paid_gi(route: OutputRoute) {
             ));
         }
         // The ordinary app drains player ingress before advancing each frame.
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         let visits = sim.production.factories().strip_visits_for_test(owner);
-        let effects =
-            crate::sim::world::FrameEffects::default().with_production_strip(&visits, &|_| {});
+        let mut effects = crate::sim::world::FrameEffects::default().with_production_strip(&visits);
         if route == OutputRoute::RallyBetweenCompletionAndPlace {
             let mut output = sim
                 .advance_app_frame(
                     &due,
                     &rules,
-                    Some(&registry),
                     TICK_MS,
                     super::TickLane::Ordinary,
-                    effects,
+                    &mut effects,
                 )
                 .expect("the ordinary app frame completes");
             let admitted = output.take_admitted_commands();
@@ -2083,7 +1890,7 @@ fn joined_two_paid_gi(route: OutputRoute) {
                 TICK_MS,
                 super::TickLane::Ordinary,
                 false,
-                effects,
+                &mut effects,
             )
             .unwrap();
         }
@@ -2124,9 +1931,9 @@ fn joined_two_paid_gi(route: OutputRoute) {
             if view.complete_object().is_some() && progress.completed_frame.is_none() {
                 progress.completed_frame = Some(frame);
                 let entity = sim.substrate.entities.get(held).unwrap();
-                assert!(entity.lifecycle.in_limbo() && !entity.in_logic_vector.is_member());
+                assert!(entity.lifecycle.in_limbo() && !entity.seldom.in_logic_vector.is_member());
                 assert!(
-                    !sim.pending_command_snapshot().iter().any(|command| {
+                    !pending_command_snapshot(&sim.substrate.entities, &sim.session, &sim.houses, &sim.pending_commands, &sim.local_commands).iter().any(|command| {
                         matches!(&command.payload, Command::SynchronizedRecord { record } if crate::sim::command::PlaceRecord::decode(record).is_some())
                     }),
                     "Factory completion retains its change flag until the next Strip prefix"
@@ -2136,13 +1943,15 @@ fn joined_two_paid_gi(route: OutputRoute) {
         for (index, progress) in products.iter_mut().enumerate() {
             let entity = sim.substrate.entities.get(progress.id).unwrap();
             if entity.lifecycle.in_limbo() {
-                assert!(!entity.in_logic_vector.is_member() && !entity.lifecycle.cell_marked());
+                assert!(
+                    !entity.seldom.in_logic_vector.is_member() && !entity.lifecycle.cell_marked()
+                );
                 continue;
             }
             let golden = &native_products[index];
             let state = local_state(&sim, progress.id);
             let context = format!("{route:?} GI[{index}]={} frame={frame}", progress.id);
-            assert!(entity.lifecycle.cell_marked() && entity.in_logic_vector.is_member());
+            assert!(entity.lifecycle.cell_marked() && entity.seldom.in_logic_vector.is_member());
             assert!(sim.substrate.occupancy.contains_entity(
                 entity.position.rx(),
                 entity.position.ry(),
@@ -2162,11 +1971,12 @@ fn joined_two_paid_gi(route: OutputRoute) {
                         .entities
                         .get(producer)
                         .unwrap()
+                        .seldom
                         .radio_contacts
                         .slot(0),
                     Some(progress.id)
                 );
-                assert_eq!(entity.radio_contacts.slot(0), Some(producer));
+                assert_eq!(entity.seldom.radio_contacts.slot(0), Some(producer));
                 if let Some((rx, ry)) = rally_cell {
                     // Exit443C60 copies the producer's Archive at44499C.
                     // Unlimbo Idle consumes it; Exit restores that Nav to
@@ -2231,12 +2041,16 @@ fn joined_two_paid_gi(route: OutputRoute) {
                 );
                 assert!(frame > progress.first_live_frame.unwrap());
                 assert_eq!(json!(&transmissions[start..]), golden["arrival_radio"]);
-                assert!(entity.radio_contacts.is_empty() && entity.tether.partner().is_none());
+                assert!(
+                    entity.seldom.radio_contacts.is_empty()
+                        && entity.seldom.tether.partner().is_none()
+                );
                 assert!(
                     sim.substrate
                         .entities
                         .get(producer)
                         .unwrap()
+                        .seldom
                         .radio_contacts
                         .is_empty()
                 );
@@ -2354,7 +2168,16 @@ fn joined_two_paid_gi(route: OutputRoute) {
         .factories()
         .view(owner, ProductionCategory::Infantry);
     assert!(factory.is_none_or(|view| view.object.is_none() && view.queue.is_empty()));
-    assert!(sim.pending_command_snapshot().is_empty());
+    assert!(
+        pending_command_snapshot(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.pending_commands,
+            &sim.local_commands
+        )
+        .is_empty()
+    );
     assert_eq!(
         json!(sim.houses[&owner].economy().credits()),
         native["final_wallet"]["credits"]

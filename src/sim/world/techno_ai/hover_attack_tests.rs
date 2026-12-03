@@ -3,9 +3,17 @@
 
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
+use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::world::planning::reset_planning_after_player_load;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 fn guard_with_target(sim: &mut Simulation, id: u64, target: u64, mission: MissionType) {
@@ -36,8 +44,8 @@ fn a_landed_rocketeer_holding_a_target_re_anchors_on_guard_and_attack() {
     assert!(rules.object("JUMPJET").unwrap().hover_attack);
     assert!(!rules.object("E1").unwrap().hover_attack);
     let mut sim = Simulation::with_seed(5);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     for (name, side) in [("Americans", 0), ("Russians", 1)] {
         let id = sim.interner.intern(name);
         sim.houses
@@ -52,12 +60,33 @@ fn a_landed_rocketeer_holding_a_target_re_anchors_on_guard_and_attack() {
     for mission in [MissionType::Guard, MissionType::Attack] {
         let rocketeer = spawn(&mut sim, "JUMPJET", "Americans", 10, 12);
         let rifleman = spawn(&mut sim, "E1", "Americans", 10, 16);
-        let expected = sim
-            .techno_nearby_location(rocketeer, Some(rocketeer), &rules)
-            .expect("an open arena has a nearby cell");
+        let expected = techno_nearby_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            rocketeer,
+            Some(rocketeer),
+            &rules,
+        )
+        .expect("an open arena has a nearby cell");
         for id in [rocketeer, rifleman] {
             guard_with_target(&mut sim, id, enemy, mission);
-            crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default());
+            crate::sim::world::dispatch_foot_mission(
+                &mut sim,
+                id,
+                &rules,
+                &mut ObjectAiCtx::default(),
+            )
+            .unwrap();
         }
         let nav_com = |id| sim.substrate.entities.get(id).unwrap().navigation.nav_com();
         assert_eq!(
@@ -79,12 +108,13 @@ fn a_landed_rocketeer_holding_a_target_re_anchors_on_guard_and_attack() {
     assert_ne!(
         crate::sim::movement::air_movement::current_fly_height(
             sim.substrate.entities.get(aloft).unwrap(),
-            sim.resolved_terrain.as_ref(),
+            sim.map.resolved_terrain.as_ref(),
         ),
         0
     );
     guard_with_target(&mut sim, aloft, enemy, MissionType::Guard);
-    crate::sim::world::dispatch_foot_mission(&mut sim, aloft, &rules, ObjectAiCtx::default());
+    crate::sim::world::dispatch_foot_mission(&mut sim, aloft, &rules, &mut ObjectAiCtx::default())
+        .unwrap();
     assert_eq!(
         sim.substrate
             .entities
@@ -121,8 +151,11 @@ fn boxed_landed_unit(
         .terrain_rules
         .semantics_for_land_type(LandType::Rock.as_index())
         .unwrap();
-    assert_eq!(rock.speed_costs.hover, Some(0));
-    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    assert_eq!(
+        rock.speed_costs.hover,
+        Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO)
+    );
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
     for y in 0..96 {
         for x in 0..96 {
             if [(48, 48), (84, 84)].contains(&(x, y)) {
@@ -152,12 +185,24 @@ fn boxed_landed_unit(
             .collect();
         terrain.test_set_native_allocated_cells(&allocated);
     }
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules
+    ));
     sim.session.set_binary_frame_for_test(100);
     (sim, actor)
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn failed_hover_attack_reanchor_keeps_the_original_jumpjet_handoff() {
     let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
         return;
@@ -183,15 +228,48 @@ fn failed_hover_attack_reanchor_keeps_the_original_jumpjet_handoff() {
                 .attack_target
                 .set_for_test(target);
             assert_eq!(
-                sim.techno_nearby_location(actor, Some(actor), &rules),
+                techno_nearby_location(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
+                    actor,
+                    Some(actor),
+                    &rules
+                ),
                 None,
                 "{kind}: actual search must fail, including the occupied centre"
             );
-            sim.scenario_rng = crate::sim::rng::SimRng::new(1);
+            *sim.scenario_rng = crate::sim::rng::SimRng::new(1);
             let rng = sim.scenario_rng.native_state_hex();
             // Compare exactly the native prefix's setter-return boundary,
             // before either mission performs later targeting/cadence work.
-            super::hover_attack_reanchor(&mut sim, &rules, actor, ObjectAiCtx::default());
+            super::hover_attack_reanchor(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                &rules,
+                actor,
+            );
+            sim.apply_call_follow_ups_for_test(&rules);
             let entity = sim.substrate.entities.get(actor).unwrap();
             let runtime = entity
                 .locomotor
@@ -242,7 +320,8 @@ fn failed_reanchor_on_guard_lifts_the_stock_unit_and_survives_save() {
         .unwrap()
         .attack_target
         .set_for_test(Some(TargetKind::Cell(50, 50)));
-    crate::sim::world::dispatch_foot_mission(&mut sim, actor, &rules, ObjectAiCtx::default());
+    crate::sim::world::dispatch_foot_mission(&mut sim, actor, &rules, &mut ObjectAiCtx::default())
+        .unwrap();
     assert_eq!(
         sim.substrate
             .entities
@@ -256,23 +335,56 @@ fn failed_reanchor_on_guard_lifts_the_stock_unit_and_survives_save() {
     let mut restored = GameSnapshot::load_validated(&bytes, 17, 23, "")
         .unwrap()
         .sim;
-    restored.retain_process_state_for_load(SnapshotProcessState::Live(&sim));
-    restored.resolved_terrain = sim.resolved_terrain.clone();
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
+        SnapshotProcessState::Live(&sim),
+    );
+    *restored.map.resolved_terrain = (*sim.map.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
-        sim.resolved_terrain.as_ref().unwrap().clone(),
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
+        sim.map.resolved_terrain.as_ref().unwrap().clone(),
         sim.terrain_speed_config().clone(),
         &rules,
     );
-    assert!(restored.rebuild_dynamic_navigation(&rules));
-    let control_dummy = sim.effective_shared_cell_dummy();
+    assert!(rebuild_dynamic_navigation(
+        restored.playfield_bounds(),
+        &restored.substrate.entities,
+        &restored.interner,
+        &mut restored.map.zone_grid,
+        &mut restored.map.path_grid,
+        &mut restored.map.structure_navigation_cells,
+        restored.map.resolved_terrain.as_ref(),
+        restored.map.bridge_state.as_ref(),
+        restored.map.overlay_grid.as_ref(),
+        &rules
+    ));
+    let control_dummy = effective_shared_cell_dummy(
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+    );
     restored.bind_shared_cell_dummy(control_dummy.fork_query_identity());
     assert!(
-        !restored
-            .effective_shared_cell_dummy()
-            .same_identity(&control_dummy)
+        !effective_shared_cell_dummy(
+            restored.map.resolved_terrain.as_ref(),
+            &restored.map.shared_cell_dummy
+        )
+        .same_identity(&control_dummy)
     );
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    // Player load clears planning tokens (6370B0 / 70BF79).
+    reset_planning_after_player_load(&mut sim.planning);
     for id in sim.substrate.entities.keys_sorted() {
         sim.substrate.restore_move_sound_state_after_load(id);
     }
@@ -288,7 +400,7 @@ fn failed_reanchor_on_guard_lifts_the_stock_unit_and_survives_save() {
     assert!(
         crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.resolved_terrain.as_ref()
+            sim.map.resolved_terrain.as_ref()
         ) > 0,
         "failed relocation still starts the Jumpjet lift"
     );

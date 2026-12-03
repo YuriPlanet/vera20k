@@ -8,6 +8,13 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::assess_power_for_test;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 
 /// NAMISL provides NukeSpecial (`IsPowered=yes`): the issue #1313 fixture.
 fn nuke_rules() -> RuleSet {
@@ -21,7 +28,7 @@ fn nuke_rules() -> RuleSet {
     .unwrap()
 }
 
-fn nuke_scene() -> (Simulation, RuleSet, InternedId, InternedId) {
+fn nuke_scene() -> (Simulation, RuleSet, InternedId, InternedId, u64) {
     let rules = nuke_rules();
     let mut sim = Simulation::with_seed(0);
     let owner = sim.interner.intern("Americans");
@@ -33,13 +40,14 @@ fn nuke_scene() -> (Simulation, RuleSet, InternedId, InternedId) {
         .entry(owner)
         .or_default()
         .insert(type_id, SuperWeaponInstance::new(type_id, owner, 0));
-    sim.spawn_object("NAMISL", "Americans", 10, 10, 0, &rules)
+    let building = sim
+        .spawn_object("NAMISL", "Americans", 10, 10, 0, &rules)
         .unwrap();
     sim.power_states
         .map_mut_for_test()
         .entry(owner)
         .or_default();
-    (sim, rules, owner, type_id)
+    (sim, rules, owner, type_id, building)
 }
 
 fn nuke_view(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> SuperWeaponView {
@@ -51,10 +59,19 @@ fn nuke_view(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> SuperWeapo
 
 #[test]
 fn charged_super_held_by_low_power_stays_charged_but_cannot_fire() {
-    let (mut sim, rules, owner, type_id) = nuke_scene();
+    let (mut sim, rules, owner, type_id, _) = nuke_scene();
 
     // House50B1D0 grant while powered starts the recharge.
-    grant_provided_supers(&mut sim, &rules, owner);
+    grant_provided_supers(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.power_states,
+        &mut sim.super_weapons,
+        &rules,
+        owner,
+    );
     let view = nuke_view(&sim, &rules, owner);
     assert!(!view.is_ready, "the grant starts the recharge");
     assert!(view.is_online);
@@ -63,7 +80,7 @@ fn charged_super_held_by_low_power_stays_charged_but_cannot_fire() {
     // The House Super AI visit completes the charge (RechargeTime=10 is
     // minutes -> 9000 native frames).
     sim.session.set_binary_frame_for_test(9000);
-    tick_house_superweapon_instances(&mut sim, &rules, owner);
+    tick_house_superweapon_instances(&mut sim, &rules, owner, &mut Default::default());
     let view = nuke_view(&sim, &rules, owner);
     assert!(view.is_ready);
     assert!(view.is_online);
@@ -76,7 +93,7 @@ fn charged_super_held_by_low_power_stays_charged_but_cannot_fire() {
         .get_mut(&owner)
         .unwrap()
         .set_is_low_power_for_test(true);
-    update_owned_supers(&mut sim, &rules, owner);
+    update_owned_supers(&mut sim, &rules, owner, &mut Default::default());
     assert!(sim.super_weapons[&owner][&type_id].is_suspended);
     let view = nuke_view(&sim, &rules, owner);
     assert!(view.is_ready, "the hold keeps the charge");
@@ -91,9 +108,41 @@ fn charged_super_held_by_low_power_stays_charged_but_cannot_fire() {
         .get_mut(&owner)
         .unwrap()
         .set_is_low_power_for_test(false);
-    update_owned_supers(&mut sim, &rules, owner);
+    update_owned_supers(&mut sim, &rules, owner, &mut Default::default());
     assert!(!sim.super_weapons[&owner][&type_id].is_suspended);
     assert!(nuke_view(&sim, &rules, owner).can_fire);
+}
+
+#[test]
+fn provider_destructor_recheck_deactivates_only_in_active_game_state() {
+    for (game_state, expected_active) in [(1, false), (0, true)] {
+        let (mut sim, rules, owner, type_id, building) = nuke_scene();
+        grant_provided_supers(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.power_states,
+            &mut sim.super_weapons,
+            &rules,
+            owner,
+        );
+        assert!(sim.super_weapons[&owner][&type_id].is_active);
+
+        sim.uninit_with_rules(building, &rules);
+        sim.process_pending_delete_with(
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+            game_state,
+            false,
+        );
+
+        assert!(!sim.substrate.entities.contains(building));
+        assert_eq!(
+            sim.super_weapons[&owner][&type_id].is_active,
+            expected_active
+        );
+    }
 }
 
 mod layered_enum_history {
@@ -119,7 +168,7 @@ mod layered_enum_history {
 
     fn world(rules: &RuleSet) -> Simulation {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 23);
-        sim.intern_rule_type_ids(rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         sim.session.set_game_mode(ScenarioGameMode::Skirmish);
         sim.session.game_options_mut_for_test().super_weapons = true;
@@ -130,7 +179,15 @@ mod layered_enum_history {
             let house = sim.houses.get_mut(&owner).unwrap();
             house.set_is_human_for_test(true);
             house.set_player_control_for_test(true);
-            construct_house_supers(&mut sim, rules, owner, false);
+            construct_house_supers(
+                &mut sim.interner,
+                &mut sim.native_unique_ids,
+                &mut sim.super_weapons,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+                false,
+            );
         }
         sim.session
             .set_current_house_for_test(sim.interner.get(OWNER));
@@ -184,7 +241,7 @@ mod layered_enum_history {
         let owner = sim.interner.get(OWNER).unwrap();
         let sw_type_id = sim.interner.get(REVEAL).unwrap();
         // Ordinary Building Unlimbo requests the real House grant suffix.
-        sim.recheck_house_tech_tree(owner, &rules);
+        sim.recheck_house_tech_tree(owner, &rules, &mut Default::default());
         assert!(sim.super_weapons[&owner][&sw_type_id].is_active());
         assert!(!sim.super_weapons[&owner][&sw_type_id].is_ready());
         let duration = rules.super_weapon(REVEAL).unwrap().recharge_time_frames;
@@ -198,17 +255,21 @@ mod layered_enum_history {
                 .any(|view| view.type_id == sw_type_id && view.can_fire)
         );
         assert!(!sim.fog.is_cell_revealed(owner, 20, 20));
-        assert!(sim.apply_command_with_overlays(
-            OWNER,
-            &Command::LaunchSuperWeapon {
-                sw_type_id,
-                target_rx: 20,
-                target_ry: 20,
-            },
-            &rules,
-            None,
-            FrameEffects::default(),
-        ));
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                OWNER,
+                &Command::LaunchSuperWeapon {
+                    sw_type_id,
+                    target_rx: 20,
+                    target_ry: 20,
+                },
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            ))
+            .is_ok()
+        );
         assert!(sim.fog.is_cell_revealed(owner, 20, 20));
         assert!(!sim.super_weapons[&owner][&sw_type_id].is_ready());
     }
@@ -237,6 +298,12 @@ mod layered_enum_history {
         );
         let rules = processed_rules(&layers);
         let destination = rules.super_weapon("Destination").unwrap();
+        // Ares LoadFromINIFile (10033370's tail) writes -1 over every pass's
+        // read for a type its ChronoWarp handler takes.
+        if rules.ares() {
+            assert_eq!(destination.pre_dependent, -1);
+            return;
+        }
         assert_eq!(destination.pre_dependent, 3);
         // Fire_SW4FAE6C indexes the registry by this field; it does not
         // search for a type with a matching dispatch kind. Lookup only,
@@ -263,7 +330,7 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
 
     fn world(rules: &RuleSet) -> Simulation {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 31);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         sim.resolve_type_handles(rules);
         sim.session.set_game_mode(ScenarioGameMode::Skirmish);
         sim.session.game_options_mut_for_test().super_weapons = true;
@@ -280,22 +347,34 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
                 .get_mut(&owner)
                 .unwrap()
                 .set_country_for_test(Some(owner));
-            construct_house_supers(&mut sim, rules, owner, false);
+            construct_house_supers(
+                &mut sim.interner,
+                &mut sim.native_unique_ids,
+                &mut sim.super_weapons,
+                sim.session.binary_frame(),
+                rules,
+                owner,
+                false,
+            );
         }
         sim
     }
     fn fire(sim: &mut Simulation, rules: &RuleSet, id: InternedId) {
-        assert!(sim.apply_command_with_overlays(
-            "Americans",
-            &Command::LaunchSuperWeapon {
-                sw_type_id: id,
-                target_rx: 20,
-                target_ry: 20,
-            },
-            rules,
-            None,
-            FrameEffects::default()
-        ));
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &Command::LaunchSuperWeapon {
+                    sw_type_id: id,
+                    target_rx: 20,
+                    target_ry: 20,
+                },
+                rules,
+                None,
+                &mut FrameEffects::default()
+            ))
+            .is_ok()
+        );
     }
 
     let art = IniFile::from_str("[POWER]\nFoundation=1x1\n[PROVIDER]\nFoundation=1x1\n");
@@ -327,10 +406,16 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
         sim.spawn_object("PROVIDER", name, at, 12, 0, &rules)
             .unwrap();
     }
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     for owner in [local, enemy] {
         assert!(!sim.power_states.get(&owner).unwrap().low_power());
-        sim.recheck_house_tech_tree(owner, &rules);
+        sim.recheck_house_tech_tree(owner, &rules, &mut Default::default());
         let instance = &sim.super_weapons[&owner][&id];
         assert!(instance.is_active() && !instance.is_ready() && !instance.is_suspended());
         assert_eq!(
@@ -356,7 +441,7 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
     // SAV import or pre-fix rules-hash compatibility is implied by this fixture.
     sim.session.set_binary_frame_for_test(4550);
     let expected = save_codec::serialize(&sim.super_weapons).unwrap();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let rules_hash = rules.simulation_config_hash();
     let resources = save_codec::serialize(&processed).unwrap();
     let retained: ProcessedRulesLayers = save_codec::deserialize(&resources).unwrap();
@@ -372,7 +457,15 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
     );
     let bytes = GameSnapshot::save_validated(&sim, 0, rules_hash, "unassigned super", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
-    loaded.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.session,
+        &mut loaded.main_rng,
+        &mut loaded.mapgen_rng,
+        &mut loaded.map.resolved_terrain,
+        &mut loaded.map.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     crate::sim::arena_fixture::flat_ground(&mut loaded, &restored_rules);
     loaded.resolve_type_handles(&restored_rules);
     loaded.restore_after_snapshot_load().unwrap();
@@ -380,7 +473,7 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
         save_codec::serialize(&loaded.super_weapons).unwrap(),
         expected
     );
-    let restored_rng = loaded.rng_state();
+    let restored_rng = rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng);
     assert_eq!(restored_rng.main, rng.main);
     assert_eq!(restored_rng.mapgen, rng.mapgen);
     assert_eq!(
@@ -396,21 +489,24 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
     let rules = restored_rules;
     sim.session.set_binary_frame_for_test(5000);
     for owner in [local, enemy] {
-        tick_house_superweapon_instances(&mut sim, &rules, owner);
+        tick_house_superweapon_instances(&mut sim, &rules, owner, &mut Default::default());
     }
     assert!(superweapon_views_for_owner(&sim, &rules, &local)[0].can_fire);
     sim.sound_events.clear_for_test();
     let computer = sim.houses.get_mut(&enemy).unwrap();
     computer.set_enemy_house_for_test(Some(local));
     computer.set_preferred_super_weapon_target((20, 20));
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     ai_fire::AI_FIRE_LOG.set(Some(Vec::new()));
-    ai_fire::try_fire(&mut sim, &rules, enemy, None, FrameEffects::default());
+    ai_fire::try_fire(&mut sim, &rules, enemy, None, &mut FrameEffects::default());
     assert_eq!(
         ai_fire::AI_FIRE_LOG.take().unwrap(),
         [ai_fire::AiFireEvent::TryFire]
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     assert!(sim.super_weapons[&enemy][&id].is_ready());
     let object_count = sim.substrate.entities.len();
     fire(&mut sim, &rules, id);
@@ -427,27 +523,40 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
         "default Launch emits no case effect or selection cleanup"
     );
     assert_eq!(sim.substrate.entities.len(), object_count);
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     sim.session.set_binary_frame_for_test(5900);
-    tick_house_superweapon_instances(&mut sim, &rules, local);
+    tick_house_superweapon_instances(&mut sim, &rules, local, &mut Default::default());
     assert!(sim.super_weapons[&local][&id].is_ready());
 
     // Original map action33 grants a fresh retained slot once; no provider
     // or direct ready/active override participates in this second history.
     let mut sim = world(&rules);
     let map = MapFile::from_bytes(b"[Map]\nTheater=TEMPERATE\nSize=0,0,16,16\nLocalSize=0,0,16,16\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Triggers]\nGRANT=Americans,<none>,Grant,0,1,1,1,0\n[Events]\nGRANT=1,8,0,0\n[Actions]\nGRANT=1,33,11,0,0,0,0,0,A\n[Tags]\nGRANTTAG=0,Grant,GRANT\n").unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
+        None,
     );
-    sim.classify_map_triggers(&rules);
-    sim.advance_triggers(&rules, None, FrameEffects::default());
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
+    sim.advance_triggers(&rules, None, &mut FrameEffects::default());
     let instance = &sim.super_weapons[&local][&id];
     assert!(instance.is_active() && instance.is_ready() && instance.one_time);
     assert_eq!(super_timer_views(&sim, &rules).len(), 1);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.sound_events.clear_for_test();
     fire(&mut sim, &rules, id);
     let instance = &sim.super_weapons[&local][&id];
@@ -460,5 +569,8 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
     assert!(super_timer_views(&sim, &rules).is_empty());
     assert!(superweapon_views_for_owner(&sim, &rules, &local).is_empty());
     assert!(sim.sound_events.is_empty());
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }

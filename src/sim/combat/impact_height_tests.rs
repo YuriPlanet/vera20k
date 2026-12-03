@@ -22,7 +22,8 @@ fn gsi_04_11_refinery_survivor_cells_follow_native_sentinel_offsets() {
         panic!("the destruction-center mark");
     };
     assert_eq!((foundation_w, foundation_h), (3, 3));
-    let survivor_cells = crate::sim::crew_survival::foundation_cells(10, 20, &"3x3Refinery".into());
+    let survivor_cells: Vec<_> =
+        crate::sim::crew_survival::foundation_cells(10, 20, &"3x3Refinery".into()).collect();
     assert_eq!(
         survivor_cells,
         vec![
@@ -78,12 +79,15 @@ fn debris_pieces_construct_between_picks_as_the_original() {
         object_type.max_debris = pieces + 1;
         object_type.min_debris = pieces;
         object_type.debris_types.clear();
+        // The copy keeps MTNK's resolved list; an unresolved one reads the
+        // cleared names.
+        object_type.project_resolved_debris(Default::default());
         object_type.debris_anims.clear();
         let coord = input["coord"].as_array().unwrap();
         let at = |i: usize| coord[i].as_i64().unwrap() as i32;
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("Americans");
-        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         assert_eq!(
             sim.scenario_rng.native_state_hex(),
             row["rng_before"].as_str().unwrap()
@@ -91,7 +95,28 @@ fn debris_pieces_construct_between_picks_as_the_original() {
         let mut voxels = Vec::new();
         let mut effects = Vec::new();
         throw_debris_for_death(
-            &mut sim,
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &sim.receiver_fixture,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &sim.effect_anims,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             &object_type,
             &rules,
             owner,
@@ -184,6 +209,7 @@ fn impact_rules() -> RuleSet {
 [AircraftTypes]\n\n\
 [BuildingTypes]\n\n\
 [Warheads]\n0=AP\n\n\
+[Animations]\n0=TWLT070\n\n\
 [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nPrimary=105mm\n\n\
 [105mm]\nDamage=65\nROF=50\nRange=6\nWarhead=AP\n\n\
 [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nAnimList=TWLT070\n",
@@ -198,24 +224,40 @@ fn ordinary_cell_launch_uses_terrain_ground_leptons() {
     let raised = terrain_at_level(RAISED_LEVEL);
 
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Cell(7, 9), &world, Some(&raised)),
+        attack_world_z_leptons(
+            TargetKind::Cell(7, 9),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&raised)
+        ),
         208,
         "a non-bridge Cell+58 aim is its ground surface in leptons"
     );
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Cell(7, 9), &world, Some(&flat)),
+        attack_world_z_leptons(
+            TargetKind::Cell(7, 9),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&flat)
+        ),
         0,
         "level-0 ground is still zero — that is the value, not the fallback"
     );
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Cell(7, 9), &world, None),
+        attack_world_z_leptons(
+            TargetKind::Cell(7, 9),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            None
+        ),
         0,
         "no loaded map means no cell to read"
     );
     assert_eq!(
         attack_world_z_leptons(
             TargetKind::Cell(TEST_GRID + 5, TEST_GRID + 5),
-            &world,
+            &world.substrate.entities,
+            &world.terrain_objects,
             Some(&raised)
         ),
         0,
@@ -259,17 +301,32 @@ fn entity_launch_uses_the_object_coordinate() {
     let terrain = terrain_at_level(RAISED_LEVEL);
 
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Entity(1), &world, Some(&terrain)),
+        attack_world_z_leptons(
+            TargetKind::Entity(1),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&terrain)
+        ),
         624,
         "the object-owned bridge layer raises its ground coordinate"
     );
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Entity(1), &world, None),
+        attack_world_z_leptons(
+            TargetKind::Entity(1),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            None
+        ),
         624,
         "the mapless fallback already includes the object layer"
     );
     assert_eq!(
-        attack_world_z_leptons(TargetKind::Entity(404), &world, Some(&terrain)),
+        attack_world_z_leptons(
+            TargetKind::Entity(404),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            Some(&terrain)
+        ),
         0,
         "a vanished target contributes nothing"
     );

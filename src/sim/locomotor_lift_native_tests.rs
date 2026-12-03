@@ -5,7 +5,10 @@
 use super::LocomotorShotTarget;
 use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind, ruleset::RuleSet};
 use crate::sim::components::NavTargetRef;
+use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 use serde_json::{Value, json};
 
@@ -77,7 +80,7 @@ fn kind_name(kind: LocomotorKind) -> &'static str {
 impl Scene {
     fn new(data: &Value, row: &Value, rules: &RuleSet) -> Self {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         let mut spawn = |name, at: &Value| {
             let x = at[0].as_i64().unwrap() as i32;
             let y = at[1].as_i64().unwrap() as i32;
@@ -124,12 +127,14 @@ impl Scene {
                 .entities
                 .get_mut(victim)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .set_slot(0, id);
             sim.substrate
                 .entities
                 .get_mut(id)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .set_slot(0, victim);
             id
@@ -146,7 +151,7 @@ impl Scene {
             off_108: 32,
         }));
         sim.set_playfield_size_height_for_test(Some(16));
-        sim.scenario_rng = crate::sim::rng::SimRng::new(data["inputs"]["seed"].as_u64().unwrap());
+        *sim.scenario_rng = crate::sim::rng::SimRng::new(data["inputs"]["seed"].as_u64().unwrap());
         Self {
             sim,
             firer,
@@ -178,11 +183,11 @@ impl Scene {
             "nav": nav, "source": self.object_ref(plane.lift.source()),
             "target": self.object_ref(self.sim.substrate.entities.get(self.firer).unwrap().lift.target()),
             "lifted": plane.lift.swap_active(), "released": plane.lift.may_end(),
-            "crashing": plane.crash.is_crashing(), "manipulated": plane.drop_credit.being_manipulated(),
-            "credit": self.object_ref(plane.drop_credit.manipulated_by()),
+            "crashing": plane.crash.is_crashing(), "manipulated": plane.seldom.drop_credit.being_manipulated(),
+            "credit": self.object_ref(plane.seldom.drop_credit.manipulated_by()),
             "active_kind": kind_name(loco.active_kind()),
-            "contact": self.object_ref(plane.radio_contacts.slot(0)),
-            "pad_contact": self.object_ref(self.pad.and_then(|id| self.sim.substrate.entities.get(id).unwrap().radio_contacts.slot(0))),
+            "contact": self.object_ref(plane.seldom.radio_contacts.slot(0)),
+            "pad_contact": self.object_ref(self.pad.and_then(|id| self.sim.substrate.entities.get(id).unwrap().seldom.radio_contacts.slot(0))),
             "mission": plane.mission.current().raw(), "queued": plane.mission.queued().raw(),
         });
         for (key, value) in actual.as_object().unwrap() {
@@ -225,26 +230,58 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
                 .unwrap_or(data["inputs"]["magnetic_beam_damage"].as_i64().unwrap())
                 as i32,
             LocomotorKind::Jumpjet,
+            &crate::rules::jumpjet_params::JumpjetOverride::default(),
             &rules,
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         scene.assert_state(&row["after_hit"], &format!("{name} hit"));
         if let Some(height) = row["input"]["release_height"].as_i64() {
-            scene.sim.set_object_height(
+            set_object_height(
+                scene.sim.playfield_bounds(),
+                scene.sim.object_placement_scope_depth(),
+                &mut scene.sim.substrate,
+                &scene.sim.interner,
+                &scene.sim.building_upgrade_art_names,
+                &scene.sim.session,
+                &scene.sim.fog,
+                &mut scene.sim.lifecycle_test_events,
+                &mut scene.sim.houses,
+                &mut scene.sim.map.zone_grid,
+                &mut scene.sim.map.path_grid,
+                &mut scene.sim.map.structure_navigation_cells,
+                &mut scene.sim.map.resolved_terrain,
+                scene.sim.map.bridge_state.as_ref(),
+                &mut scene.sim.map.overlay_grid,
+                &mut scene.sim.map.smudge_grid,
+                &mut scene.sim.dirty_cells,
+                &mut scene.sim.power_states,
+                &scene.sim.trigger_runtime,
                 scene.victim,
                 height as i32,
                 &rules,
-                None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             );
             scene.assert_state(&row["before_release"], &format!("{name} release input"));
-            scene
-                .sim
-                .release_locomotor(scene.firer, false, &rules, None, FrameEffects::default());
+            scene.sim.release_locomotor(
+                scene.firer,
+                false,
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            );
             scene.assert_state(&row["after_release"], &format!("{name} release"));
             if height == 0 {
-                assert!(!scene.sim.try_end_piggyback(scene.victim, &rules));
+                assert!(!try_end_piggyback(
+                    &scene.sim.substrate.occupancy,
+                    &mut scene.sim.substrate.entities,
+                    &scene.sim.interner,
+                    &scene.sim.houses,
+                    scene.sim.map.resolved_terrain.as_ref(),
+                    scene.sim.session.binary_frame(),
+                    scene.victim,
+                    &rules
+                ));
                 scene.assert_state(&row["after_restore_gate"], &format!("{name} moving gate"));
                 let runtime = scene
                     .sim
@@ -262,7 +299,16 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
                     &row["before_supplied_settled_restore"],
                     &format!("{name} settled input"),
                 );
-                assert!(scene.sim.try_end_piggyback(scene.victim, &rules));
+                assert!(try_end_piggyback(
+                    &scene.sim.substrate.occupancy,
+                    &mut scene.sim.substrate.entities,
+                    &scene.sim.interner,
+                    &scene.sim.houses,
+                    scene.sim.map.resolved_terrain.as_ref(),
+                    scene.sim.session.binary_frame(),
+                    scene.victim,
+                    &rules
+                ));
                 scene.assert_state(
                     &row["after_supplied_settled_restore"],
                     &format!("{name} settled gate"),

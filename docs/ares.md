@@ -1,9 +1,3 @@
----
-layout: default
-title: "Ares compatibility"
-lang: en
----
-
 # Ares compatibility
 
 VERA20K has partial, Rust-native support for some Ares extensions. It does not load the
@@ -65,10 +59,10 @@ started with.
 A save records no Ares capability; a save from an older build with the retired `ares`
 feature does not load.
 
-Ares combines with the `phobos` and `npatch` build features, and every implemented feature
-must keep working when they are compiled in. The rule and the pattern for two extensions
-touching one native site are in
-[NPatch placeholder](npatch.md#cross-extension-compatibility).
+Ares combines with Phobos and with NPatch, which every build holds and whose
+game data switches on, and every implemented feature must keep working when they are present.
+The rule and the pattern for two extensions touching one native site are in
+[NPatch](npatch.md#cross-extension-compatibility).
 
 For ordinary selected-map offline loading, Ares Country loading fields are read
 from the retained Country identity. `File.LoadScreenPAL` and the loading text
@@ -81,7 +75,7 @@ Campaign, observer and generated-map presentation retain their existing paths;
 country row flags and status use the country presentation chain, and this
 support does not certify whole-frame parity.
 
-For offline CnCNet campaign launches, every game passes the client's explicit `Scenario`
+For offline CnCNet campaign launches using the game's BATTLEMD catalog, VERA passes the client's explicit `Scenario`
 independently of campaign record 0, as the upstream spawner's
 `StartScenario(ScenarioName, 1, 0)` call does. The retained first record supplies its real CD,
 final movie and continuation identity even when its authored Scenario differs. `CampaignID`
@@ -91,6 +85,13 @@ game keeps the Side 0/1 admission. This does not change named campaigns in VERA'
 The [native prefix controls](../tools/input_oracle/campaign_start_prefix.md) demonstrate
 filename/index/CD independence; they do not certify the installed legacy mod spawner,
 complete mission loading or all downstream campaign extensions.
+
+When a mod supplies a launcher mission list, a matching `Scenario` starts the
+listed mission with its CD and final movie. Disabled missions are refused.
+Loose mission maps come from the files selected when the mod was opened.
+Unlisted external scenarios such as a generated `spawnmap.ini` retain record
+0 for metadata, including when its own mission is disabled. An unlisted nested
+scenario must resolve inside the launch file's directory.
 
 Supported extensions:
 
@@ -129,12 +130,14 @@ Supported extensions:
 - [Finite infantry ammo](../src/sim/ammo.rs): Ares' Infantry reload dispatch
   runs through the shared Techno reload owner before the scatter/fire suffix,
   and per-weapon `Ammo` shares one count across admission, debit and reload
-  (`Update_Reload 0x10047980`, `Fire_Ammo 0x10047910`, `CanFire_Ammo 0x100479B0`, debit `0x100441F0`).
+  (`Update_Reload 0x10047980`, `Fire_Ammo 0x10047910`, `CanFire_Ammo
+  0x100479B0`, debit `0x100441F0`).
 - Warhead house filtering: `AffectsOwner` (nullable) and `AffectsEnemies`
   extend the shared receiver's ally gate to animation-only damage and
   ordinary hits alike
   ([reader](../src/rules/ares_warhead.rs), installed Ares
-  `TechnoClass_ReceiveDamage_Abilities 0x1004A950`, `CanTargetHouse 0x10051B70`).
+  `TechnoClass_ReceiveDamage_Abilities 0x1004A950`, `CanTargetHouse
+  0x10051B70`).
 - [Fourth and later Side defaults](ares-side-defaults.md): crew, engineer,
   technician, disguise, survivor divisor, AI base defences and counts,
   paradrop lists/plane, parachute animation, tooltip and message colors, and
@@ -300,9 +303,10 @@ Supported extensions:
   airburst, `StartInMultiplayer.Types` and `.WithConst`, the aircraft `Dock=`
   click, HunterSeeker flight and terrain fire.
 - [Building hooks](ares-building-hooks.md): the `Wall=` any-wall query, gates on
-  walls, trench lines and trench traversal (event 0x60), custom foundation
-  pips, Ares tunnels (`[TunnelTypes]`, `Tunnel=`), `Passengers.Allowed` and
-  `Passengers.Disallowed`, and the firestorm zone rebuild.
+  walls, trench lines, the trench frame and trench traversal (event 0x60),
+  custom foundation pips, Ares tunnels (`[TunnelTypes]`, `Tunnel=`),
+  `Passengers.Allowed` and `Passengers.Disallowed`, and the firestorm zone
+  rebuild.
 - [Reverse engineering, unit selling and the Secret Lab](ares-reverse-engineering.md):
   grinder reverse engineering with its trigger events and
   `SpyEffect.UndoReverseEngineer`, `UnitSell`/`Unsellable` sales on a depot,

@@ -4,6 +4,7 @@
 //! sound and whole-call RNG after that boundary are deliberately not compared.
 
 use super::*;
+use crate::sim::world::house_is_human_player;
 use serde_json::{Value, json};
 
 fn number(value: &Value) -> i32 {
@@ -89,7 +90,7 @@ fn mind_control_tag_ingress_matches_original_callbacks_and_live_trigger_state() 
                 .entities
                 .get(source)
                 .unwrap()
-                .capture_manager
+                .capture_manager()
                 .is_some(),
             flag("manager"),
             "{name}"
@@ -98,10 +99,22 @@ fn mind_control_tag_ingress_matches_original_callbacks_and_live_trigger_state() 
         let victim = spawn_event_ingress_unit(&mut sim, &rules, victim_owner, (15, 15));
         sim.session.set_binary_frame_for_test(123);
         install_event_ingress_map(&mut sim, &rules, &native_tag_map(input));
-        sim.attach_object_trigger_tag(victim, Some("TAG"));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            victim,
+            Some("TAG"),
+        );
         let tag = sim.trigger_runtime.attachments[&TagAttachment::Object(victim)];
         if !flag("attached") {
-            sim.attach_object_trigger_tag(victim, None);
+            attach_object_trigger_tag(
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.trigger_runtime,
+                victim,
+                None,
+            );
         }
         // Match the declared native detonation priors, not a death/flight
         // replay. Native reads ObjectAlive independently of positive HP.
@@ -128,14 +141,19 @@ fn mind_control_tag_ingress_matches_original_callbacks_and_live_trigger_state() 
         }
         if let Some(expected) = case["boundary"]["target_was_human"].as_bool() {
             assert_eq!(
-                sim.house_is_human_player(victim_owner),
+                house_is_human_player(&sim.session, &sim.houses, victim_owner),
                 expected,
                 "{name}: supplied pre-callback House"
             );
         }
         sim.trigger_runtime.dispatch_trace.clear();
         sim.trigger_runtime.action_trace.clear();
-        sim.mind_control_detonation(detonation, &rules, Some(&overlay), FrameEffects::default());
+        sim.mind_control_detonation(
+            detonation,
+            &rules,
+            Some(&overlay),
+            &mut FrameEffects::default(),
+        );
 
         let expected_dispatch: Vec<_> = case["calls"]
             .as_array()
@@ -223,6 +241,7 @@ fn mind_control_tag_ingress_matches_original_callbacks_and_live_trigger_state() 
                     .entities
                     .get(victim)
                     .unwrap()
+                    .seldom
                     .mind_control
                     .controller(),
                 None,

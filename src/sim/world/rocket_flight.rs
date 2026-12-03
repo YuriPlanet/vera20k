@@ -11,24 +11,29 @@
 use super::Simulation;
 use super::lifecycle::UninitContext;
 use crate::map::resolved_terrain::NativeCellQuery;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_put;
+use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::rocket_movement::{self, RocketHost};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::lifecycle::logic_objects::destroy_unfired_projectile;
+use crate::sim::world::sim_map_services::map_cell_in_bounds;
+use crate::sim::world::sim_object_admission::construct_projectile;
 use crate::util::retail_trig::TrigTable;
 
 struct RocketProcessHost<'a> {
     sim: &'a mut Simulation,
     rules: &'a RuleSet,
-    registry: Option<&'a OverlayTypeRegistry>,
     trig: &'a TrigTable,
     id: u64,
     frame: u32,
@@ -70,8 +75,12 @@ impl RocketHost for RocketProcessHost<'_> {
     fn trig(&self) -> &TrigTable {
         self.trig
     }
+    fn vera_only_map(&self) -> bool {
+        self.sim.session.map_exceeds_original_size()
+    }
     fn spawn_owner_is_elite(&self) -> bool {
         self.owner()
+            .seldom
             .spawn_owner_id
             .owner()
             .and_then(|spawner| self.sim.substrate.entities.get(spawner))
@@ -84,47 +93,98 @@ impl RocketHost for RocketProcessHost<'_> {
     fn set_location(&mut self, coord: [i32; 3]) {
         // A marked rocket takes 0x004DB810's Mark(UP)/Mark(DOWN) pair.
         let [x, y, z] = coord;
-        self.sim.foot_set_location_marked(
+        foot_set_location_marked(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.session,
+            &self.sim.fog,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.houses,
+            &mut self.sim.map.zone_grid,
+            &mut self.sim.map.path_grid,
+            &self.sim.map.structure_navigation_cells,
+            &mut self.sim.map.resolved_terrain,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.power_states,
+            &self.sim.trigger_runtime,
             self.id,
             DriveCoord { x, y, z },
             self.rules,
-            self.registry,
-            self.frame_effects,
+            Some(self.rules.overlay_registry()),
         );
     }
     fn height(&self) -> i32 {
         crate::sim::movement::air_movement::current_fly_height(
             self.owner(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         )
     }
     fn type_speed(&self) -> i32 {
         let owner = self.owner();
-        self.sim
+        let speed = self
+            .sim
             .interner
             .object_type(owner.type_ref(), self.rules)
             .map_or(0, |object| {
                 crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
-            })
+            });
+        // VERA: a Wasm module `SpeedMultiplier` scales the type speed
+        // (`ext_modules::modifiers`); none leaves the native value.
+        owner.module_scaled_speed(speed)
     }
     fn in_bounds(&self, cell: (i16, i16)) -> bool {
-        self.sim.map_cell_in_bounds(cell)
+        map_cell_in_bounds(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            cell,
+        )
     }
     fn mark(&mut self, put: bool) {
         if put {
-            self.sim
-                .foot_mark_put(self.id, self.rules, self.registry, self.frame_effects);
+            foot_mark_put(
+                self.sim.playfield_bounds(),
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &self.sim.session,
+                &self.sim.fog,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.houses,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
+                &mut self.sim.power_states,
+                &self.sim.trigger_runtime,
+                self.id,
+                self.rules,
+                Some(self.rules.overlay_registry()),
+            );
         } else {
-            self.sim
-                .foot_mark_remove(self.id, self.rules, self.registry, self.frame_effects);
+            foot_mark_remove(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.map.zone_grid,
+                &mut self.sim.map.path_grid,
+                &self.sim.map.structure_navigation_cells,
+                &mut self.sim.map.resolved_terrain,
+                &mut self.sim.map.overlay_grid,
+                self.id,
+                self.rules,
+                Some(self.rules.overlay_registry()),
+            );
         }
     }
     fn submit_display(&mut self) {
         Simulation::submit_entity_display(
             &self.sim.interner,
-            &self.sim.terrain_objects,
             &mut self.sim.substrate,
-            &self.sim.resolved_terrain,
+            &self.sim.map.resolved_terrain,
             self.id,
             self.rules,
             None,
@@ -160,9 +220,28 @@ impl RocketHost for RocketProcessHost<'_> {
         let frame = self.frame;
         self.owner_mut().body_facing.set(facing, frame);
     }
-    fn anim(&mut self, name: &'static str, coord: [i32; 3], delay: i32, z_adjust: i32) {
+    fn anim(&mut self, name: &str, coord: [i32; 3], delay: i32, z_adjust: i32) {
         let [x, y, z] = coord;
-        self.sim.spawn_named_anim(
+        spawn_named_anim(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.map.resolved_terrain,
+            &self.sim.map.shared_cell_dummy,
+            &mut self.sim.map.overlay_grid,
+            &mut self.sim.map.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
             self.rules,
             name,
             AnimWorldCoord { x, y, z },
@@ -179,33 +258,75 @@ impl RocketHost for RocketProcessHost<'_> {
             .sim
             .interner
             .object_type(owner.type_ref(), self.rules)
-            .and_then(|object| object.aux_sound1.clone())
+            .and_then(|object| object.aux_sound1.as_deref())
         else {
             return;
         };
-        let event = super::SimSoundEvent::voc_at(sound, &owner.position);
+        let event = super::SimSoundEvent::voc_at(self.rules.sound_name(sound), &owner.position);
         self.sim.sound_events.emit(event);
     }
-    fn structural_bridge_floor(&self) -> Option<i32> {
-        let terrain = self.sim.resolved_terrain.as_ref()?;
+    fn structural_bridge_floor_and_deck(&self) -> Option<(i32, i32)> {
+        let terrain = self.sim.map.resolved_terrain.as_ref()?;
         let cells = NativeCellQuery::canonical(terrain);
         let [x, y, _] = self.location();
         let cell = cells.lookup_world(x, y);
         if cells.flags(cell) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL == 0 {
             return None;
         }
-        crate::sim::cell_kernel::native_cell_own_coords(cell, &cells).map(|(_, _, z)| z as i32)
+        let (_, _, z) = crate::sim::cell_kernel::native_cell_own_coords(cell, &cells)?;
+        let ground = z as i32;
+        let deck = crate::sim::movement::ground_pose::deck_surface_z(&cells, cell, ground);
+        Some((ground, deck))
     }
     fn explosion(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
         let Some(warhead) = self.warhead(warhead) else {
             return;
         };
         let coordinate = ProjectileCoord::new(coord[0], coord[1], coord[2]);
-        let land = crate::sim::combat::detonation_anim::land_at(self.sim, coordinate);
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            self.sim, self.rules, warhead, damage, land, coordinate, coordinate,
+        let land = crate::sim::combat::detonation_anim::land_at(
+            self.sim.map.resolved_terrain.as_ref(),
+            &self.sim.map.shared_cell_dummy,
+            coordinate,
+        );
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut self.sim.interner,
+            &mut self.sim.scenario_rng,
+            self.sim.map.resolved_terrain.as_ref(),
+            &self.sim.map.shared_cell_dummy,
+            &self.sim.lightning_storm,
+            self.rules,
+            warhead,
+            damage,
+            land,
+            coordinate,
+            coordinate,
+            false,
         ) {
-            super::damage_consequences::admit_explosion_effect(self.sim, self.rules, effect);
+            super::damage_consequences::admit_explosion_effect(
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &mut self.sim.interner,
+                &mut self.sim.terrain_objects,
+                &self.sim.ore_growth_config,
+                &mut self.sim.ore_growth_state,
+                &self.sim.session,
+                &mut self.sim.scenario_rng,
+                &mut self.sim.native_unique_ids,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.sound_events,
+                &mut self.sim.projectiles,
+                &mut self.sim.waves,
+                &mut self.sim.houses,
+                &self.sim.effect_anims,
+                &mut self.sim.map.resolved_terrain,
+                &self.sim.map.shared_cell_dummy,
+                &mut self.sim.map.overlay_grid,
+                &mut self.sim.map.smudge_grid,
+                &mut self.sim.dirty_cells,
+                &mut self.sim.alpha_shapes,
+                self.rules,
+                effect,
+            );
         }
     }
     fn combat_light(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {
@@ -232,18 +353,85 @@ impl RocketHost for RocketProcessHost<'_> {
         self.bridge_state_changed |= crate::sim::combat::world_receiver::apply_area_damage(
             self.sim,
             self.rules,
-            self.registry,
+            Some(self.rules.overlay_registry()),
             ProjectileCoord::new(coord[0], coord[1], coord[2]),
             damage,
             warhead_type,
+            true,
             (self.id, None, warhead_ref),
-            self.frame_effects,
+            &mut self.frame_effects,
+        )
+        .bridge_state_changed;
+    }
+    fn weapon_detonation(&mut self, weapon: &str, coord: [i32; 3]) {
+        use crate::sim::projectile::{
+            ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload, ProjectileTarget,
+        };
+        let rules = self.rules;
+        let Some(kind) = rules.weapon(weapon) else {
+            return;
+        };
+        let Some(warhead) = kind.warhead.as_deref() else {
+            return;
+        };
+        let interner = &mut self.sim.interner;
+        let payload = ProjectilePayload::new(
+            kind.damage,
+            interner.intern(warhead),
+            kind.projectile.as_deref().map(|name| interner.intern(name)),
+            kind.bright,
+        )
+        .with_installed_weapon(Some(interner.intern(&kind.id)));
+        // CreateBullet(owner, owner, ...) without Fire, then Remove: the
+        // Bullet stays at its constructor coordinate and detonates once at
+        // the impact, without the cluster loop.
+        let bullet_id = construct_projectile(
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.projectiles,
+            &self.sim.houses,
+            self.sim.session.binary_frame(),
+            self.id,
+            ProjectileTarget::Entity(self.id),
+            payload,
+            self.rules,
         );
+        let bullet = self
+            .sim
+            .projectiles
+            .get(bullet_id)
+            .expect("constructed Missile.Weapon Bullet");
+        let detonation = ProjectileDetonation {
+            projectile_id: bullet_id,
+            source_id: bullet.source_id(),
+            target: bullet.target(),
+            impact: ProjectileCoord::new(coord[0], coord[1], coord[2]),
+            payload: bullet.payload(),
+            reason: ProjectileDetonationReason::DeathWeapon,
+        };
+        self.bridge_state_changed |= self.sim.commit_logic_projectile_detonations(
+            self.rules,
+            Some(self.rules.overlay_registry()),
+            &[detonation],
+            &mut self.frame_effects,
+        );
+        // UnInit (vtable +0xF8) of the never-Fired Bullet.
+        destroy_unfired_projectile(
+            &self.sim.substrate.display,
+            &mut self.sim.substrate.call_follow_ups,
+            &mut self.sim.substrate.pending_delete,
+            &self.sim.projectiles,
+            bullet_id,
+        );
+        self.sim
+            .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
     fn uninit(&mut self) {
         self.sim.uninit_with_context(
             self.id,
-            UninitContext::new(self.rules, self.registry).with_effects(self.frame_effects),
+            UninitContext::new(self.rules).with_effects(&mut self.frame_effects),
         );
     }
 }
@@ -270,9 +458,7 @@ impl Simulation {
         let Some(entity) = substrate.entities.get_mut(id) else {
             return;
         };
-        let (block, _) = rules
-            .missile_spawn
-            .rocket_block(interner.resolve(entity.type_ref()));
+        let (block, _) = rules.rocket_block(interner.resolve(entity.type_ref()));
         if let Some(rocket) = entity
             .locomotor
             .as_mut()
@@ -288,12 +474,16 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> RocketProcessOutcome {
         let Some(entity) = self.substrate.entities.get(id) else {
             return RocketProcessOutcome::default();
         };
+        // A working copy, as Jumpjet keeps one: the host's callbacks run
+        // through the whole simulation and read the installed instance
+        // (motion queries, the collision and cell-neighbour paths) while the
+        // flight steps, so it must not be taken out. The copy is written back
+        // unless a callback removed the owner or replaced its locomotor.
         let Some(mut rocket) = entity
             .locomotor
             .as_ref()
@@ -302,22 +492,21 @@ impl Simulation {
         else {
             return RocketProcessOutcome::default();
         };
-        let (block, cmisl) = rules
-            .missile_spawn
-            .rocket_block(self.interner.resolve(entity.type_ref()));
+        let type_name = self.interner.resolve(entity.type_ref());
+        let (block, cmisl) = rules.rocket_block(type_name);
+        let ext = rules.rocket_type_ext(type_name);
         let trig = TrigTable::embedded();
         let frame = self.session.binary_frame();
         let mut host = RocketProcessHost {
             sim: self,
             rules,
-            registry,
             trig,
             id,
             frame,
             bridge_state_changed: false,
-            frame_effects,
+            frame_effects: frame_effects.reborrow(),
         };
-        rocket_movement::process(&mut rocket, block, cmisl, &mut host);
+        rocket_movement::process(&mut rocket, block, cmisl, &ext, &mut host);
         let outcome = RocketProcessOutcome {
             bridge_state_changed: host.bridge_state_changed,
         };
@@ -334,7 +523,7 @@ impl Simulation {
     }
 }
 
-#[cfg(test)]
+#[cfg(test)] // shared by test groups
 pub(super) mod retail_tests {
     //! Production composition witnesses: a stock V3 Launcher on retail Hills
     //! and a Dreadnought on retail Lost Lake force-attack a target through an
@@ -361,14 +550,14 @@ pub(super) mod retail_tests {
         scenario: &crate::headless_scenario::HeadlessScenario,
     ) -> Vec<((u16, u16), (u16, u16))> {
         let sim = scenario.sim();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let navigation = sim.path_grid().unwrap();
         let in_playfield = |x: u16, y: u16| {
             (i32::from(x) - 3..=i32::from(x) + 13).all(|x| {
                 (i32::from(y) - 3..=i32::from(y) + 3).all(|y| {
                     crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                         (x, y),
-                        sim.playfield_bounds,
+                        *sim.playfield_bounds,
                         Some(terrain),
                     )
                 })
@@ -378,7 +567,13 @@ pub(super) mod retail_tests {
         let open = |x: u16, y: u16, level: u8| {
             [(-3, -3), (3, -3), (-3, 3), (3, 3)]
                 .iter()
-                .all(|&(dx, dy)| sim.map_cell_in_bounds((x as i16 + dx, y as i16 + dy)))
+                .all(|&(dx, dy)| {
+                    crate::sim::world::sim_map_services::map_cell_in_bounds(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        (x as i16 + dx, y as i16 + dy),
+                    )
+                })
                 && terrain.cell(x, y).is_some_and(|cell| {
                     cell.level == level
                         && cell.slope_type == 0
@@ -445,13 +640,17 @@ pub(super) mod retail_tests {
                     }
                 })
                 .expect("Hills admits a V3 and a tank on open level ground");
-            sim.resolve_type_handles(rules);
+            crate::sim::world::sim_construction::resolve_type_handles(
+                &mut sim.interner,
+                &mut sim.rule_handles,
+                rules,
+            );
             let strength = sim.substrate.entities.get(target).unwrap().health.current();
             let missile = sim
                 .substrate
                 .entities
                 .get(v3)
-                .and_then(|e| e.spawn_manager.as_ref())
+                .and_then(|e| e.spawn_manager())
                 .and_then(|m| m.slots()[0].spawn())
                 .expect("the V3 builds its missile");
             let mut seen_anims: BTreeSet<_> = sim.anims().map(|(&id, _)| id).collect();
@@ -626,8 +825,8 @@ pub(super) mod retail_tests {
             assert!(
                 !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                     (i32::from(*rx), i32::from(*ry)),
-                    sim.playfield_bounds,
-                    sim.resolved_terrain.as_ref(),
+                    *sim.playfield_bounds,
+                    sim.map.resolved_terrain.as_ref(),
                 ),
                 "the edge cell lies past the playfield: {moves:?}"
             );
@@ -660,15 +859,18 @@ pub(super) mod retail_tests {
         distance: u16,
     ) -> Vec<((u16, u16), (u16, u16))> {
         let sim = scenario.sim();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
         let navigation = sim.path_grid().unwrap();
         let in_playfield = |x: i32, y: i32| {
-            sim.map_cell_in_bounds((x as i16, y as i16))
-                && crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                    (x, y),
-                    sim.playfield_bounds,
-                    Some(terrain),
-                )
+            crate::sim::world::sim_map_services::map_cell_in_bounds(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                (x as i16, y as i16),
+            ) && crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (x, y),
+                *sim.playfield_bounds,
+                Some(terrain),
+            )
         };
         let open_water = |x: u16, y: u16| {
             (-2..=2).all(|dx| {
@@ -754,7 +956,11 @@ pub(super) mod retail_tests {
                 }
             })
             .expect("Lost Lake admits a Dreadnought on open water and an MCV ashore");
-        sim.resolve_type_handles(rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            rules,
+        );
         let strength = sim.substrate.entities.get(target).unwrap().health.current();
         let dred_start = position_world_coord(&sim.substrate.entities.get(dred).unwrap().position);
         // (launch frame, slot, missile), and each missile's detonation frame
@@ -784,7 +990,7 @@ pub(super) mod retail_tests {
                 .substrate
                 .entities
                 .get(dred)
-                .and_then(|e| e.spawn_manager.as_ref())
+                .and_then(|e| e.spawn_manager())
                 .map(|m| m.slots().to_vec())
                 .unwrap_or_default();
             for (slot, missile) in slots
@@ -915,7 +1121,11 @@ pub(super) mod retail_tests {
                 }
             })
             .expect("Lost Lake admits a Carrier on open water and an MCV ashore");
-        sim.resolve_type_handles(rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            rules,
+        );
         let strength = sim.substrate.entities.get(target).unwrap().health.current();
         // Each slot's states in order, and each bomb's Hornet and the speed
         // and heading it was first seen with.
@@ -949,7 +1159,7 @@ pub(super) mod retail_tests {
                 .substrate
                 .entities
                 .get(carrier)
-                .and_then(|e| e.spawn_manager.as_ref())
+                .and_then(|e| e.spawn_manager())
                 .map(|m| m.slots().to_vec())
                 .unwrap_or_default();
             states.resize(slots.len(), Vec::new());
@@ -1023,8 +1233,11 @@ pub(super) mod retail_tests {
     }
 
     /// Two enemy Flak Tracks beside a V3 Launcher on retail Hills shoot its
-    /// rocket down in flight, through an ordinary command and bound runtime
-    /// frames. The rocket is a target only once the climb has put it in the
+    /// rocket down in flight, through bound runtime frames. The launcher is
+    /// the computer's and the Flak Tracks are the player's: a human House's
+    /// idle Flak Track guards, taking only what it can fire at, where a
+    /// computer's Area Guard would go for the launcher. The rocket is a
+    /// target only once the climb has put it in the
     /// AircraftTracker. The killing hit plays its `Explosion=` anim, and
     /// Crash keeps the rocket alive with no Health and drops it from every
     /// Flak Track (`AircraftClass::ReceiveDamage @ 0x004165C0`). The next
@@ -1052,20 +1265,41 @@ pub(super) mod retail_tests {
         let mut scenario =
             crate::headless_scenario::load_session(&retail, "Hills.mmx", 0x0B21_D6E5, session)
                 .expect("load retail Hills with a computer opponent");
-        let candidates = sites(&scenario);
         let owner = scenario
             .sim()
             .session
             .current_house()
             .expect("launch house");
         let owner_name = scenario.sim().interner.resolve(owner).to_owned();
-        let enemy_name = scenario
+        let enemy = scenario
             .sim()
             .houses
             .iter()
             .find(|(name, house)| **name != owner && !house.multiplay_passive())
-            .map(|(name, _)| scenario.sim().interner.resolve(*name).to_owned())
+            .map(|(name, _)| *name)
             .expect("the computer house");
+        let enemy_name = scenario.sim().interner.resolve(enemy).to_owned();
+        // The computer deploys its MCV in the first frames, and its new
+        // Construction Yard sends every ground Techno it owns to its base
+        // (`UnitClass::Deploy` -> `HouseClass::MoveGroundForcesToBase` at
+        // `0x00739926`), so the launcher arrives after it.
+        let has_yard = |scenario: &crate::headless_scenario::HeadlessScenario| {
+            scenario.sim().substrate.entities.values().any(|entity| {
+                entity.owner() == enemy
+                    && entity.category() == crate::map::entities::EntityCategory::Structure
+            })
+        };
+        for _ in 0..300 {
+            if has_yard(&scenario) {
+                break;
+            }
+            scenario
+                .runtime
+                .advance_frame_for_tooling(&[], SIM_TICK_MS)
+                .expect("advance production frame");
+        }
+        assert!(has_yard(&scenario), "the computer deploys its MCV");
+        let candidates = sites(&scenario);
         let runtime = &mut scenario.runtime;
         let rules = &runtime.resources.rules;
         let regen_rate = rules.object("V3").expect("[V3]").spawn_regen_rate as u64;
@@ -1083,14 +1317,14 @@ pub(super) mod retail_tests {
             .into_iter()
             .find_map(|(launcher, target)| {
                 let mut placed = Vec::new();
-                let tank = sim.spawn_object("MTNK", &enemy_name, target.0, target.1, 0, rules);
+                let tank = sim.spawn_object("MTNK", &owner_name, target.0, target.1, 0, rules);
                 placed.extend(tank);
-                let v3 = sim.spawn_object("V3", &owner_name, launcher.0, launcher.1, 0, rules);
+                let v3 = sim.spawn_object("V3", &enemy_name, launcher.0, launcher.1, 0, rules);
                 placed.extend(v3);
                 let flak: Vec<_> = [launcher.1 - 2, launcher.1 + 2]
                     .into_iter()
                     .filter_map(|y| {
-                        sim.spawn_object("HTK", &enemy_name, launcher.0 + 5, y, 0, rules)
+                        sim.spawn_object("HTK", &owner_name, launcher.0 + 5, y, 0, rules)
                     })
                     .collect();
                 placed.extend(flak.iter().copied());
@@ -1105,7 +1339,27 @@ pub(super) mod retail_tests {
                 }
             })
             .expect("Hills admits a V3, its target and two Flak Tracks");
-        sim.resolve_type_handles(rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            rules,
+        );
+        // An Attack command from the computer House does not reach its V3
+        // here, so it takes its target and Attack through their owners.
+        sim.assign_target_represented(
+            v3,
+            Some(crate::sim::combat::TargetKind::Entity(target)),
+            rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("the V3 takes the tank as its target");
+        let now = sim.session.binary_frame();
+        let attack =
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Attack);
+        sim.substrate
+            .mission_assign_exact(v3, attack, now)
+            .expect("the V3 takes Attack");
+        let _ = sim.substrate.mission_commence_exact(v3, now);
         let strength = sim.substrate.entities.get(target).unwrap().health.current();
         let target_z =
             position_world_coord(&sim.substrate.entities.get(target).unwrap().position).z;
@@ -1113,7 +1367,7 @@ pub(super) mod retail_tests {
             .substrate
             .entities
             .get(v3)
-            .and_then(|e| e.spawn_manager.as_ref())
+            .and_then(|e| e.spawn_manager())
             .and_then(|m| m.slots()[0].spawn())
             .expect("the V3 builds its missile");
         let mut seen_anims: BTreeSet<_> = sim.anims().map(|(&id, _)| id).collect();
@@ -1127,20 +1381,8 @@ pub(super) mod retail_tests {
         let mut detonation_anims = Vec::new();
         let mut last_location = None;
         for frame in 0..1500u64 {
-            let commands = if frame == 0 {
-                vec![CommandEnvelope::new(
-                    owner,
-                    runtime.simulation.session.tick() + 1,
-                    Command::Attack {
-                        attacker_id: v3,
-                        target_id: target,
-                    },
-                )]
-            } else {
-                Vec::new()
-            };
             runtime
-                .advance_frame_for_tooling(&commands, SIM_TICK_MS)
+                .advance_frame_for_tooling(&[], SIM_TICK_MS)
                 .expect("advance production frame");
             let sim = &runtime.simulation;
             let new_anims: Vec<(String, crate::sim::anim_class::AnimWorldCoord)> = sim
@@ -1158,7 +1400,7 @@ pub(super) mod retail_tests {
                 .substrate
                 .entities
                 .get(v3)
-                .and_then(|e| e.spawn_manager.as_ref())
+                .and_then(|e| e.spawn_manager())
                 .map(|m| m.slots()[0].clone())
                 .expect("the V3's slot");
             assert_eq!(

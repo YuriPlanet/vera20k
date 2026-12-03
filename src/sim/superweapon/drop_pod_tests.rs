@@ -1,0 +1,129 @@
+//! Ares `Type=DropPod` through the ordered Rules reader, the launch command
+//! and the DropPod locomotor (`superweapon::drop_pod`).
+
+use super::*;
+use crate::rules::ini_parser::IniFile;
+use crate::rules::native_processing::RulesLayerStack;
+use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
+
+const RULES: &str = "[General]\nDropPodAngle=0.79\n[Countries]\n0=Americans\n1=Russians\n\
+ [Sides]\nAllied=Americans\nSoviet=Russians\n\
+ [VehicleTypes]\n0=MTNK\n\
+ [MTNK]\nStrength=300\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+ Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+ [SuperWeaponTypes]\n0=Drop\n[Drop]\nType=DropPod\nRechargeTime=1\nIsPowered=no\n\
+ DropPod.Minimum=2\nDropPod.Maximum=2\nDropPod.Types=MTNK\n";
+
+fn rules(extra: &str) -> RuleSet {
+    let mut ini = crate::sim::arena_fixture::clear_ground_ini(RULES);
+    ini.merge(&IniFile::from_str(extra));
+    let processed = RulesLayerStack::new(ini)
+        .process_with_fixed_art(&IniFile::empty())
+        .unwrap();
+    RuleSet::from_processed_rules(&processed).unwrap()
+}
+
+fn world(rules: &RuleSet) -> Simulation {
+    let mut sim = Simulation::with_seed(0);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    for (name, human) in [("Americans", true), ("Russians", false)] {
+        let id = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(id, 0, Some(id), human, 2000, 10));
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            id,
+            false,
+        );
+    }
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    // The pod force has no base while its units are landing.
+    sim.session.game_options_mut_for_test().short_game = false;
+    sim.session.game_options_mut_for_test().super_weapons = true;
+    crate::sim::arena_fixture::flat_ground(&mut sim, rules);
+    sim
+}
+
+/// `owner`'s DropPod granted and charged.
+fn charge(sim: &mut Simulation, rules: &RuleSet, owner: &str) -> InternedId {
+    let owner = sim.interner.get(owner).unwrap();
+    let sw = sim.interner.get("Drop").unwrap();
+    assert!(trigger_grant_super(
+        &sim.interner,
+        &sim.session,
+        &mut sim.substrate,
+        &sim.houses,
+        &mut sim.super_weapons,
+        rules,
+        owner,
+        sw,
+        false
+    ));
+    let instance = sim
+        .super_weapons
+        .map_mut_for_test()
+        .get_mut(&owner)
+        .unwrap()
+        .get_mut(&sw)
+        .unwrap();
+    instance.is_ready = true;
+    instance.charge_start_tick = sim.session.binary_frame() as i32;
+    instance.charge_duration = 1;
+    sw
+}
+
+fn pods(sim: &Simulation, owner: &str) -> Vec<u64> {
+    sim.substrate
+        .entities
+        .values()
+        .filter(|entity| sim.interner.resolve(entity.owner()) == owner)
+        .filter(|entity| sim.interner.resolve(entity.type_ref()) == "MTNK")
+        .map(|entity| entity.stable_id())
+        .collect()
+}
+
+/// Ares PickTarget (10038640, case 0x13): a computer House with an enemy
+/// aims its DropPod at the nearby Foot cell of House501AC0's random cell in
+/// a random zone (`RandomRanged(1, 4)`) around its base. With the radius at
+/// its 0x300 floor that cell lies 0x300..0x600 leptons off the base, two to
+/// six cells, and the first unit's pod is sent there. Without the arm the
+/// AI finds no target and drops nothing.
+#[test]
+fn drop_pod_ai_targets_a_cell_in_a_zone_around_its_base() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules("");
+    let mut sim = world(&rules);
+    let russians = sim.interner.get("Russians").unwrap();
+    let americans = sim.interner.get("Americans").unwrap();
+    let house = sim.houses.get_mut(&russians).unwrap();
+    house.retain_base_geometry(Some((16, 16)), 0x300);
+    house.set_enemy_house_for_test(Some(americans));
+    charge(&mut sim, &rules, "Russians");
+    super::ai_fire::try_fire(
+        &mut sim,
+        &rules,
+        russians,
+        None,
+        &mut FrameEffects::default(),
+    );
+    let ids = pods(&sim, "Russians");
+    assert_eq!(ids.len(), 2);
+    assert!(ids.iter().any(|&id| {
+        let landing = sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| entity.ares_drop_pod())
+            .and_then(|pod| pod.destination())
+            .unwrap();
+        let cell = ((landing.x / 256) as u16, (landing.y / 256) as u16);
+        (2..=6).contains(&cell.0.abs_diff(16).max(cell.1.abs_diff(16)))
+    }));
+}

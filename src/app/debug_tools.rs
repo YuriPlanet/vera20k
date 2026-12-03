@@ -4,6 +4,7 @@
 //! The network thread only queues a bounded request. The game thread checks
 //! the current world/session again before reaching the simulation's owner.
 
+use crate::app::match_runtime::sim_host::SimWrite;
 use std::collections::VecDeque;
 
 use crate::sim::cheats::{CheatFlags, TrainerAction};
@@ -83,18 +84,45 @@ impl CommandInbox {
     }
 }
 
+/// The debug session the dashboard's requests must name. Its epoch is 0 once
+/// the ids ran out, and then no session is offered.
+pub(crate) struct DebugSession {
+    epoch: u64,
+}
+
+impl Default for DebugSession {
+    fn default() -> Self {
+        Self { epoch: 1 }
+    }
+}
+
+impl DebugSession {
+    /// The current session's epoch.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Start the next session, so requests queued for the last one never
+    /// apply. Epochs stay within the dashboard's safe integers.
+    fn renew(&mut self) {
+        self.epoch = self
+            .epoch
+            .checked_add(1)
+            .filter(|epoch| *epoch <= 9_007_199_254_740_991)
+            .unwrap_or(0);
+    }
+}
+
 /// A replaced world or a lost viewer invalidates every outstanding request.
-pub(crate) fn reset_session(state: &mut crate::app::AppState) {
-    state.diag.debug_session_epoch = state
-        .diag
-        .debug_session_epoch
-        .checked_add(1)
-        .filter(|epoch| *epoch <= 9_007_199_254_740_991)
-        .unwrap_or(0);
-    if let Some(server) = state.diag.telemetry_server.as_ref() {
+pub(crate) fn reset_session(
+    diag: &mut crate::app::diagnostics::state::DiagnosticsState,
+    sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost,
+) {
+    diag.debug_session.renew();
+    if let Some(server) = diag.telemetry_server.as_ref() {
         server.set_debug_session(None);
     }
-    if let Some(runtime) = state.match_state.sim_runtime.as_mut() {
+    if let Some(runtime) = sim_runtime.write_sim(SimWrite::Debug) {
         runtime.simulation.clear_debug_tools();
     }
 }
@@ -121,7 +149,7 @@ pub(crate) fn service(state: &mut crate::app::AppState) {
         && state.match_state.scenario_exit.is_none()
         && state.match_state.scenario_outcome.is_none();
     let context = context(state.match_state.session_mode(), active);
-    let allowed = if let Some(runtime) = state.match_state.sim_runtime.as_mut() {
+    let allowed = if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) {
         runtime.simulation.set_debug_session_context(context);
         let logging = runtime.simulation.debug_event_logging();
         runtime.simulation.set_debug_event_logging(logging);
@@ -129,7 +157,7 @@ pub(crate) fn service(state: &mut crate::app::AppState) {
     } else {
         false
     };
-    let epoch = state.diag.debug_session_epoch;
+    let epoch = state.diag.debug_session.epoch();
     let commands = if let Some(server) = state.diag.telemetry_server.as_ref() {
         server.set_debug_session((allowed && epoch != 0).then_some(epoch));
         if allowed {
@@ -143,8 +171,16 @@ pub(crate) fn service(state: &mut crate::app::AppState) {
     for command in commands {
         apply(state, command);
     }
-    if let Some(runtime) = state.match_state.sim_runtime.as_ref() {
-        state.match_state.sandbox_full_visibility = runtime.simulation.debug_reveal_map();
+    if let Some(reveal) = state
+        .match_state
+        .sim_runtime
+        .runtime()
+        .map(|runtime| runtime.simulation.debug_reveal_map())
+    {
+        // A watcher on the observer's sidebar keeps the whole map whatever
+        // the trainer says.
+        state.match_state.sandbox_full_visibility =
+            reveal || crate::app::match_runtime::watching::whole_map(&state.match_state);
     }
 }
 
@@ -152,7 +188,7 @@ fn close_unmodified_recording(state: &mut crate::app::AppState) {
     if state
         .match_state
         .sim_runtime
-        .as_ref()
+        .runtime()
         .is_some_and(|runtime| !runtime.simulation.trainer_modified())
     {
         crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
@@ -163,13 +199,13 @@ fn set_flags(state: &mut crate::app::AppState, flags: CheatFlags) {
     if !state
         .match_state
         .sim_runtime
-        .as_ref()
+        .runtime()
         .is_some_and(|runtime| runtime.simulation.trainer_available())
     {
         return;
     }
     close_unmodified_recording(state);
-    let Some(runtime) = state.match_state.sim_runtime.as_mut() else {
+    let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) else {
         return;
     };
     if let Err(error) = runtime.simulation.set_cheat_flags(flags) {
@@ -179,11 +215,13 @@ fn set_flags(state: &mut crate::app::AppState, flags: CheatFlags) {
     runtime
         .simulation
         .apply_debug_tools(&runtime.resources.rules);
-    state.match_state.sandbox_full_visibility = runtime.simulation.debug_reveal_map();
+    let reveal = runtime.simulation.debug_reveal_map();
+    state.match_state.sandbox_full_visibility =
+        reveal || crate::app::match_runtime::watching::whole_map(&state.match_state);
 }
 
 pub(crate) fn toggle_reveal(state: &mut crate::app::AppState) {
-    let Some(runtime) = state.match_state.sim_runtime.as_ref() else {
+    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
         return;
     };
     let mut flags = runtime.simulation.cheat_flags();
@@ -191,20 +229,21 @@ pub(crate) fn toggle_reveal(state: &mut crate::app::AppState) {
     set_flags(state, flags);
 }
 
-pub(crate) fn toggle_inspector(state: &mut crate::app::AppState) {
-    if let Some(runtime) = state.match_state.sim_runtime.as_mut() {
+pub(crate) fn toggle_inspector(sim_runtime: &mut crate::app::match_runtime::sim_host::SimHost) {
+    if let Some(runtime) = sim_runtime.write_sim(SimWrite::Debug) {
         let enabled = !runtime.simulation.debug_event_logging();
         runtime.simulation.set_debug_event_logging(enabled);
     }
 }
 
 fn apply(state: &mut crate::app::AppState, command: DebugCommand) {
+    use crate::app::diagnostics::debug_overlays::DebugOverlay;
     use crate::app::input::dispatch;
     match command {
         DebugCommand::SetCheats { flags } => set_flags(state, flags),
         DebugCommand::CheatAction { action } => {
             close_unmodified_recording(state);
-            if let Some(runtime) = state.match_state.sim_runtime.as_mut() {
+            if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) {
                 match runtime.simulation.request_trainer_action(action) {
                     Ok(()) => runtime
                         .simulation
@@ -214,21 +253,38 @@ fn apply(state: &mut crate::app::AppState, command: DebugCommand) {
             }
         }
         DebugCommand::Toggle { switch } => match switch {
-            DebugSwitch::TerrainCosts => dispatch::toggle_pathgrid_overlay(state),
-            DebugSwitch::Heightmap => dispatch::toggle_heightmap_overlay(state),
-            DebugSwitch::CellGrid => dispatch::toggle_cell_grid_overlay(state),
-            DebugSwitch::FootPath => dispatch::toggle_foot_path_overlay(state),
-            DebugSwitch::DebugPause => dispatch::toggle_debug_pause(state),
-            DebugSwitch::UnitInspector => toggle_inspector(state),
+            DebugSwitch::TerrainCosts => {
+                dispatch::toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::TerrainCosts)
+            }
+            DebugSwitch::Heightmap => {
+                dispatch::toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::Heightmap)
+            }
+            DebugSwitch::CellGrid => {
+                dispatch::toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::CellGrid)
+            }
+            DebugSwitch::FootPath => {
+                dispatch::toggle_debug_overlay(&mut state.diag.overlays, DebugOverlay::FootPath)
+            }
+            DebugSwitch::DebugPause => dispatch::toggle_debug_pause(
+                &mut state.platform.frame_pacer,
+                &mut state.match_state,
+            ),
+            DebugSwitch::UnitInspector => toggle_inspector(&mut state.match_state.sim_runtime),
         },
         DebugCommand::CycleSpeedType { forward } => {
-            dispatch::cycle_terrain_cost_speed_type(state, forward);
+            dispatch::cycle_terrain_cost_speed_type(
+                &mut state.diag.overlays,
+                &state.match_state.sim_runtime,
+                forward,
+            );
         }
-        DebugCommand::FrameStep {} => dispatch::request_debug_frame_step(state),
+        DebugCommand::FrameStep {} => {
+            dispatch::request_debug_frame_step(&mut state.diag.frame_step, &state.match_state)
+        }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
 

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::world::foot_entry_receiver;
 
 #[test]
 #[ignore = "requires retail SOV01 assets"]
@@ -50,16 +51,31 @@ fn sov01_transport_crosses_water_below_golden_gate() {
     };
     {
         let sim = scenario.sim();
-        let terrain = sim.resolved_terrain.as_ref().unwrap();
-        let receiver = sim
-            .foot_entry_receiver(
-                id,
-                &scenario.runtime.resources.rules,
-                Some(&scenario.runtime.resources.overlay_registry),
-                None,
-            )
-            .unwrap();
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let receiver = foot_entry_receiver(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            id,
+            &scenario.runtime.resources.rules,
+            None,
+        )
+        .unwrap();
         let zones = sim
+            .map
             .zone_grid
             .as_ref()
             .unwrap()
@@ -132,7 +148,7 @@ fn sov01_transport_crosses_water_below_golden_gate() {
             )],
             SIM_TICK_MS,
             TickLane::Ordinary,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     assert!(

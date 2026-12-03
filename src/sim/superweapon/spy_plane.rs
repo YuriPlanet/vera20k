@@ -9,22 +9,26 @@
 //! them.
 //!
 
+use super::paradrop::Flight;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
-use crate::sim::mission::MissionType;
-use crate::sim::world::FrameEffects;
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::world::CallFollowUp;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::WorldMap;
 
 /// The plane. gamemd holds the literal (`0x00842560`, looked up at
 /// `0x006CD67F` through `AircraftTypeClass::FindIndex @ 0x0041CAA0`); no INI
 /// key names it.
-const SPY_PLANE: &str = "SPYP";
+pub(super) const SPY_PLANE: &str = "SPYP";
 
 /// Launch case 8 for `owner`'s Spy Plane at `cell`: one plane per
-/// `AllyParaDropInf=` entry, each targeting the cell. Returns whether a plane
-/// took off.
+/// `AllyParaDropInf=` entry, each targeting the cell, sent as the launch's
+/// last act ([`super::paradrop::Flight::Spy`]).
 ///
 /// The case runs only for a charged Super (`+0x6F`, `0x006CD66F`), which
 /// ClickFire already admitted. It finds the plane's type (`0x0041CAA0`, -1
@@ -42,17 +46,18 @@ const SPY_PLANE: &str = "SPYP";
 /// The plane runs no VERA-only aircraft mission: its native mission
 /// (`aircraft::spyplane_mission`) is the whole of its behavior.
 pub(super) fn launch(
-    sim: &mut Simulation,
+    call_follow_ups: &mut CallFollowUps,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    map: &WorldMap,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     (rx, ry): (u16, u16),
-    frame_effects: FrameEffects<'_>,
-) -> bool {
+) {
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(rx, ry, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world,
@@ -61,7 +66,7 @@ pub(super) fn launch(
         .aircraft_ids
         .iter()
         .any(|id| id.eq_ignore_ascii_case(SPY_PLANE));
-    let real_cell = sim.resolved_terrain.as_ref().is_some_and(|terrain| {
+    let real_cell = map.resolved_terrain.as_ref().is_some_and(|terrain| {
         matches!(
             NativeCellQuery::canonical(terrain).lookup((rx as i16, ry as i16)),
             NativeCellIdentity::Real(_)
@@ -69,22 +74,60 @@ pub(super) fn launch(
     });
     let lists = &rules.general.ally_paradrop;
     if !real_cell || lists.infantry.len() != lists.counts.len() {
-        return false;
+        return;
     }
-    let mut sent = false;
-    for _ in 0..lists.infantry.len() {
-        if known_type {
-            sent |= super::paradrop::send_planes(
-                sim,
-                rules,
-                owner,
-                SPY_PLANE,
-                MissionType::SpyplaneApproach,
-                (rx, ry),
-                None,
-                frame_effects,
-            );
-        }
+    if known_type && !lists.infantry.is_empty() {
+        call_follow_ups.push(CallFollowUp::SendPlanes {
+            owner,
+            sw_type,
+            target: (rx, ry),
+            flight: Flight::Spy {
+                planes: lists.infantry.len(),
+            },
+        });
     }
-    sent
+}
+
+/// SW_SpyPlane::Activate (Ares 3.0 `10075780`, hook 6CC390): a charged
+/// Super sends its owner's `SpyPlane.Count` planes of `SpyPlane.Type`
+/// (Initialize: `SPYP`) in `SpyPlane.Mission` (Initialize:
+/// SpyplaneApproach) at the cell `GetCellAt` finds, with no destination,
+/// through `HouseClass::SendSpyPlanes @ 0x0065EAB0`, whose loop stops at the
+/// first plane it cannot build or put on the map
+/// ([`super::paradrop::Flight::AresSpy`], the launch's last act). The activation is
+/// reported even uncharged; its Flags are none, so the common Launch runs
+/// whole.
+///
+/// RESIDUALS: an unknown `SpyPlane.Type` (index -1) indexes the type array
+/// out of range natively; VERA sends nothing. An off-map cell targets the
+/// shared dummy cell natively; VERA targets the requested cell.
+pub(super) fn ares_launch(
+    call_follow_ups: &mut CallFollowUps,
+    super_weapons: &SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    sw_type: InternedId,
+    sw: &crate::rules::superweapon_type::SuperWeaponType,
+    cell: (u16, u16),
+) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
+        return;
+    }
+    let Some(spy_plane) = rules
+        .super_weapon_metadata(&sw.id)
+        .map(|metadata| metadata.launch().spy_plane())
+    else {
+        return;
+    };
+    if spy_plane.plane.is_none() {
+        return;
+    }
+    call_follow_ups.push(CallFollowUp::SendPlanes {
+        owner,
+        sw_type,
+        target: cell,
+        flight: Flight::AresSpy {
+            planes: spy_plane.count,
+        },
+    });
 }

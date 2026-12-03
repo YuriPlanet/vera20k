@@ -4,238 +4,158 @@
 //! status line `0x695`, Load and Back, and the list `0x525`. The template has
 //! no monitor and no movie static, and the prompt `0x40C` is hidden.
 
-use crate::ui::shell::list::ListMetrics;
 use anyhow::Result;
 
-use crate::app::AppState;
-use crate::app::frontend::main_menu_shell_render::shell_reveal_path_a;
-use crate::app::frontend::movies_credits_render::{
-    FamilyListRows, family_backdrop, push_family_backdrop, push_family_list,
+use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::main_menu_shell_render as main_menu;
+use crate::app::frontend::menu_page_render::{
+    FamilyFrame, encode_family_page, family_art_ready, page_panel_state,
 };
-use crate::app::frontend::shell_pass::{
-    ShellComposition, TexturedDraw, encode_shell_pass, owner_draw_button_label_rect, resolve_csf,
-    software_cursor,
-};
+use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
-use crate::render::shell_paint::{
-    self, CURSOR_DEPTH, PaintButton, PaintLabel, SHELL_TEXT_RGB_DISABLED, SHELL_TEXT_RGB_ENABLED,
-};
-use crate::render::shell_text::ShellAlign;
-use crate::ui::shell::list::{ListScrollPart, ShellListGeometry};
-use crate::ui::shell::saved_games::{LOAD_BUTTON, LOAD_SAVED_GAME_PAGE};
-use crate::ui::skirmish_shell::SavedSeedControl;
+use crate::app::frontend::skirmish_shell_render::gui_paint::ButtonArt;
+use crate::app::frontend::skirmish_shell_render::{paint_saved_browser, push_saved_browser_box};
+use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::saved_games_page::SavedGamesPage;
+use crate::app::state::PlatformState;
+use crate::app::strings::Strings;
+use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
+use crate::ui::shell::controller::DialogController;
+use crate::ui::skirmish_shell::saved_seed_browser::BROWSER_DIALOG;
+use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 /// Paint `0xB7`. Returns `false` when the shell chrome is missing.
-pub(crate) fn render_load_saved_game_page(
-    state: &mut AppState,
+pub(crate) fn render_load_saved_game_page<R>(
+    platform: &mut PlatformState,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    movie_player: &MoviePlayer<R>,
+    movies: &MoviesPage,
+    dialogs: &DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if state.frontend.main_menu_shell_chrome.is_none() || state.frontend.load_saved_game.is_none() {
+    if saved_games.browser().is_none()
+        || !family_art_ready(renderer, shell_art, process_assets, settings)
+    {
         return Ok(false);
     }
-    let layout = crate::app::App::load_saved_game_layout(state);
-    // The teardown slide starts with a full dialog repaint (`0x00622C4F`)
-    // and pumps no messages until it ends: every child stays blank.
-    let exit_wave = crate::app::frontend::shell_transition::shell_exit_wave(
-        state,
+    let layout = crate::app::frontend::shell_layout::load_saved_game_layout(
+        &renderer.gpu,
+        saved_games,
+        shell_layout,
+    );
+    let panel = page_panel_state(
+        shell_art,
+        frontend,
+        strings,
         ShellSlideKind::LoadSavedGame,
-    )
-    .cloned();
-    let leaving = exit_wave.is_some();
-    let wave = exit_wave.or_else(|| state.frontend.shell_first_paint_slide.clone());
-    let (title_window, status_label) = if leaving {
-        (None, None)
-    } else {
-        let title_window = state
-            .frontend
-            .shell_page_title
-            .paint(std::time::Instant::now());
-        let status_text = crate::app::App::load_saved_game_status_key(state)
-            .map(|key| resolve_csf(state, key).into_owned())
-            .unwrap_or_default();
-        let status_label = crate::app::frontend::menu_page_render::paint_shell_status_line(
-            state,
-            status_text,
-            layout.page.status_help,
+        false,
+        |_| crate::app::App::load_saved_game_status_key(saved_games.browser()),
+        layout.page.status_help,
+    );
+    let leaving = panel.leaving;
+    let Some(browser) = saved_games.browser() else {
+        return Ok(false);
+    };
+    // The browser's own Load and Back are the column's buttons; a message
+    // box drops their press, so they paint released under it.
+    let title = browser.game_title_label().0;
+    let mut frame = FamilyFrame::new("Load Saved Game Shell", &layout.page, panel, title);
+    let ui = &browser.ui;
+    frame.buttons = ui.root_in(BROWSER_DIALOG).map(|root| (ui.gui(), root));
+    frame.backdrop = !layout.page.is_wide();
+    frame.wide = main_menu::wide_still_draws(
+        renderer,
+        shell_art,
+        frontend,
+        &layout.page,
+        WidePage::LoadGame,
+    );
+    if !leaving && layout.page.is_wide() {
+        let backing = main_menu::wide_list_backing(shell_art, layout.list_window);
+        frame.under.extend(backing);
+    } else if !leaving {
+        let geometry = ShellListGeometry::new(
+            layout.browser.list,
+            browser.entries.len(),
+            browser.top(),
+            ListMetrics::scaled(layout.browser.scale),
         );
-        (title_window, status_label)
-    };
-
-    let chrome = state
-        .frontend
-        .main_menu_shell_chrome
-        .as_ref()
-        .expect("checked before render");
-    let browser = state
-        .frontend
-        .load_saved_game
-        .as_ref()
-        .expect("checked before render");
-    let backdrop = family_backdrop(
-        chrome,
-        layout.page.screen.w,
-        layout.page.screen.h,
-        layout.page.scale,
-    );
-    let mut sprites = Vec::new();
-    push_family_backdrop(&mut sprites, &backdrop);
-    sprites.extend(shell_paint::paint_chrome(
-        chrome,
-        layout.page.right_panel,
-        Some(layout.page.lower_strip),
-        layout.page.screen.w,
-    ));
-    let geometry = ShellListGeometry::new(
-        layout.browser.list,
-        browser.entries.len(),
-        browser.top_index,
-        ListMetrics::scaled(layout.browser.scale),
-    );
-    if !leaving {
-        let pressed = match browser.pressed_control {
-            Some(SavedSeedControl::ScrollUp) => Some(ListScrollPart::Up),
-            Some(SavedSeedControl::ScrollDown) => Some(ListScrollPart::Down),
-            Some(SavedSeedControl::ScrollThumb) => Some(ListScrollPart::Thumb),
-            Some(SavedSeedControl::ScrollTrack) => Some(ListScrollPart::Track),
-            _ => None,
-        };
-        push_family_list(
-            &mut sprites,
-            chrome,
-            &backdrop,
-            layout.list_window,
-            Some(FamilyListRows {
-                geometry: &geometry,
-                top: browser.top_index,
-                selected: browser.selected,
-                pressed,
-            }),
-        );
+        frame
+            .list_boxes
+            .push((layout.list_window, geometry.scrollbar));
     }
-
-    // A message box owns the press while it is up; the page buttons paint
-    // released under it.
-    let pressed = browser
-        .prompt
-        .is_none()
-        .then_some(browser.pressed_control)
-        .flatten();
-    let load_enabled = browser.action_enabled();
-    let button_state = |id: u16| {
-        let control = if id == LOAD_BUTTON {
-            SavedSeedControl::Action
-        } else {
-            SavedSeedControl::Back0x686
-        };
-        let enabled = id != LOAD_BUTTON || load_enabled;
-        (enabled && pressed == Some(control), enabled)
-    };
-    // While a slide runs the engine draws the whole tile column in place of
-    // the buttons (`0x006071E0`).
-    let buttons: Vec<PaintButton> = match wave.as_ref() {
-        Some(wave) => {
-            sprites.extend(shell_paint::paint_slide_column(
-                chrome,
-                layout.page.right_panel,
-                &wave.button_draws(),
-            ));
-            Vec::new()
-        }
-        None => layout
-            .page
-            .buttons
-            .iter()
-            .map(|button| {
-                let (pressed, enabled) = button_state(button.id);
-                PaintButton {
-                    rect: button.rect,
-                    pressed,
-                    hovered: false,
-                    enabled,
-                }
-            })
-            .collect(),
-    };
-    let button_sprites = shell_paint::paint_buttons(
-        chrome,
-        &buttons,
-        crate::app::frontend::menu_page_render::MENU_PAGE_BUTTON_POLICY,
-        std::time::Instant::now(),
-        None,
-    );
-    let mut labels = Vec::new();
-    for button in layout.page.buttons.iter().filter(|_| wave.is_none()) {
-        let Some(spec) = LOAD_SAVED_GAME_PAGE.button(button.id) else {
-            continue;
-        };
-        let (pressed, enabled) = button_state(button.id);
-        labels.push(PaintLabel {
-            text: resolve_csf(state, spec.csf_key),
-            rect: owner_draw_button_label_rect(button.rect, pressed),
-            align: ShellAlign(ShellAlign::H_CENTER.0 | ShellAlign::V_CENTER.0),
-            rgb: if enabled {
-                SHELL_TEXT_RGB_ENABLED
-            } else {
-                SHELL_TEXT_RGB_DISABLED
-            },
-            path_a_reveal: None,
-        });
-    }
-    if let Some(window) = title_window {
-        labels.push(PaintLabel {
-            text: resolve_csf(state, LOAD_SAVED_GAME_PAGE.title_key),
-            rect: layout.page.title,
-            align: ShellAlign::H_CENTER,
-            rgb: SHELL_TEXT_RGB_ENABLED,
-            path_a_reveal: Some(shell_reveal_path_a(window)),
-        });
-    }
-    labels.extend(status_label);
-    let mut text = shell_paint::paint_labels_scaled(
-        &state.renderer.bit_font,
-        &labels,
-        layout.page.scale.factor(),
-    );
-    let prompt_sprites = crate::app::frontend::skirmish_shell_render::family_saved_game_overlays(
-        state,
+    // The list and its rows, blank while the teardown slide runs, then the box.
+    let mut over = paint_saved_browser(
+        &platform.ime,
+        &renderer.bit_font,
+        shell_art,
+        dialogs,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        shell_art.skirmish_chrome(),
         &layout.browser,
         browser,
+        ButtonArt::Host,
         !leaving,
-        &mut text,
     );
-    let prompt_texture = state
-        .frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .map(|atlas| &atlas.texture);
-    let mut draws = vec![
-        TexturedDraw {
-            texture: &chrome.texture,
-            instances: sprites,
-        },
-        TexturedDraw {
-            texture: &chrome.texture,
-            instances: button_sprites,
-        },
-    ];
-    if let Some(texture) = prompt_texture {
-        draws.push(TexturedDraw {
-            texture,
-            instances: prompt_sprites,
-        });
-    }
-    encode_shell_pass(
-        state,
+    let atlas = shell_art.skirmish_chrome();
+    over.draw(Material::Controls, |sprites, texts| {
+        push_saved_browser_box(
+            &platform.ime,
+            &renderer.bit_font,
+            shell_art,
+            dialogs,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            strings,
+            atlas,
+            &layout.browser,
+            browser,
+            None,
+            sprites,
+            texts,
+        )
+    });
+    frame.over = over;
+    encode_family_page(
+        platform,
+        renderer,
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        dialogs,
+        shell_layout,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        settings,
+        saved_games,
         encoder,
         destination,
-        "Load Saved Game Shell",
-        ShellComposition {
-            draws: &draws,
-            text: &text,
-            cursor: software_cursor(state, CURSOR_DEPTH),
-            effects: None,
-        },
+        frame,
     );
     Ok(true)
 }

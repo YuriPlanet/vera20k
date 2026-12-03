@@ -1,0 +1,428 @@
+//! Phobos warhead critical hits through the production detonation path.
+
+use super::world_receiver::{ReceiverRun, commit_projectiles};
+use crate::rules::ini_parser::IniFile;
+use crate::rules::ruleset::RuleSet;
+use crate::sim::movement::ground_pose::object_get_coords;
+use crate::sim::projectile::{
+    ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
+    ProjectileTarget,
+};
+use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+
+/// Two rival houses on the flat arena; `sections` appends further type bodies
+/// (`[CRITWH]`, ...) and `warheads` the extra `[Warheads]` registry rows.
+fn scene(
+    warheads: &str,
+    wh_ini: &str,
+    target_ini: &str,
+    sections: &str,
+    target_house: &str,
+) -> (Simulation, RuleSet, u64, u64) {
+    scene_with_firer(warheads, wh_ini, target_ini, sections, "", target_house)
+}
+
+fn scene_with_firer(
+    warheads: &str,
+    wh_ini: &str,
+    target_ini: &str,
+    sections: &str,
+    firer_ini: &str,
+    target_house: &str,
+) -> (Simulation, RuleSet, u64, u64) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+         [WeaponTypes]\n0=GUN\n\
+         [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+         [Warheads]\n0=WH\n{warheads}\
+         [WH]\nCellSpread=0\n{wh_ini}\
+         [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n{firer_ini}\
+         [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n{target_ini}\n\
+         {sections}"
+    )))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", target_house, 22, 20, 0, &rules)
+        .expect("target");
+    (sim, rules, firer, target)
+}
+
+fn health(sim: &Simulation, id: u64) -> i32 {
+    sim.entities().get(id).expect("entity").health.current()
+}
+
+fn detonation(
+    sim: &mut Simulation,
+    warhead: &str,
+    source: u64,
+    target: u64,
+    damage: i32,
+) -> ProjectileDetonation {
+    let coords = {
+        let target = sim.entities().get(target).expect("target");
+        object_get_coords(target, sim.map.resolved_terrain.as_ref())
+    };
+    ProjectileDetonation {
+        projectile_id: target,
+        source_id: source,
+        target: ProjectileTarget::Entity(target),
+        impact: ProjectileCoord::new(coords.x, coords.y, coords.z),
+        payload: ProjectilePayload::new(damage, sim.interner.intern(warhead), None, false),
+        reason: ProjectileDetonationReason::ReachedTarget,
+    }
+}
+
+fn shoot(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    warhead: &str,
+    source: u64,
+    target: u64,
+    damage: i32,
+) -> super::LogicProjectileCommit {
+    let detonation = detonation(sim, warhead, source, target, damage);
+    let mut run = ReceiverRun::default();
+    let commit = commit_projectiles(sim, &mut run, &[detonation], rules, None);
+    run.finish();
+    commit
+}
+
+/// One `WarheadTypeExt::Detonate` per-target pass of `WH` at `target`'s cell,
+/// with `intended` as the bullet target and no collected receivers.
+fn detonate_once(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    firer: u64,
+    target: u64,
+    intended: Option<u64>,
+) {
+    let warhead = rules.warhead("WH").expect("warhead");
+    let warhead_ref = sim.interner.intern("WH");
+    let source_house = sim.entities().get(firer).map(|entity| entity.owner());
+    let impact = detonation(sim, "WH", firer, target, 0).impact;
+    let mut run = ReceiverRun::default();
+    let mut effects = super::effects::DeathEffects::default();
+    super::crit::detonate(
+        sim,
+        &mut run,
+        rules,
+        None,
+        warhead,
+        warhead_ref,
+        firer,
+        source_house,
+        impact,
+        intended,
+        &[],
+        &mut effects,
+    );
+    run.finish();
+}
+
+/// `SelectDamageAnimation_CritAnim` (`0x48A5B3`) runs before the `AnimList`
+/// empty test, so a warhead with only `Crit.AnimList` still shows it; the
+/// `0x48A4F3` hook selects a negative packet by its magnitude.
+#[test]
+fn crit_anim_list_shows_without_an_anim_list() {
+    let (mut sim, rules, _firer, _target) = scene(
+        "",
+        "Crit.Chance=1.0\nCrit.AnimList=LOW,HIGH\n",
+        "",
+        "",
+        "Russians",
+    );
+    let warhead = rules.warhead("WH").expect("warhead");
+    let coordinate = ProjectileCoord::new(22 * 256 + 128, 20 * 256 + 128, 0);
+    let mut selected = |damage: i32| {
+        super::detonation_anim::select(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &sim.lightning_storm,
+            &rules,
+            warhead,
+            damage,
+            0,
+            coordinate,
+            true,
+        )
+        .map(|id| sim.interner.resolve(id).to_owned())
+    };
+    assert_eq!(
+        selected(30),
+        Some("HIGH".to_owned()),
+        "30 is the second band"
+    );
+    assert_eq!(
+        selected(-10),
+        Some("LOW".to_owned()),
+        "-10 selects as 10, not as a huge unsigned value"
+    );
+}
+
+/// `Crit.Warhead.FullDetonation=no`: `DamageAreaWithTarget` runs the crit
+/// warhead's area damage without a bullet, so the target takes its damage and
+/// no detonation animation is selected.
+#[test]
+fn crit_warhead_area_arm_damages_the_target() {
+    let sections = "[CRITWH]\nCellSpread=1\n";
+    let (mut sim, rules, firer, target) = scene(
+        "1=CRITWH\n",
+        "Crit.Chance=1.0\nCrit.ExtraDamage=30\nCrit.Warhead=CRITWH\n\
+         Crit.Warhead.FullDetonation=no\n",
+        "",
+        sections,
+        "Russians",
+    );
+    let (mut plain, plain_rules, plain_firer, plain_target) = scene(
+        "1=CRITWH\n",
+        "Crit.Warhead=CRITWH\nCrit.Warhead.FullDetonation=no\n",
+        "",
+        sections,
+        "Russians",
+    );
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    shoot(&mut plain, &plain_rules, "WH", plain_firer, plain_target, 0);
+    assert_eq!(
+        health(&plain, plain_target) - health(&sim, target),
+        30,
+        "the crit warhead's area damage reached the target"
+    );
+}
+
+/// The `CRITIMMUNE` Phobos rank ability and a `Crit.AffectsTarget` that does
+/// not list the target's class each stop the same always-crit warhead.
+#[test]
+fn crit_immune_ability_and_target_filter_stop_the_crit() {
+    let crit_damage = |wh_ini: &str, target_ini: &str, veteran: bool| {
+        let (mut sim, rules, firer, target) = scene("", wh_ini, target_ini, "", "Russians");
+        let (mut plain, plain_rules, plain_firer, plain_target) =
+            scene("", "", target_ini, "", "Russians");
+        if veteran {
+            for (world, id) in [(&mut sim, target), (&mut plain, plain_target)] {
+                world
+                    .substrate
+                    .entities
+                    .get_mut(id)
+                    .unwrap()
+                    .veterancy
+                    .set_veteran();
+            }
+        }
+        shoot(&mut sim, &rules, "WH", firer, target, 0);
+        shoot(&mut plain, &plain_rules, "WH", plain_firer, plain_target, 0);
+        health(&plain, plain_target) - health(&sim, target)
+    };
+
+    assert_eq!(
+        crit_damage(
+            "Crit.Chance=1.0\nCrit.ExtraDamage=50\n",
+            "VeteranAbilities=CRITIMMUNE\n",
+            true,
+        ),
+        0,
+        "a veteran with CRITIMMUNE refuses the crit"
+    );
+    assert_eq!(
+        crit_damage(
+            "Crit.Chance=1.0\nCrit.ExtraDamage=50\nCrit.AffectsTarget=aircraft\n",
+            "",
+            false,
+        ),
+        0,
+        "an aircraft-only filter skips a ground unit"
+    );
+    assert_eq!(
+        crit_damage(
+            "Crit.Chance=1.0\nCrit.ExtraDamage=50\n",
+            "VeteranAbilities=CRITIMMUNE\n",
+            false,
+        ),
+        50,
+        "a rookie with the same list is not immune"
+    );
+}
+
+/// `Crit.ActiveChanceAnims` picks one entry with a `RandomRanged(0, len-1)`
+/// draw after the crit and `ReturnWarhead` buffers.
+#[test]
+fn crit_active_chance_anims_draw_after_the_buffers() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Crit.Chance=1.0\nCrit.ExtraDamage=0\nCrit.ActiveChanceAnims=ONE,TWO\n",
+        "",
+        "",
+        "Russians",
+    );
+    detonate_once(&mut sim, &rules, firer, target, None);
+    let mut expected = {
+        let (sim, _rules, _firer, _target) = scene("", "", "", "", "Russians");
+        sim.scenario_rng.clone()
+    };
+    expected.random_double();
+    expected.random_double();
+    expected.next_range_i32_inclusive(0, 1);
+    assert_eq!(
+        sim.scenario_rng.logical_state(),
+        expected.logical_state(),
+        "two buffers, then one anim pick"
+    );
+}
+
+/// `CRITCHANCE` + `VeteranCritChance` scale the warhead chance; the same
+/// rules without the rank ability keep the base chance.
+#[test]
+fn crit_chance_rank_ability_scales_the_warhead_chance() {
+    let scene_for = |firer_ini: &str, veteran: bool| {
+        let (mut sim, rules, firer, target) = scene_with_firer(
+            "",
+            "Crit.Chance=0.05
+Crit.ExtraDamage=50
+",
+            "",
+            "",
+            firer_ini,
+            "Russians",
+        );
+        if veteran {
+            sim.substrate
+                .entities
+                .get_mut(firer)
+                .unwrap()
+                .veterancy
+                .set_veteran();
+        }
+        // The shot's dice must miss the base 0.05 chance.
+        let mut probe = sim.scenario_rng.clone();
+        assert!(probe.random_double() > 0.05);
+        (sim, rules, firer, target)
+    };
+    let control_health = |firer_ini: &str, veteran: bool| {
+        let (mut sim, rules, firer, target) = scene_for(firer_ini, veteran);
+        shoot(&mut sim, &rules, "WH", firer, target, 0);
+        health(&sim, target)
+    };
+
+    let control = control_health("", false);
+    let (mut sim, rules, firer, target) = scene_for(
+        "VeteranAbilities=CRITCHANCE
+VeteranCritChance=20
+",
+        true,
+    );
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert_eq!(
+        control - health(&sim, target),
+        50,
+        "0.05 x 20 reaches a certain crit"
+    );
+
+    let (mut sim, rules, firer, target) = scene_for(
+        "VeteranCritChance=20
+",
+        true,
+    );
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert_eq!(
+        control - health(&sim, target),
+        0,
+        "without the ability the chance stays at 0.05"
+    );
+}
+
+/// `Crit.ExtraDamage.ApplyFirepowerMult` scales the extra damage by the
+/// firer's current firepower multiplier (here its FIREPOWER rank stage).
+#[test]
+fn crit_extra_damage_can_apply_the_firepower_multiplier() {
+    let (mut sim, rules, firer, target) = scene_with_firer(
+        "",
+        "Crit.Chance=1.0\nCrit.ExtraDamage=50\nCrit.ExtraDamage.ApplyFirepowerMult=yes\n",
+        "",
+        "[General]\nVeteranCombat=2\n",
+        "VeteranAbilities=FIREPOWER\n",
+        "Russians",
+    );
+    sim.substrate
+        .entities
+        .get_mut(firer)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    let (mut plain, plain_rules, plain_firer, plain_target) = scene("", "", "", "", "Russians");
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    shoot(&mut plain, &plain_rules, "WH", plain_firer, plain_target, 0);
+    assert_eq!(
+        health(&plain, plain_target) - health(&sim, target),
+        100,
+        "50 extra damage times the veteran FIREPOWER 2"
+    );
+}
+
+/// `Crit.AnimOnAffectedTargets` keeps the ordinary damage animation even when
+/// the crit applies its own animation at the target.
+#[test]
+fn crit_affected_target_anims_keep_the_ordinary_damage_animation() {
+    let (mut sim, rules, _firer, _target) = scene(
+        "",
+        "Crit.Chance=1.0\nCrit.AnimList=CRITICAL\nAnimList=NORMAL\n\
+         Crit.AnimOnAffectedTargets=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    let warhead = rules.warhead("WH").expect("warhead");
+    let coordinate = ProjectileCoord::new(22 * 256 + 128, 20 * 256 + 128, 0);
+    assert_eq!(
+        super::detonation_anim::select(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            &sim.lightning_storm,
+            &rules,
+            warhead,
+            10,
+            0,
+            coordinate,
+            true
+        )
+        .map(|id| sim.interner.resolve(id).to_owned()),
+        Some("NORMAL".to_owned()),
+        "the crit list belongs to the affected targets"
+    );
+}
+
+/// `Crit.Warhead` is read with `Read<true>`: a warhead only the key names is
+/// still allocated and detonates.
+#[test]
+fn crit_warhead_allocates_an_unlisted_type() {
+    let sections = "[CRITWH]\nCellSpread=1\n";
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Crit.Chance=1.0\nCrit.ExtraDamage=30\nCrit.Warhead=CRITWH\n",
+        "",
+        sections,
+        "Russians",
+    );
+    assert!(
+        rules.warhead("CRITWH").is_some(),
+        "the key allocates the type"
+    );
+    let (mut plain, plain_rules, plain_firer, plain_target) = scene("", "", "", "", "Russians");
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    shoot(&mut plain, &plain_rules, "WH", plain_firer, plain_target, 0);
+    assert_eq!(
+        health(&plain, plain_target) - health(&sim, target),
+        30,
+        "the allocated crit warhead detonated"
+    );
+}

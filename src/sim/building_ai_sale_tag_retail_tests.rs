@@ -8,6 +8,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use crate::sim::rng::trace_draws;
+use crate::sim::trigger_runtime::object_has_trigger_tag;
 use crate::sim::world::{FrameEffects, SimFrameOutput, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -38,7 +39,7 @@ fn frame(scene: &mut HeadlessScenario, building: u64) -> (SimFrameOutput, Option
                 &commands,
                 SIM_TICK_MS,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .expect("ordinary bound-resource frame")
     });
@@ -59,6 +60,7 @@ fn frame(scene: &mut HeadlessScenario, building: u64) -> (SimFrameOutput, Option
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
     let Some((root, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
         return;
@@ -139,7 +141,10 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
             .expect("real current-human LTNK placement");
         let (building, attacker) = (building.stable_id(), attacker.stable_id());
         let rules = &scene.runtime.resources.rules;
-        assert_eq!(sim.object_has_trigger_tag(building), tagged);
+        assert_eq!(
+            object_has_trigger_tag(&sim.trigger_runtime, building),
+            tagged
+        );
         assert_eq!(rules.general.iq_repair_sell, 0);
         assert_eq!(rules.general.iq_sell_back, 0);
         // The real hit history below must cross strictly below 125 HP.
@@ -167,7 +172,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
             let before = scene.sim().entities().get(building).unwrap();
             let red_before = before.health.current() > 0
                 && before.health.current() < 125
-                && before.ai_sell_repair.was_attacked_by_enemy();
+                && before.seldom.ai_sell_repair.was_attacked_by_enemy();
             let (output, roll) = frame(&mut scene, building);
             shots += output
                 .fire_events
@@ -185,7 +190,7 @@ fn authored_tag_keeps_a_hostile_damaged_low_credit_building_from_auto_sale() {
             assert!(target.health.current() > 0);
             assert_eq!(scene.sim().object_has_trigger_tag(building), tagged);
             let red = target.health.current() < 125;
-            let hit = target.ai_sell_repair.was_attacked_by_enemy();
+            let hit = target.seldom.ai_sell_repair.was_attacked_by_enemy();
             selling = target.mission.effective().known() == Some(MissionType::Selling);
             if red {
                 assert!(

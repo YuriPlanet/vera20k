@@ -4,8 +4,8 @@
 //! Native owner: `HouseClass`. `+0x5650` (Unit), `+0x5654` (Infantry) and
 //! `+0x5658` (Aircraft) hold a type's index in its class array, -1 for none
 //! (constructor `0x004F5BC6..0x004F5BD2`). The choosers (`AI_Choose_Unit @
-//! 0x004FEA60`; `0x004FEEE0` for infantry and `0x004FF210` for aircraft,
-//! whose Ghidra labels are swapped) fill a choice that is -1; the house's
+//! 0x004FEA60`; `0x004FEEE0` for infantry and `0x004FF210` for aircraft)
+//! fill a choice that is -1; the house's
 //! chooser dispatch calls them (`sim::ai_base_building`). A factory building
 //! makes the choice (`Suggest_New_Object @ 0x004FBD80`,
 //! `production::factory_ai`), whose exit clears it again
@@ -43,10 +43,23 @@ use serde::{Deserialize, Serialize};
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::production::ProductionState;
 use crate::sim::production::{CanBuild, can_build};
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::trigger_runtime::TriggerRuntime;
+#[cfg(all(test, tests_sim_a_b))]
 use crate::sim::world::Simulation;
+use crate::sim::world::TypeTechLevels;
+use crate::sim::world::cost_of;
+use crate::sim::world::gated::DebugTools;
 use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
@@ -73,11 +86,11 @@ impl UnitChoiceKind {
     }
 
     /// The choice a produced object of `category` fills; none for a building.
-    pub(crate) const fn of(category: ObjectCategory, naval: bool) -> Option<Self> {
+    /// `npatch` splits vehicles into land and naval choices
+    /// ([`RuleSet::npatch`](crate::rules::ruleset::RuleSet::npatch)).
+    pub(crate) const fn of(category: ObjectCategory, naval: bool, npatch: bool) -> Option<Self> {
         match category {
-            ObjectCategory::Vehicle if crate::rules::NPATCH_ENABLED && naval => {
-                Some(Self::NavalUnit)
-            }
+            ObjectCategory::Vehicle if npatch && naval => Some(Self::NavalUnit),
             ObjectCategory::Vehicle => Some(Self::Unit),
             ObjectCategory::Infantry => Some(Self::Infantry),
             ObjectCategory::Aircraft => Some(Self::Aircraft),
@@ -175,12 +188,22 @@ impl HouseAiUnitChoices {
 /// undeploys into while it has fewer gatherers than `AISlaveMinerNumber=`.
 /// Otherwise it asks the teams.
 pub(crate) fn choose(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     kind: UnitChoiceKind,
 ) {
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = houses.get(&owner) else {
         return;
     };
     if house.ai_unit_choices().get(kind) != -1 {
@@ -189,25 +212,42 @@ pub(crate) fn choose(
     let fill_earliest_percent =
         house.difficulty_value(&rules.general.fill_earliest_team_probability);
     let choice = match matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::NavalUnit)
-        .then(|| harvester_choice(sim, rules, owner))
+        .then(|| harvester_choice(interner, type_tech_levels, session, &*houses, rules, owner))
         .flatten()
     {
         // NPSE 2.0 C339D0..C33A34 returns from the harvester branch even
         // for the other channel's type: no team fallback or chooser RNG.
-        Some(index) => (!crate::rules::NPATCH_ENABLED
+        Some(index) => (!rules.npatch()
             || rules
                 .type_array_at(ObjectCategory::Vehicle, index)
                 .is_some_and(|ty| ty.naval == (kind == UnitChoiceKind::NavalUnit)))
         .then_some(index),
         None => {
-            let candidates = candidates(sim, rules, owner, kind);
-            pick(&candidates, fill_earliest_percent, |low, high| {
-                sim.scenario_rng.next_range_i32_inclusive(low, high)
-            })
+            let candidates = candidates(
+                entities,
+                interner,
+                type_tech_levels,
+                production,
+                session,
+                debug_tools,
+                teams,
+                &*houses,
+                triggers,
+                ext_modules,
+                rules,
+                owner,
+                kind,
+            );
+            pick(
+                &candidates,
+                fill_earliest_percent,
+                rules.ares_form(),
+                |low, high| rng.next_range_i32_inclusive(low, high),
+            )
         }
     };
     if let Some(index) = choice
-        && let Some(house) = sim.houses.get_mut(&owner)
+        && let Some(house) = houses.get_mut(&owner)
     {
         *house.ai_unit_choices_mut().slot_mut(kind) = index;
     }
@@ -215,9 +255,16 @@ pub(crate) fn choose(
 
 /// The Unit chooser's harvester branch (see [`choose`]): the vehicle index
 /// it takes, or `None` to ask the teams.
-fn harvester_choice(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<i32> {
-    let house = sim.houses.get(&owner)?;
-    let country_name = sim.interner.resolve(house.house_type_id());
+fn harvester_choice(
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> Option<i32> {
+    let house = houses.get(&owner)?;
+    let country_name = interner.resolve(house.house_type_id());
     let country_bit = rules.country_owner_mask(country_name);
     let unit_index = |id: &str| rules.type_array_index(ObjectCategory::Vehicle, id);
     let refinery = crate::sim::ai_buildable::first_buildable_from_array(
@@ -225,24 +272,28 @@ fn harvester_choice(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Opt
         &rules.build_refinery_types,
         country_name,
         house.side_index(),
-        sim.session.game_options().super_weapons,
+        session.game_options().super_weapons,
     );
     let harvester = crate::sim::ai_buildable::first_owner_compatible_harvester(rules, country_bit);
-    harvester_decision(&HarvesterFacts {
-        harvester: harvester.and_then(|harvester| {
-            Some((unit_index(&harvester.id)?, sim.object_tech_level(harvester)))
-        }),
-        refinery: refinery.map(|refinery| refinery.undeploys_into.as_deref().and_then(unit_index)),
-        gatherers: house.tracking().resource_gatherers(),
-        destinations: house.tracking().resource_destinations(),
-        harvesters_per_refinery: house.difficulty_value(&rules.general.harvesters_per_refinery),
-        slave_miners: house.difficulty_value(&rules.ai_slave_miner_number),
-        current_iq: house.current_iq(),
-        iq_harvester: rules.general.iq_harvester,
-        no_ore: house.harvester_no_ore(),
-        human: house.is_controlled_by_human(sim.session.game_mode_nonzero()),
-        tech_level: house.tech_level(),
-    })
+    harvester_decision(
+        &HarvesterFacts {
+            harvester: harvester.and_then(|harvester| {
+                Some((unit_index(&harvester.id)?, type_tech_levels.get(harvester)))
+            }),
+            refinery: refinery
+                .map(|refinery| refinery.undeploys_into.as_deref().and_then(unit_index)),
+            gatherers: house.tracking().resource_gatherers(),
+            destinations: house.tracking().resource_destinations(),
+            harvesters_per_refinery: house.difficulty_value(&rules.general.harvesters_per_refinery),
+            slave_miners: house.difficulty_value(&rules.ai_slave_miner_number),
+            current_iq: house.current_iq(),
+            iq_harvester: rules.general.iq_harvester,
+            no_ore: house.harvester_no_ore(),
+            human: house.is_controlled_by_human(session.rule_policy()),
+            tech_level: house.tech_level(),
+        },
+        rules.ares_form(),
+    )
 }
 
 /// What the Unit chooser's harvester branch reads.
@@ -282,8 +333,9 @@ struct HarvesterFacts {
 /// Harvester=`, no harvester found no ore, no human controls the house, its
 /// gatherers are below the limit and the harvester's TechLevel is within the
 /// house's (unsigned). Without one: the refinery's `UndeploysInto=` while
-/// the gatherers are below `AISlaveMinerNumber`.
-fn harvester_decision(facts: &HarvesterFacts) -> Option<i32> {
+/// the gatherers are below `AISlaveMinerNumber`. `ares`: the game's Rules
+/// were read the Ares way (`RuleSet::ares_form`).
+fn harvester_decision(facts: &HarvesterFacts, ares: bool) -> Option<i32> {
     let Some((harvester, harvester_tech)) = facts.harvester else {
         return (facts.gatherers < facts.slave_miners)
             .then_some(facts.refinery)
@@ -301,8 +353,19 @@ fn harvester_decision(facts: &HarvesterFacts) -> Option<i32> {
         && !facts.no_ore
         && !facts.human
         && facts.gatherers < limit
-        && (harvester_tech as u32) <= (facts.tech_level as u32);
+        && tech_admits(harvester_tech, facts.tech_level, ares);
     admitted.then_some(harvester)
+}
+
+/// The harvester's TechLevel against the house's: unsigned in gamemd's
+/// harvester branch (`0x004FEA7D..0x004FEBD7`), signed in Ares 3.0
+/// HouseClass_AI_UnitProduction 10023410 (hook `0x004FEA60`).
+fn tech_admits(harvester_tech: i32, house_tech: i32, ares: bool) -> bool {
+    if ares {
+        harvester_tech <= house_tech
+    } else {
+        (harvester_tech as u32) <= (house_tech as u32)
+    }
 }
 
 /// A type the house's teams need and the house may buy now.
@@ -319,7 +382,16 @@ struct Candidate {
 /// The house's candidates of `kind`'s class ([`tally`] over its teams and
 /// objects).
 fn candidates(
-    sim: &Simulation,
+    entity_store: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    team_script_vm: &TeamScriptVm,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
     rules: &RuleSet,
     owner: InternedId,
     kind: UnitChoiceKind,
@@ -327,12 +399,12 @@ fn candidates(
     let category = kind.category();
     let type_count = rules.type_array_ids(category).len();
     let type_index = |id: InternedId| {
-        rules
-            .type_array_index(category, sim.interner.resolve(id))
+        interner
+            .type_array_index(id, category, rules)
             // NPSE 2.0 C33B30 filters needed vehicle types before their
             // recruitment, CanBuild, cost and random-choice consumers.
             .filter(|&index| {
-                !crate::rules::NPATCH_ENABLED
+                !rules.npatch()
                     || category != ObjectCategory::Vehicle
                     || rules
                         .type_array_at(category, index)
@@ -341,8 +413,8 @@ fn candidates(
             .and_then(|index| usize::try_from(index).ok())
             .filter(|&index| index < type_count)
     };
-    let vm = &sim.team_script_vm;
-    let teams = vm
+    let vm = team_script_vm;
+    let teams: Vec<(i32, Vec<usize>)> = vm
         .teams_in_order()
         .filter(|team| {
             team.owner() == owner
@@ -353,8 +425,7 @@ fn candidates(
         .map(|team| {
             let needed = vm
                 .needed_types(team, |id| {
-                    sim.substrate
-                        .entities
+                    entity_store
                         .get(id)
                         .map(crate::sim::team_script_vm::member_type_identity)
                 })
@@ -363,30 +434,54 @@ fn candidates(
                 .filter_map(|member_type| type_index(member_type.id))
                 .collect();
             (team.created_frame(), needed)
-        });
+        })
+        .collect();
+    // With no need tallied, the tally asks IsRecruitable of no object and
+    // CanBuild and Cost_Of of no type, and keeps no candidate whatever the
+    // objects are, so VERA skips their walk. The pick still draws.
+    if teams.iter().all(|(_, needed)| needed.is_empty()) {
+        return Vec::new();
+    }
     let class = EntityCategory::from(category);
     // IsRecruitable refuses other houses' objects, so only `owner`'s are
-    // tallied.
-    let objects = sim
-        .substrate
-        .entities
-        .values()
-        .filter(|entity| entity.category() == class && entity.owner() == owner)
+    // tallied, in the same order.
+    let entities = entity_store;
+    let objects = entities
+        .owned_ids(owner, class)
+        .iter()
+        .filter_map(|&id| entities.get(id))
         .filter_map(|entity| Some((type_index(entity.type_ref())?, entity)));
-    let money = crate::sim::credit_income::available_money(&sim.houses, owner);
+    let money = crate::sim::credit_income::available_money(houses, owner);
     let class_type = |index: usize| rules.type_array_at(category, index as i32);
     tally(
         type_count,
         teams,
         objects,
-        |entity| is_recruitable(sim, rules, entity, owner),
+        |entity| is_recruitable(team_script_vm, rules, entity, owner),
         money,
         |index| {
             class_type(index).map_or(CanBuild::No, |obj| {
-                can_build(sim, rules, owner, obj, false, false)
+                can_build(
+                    entity_store,
+                    interner,
+                    type_tech_levels,
+                    production,
+                    session,
+                    debug_tools,
+                    houses,
+                    triggers,
+                    ext_modules,
+                    rules,
+                    owner,
+                    obj,
+                    false,
+                    false,
+                )
             })
         },
-        |index| class_type(index).map_or(i32::MAX, |obj| sim.cost_of(owner, obj, rules)),
+        |index| {
+            class_type(index).map_or(i32::MAX, |obj| cost_of(interner, houses, owner, obj, rules))
+        },
     )
 }
 
@@ -442,7 +537,7 @@ fn tally<T>(
 /// Native has no Health gate: retained Infantry corpses still cover needs.
 /// `is_active` only excludes VERA's records awaiting native-equivalent removal.
 fn is_recruitable(
-    sim: &Simulation,
+    teams: &TeamScriptVm,
     rules: &RuleSet,
     entity: &GameEntity,
     owner: InternedId,
@@ -450,12 +545,9 @@ fn is_recruitable(
     entity.owner() == owner
         && entity.is_active()
         && !entity.lifecycle.in_limbo()
-        && sim
-            .team_script_vm
-            .team_for_member(entity.stable_id())
-            .is_none()
+        && teams.team_of(entity.stable_id()).is_none()
         && crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective())
-        && entity.base_defense_response.recruitable_a()
+        && entity.seldom.base_defense_response.recruitable_a()
 }
 
 /// The choice among `candidates` (`0x004FED6E..0x004FEECB`), with `draw` as
@@ -468,10 +560,12 @@ fn is_recruitable(
 /// against the chopped `fill% * 0.01` (`0x004FEE63..0x004FEE89`: FCOMPP,
 /// `TEST AH,0x41`), the earliest team's type is taken (none without
 /// candidates) with no second draw; otherwise a non-empty list takes
-/// `list[RandomRanged(0, len - 1)]`.
+/// `list[RandomRanged(0, len - 1)]`. `ares`: the game's Rules were read the
+/// Ares way (`RuleSet::ares_form`), which replaces the first draw (below).
 fn pick(
     candidates: &[Candidate],
     fill_earliest_percent: i32,
+    ares: bool,
     mut draw: impl FnMut(i32, i32) -> i32,
 ) -> Option<i32> {
     type X = X87Chop53;
@@ -488,13 +582,22 @@ fn pick(
             earliest = Some(candidate);
         }
     }
-    let roll = draw(0, 0x7FFF_FFFE) as u32;
-    let fill = X::store_f64(X::mul(
-        X::load_i32(fill_earliest_percent),
-        X::load_f64(PERCENT_SCALE).expect("0.01 is finite"),
-    ))
-    .expect("a percent of 0.01 is a finite double");
-    if roll < unit_draw_threshold(f64::from_bits(fill.bits())) {
+    // Ares 3.0 HouseExt::GetTypeToProduce 100216A0 (the "100 unit bug"
+    // replacement behind hooks 0x004FEA60 10023410, 0x004FEEE0 100233B0 and
+    // 0x004FF210 10023350) draws `RandomRanged(0, 99)` and takes the
+    // earliest team's type below `FillEarliestTeamProbability`.
+    let earliest_wins = if ares {
+        draw(0, 99) < fill_earliest_percent
+    } else {
+        let roll = draw(0, 0x7FFF_FFFE) as u32;
+        let fill = X::store_f64(X::mul(
+            X::load_i32(fill_earliest_percent),
+            X::load_f64(PERCENT_SCALE).expect("0.01 is finite"),
+        ))
+        .expect("a percent of 0.01 is a finite double");
+        roll < unit_draw_threshold(f64::from_bits(fill.bits()))
+    };
+    if earliest_wins {
         return earliest.map(|candidate| candidate.index);
     }
     if most_needed.is_empty() {
@@ -504,6 +607,6 @@ fn pick(
     most_needed.get(usize::try_from(slot).ok()?).copied()
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_a_b))]
 #[path = "ai_unit_choice_tests.rs"]
 mod tests;

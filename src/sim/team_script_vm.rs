@@ -18,6 +18,7 @@
 //! - `actions`: the script step and the ported script actions.
 //! - `super_actions`: the superweapon script actions 55 and 57.
 //! - `orders`: the member virtuals team code calls.
+//! - `team_array`: the live teams, with the index of the objects they name.
 //!
 //! Each submodule lists its residuals. The TeamType's Tag (`+0xD0`, created
 //! by the constructor `0x006E4DE0`) is not ported; no retail TeamType names
@@ -30,15 +31,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::ObjectCategory;
+use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::{CountryIdx, GeneralRules};
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::intern::InternedId;
 use crate::sim::timer::CdTimer;
-use crate::util::native_x87::{NativeF64Bits, X87Chop53, X87Ordering};
+use crate::util::lookup_hash::LookupMap;
+use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
 mod actions;
 mod follow_friendlies;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 mod follow_friendlies_tests;
 mod membership;
 mod orders;
@@ -46,8 +49,29 @@ mod registry_install;
 mod reinforcements;
 mod super_actions;
 mod team_ai;
+mod team_array;
 
+pub(crate) use actions::member_team_is_moving_outside_playfield;
+pub(crate) use actions::team_assign_mission_target;
+pub(crate) use actions::team_fire_once_complete;
+pub(crate) use actions::team_leader;
+pub(crate) use actions::team_scan_limit;
+pub(crate) use membership::destroy_team;
+pub(crate) use membership::leave_team;
+pub(crate) use membership::suspend_teams_for_base_defense;
+pub(crate) use membership::team_add_member;
 #[cfg(test)]
+pub(crate) use membership::team_can_add;
+pub(crate) use membership::team_has_entered_map;
+pub(crate) use membership::team_remove_member;
+pub(crate) use membership::team_type_can_recruit;
+pub(crate) use reinforcements::create_team;
+pub(crate) use reinforcements::trigger_create_team;
+pub(crate) use team_ai::team_stray;
+pub(crate) use team_ai::team_took_damage;
+use team_array::TeamArray;
+
+#[cfg(all(test, tests_sim_t_z))]
 mod ground_strike_tests;
 
 /// One resolved ScriptType action record.
@@ -126,7 +150,7 @@ pub struct TeamTypeDefinition {
 
 /// The TeamType's other INI fields, beside the definition, and where it was
 /// defined.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamTypeIniMetadata {
     /// ReadHouseType475540 called by6F1090; GetHouse6F2070 resolves it.
     #[serde(default)]
@@ -349,32 +373,39 @@ impl AiTriggerTrackRecord {
     ///   TrackRecordCoefficient))`, then `n` grows by one;
     ///
     /// where `n` is the attempts and `s` the successes (the adjustment is 0
-    /// while `n <= 0`), and `w'` is stored as a double and clamped: below
-    /// `min` it becomes `min`, above `max` it becomes `max`
-    /// (`TEST AH,0x41`, so an unordered compare keeps it).
-    fn record(&mut self, succeeded: bool, bounds: [NativeF64Bits; 2], rules: &TeamRules) {
-        type X = X87Chop53;
-        let load = |bits: NativeF64Bits| {
-            X::load_f64(bits).expect("AI trigger weights and Rules deltas are finite")
-        };
+    /// while `n <= 0`), and `w'` is stored as a double (`FST`) and clamped:
+    /// `w'` below `min` or unordered with it (`FCOMP`, `TEST AH,0x1`) becomes
+    /// `min`; the stored weight above `max` (`TEST AH,0x41`, so an unordered
+    /// compare keeps it) becomes `max`.
+    ///
+    /// Exceptions are masked: an infinite Rules double (the three keys are
+    /// ReadDouble into binary64, so about `1.8e308` and up, e.g. `1e309`, in
+    /// the INI), the infinite weight it gives and the NaN an infinity times
+    /// zero gives flow through the same instructions instead of trapping.
+    fn record(
+        &mut self,
+        succeeded: bool,
+        bounds: [NativeF64Bits; 2],
+        rules: &AiTriggerFeedbackRules,
+    ) {
+        type X = MaskedX87Chop53;
         let zero = X::load_i32(0);
         let mut adjustment = zero;
         if self.attempts > 0 {
             let attempts = X::load_i32(self.attempts);
-            let ratio =
-                X::div(X::load_i32(self.successes), attempts).expect("attempts is positive");
-            let mut record = X::sub(ratio, load(NativeF64Bits::HALF));
+            let ratio = X::div(X::load_i32(self.successes), attempts);
+            let mut record = X::sub(ratio, X::load_f64(NativeF64Bits::HALF));
             if !succeeded {
-                record = X::mul(record, load(rules.track_record_coefficient));
+                record = X::mul(record, X::load_f64(rules.track_record_coefficient));
             }
             let product = X::mul(attempts, record);
-            // `FCOM 0.0`: success keeps a product that is not below zero
-            // (`TEST AH,0x1`), failure one that is below or equal
-            // (`TEST AH,0x41`).
+            // `FCOM 0.0`: success keeps a product that is above or equal to
+            // zero (`TEST AH,0x1`), failure one that is below, equal or
+            // unordered (`TEST AH,0x41`).
             let keep = match X::compare(product, zero) {
-                X87Ordering::Less => !succeeded,
-                X87Ordering::Equal => true,
-                X87Ordering::Greater => succeeded,
+                MaskedX87Ordering::Equal => true,
+                MaskedX87Ordering::Greater => succeeded,
+                MaskedX87Ordering::Less | MaskedX87Ordering::Unordered => !succeeded,
             };
             if keep {
                 adjustment = product;
@@ -385,13 +416,20 @@ impl AiTriggerTrackRecord {
         } else {
             rules.failure_weight_delta
         };
-        let weight = X::add(X::add(load(delta), load(self.weight)), adjustment);
-        self.weight = X::store_f64(weight).expect("an AI trigger weight stays finite");
+        let weight = X::add(
+            X::add(X::load_f64(delta), X::load_f64(self.weight)),
+            adjustment,
+        );
+        self.weight = X::store_f64_masked_chop(weight);
         let [minimum, maximum] = bounds;
-        if X::compare(load(self.weight), load(minimum)) == X87Ordering::Less {
+        if matches!(
+            X::compare(weight, X::load_f64(minimum)),
+            MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
+        ) {
             self.weight = minimum;
         }
-        if X::compare(load(self.weight), load(maximum)) == X87Ordering::Greater {
+        if X::compare(X::load_f64(self.weight), X::load_f64(maximum)) == MaskedX87Ordering::Greater
+        {
             self.weight = maximum;
         }
         if succeeded {
@@ -401,13 +439,9 @@ impl AiTriggerTrackRecord {
     }
 }
 
-/// What `TeamClass` reads beyond its own object: the game mode and the Rules
-/// keys of the empty-team dissolve and the AI trigger feedback.
+/// The Rules keys the team destructor reads for AI trigger feedback.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct TeamRules {
-    game_mode_nonzero: bool,
-    /// `[General] DissolveUnfilledTeamDelay=` (`Rules+0x1190`).
-    dissolve_unfilled_team_delay: i32,
+struct AiTriggerFeedbackRules {
     /// `[General] AITriggerSuccessWeightDelta=` (`Rules+0xC0`).
     success_weight_delta: NativeF64Bits,
     /// `[General] AITriggerFailureWeightDelta=` (`Rules+0xC8`).
@@ -416,11 +450,9 @@ pub(crate) struct TeamRules {
     track_record_coefficient: NativeF64Bits,
 }
 
-impl TeamRules {
-    pub(crate) fn new(general: &GeneralRules, game_mode_nonzero: bool) -> Self {
+impl AiTriggerFeedbackRules {
+    fn new(general: &GeneralRules) -> Self {
         Self {
-            game_mode_nonzero,
-            dissolve_unfilled_team_delay: general.dissolve_unfilled_team_delay,
             success_weight_delta: general.ai_trigger_success_weight_delta,
             failure_weight_delta: general.ai_trigger_failure_weight_delta,
             track_record_coefficient: general.ai_trigger_track_record_coefficient,
@@ -462,23 +494,6 @@ pub enum TeamAiInstallDiagnostic {
     },
 }
 
-impl TeamAiInstallDiagnostic {
-    pub(crate) fn source(&self) -> TeamAiDefinitionSource {
-        match self {
-            Self::UnknownTaskForceMember { source, .. }
-            | Self::MissingTeamTypeScript { source, .. }
-            | Self::MissingTeamTypeTaskForce { source, .. }
-            | Self::MissingAiTriggerTeamType { source, .. }
-            | Self::UnknownAiTriggerOwner { source, .. }
-            | Self::UnknownAiTriggerObject { source, .. } => *source,
-        }
-    }
-
-    pub(crate) fn is_fixed_source_refusal(&self) -> bool {
-        self.source() == TeamAiDefinitionSource::FixedAimd
-    }
-}
-
 /// A candidate member passed to a test seam's TaskForce admission.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,11 +502,20 @@ pub struct TeamScriptMember {
     pub member_type: TeamMemberTypeIdentity,
 }
 
-/// The first unported action a team's script reached, kept for diagnostics.
-/// The team stays on it, running everything else `TeamClass::AI` does.
+/// The first action a team's script reached that VERA cannot run, kept for
+/// diagnostics. The team stays on it, running everything else
+/// `TeamClass::AI` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TeamScriptRefusal {
-    UnsupportedAction { action_id: i32 },
+    UnsupportedAction {
+        action_id: i32,
+    },
+    /// An argument naming no type VERA can use, past the end of the native
+    /// array or without a definition.
+    InvalidArgument {
+        action_id: i32,
+        argument: i32,
+    },
 }
 
 /// One entry of a team's member list (`TeamClass+0x54`, linked through
@@ -547,6 +571,12 @@ impl From<crate::sim::combat::TargetKind> for TeamTarget {
 pub struct TeamScriptState {
     id: u64,
     owner: InternedId,
+    /// Team+30, Script_Scout6EE800's selected House. Constructor6E8AB0
+    /// clears it; Load6EC51E..527 fixes its pointer. It persists across
+    /// action visits. Houses never retire during a Rust scenario; a new
+    /// scenario replaces both registries, so entity-u64 expiry cannot alias it.
+    #[serde(default)]
+    scout_house: Option<InternedId>,
     team_type_id: Option<InternedId>,
     task_force_id: Option<InternedId>,
     script_id: InternedId,
@@ -570,7 +600,7 @@ pub struct TeamScriptState {
     members: Vec<TeamMember>,
     /// `+0x88`: the members counted against each TaskForce entry, which
     /// `Add_Member` raises for the first entry of the member's type.
-    slot_counts: [i32; 6],
+    slot_counts: [i32; TASK_FORCE_SLOTS],
     /// `+0x84`: the team succeeded (script action 49). Its destruction then
     /// counts as its AI triggers' success.
     succeeded: bool,
@@ -620,12 +650,12 @@ impl TeamScriptState {
     /// been full (`+0x78`) or, in a multiplayer game, one whose age
     /// (`Frame - +0x50`, wrapping) is above `DissolveUnfilledTeamDelay=`
     /// (signed) is destroyed.
-    fn dissolves(&self, rules: &TeamRules, current_frame: i32) -> bool {
+    fn dissolves(&self, current_frame: i32, unfilled_team_timeout: Option<i32>) -> bool {
         self.members.is_empty()
             && (self.has_been_full
-                || (rules.game_mode_nonzero
-                    && current_frame.wrapping_sub(self.created_frame)
-                        > rules.dissolve_unfilled_team_delay))
+                || unfilled_team_timeout.is_some_and(|timeout| {
+                    current_frame.wrapping_sub(self.created_frame) > timeout
+                }))
     }
 
     pub fn owner(&self) -> InternedId {
@@ -717,6 +747,12 @@ impl TeamScriptState {
         self.formed
     }
 
+    /// The team's mission target, for cross-module script tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn mission_target_for_test(&self) -> Option<TeamTarget> {
+        self.mission_target
+    }
+
     pub(crate) const fn created_frame(&self) -> i32 {
         self.created_frame
     }
@@ -736,6 +772,100 @@ impl TeamScriptState {
     }
 }
 
+/// Each member's team, by member id (`FootClass+0x5D4`), as a map, with a
+/// bit per id beside it that says whether the map can hold that id.
+///
+/// VERA-only: every infantryman asks for its team on every step
+/// (`InfantryClass::AI 0x0051BE3E`), and most objects are in no team, so the
+/// bit answers "none" without asking the map. The map is the source of
+/// truth and all that is saved; [`Self::insert`] sets a bit, a removal
+/// leaves it set (a set bit only means "ask the map"), and a load rebuilds
+/// the bits. Debug builds under the live-read check compare each "none"
+/// with the map.
+#[derive(Debug, Clone, Default)]
+struct MemberTeams {
+    /// Hashed: a battle's members ask for their teams many times a frame.
+    /// Only looked up, never walked, and saved in id order.
+    teams: LookupMap<u64, u64>,
+    /// Bit `id` of word `id / 64`, for ids below [`Self::LISTED_IDS`].
+    listed: Vec<u64>,
+}
+
+impl MemberTeams {
+    /// Ids from here up are always asked of the map, so a stray huge id
+    /// cannot grow the bits without bound.
+    const LISTED_IDS: u64 = 1 << 24;
+
+    fn get(&self, id: &u64) -> Option<&u64> {
+        if *id < Self::LISTED_IDS
+            && self
+                .listed
+                .get((*id / 64) as usize)
+                .is_none_or(|word| word & (1 << (*id % 64)) == 0)
+        {
+            debug_assert!(
+                !crate::sim::touch_log::live_read_check_enabled() || !self.teams.contains_key(id),
+                "member {id} is in a team its bit does not list"
+            );
+            return None;
+        }
+        self.teams.get(id)
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, id: &u64) -> bool {
+        self.get(id).is_some()
+    }
+
+    fn insert(&mut self, id: u64, team: u64) -> Option<u64> {
+        self.list(id);
+        self.teams.insert(id, team)
+    }
+
+    fn remove(&mut self, id: &u64) -> Option<u64> {
+        self.teams.remove(id)
+    }
+
+    fn list(&mut self, id: u64) {
+        if id < Self::LISTED_IDS {
+            let word = (id / 64) as usize;
+            if self.listed.len() <= word {
+                self.listed.resize(word + 1, 0);
+            }
+            self.listed[word] |= 1 << (id % 64);
+        }
+    }
+}
+
+impl Serialize for MemberTeams {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // In id order, whatever order the hashed map holds them in.
+        self.teams
+            .iter()
+            .collect::<BTreeMap<_, _>>()
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for MemberTeams {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let teams = LookupMap::<u64, u64>::deserialize(deserializer)?;
+        let mut members = Self {
+            teams,
+            listed: Vec::new(),
+        };
+        let ids: Vec<u64> = members.teams.keys().copied().collect();
+        for id in ids {
+            members.list(id);
+        }
+        Ok(members)
+    }
+}
+
+/// The TaskForce entries a team counts (`TeamClass+0x88`, six dwords); the
+/// TaskForce reader (`rules::team_ai_ini`) reads keys 0 to 5 only.
+pub(crate) const TASK_FORCE_SLOTS: usize = 6;
+
 /// Owns resolved TeamType/TaskForce/ScriptType definitions and live TeamClass
 /// state.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -748,8 +878,6 @@ pub struct TeamScriptVm {
     task_force_order: Vec<InternedId>,
     team_types: BTreeMap<InternedId, TeamTypeDefinition>,
     #[serde(default)]
-    team_type_order: Vec<InternedId>,
-    #[serde(default)]
     team_type_ini: BTreeMap<InternedId, TeamTypeIniMetadata>,
     #[serde(default)]
     ai_triggers: BTreeMap<InternedId, TeamAiTriggerDefinition>,
@@ -757,7 +885,7 @@ pub struct TeamScriptVm {
     ai_trigger_order: Vec<InternedId>,
     /// Live teams by id, which increases with construction, so key order is
     /// TeamClass::Array order.
-    teams: BTreeMap<u64, TeamScriptState>,
+    teams: TeamArray,
     next_team_id: u64,
     /// Each AI trigger's running weight and track record, set at its
     /// registration.
@@ -768,7 +896,7 @@ pub struct TeamScriptVm {
     /// head drop in [`Self::pointer_expired`]) change either, and it is saved
     /// with them.
     #[serde(default)]
-    member_team: BTreeMap<u64, u64>,
+    member_team: MemberTeams,
     /// Each object's team to rejoin (`TechnoClass+0x434`): a
     /// `RejoinTeamIfLimboed=` Foot's team as it LimboLaunches at an Infantry
     /// target (`TechnoClass::Fire @ 0x006FF7A3..0x006FF7E9`), which its
@@ -779,9 +907,34 @@ pub struct TeamScriptVm {
     /// destructor, not its Limbo or UnInit.
     #[serde(default)]
     rejoin_team: BTreeMap<u64, u64>,
+    /// Scratch for a script action's copy of a team's member ids
+    /// ([`Self::copy_members`]), kept so the walks allocate once
+    /// per match instead of once per team per step. Empty between walks;
+    /// saves and the state hash leave it out.
+    #[serde(skip)]
+    member_ids: Vec<u64>,
 }
 
 impl TeamScriptVm {
+    /// Team `team_id`'s member ids in list order (none for a missing team),
+    /// copied for a walk whose callbacks can change the list: a member's
+    /// join, move or death. The copy is the VM's scratch buffer, taken out
+    /// here; hand it back with [`Self::restore_member_ids`]. A walk reached
+    /// from inside another finds the scratch taken and makes its own copy.
+    pub(crate) fn copy_members(&mut self, team_id: u64) -> Vec<u64> {
+        let mut ids = std::mem::take(&mut self.member_ids);
+        if let Some(team) = self.teams.get(&team_id) {
+            ids.extend(team.members());
+        }
+        ids
+    }
+
+    /// Take back the buffer [`Self::copy_members`] lent, emptied.
+    pub(crate) fn restore_member_ids(&mut self, mut ids: Vec<u64>) {
+        ids.clear();
+        self.member_ids = ids;
+    }
+
     pub fn register_script(&mut self, definition: TeamScriptDefinition) {
         if !self.scripts.contains_key(&definition.id) {
             self.script_order.push(definition.id);
@@ -797,9 +950,6 @@ impl TeamScriptVm {
     }
 
     pub fn register_team_type(&mut self, definition: TeamTypeDefinition) {
-        if !self.team_types.contains_key(&definition.id) {
-            self.team_type_order.push(definition.id);
-        }
         self.team_type_ini.entry(definition.id).or_default();
         self.team_types.insert(definition.id, definition);
     }
@@ -831,12 +981,12 @@ impl TeamScriptVm {
         &mut self,
         team_type_id: InternedId,
         owner: InternedId,
-        game_mode_nonzero: bool,
+        limit_scope: TeamLimitScope,
         current_frame: i32,
         placement_scope_active: bool,
         initial_zone: Option<TeamTarget>,
     ) -> Option<u64> {
-        if !placement_scope_active && self.at_max_teams(team_type_id, owner, !game_mode_nonzero) {
+        if !placement_scope_active && self.at_max_teams(team_type_id, owner, limit_scope) {
             return None;
         }
         self.construct_team_instance(team_type_id, owner, current_frame, initial_zone)
@@ -873,7 +1023,7 @@ impl TeamScriptVm {
     /// the team's outcome (`+0x84`: success, else failure; see
     /// [`AiTriggerTrackRecord::record`]). The destructor then removes the
     /// members and the team (`membership::destroy_team`).
-    fn record_trigger_outcome(&mut self, team_id: u64, rules: &TeamRules) {
+    fn record_trigger_outcome(&mut self, team_id: u64, rules: &AiTriggerFeedbackRules) {
         let Some(team) = self.teams.get(&team_id) else {
             return;
         };
@@ -912,18 +1062,19 @@ impl TeamScriptVm {
 
     /// Whether the TeamType's `Max=` (`+0xB8`; -1, none, for a TeamType
     /// without metadata), when not negative, is reached by `owner`'s teams of
-    /// the type (`0x005095D0`), or with `every_house` by every house's (the
+    /// the type (`0x005095D0`), or by every house's (the
     /// campaign's `+0xDC`).
     pub(crate) fn at_max_teams(
         &self,
         team_type_id: InternedId,
         owner: InternedId,
-        every_house: bool,
+        limit_scope: TeamLimitScope,
     ) -> bool {
         let max_teams = self
             .team_type_ini
             .get(&team_type_id)
             .map_or(-1, |metadata| metadata.max_teams);
+        let every_house = limit_scope == TeamLimitScope::AllHouses;
         max_teams >= 0
             && self
                 .teams
@@ -989,11 +1140,25 @@ impl TeamScriptVm {
         needed
     }
 
-    /// The TaskForce of TeamType `team_type_id`, if it resolved.
-    pub(crate) fn task_force_of(
+    /// TaskForce `id`'s entries; none for a TaskForce that did not resolve.
+    pub(crate) fn task_force_entries_of(&self, id: InternedId) -> &[TeamTaskForceEntry] {
+        self.task_forces
+            .get(&id)
+            .map_or(&[], |task_force| &task_force.entries)
+    }
+
+    /// Entry `index` of TaskForce `id`, for a walk whose body takes the
+    /// simulation.
+    pub(crate) fn task_force_entry(
         &self,
-        team_type_id: InternedId,
-    ) -> Option<&TeamTaskForceDefinition> {
+        id: InternedId,
+        index: usize,
+    ) -> Option<TeamTaskForceEntry> {
+        self.task_force_entries_of(id).get(index).copied()
+    }
+
+    /// The TaskForce of TeamType `team_type_id`, if it resolved.
+    pub fn task_force_of(&self, team_type_id: InternedId) -> Option<&TeamTaskForceDefinition> {
         let team_type = self.team_types.get(&team_type_id)?;
         self.task_forces.get(&team_type.task_force_id)
     }
@@ -1028,10 +1193,16 @@ impl TeamScriptVm {
         }
     }
 
+    /// `entity_id`'s team (`FootClass+0x5D4`).
+    pub(crate) fn team_of(&self, entity_id: u64) -> Option<u64> {
+        self.member_team.get(&entity_id).copied()
+    }
+
     /// `entity_id`'s team (`FootClass+0x5D4`) and whether its TeamType is
-    /// `IsBaseDefense=` (`+0xF6`).
+    /// `IsBaseDefense=` (`+0xF6`). [`Self::team_of`] answers the team alone
+    /// without reading the TeamType.
     pub(crate) fn team_for_member(&self, entity_id: u64) -> Option<(u64, bool)> {
-        let team_id = *self.member_team.get(&entity_id)?;
+        let team_id = self.team_of(entity_id)?;
         let is_base_defense = self
             .teams
             .get(&team_id)
@@ -1072,18 +1243,36 @@ impl TeamScriptVm {
         self.rejoin_team.retain(|_, team| *team != team_id);
     }
 
-    /// `entity_id`'s team (Foot `+0x5D4`), if any, is leaving the map
-    /// (`TeamClass+0x82`): Fly's playfield latch writes it for a retreating
-    /// aircraft and its passengers leaving the map (`0x004CD59F`,
-    /// `0x004CD5CC`).
+    /// Latch TeamClass+0x82 for `entity_id`'s current team (Foot+0x5D4),
+    /// consumed by the empty-team event23 predicate. InfantryAI51BE3E..51BE52
+    /// writes it from retained playfield membership; Fly's latch also writes
+    /// it for retreating aircraft/passengers (`0x004CD59F`, `0x004CD5CC`).
+    ///
+    /// Every infantryman in the playfield latches it on every step, so a
+    /// team that already has the byte is only read: a team handed out for
+    /// writing is one the teams' index of named objects reads again. Such a
+    /// caller asks [`Self::member_team_leaving_map`] first, so that the VM
+    /// itself is written only for a new latch (`util::forked`).
     pub(crate) fn mark_member_team_leaving_map(&mut self, entity_id: u64) {
-        if let Some(team) = self
-            .member_team
-            .get(&entity_id)
-            .and_then(|team_id| self.teams.get_mut(team_id))
+        let Some(team_id) = self.member_team.get(&entity_id) else {
+            return;
+        };
+        if self
+            .teams
+            .get(team_id)
+            .is_some_and(|team| !team.leaving_map)
+            && let Some(team) = self.teams.get_mut(team_id)
         {
             team.leaving_map = true;
         }
+    }
+
+    /// Whether `entity_id`'s team (Foot+0x5D4) has latched TeamClass+0x82,
+    /// or `None` outside a team: [`Self::mark_member_team_leaving_map`]
+    /// writes only for `Some(false)`.
+    pub(crate) fn member_team_leaving_map(&self, entity_id: u64) -> Option<bool> {
+        let team_id = self.member_team.get(&entity_id)?;
+        Some(self.teams.get(team_id)?.leaving_map)
     }
 
     /// HasOccurred23 at71EEA9 scans Team+24, head+54 and leaving byte+82.
@@ -1139,6 +1328,21 @@ impl TeamScriptVm {
             .is_some_and(|metadata| metadata.transports_return_on_unload)
     }
 
+    /// A restored save's TaskForces: a team indexes its slot counts by entry
+    /// position, so a saved TaskForce with more entries than
+    /// [`TASK_FORCE_SLOTS`] can only come from a damaged save. Members are
+    /// not required to be live: `PointerExpired` drops only a team's head.
+    pub(crate) fn validate_restored_task_forces(&self) -> Result<(), &'static str> {
+        if self
+            .task_forces
+            .values()
+            .any(|task_force| task_force.entries.len() > TASK_FORCE_SLOTS)
+        {
+            return Err("a TaskForce has more entries than a team has slots");
+        }
+        Ok(())
+    }
+
     /// The team's TaskForce entries, none for a team without a TeamType.
     fn task_force_entries(&self, team: &TeamScriptState) -> &[TeamTaskForceEntry] {
         team.task_force_id
@@ -1175,6 +1379,22 @@ impl TeamScriptVm {
         };
         team.members.insert(0, member);
         self.member_team.insert(member.id, team_id);
+    }
+
+    /// The rest of `TeamClass::Remove_Member` after its idle entry
+    /// (`0x006EAA5A..0x006EAA7B`): with no other member initiated
+    /// (`other_initiated`, `+0x689`) when the removal began, the head is and
+    /// the team loses its centre (`+0x34`); the team is marked altered
+    /// (`+0x7E`, `+0x7D`).
+    pub(crate) fn finish_member_removal(&mut self, team_id: u64, other_initiated: bool) {
+        if let Some(team) = self.teams.get_mut(&team_id) {
+            if !other_initiated && let Some(head) = team.members.first_mut() {
+                head.initiated = true;
+                team.zone = None;
+            }
+            team.just_altered = true;
+            team.altered = true;
+        }
     }
 
     /// Unlink `entity_id` from `team_id`'s list, returning its record.
@@ -1217,39 +1437,38 @@ impl TeamScriptVm {
 
     /// `TeamClass::PointerExpired @ 0x006EAE60` for every team, as the
     /// pointer-expired broadcast (`0x007258D0`) reaches each through its
-    /// listener vector: a team forgets `expired` as its centre, closest
-    /// member, mission target and move target, and with `all` drops it from
-    /// the head of its list (a member leaves through `Remove_Member` first,
-    /// so only a list the removal missed has it there). The team's own
+    /// listener vector ([`TeamScriptState::forget`]). The team's own
     /// update is the only reader of what it clears, so the teams' place in
-    /// the listener order does not matter.
-    pub(crate) fn pointer_expired(&mut self, expired: u64, all: bool) {
-        let object = Some(TeamTarget::Object(expired));
-        for team in self.teams.values_mut() {
-            if all
-                && team
-                    .members
-                    .first()
-                    .is_some_and(|member| member.id == expired)
-            {
-                team.members.remove(0);
-                if self.member_team.get(&expired) == Some(&team.id) {
-                    self.member_team.remove(&expired);
-                }
-            }
-            if team.focus == object {
-                team.focus = None;
-            }
-            if team.mission_target == object {
-                team.mission_target = None;
-            }
-            if team.zone == object {
-                team.zone = None;
-            }
-            if team.closest_member == Some(expired) {
-                team.closest_member = None;
+    /// the listener order does not matter. Answers whether any team named
+    /// `expired`.
+    ///
+    /// VERA-only: only the teams that name `expired` are visited, which
+    /// their index lists ([`TeamArray::naming`]); natively every other team
+    /// compares its five fields and changes nothing.
+    pub(crate) fn pointer_expired(&mut self, expired: u64, all: bool) -> bool {
+        let mut named = false;
+        for team_id in self.teams.naming(expired, all) {
+            let Some(team) = self.teams.get_mut(&team_id) else {
+                continue;
+            };
+            let (team_named, left_list) = team.forget(expired, all);
+            let id = team.id;
+            named |= team_named;
+            if left_list && self.member_team.get(&expired) == Some(&id) {
+                self.member_team.remove(&expired);
             }
         }
+        named
+    }
+
+    /// The TeamType's authored initial waypoint (`Waypoint=`, `+0xD4`,
+    /// constructor -1): the letter index reinforcement action 7 and a
+    /// formed team's initial zone resolve through the Scenario's waypoint
+    /// table. `-1` when the type carries none.
+    pub fn team_type_waypoint(&self, team_type: InternedId) -> i32 {
+        self.team_type_ini
+            .get(&team_type)
+            .map_or(-1, |metadata| metadata.waypoint)
     }
 }
 
@@ -1267,6 +1486,7 @@ impl TeamScriptState {
         Self {
             id,
             owner,
+            scout_house: None,
             team_type_id,
             task_force_id,
             script_id,
@@ -1295,6 +1515,61 @@ impl TeamScriptState {
             guard_timer: CdTimer::started(current_frame, 0),
             retarget: false,
         }
+    }
+
+    /// `TeamClass::PointerExpired @ 0x006EAE60`: the team forgets `expired`
+    /// as its centre, closest member, mission target and move target, and
+    /// with `all` drops it from the head of its list (a member leaves
+    /// through `Remove_Member` first, so only a list the removal missed has
+    /// it there). Answers whether the team named `expired`, and whether it
+    /// left the list. [`team_array`]'s index of the objects a team names
+    /// reads the same five fields.
+    fn forget(&mut self, expired: u64, all: bool) -> (bool, bool) {
+        let object = Some(TeamTarget::Object(expired));
+        let left_list = all
+            && self
+                .members
+                .first()
+                .is_some_and(|member| member.id == expired);
+        let mut named = left_list;
+        if left_list {
+            self.members.remove(0);
+        }
+        if self.focus == object {
+            named = true;
+            self.focus = None;
+        }
+        if self.mission_target == object {
+            named = true;
+            self.mission_target = None;
+        }
+        if self.zone == object {
+            named = true;
+            self.zone = None;
+        }
+        if self.closest_member == Some(expired) {
+            named = true;
+            self.closest_member = None;
+        }
+        (named, left_list)
+    }
+
+    /// Whether member `id` has joined up (`+0x689`). A walk over a copy of
+    /// the list passes the `position` it met `id` at, which is still its
+    /// place unless the list changed since; any other position is searched
+    /// for. A list holds an id once (`Can_Add` refuses a member), so the
+    /// record at `position` is the one a search finds; debug builds under
+    /// the live-read check compare the two.
+    fn member_initiated(&self, position: usize, id: u64) -> bool {
+        let met = self.members.get(position).filter(|record| record.id == id);
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || met.is_none()
+                || self.members.iter().position(|record| record.id == id) == Some(position),
+            "member {id} is listed before position {position} too"
+        );
+        met.or_else(|| self.members.iter().find(|record| record.id == id))
+            .is_some_and(|record| record.initiated)
     }
 
     /// Whether any state the recruitment chain added is off its constructor
@@ -1342,7 +1617,7 @@ impl TeamScriptVm {
         // source registry or allocator. Action-49's +0x84 success flag is not
         // included by the captured YR 1.001 CRC sequence.
         self.teams.len().hash(hasher);
-        for (id, team) in &self.teams {
+        for (id, team) in self.teams.iter() {
             id.hash(hasher);
             team.team_type_id.hash(hasher);
             // Retained type gates change the Foot getter and future member
@@ -1366,6 +1641,10 @@ impl TeamScriptVm {
             team.task_force_id.hash(hasher);
             team.script_id.hash(hasher);
             team.owner.hash(hasher);
+            if let Some(house) = team.scout_house {
+                b"team-scout-house-v1".hash(hasher);
+                house.hash(hasher);
+            }
             team.cursor.hash(hasher);
             team.advance_pending.hash(hasher);
             // The retired test-only wait counter, always 0.
@@ -1379,7 +1658,7 @@ impl TeamScriptVm {
             team.altered.hash(hasher);
             team.just_altered.hash(hasher);
             team.suspended.hash(hasher);
-            team.members().collect::<Vec<u64>>().hash(hasher);
+            hash_member_ids(team.members.len(), team.members(), hasher);
             // The retired target and per-type counts, always empty.
             None::<u64>.hash(hasher);
             Vec::<(TeamMemberTypeIdentity, u32)>::new().hash(hasher);
@@ -1405,7 +1684,7 @@ impl TeamScriptVm {
         }
         if self.teams.values().any(|team| team.retarget) {
             b"team-retarget-v1".hash(hasher);
-            for (id, team) in &self.teams {
+            for (id, team) in self.teams.iter() {
                 if team.retarget {
                     id.hash(hasher);
                 }
@@ -1567,18 +1846,20 @@ fn script_action_at(
 /// TeamType has `Suicide=suicide` and `Aggressive=aggressive`, and returns it.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn join_team_for_test(
-    sim: &mut crate::sim::world::Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &mut crate::sim::intern::StringInterner,
+    team_script_vm: &mut crate::sim::team_script_vm::TeamScriptVm,
     members: &[u64],
     suicide: bool,
     aggressive: bool,
 ) -> u64 {
-    let first = sim.substrate.entities.get(members[0]).unwrap();
+    let first = entities.get(members[0]).unwrap();
     let owner = first.owner();
     let member_type = member_type_identity(first);
-    let script_id = sim.interner.intern("TEST_SCRIPT");
-    let task_force_id = sim.interner.intern("TEST_TASK_FORCE");
-    let team_type_id = sim.interner.intern("TEST_TEAM");
-    let teams = &mut sim.team_script_vm;
+    let script_id = interner.intern("TEST_SCRIPT");
+    let task_force_id = interner.intern("TEST_TASK_FORCE");
+    let team_type_id = interner.intern("TEST_TEAM");
+    let teams = &mut *team_script_vm;
     teams.register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,
@@ -1615,26 +1896,69 @@ pub(crate) fn join_team_for_test(
     teams.create_team_from_type(owner, team_type_id, &candidates, 0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 mod firesale_retail_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 mod group_recruitment_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 mod oracle_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 mod packed_cell_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
 mod path_threat_input_tests;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_t_z))]
+mod recruit_candidates_tests;
+#[cfg(all(test, tests_sim_t_z))]
 mod recruit_oracle_tests;
-#[cfg(test)]
+#[cfg(all(test, any(tests_sim_t_z, tests_sim_trigger)))]
 pub(crate) mod reinforcements_tests;
+#[cfg(all(test, tests_sim_t_z))]
+mod type_conversion_tests;
+#[cfg(all(test, tests_sim_t_z))]
+mod vera_only_distance_tests;
 
-#[cfg(test)]
+/// Hash `count` member ids as the `Vec<u64>` they were once copied into
+/// hashes: the count, then every id's bytes in one write. A team of up to
+/// [`INLINE_MEMBER_IDS`] members is laid out on the stack; a larger one, which
+/// no retail TaskForce makes, is laid out on the heap.
+fn hash_member_ids(count: usize, ids: impl Iterator<Item = u64>, hasher: &mut impl Hasher) {
+    count.hash(hasher);
+    if count <= INLINE_MEMBER_IDS {
+        let mut bytes = [0u8; INLINE_MEMBER_IDS * 8];
+        for (slot, id) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(ids) {
+            *slot = id.to_ne_bytes();
+        }
+        hasher.write(&bytes[..count * 8]);
+    } else {
+        let bytes: Vec<u8> = ids.flat_map(u64::to_ne_bytes).collect();
+        hasher.write(&bytes);
+    }
+}
+
+/// VERA's own bound for [`hash_member_ids`]'s stack layout.
+const INLINE_MEMBER_IDS: usize = 64;
+
+#[cfg(all(test, tests_sim_t_z))]
 mod tests {
+    /// The member fold feeds the state hasher what hashing a `Vec<u64>` of
+    /// the members fed it, on either side of the stack layout's bound.
+    #[test]
+    fn member_ids_hash_as_their_vec() {
+        use std::hash::{Hash, Hasher};
+        for count in [0, 3, super::INLINE_MEMBER_IDS, super::INLINE_MEMBER_IDS + 1] {
+            let ids: Vec<u64> = (0..count as u64).map(|i| i * 0x0101_0101 + 7).collect();
+            let mut folded = crate::util::state_hasher::StateHasher::new();
+            super::hash_member_ids(count, ids.iter().copied(), &mut folded);
+            let mut copied = crate::util::state_hasher::StateHasher::new();
+            ids.hash(&mut copied);
+            assert_eq!(folded.finish(), copied.finish(), "{count} members");
+        }
+    }
+
     use super::*;
     use std::collections::hash_map::DefaultHasher;
 
+    use crate::rules::rule_policy::RulePolicy;
     use crate::rules::ruleset::RuleSet;
     use crate::rules::team_ai_ini::TeamAiIniRegistry;
     use crate::sim::intern::StringInterner;
@@ -1758,44 +2082,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_04_05_task_force_admission_distinguishes_duplicate_native_families() {
-        let owner = InternedId::from_index(1);
-        let team_type = InternedId::from_index(4);
-        let duplicate_id = InternedId::from_index(5);
-        let infantry_identity = TeamMemberTypeIdentity {
-            category: ObjectCategory::Infantry,
-            id: duplicate_id,
-        };
-        let vehicle_identity = TeamMemberTypeIdentity {
-            category: ObjectCategory::Vehicle,
-            id: duplicate_id,
-        };
-        let mut vm = TeamScriptVm::default();
-        register_team_type(
-            &mut vm,
-            team_type,
-            vec![TeamTaskForceEntry {
-                member_type: infantry_identity,
-                count: 1,
-            }],
-        );
-        let candidates =
-            [(10, vehicle_identity), (20, infantry_identity)].map(|(entity_id, member_type)| {
-                TeamScriptMember {
-                    entity_id,
-                    member_type,
-                }
-            });
-        let team = vm.create_team_from_type(owner, team_type, &candidates, 0);
-
-        assert_eq!(
-            vm.team(team).unwrap().members().collect::<Vec<_>>(),
-            [20],
-            "same-name Unit candidate must not satisfy an Infantry pointer requirement"
-        );
-    }
-
-    #[test]
     fn gsi_04_05_team_constructor_uses_native_response_latch_defaults() {
         let owner = InternedId::from_index(1);
         let team_type = InternedId::from_index(4);
@@ -1803,7 +2089,7 @@ mod tests {
         register_team_type(&mut vm, team_type, Vec::new());
 
         let team = vm
-            .construct_team(team_type, owner, true, -19, false, None)
+            .construct_team(team_type, owner, TeamLimitScope::PerHouse, -19, false, None)
             .unwrap();
         let state = vm.team(team).unwrap();
         assert!(!state.has_been_full);
@@ -1844,21 +2130,6 @@ mod tests {
     }
 
     #[test]
-    fn recruitment_state_folds_once_it_leaves_the_constructor_values() {
-        let owner = InternedId::from_index(1);
-        let team_type = InternedId::from_index(4);
-        let mut vm = TeamScriptVm::default();
-        register_team_type(&mut vm, team_type, Vec::new());
-        let team = vm
-            .construct_team(team_type, owner, true, 0, false, None)
-            .unwrap();
-        let constructed = state_hash_at(&vm, 0);
-
-        vm.teams.get_mut(&team).unwrap().zone = Some(TeamTarget::Cell { x: 3, y: 4 });
-        assert_ne!(state_hash_at(&vm, 0), constructed);
-    }
-
-    #[test]
     fn member_index_follows_the_member_lists_through_a_save() {
         let owner = InternedId::from_index(1);
         let script = InternedId::from_index(2);
@@ -1880,369 +2151,6 @@ mod tests {
     }
 
     #[test]
-    fn gsi_04_05_aimd_install_preserves_registry_order_and_creates_no_teams() {
-        use crate::rules::ini_parser::IniFile;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[Countries]\n0=British\n[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nTechLevel=1\n",
-        ))
-        .expect("minimal rules");
-        let comparison = "0100000003000000000000000000000000000000000000000000000000000000";
-        let fixed = IniFile::from_str(&format!(
-            "[TeamTypes]\n0=TT1\n1=TT2\n\
-             [TT1]\nScript=S1\nTaskForce=TF1\nPriority=5\nAutocreate=yes\nIsBaseDefense=yes\n\
-             [TT2]\nScript=S1\nTaskForce=TF1\nPriority=7\n\
-             [ScriptTypes]\n0=S1\n[S1]\n0=-1,9\n\
-             [TaskForces]\n0=TF1\n[TF1]\n0=-2,E1\nGroup=3\n\
-             [AITriggerTypes]\nAT=Trigger,TT1,British,2,4,E1,{comparison},40,10,40,1,0,1,0,TT2,1,0,1\n"
-        ));
-        let map = IniFile::from_str("[TaskForces]\n0=TF1\n[TF1]\n0=-2,E1\nGroup=9\n");
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &map, true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert!(diagnostics.is_empty());
-        assert_eq!(vm.registry_counts(), (1, 1, 2, 1));
-        assert_eq!(
-            vm.team_type_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["TT1", "TT2"]
-        );
-        assert_eq!(
-            vm.script_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["S1"]
-        );
-        assert_eq!(
-            vm.task_force_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["TF1"]
-        );
-        assert_eq!(
-            vm.ai_trigger_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["AT"]
-        );
-        assert!(
-            vm.teams.is_empty(),
-            "definition ingress must not create Teams"
-        );
-
-        let tt1 = interner.get("TT1").unwrap();
-        let metadata = vm.team_type_ini(tt1).expect("TeamType metadata");
-        assert_eq!(metadata.max_teams, -1);
-        assert!(metadata.autocreate);
-        assert!(metadata.are_team_members_recruitable);
-        assert_eq!(
-            vm.task_forces[&interner.get("TF1").unwrap()].entries[0].count,
-            -2
-        );
-        assert_eq!(
-            vm.task_forces[&interner.get("TF1").unwrap()].group,
-            9,
-            "map TaskForce re-read must preserve its signed Group in the resolved registry"
-        );
-        assert_eq!(
-            vm.scripts[&interner.get("S1").unwrap()].actions[0].action_id,
-            -1
-        );
-        assert_eq!(
-            vm.scripts[&interner.get("S1").unwrap()].source,
-            TeamAiDefinitionSource::FixedAimd
-        );
-        assert_eq!(
-            vm.task_forces[&interner.get("TF1").unwrap()].source,
-            TeamAiDefinitionSource::Scenario
-        );
-        let trigger = vm
-            .ai_trigger(interner.get("AT").unwrap())
-            .expect("typed AITrigger");
-        assert_eq!(trigger.display_name, "Trigger");
-        assert_eq!(trigger.primary_team_type, Some(tt1));
-        assert_eq!(
-            trigger.owner,
-            Some(TeamAiTriggerOwner::Country(CountryIdx(0)))
-        );
-        assert_eq!(trigger.tokens[3], "2");
-        assert_eq!(trigger.threshold, 1);
-        assert_eq!(trigger.condition, 4);
-        assert_eq!(
-            trigger.object_type,
-            Some(TeamMemberTypeIdentity {
-                category: ObjectCategory::Infantry,
-                id: interner.get("E1").unwrap(),
-            })
-        );
-        assert_eq!(&trigger.comparison_mask[..5], &[1, 0, 0, 0, 3]);
-        assert_eq!(
-            trigger.weights,
-            [
-                NativeF64Bits::from_bits(40.0_f64.to_bits()),
-                NativeF64Bits::from_bits(10.0_f64.to_bits()),
-                NativeF64Bits::from_bits(40.0_f64.to_bits()),
-            ]
-        );
-        assert!(trigger.multiplayer);
-        assert_eq!(trigger.side, 1);
-        assert!(!trigger.storage_flag_d1);
-        assert_eq!(trigger.secondary_team_type, interner.get("TT2"));
-        assert_eq!(trigger.difficulty_enabled, [true, false, true]);
-
-        let encoded = serde_json::to_string(&vm).unwrap();
-        let restored: TeamScriptVm = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(restored.registry_counts(), vm.registry_counts());
-        assert_eq!(restored.team_type_order(), vm.team_type_order());
-        assert_eq!(restored.ai_trigger_order(), vm.ai_trigger_order());
-        assert_eq!(
-            restored.ai_trigger(interner.get("AT").unwrap()),
-            vm.ai_trigger(interner.get("AT").unwrap())
-        );
-        assert_eq!(
-            restored
-                .task_force(interner.get("TF1").unwrap())
-                .unwrap()
-                .group,
-            9
-        );
-        assert_eq!(
-            restored.scripts[&interner.get("S1").unwrap()].source,
-            TeamAiDefinitionSource::FixedAimd
-        );
-        assert_eq!(
-            restored
-                .task_force(interner.get("TF1").unwrap())
-                .unwrap()
-                .source,
-            TeamAiDefinitionSource::Scenario
-        );
-    }
-
-    #[test]
-    fn gsi_04_05_ai_trigger_threshold_folds_member_tech_levels_in_slot_order() {
-        use crate::rules::ini_parser::IniFile;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=E1\n1=GGI\n2=HIGH\n3=HIDDEN\n4=MISSING\n\
-             [E1]\nStrength=100\nTechLevel=1\n\
-             [GGI]\nStrength=100\nTechLevel=5\n\
-             [HIGH]\nStrength=100\nTechLevel=12\n\
-             [HIDDEN]\nStrength=100\nTechLevel=-1\n\
-             [MISSING]\nStrength=100\n",
-        ))
-        .expect("minimal rules");
-        let comparison = "00".repeat(32);
-        let fixed = IniFile::from_str(&format!(
-            "[TeamTypes]\n0=PRIMARY\n1=DOWN\n2=UP\n3=DEFAULTED\n\
-             [PRIMARY]\nScript=S\nTaskForce=PRIMARY_TF\n\
-             [DOWN]\nScript=S\nTaskForce=DOWN_TF\n\
-             [UP]\nScript=S\nTaskForce=UP_TF\n\
-             [DEFAULTED]\nScript=S\nTaskForce=DEFAULTED_TF\n\
-             [ScriptTypes]\n0=S\n[S]\n0=2,0\n\
-             [TaskForces]\n0=PRIMARY_TF\n1=DOWN_TF\n2=UP_TF\n3=DEFAULTED_TF\n\
-             [PRIMARY_TF]\n0=99,E1\n1=77,GGI\n\
-             [DOWN_TF]\n0=1,HIGH\n1=1,HIDDEN\n\
-             [UP_TF]\n0=1,HIDDEN\n1=1,HIGH\n\
-             [DEFAULTED_TF]\n0=1,MISSING\n\
-             [AITriggerTypes]\n\
-             AT=Threshold down,PRIMARY,<all>,99,0,<none>,{comparison},1,1,1,1,0,1,0,DOWN,1,1,1\n\
-             AT2=Threshold up,UP,<all>,99,0,<none>,{comparison},1,1,1,1,0,1,0,<none>,1,1,1\n\
-             AT3=Missing default,DEFAULTED,<all>,99,0,<none>,{comparison},1,1,1,1,0,1,0,<none>,1,1,1\n"
-        ));
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(""), true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let trigger = vm.ai_trigger(interner.get("AT").unwrap()).unwrap();
-        assert_eq!(trigger.tokens[3], "99");
-        assert_eq!(
-            trigger.threshold, 11,
-            "a later -1 TechLevel replaces even a prior 12 with 11 in nonzero game modes"
-        );
-        assert_eq!(
-            vm.ai_trigger(interner.get("AT2").unwrap())
-                .unwrap()
-                .threshold,
-            12,
-            "slot order remains load-bearing because a later 12 raises the -1 sentinel's 11"
-        );
-        assert_eq!(
-            vm.ai_trigger(interner.get("AT3").unwrap())
-                .unwrap()
-                .threshold,
-            255,
-            "an omitted TechLevel keeps the native constructor value in nonzero modes"
-        );
-
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(""), false);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(
-            vm.ai_trigger(interner.get("AT").unwrap())
-                .unwrap()
-                .threshold,
-            12,
-            "TechLevel=-1 is ignored when g_GameMode is zero"
-        );
-        assert_eq!(
-            vm.ai_trigger(interner.get("AT3").unwrap())
-                .unwrap()
-                .threshold,
-            255,
-            "the missing-key constructor value is mode-independent"
-        );
-    }
-
-    #[test]
-    fn gsi_04_05_team_type_zone_fields_derive_from_final_resolved_task_force() {
-        use crate::rules::ini_parser::IniFile;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=E1\n1=DUP\n\
-             [VehicleTypes]\n0=TANK\n1=BOAT\n2=ODDTRANSPORT\n3=DUP\n\
-             [BuildingTypes]\n0=BLD\n1=DUP\n\
-             [E1]\nStrength=100\nMovementZone=Infantry\n\
-             [DUP]\nStrength=100\nTechLevel=6\nMovementZone=Infantry\n\
-             [TANK]\nStrength=100\nMovementZone=Normal\n\
-             [BOAT]\nStrength=100\nMovementZone=Water\nNaval=yes\nPassengers=0\n\
-             [ODDTRANSPORT]\nStrength=100\nMovementZone=Amphibious\nNaval=yes\nPassengers=-3\n\
-             [BLD]\nStrength=100\nMovementZone=Normal\n",
-        ))
-        .expect("zone derivation rules");
-        let fixed = IniFile::from_str(
-            "[TeamTypes]\n0=EMPTY\n1=COUNTS\n2=PURE_NAVAL\n3=TRANSPORT\n4=BASE\n5=INVALID\n6=BUILDING\n7=DUPLICATE\n\
-             [EMPTY]\nScript=S\nTaskForce=EMPTY_TF\n\
-             [COUNTS]\nScript=S\nTaskForce=COUNTS_TF\n\
-             [PURE_NAVAL]\nScript=S\nTaskForce=NAV_TF\n\
-             [TRANSPORT]\nScript=S\nTaskForce=TRANSPORT_TF\n\
-             [BASE]\nScript=S\nTaskForce=TRANSPORT_TF\nIsBaseDefense=yes\n\
-             [INVALID]\nScript=S\nTaskForce=INVALID_TF\n\
-             [BUILDING]\nScript=S\nTaskForce=BUILDING_TF\n\
-             [DUPLICATE]\nScript=S\nTaskForce=DUP_TF\n\
-             [ScriptTypes]\n0=S\n[S]\n0=2,0\n\
-             [TaskForces]\n0=EMPTY_TF\n1=COUNTS_TF\n2=NAV_TF\n3=TRANSPORT_TF\n4=INVALID_TF\n5=BUILDING_TF\n6=DUP_TF\n\
-             [EMPTY_TF]\nGroup=-1\n\
-             [COUNTS_TF]\n0=0,E1\n1=-7,TANK\n\
-             [NAV_TF]\n0=1,BOAT\n\
-             [TRANSPORT_TF]\n0=1,ODDTRANSPORT\n\
-             [INVALID_TF]\n0=1,TANK\n1=1,BOAT\n2=1,E1\n\
-             [BUILDING_TF]\n0=1,BLD\n\
-             [DUP_TF]\n0=1,DUP\n",
-        );
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(""), true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert_eq!(
-            diagnostics,
-            vec![TeamAiInstallDiagnostic::UnknownTaskForceMember {
-                task_force_id: "BUILDING_TF".to_string(),
-                member_type: "BLD".to_string(),
-                source: TeamAiDefinitionSource::FixedAimd,
-            }],
-            "native TaskForce lookup never searches BuildingTypeClass"
-        );
-        let definition = |name: &str| vm.team_type(interner.get(name).unwrap()).copied().unwrap();
-        let empty = definition("EMPTY");
-        assert_eq!(empty.combined_movement_zone, MovementZone::Fly);
-        assert!(empty.base_zone_relation_enforced);
-        assert!(!empty.transport_crossing_required);
-
-        let counts = definition("COUNTS");
-        assert_eq!(counts.combined_movement_zone, MovementZone::Normal);
-        assert!(counts.base_zone_relation_enforced);
-        assert_eq!(
-            vm.task_force(interner.get("COUNTS_TF").unwrap())
-                .unwrap()
-                .entries
-                .iter()
-                .map(|entry| entry.count)
-                .collect::<Vec<_>>(),
-            [0, -7],
-            "signed authored counts are retained but do not gate the native fold"
-        );
-
-        let pure_naval = definition("PURE_NAVAL");
-        assert_eq!(pure_naval.combined_movement_zone, MovementZone::Water);
-        assert!(!pure_naval.base_zone_relation_enforced);
-        assert!(!pure_naval.transport_crossing_required);
-
-        let transport = definition("TRANSPORT");
-        assert_eq!(transport.combined_movement_zone, MovementZone::Amphibious);
-        assert!(transport.base_zone_relation_enforced);
-        assert!(transport.transport_crossing_required);
-
-        let base = definition("BASE");
-        assert_eq!(base.combined_movement_zone, MovementZone::Amphibious);
-        assert!(!base.base_zone_relation_enforced);
-        assert!(
-            base.transport_crossing_required,
-            "IsBaseDefense overrides only +0xF0 after the member fold"
-        );
-
-        let invalid = definition("INVALID");
-        assert_eq!(invalid.combined_movement_zone, MovementZone::Invalid);
-        assert!(
-            !invalid.base_zone_relation_enforced,
-            "the pure-naval member still disables enforcement before the fold becomes invalid"
-        );
-        assert!(!invalid.transport_crossing_required);
-
-        let building = definition("BUILDING");
-        assert_eq!(building.combined_movement_zone, MovementZone::Fly);
-        assert!(
-            vm.task_force(interner.get("BUILDING_TF").unwrap())
-                .unwrap()
-                .entries
-                .is_empty()
-        );
-
-        assert_eq!(
-            rules.object("DUP").unwrap().category,
-            crate::rules::object_type::ObjectCategory::Building,
-            "the broad lookup preserves its later-registry winner"
-        );
-        assert_eq!(
-            rules.task_force_member_object("DUP").unwrap().category,
-            crate::rules::object_type::ObjectCategory::Infantry,
-            "TaskForce resolution stops on the first native family"
-        );
-        let duplicate = definition("DUPLICATE");
-        assert_eq!(duplicate.combined_movement_zone, MovementZone::Infantry);
-        let duplicate_task_force = vm.task_force(interner.get("DUP_TF").unwrap()).unwrap();
-        assert_eq!(duplicate_task_force.entries.len(), 1);
-        let duplicate_identity = TeamMemberTypeIdentity {
-            category: ObjectCategory::Infantry,
-            id: interner.get("DUP").unwrap(),
-        };
-        assert_eq!(
-            duplicate_task_force.entries[0].member_type, duplicate_identity,
-            "the first searched native family is retained instead of an ambiguous name"
-        );
-
-        let encoded = serde_json::to_string(&vm).unwrap();
-        let restored: TeamScriptVm = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(
-            restored
-                .task_force(interner.get("DUP_TF").unwrap())
-                .unwrap()
-                .entries[0]
-                .member_type,
-            duplicate_identity,
-            "category-distinct TaskForce identity survives registry serialization"
-        );
-    }
-
-    #[test]
     fn gsi_04_05_ai_trigger_object_retains_first_native_family_across_roundtrip() {
         use crate::rules::ini_parser::IniFile;
 
@@ -2259,7 +2167,11 @@ mod tests {
             "[AITriggerTypes]\n\
              AT=Duplicate,<none>,<all>,0,0,DUP,{comparison},1,1,1,1,0,1,0,<none>,1,1,1\n"
         ));
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(""), true);
+        let registry = TeamAiIniRegistry::from_sources(
+            &fixed,
+            &IniFile::from_str(""),
+            RulePolicy::stock_multiplayer(),
+        );
         let mut interner = StringInterner::new();
         let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
 
@@ -2290,397 +2202,6 @@ mod tests {
             restored.ai_trigger(trigger_id).unwrap().object_type,
             Some(expected),
             "category-distinct AITrigger identity survives registry serialization"
-        );
-    }
-
-    #[test]
-    fn gsi_04_05_aimd_install_retains_unfilled_reference_placeholders_without_diagnostics() {
-        use crate::rules::ini_parser::IniFile;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n",
-        ))
-        .expect("minimal rules");
-        let fixed = IniFile::from_str(
-            "[TeamTypes]\n0=TT\n[TT]\nScript=MISSING_SCRIPT\nTaskForce=MISSING_TF\n\
-             [ScriptTypes]\n0=FIRST_SCRIPT\n[FIRST_SCRIPT]\n0=2,0\n\
-             [TaskForces]\n0=FIRST_TF\n[FIRST_TF]\n0=1,E1\n",
-        );
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(""), true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let team_type = &vm.team_types[&interner.get("TT").unwrap()];
-        assert_eq!(team_type.script_id, interner.get("MISSING_SCRIPT").unwrap());
-        assert_eq!(team_type.task_force_id, interner.get("MISSING_TF").unwrap());
-        assert!(
-            vm.scripts[&team_type.script_id].actions.is_empty(),
-            "a valid unlisted Script remains the native empty placeholder"
-        );
-        assert!(
-            vm.task_forces[&team_type.task_force_id].entries.is_empty(),
-            "a valid unlisted TaskForce remains the native empty placeholder"
-        );
-        assert_eq!(
-            vm.script_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["MISSING_SCRIPT", "FIRST_SCRIPT"]
-        );
-        assert_eq!(
-            vm.task_force_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["MISSING_TF", "FIRST_TF"]
-        );
-        assert!(vm.teams.is_empty());
-    }
-
-    #[test]
-    fn gsi_04_05_task_force_admission_omits_unknown_members() {
-        use crate::rules::ini_parser::IniFile;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n",
-        ))
-        .expect("minimal rules");
-        let fixed =
-            IniFile::from_str("[TaskForces]\n0=PARTIAL_TF\n[PARTIAL_TF]\n0=1,E1\n1=2,GHOST\n");
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(""), true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert_eq!(
-            diagnostics,
-            [TeamAiInstallDiagnostic::UnknownTaskForceMember {
-                task_force_id: "PARTIAL_TF".to_string(),
-                member_type: "GHOST".to_string(),
-                source: TeamAiDefinitionSource::FixedAimd,
-            }]
-        );
-        assert_eq!(
-            vm.task_forces[&interner.get("PARTIAL_TF").unwrap()]
-                .entries
-                .len(),
-            1,
-            "unresolved TechnoTypes do not increment the native TaskForce entry count"
-        );
-    }
-
-    #[test]
-    fn gsi_04_05_aimd_install_fills_placeholders_without_reordering_first_references() {
-        use crate::rules::ini_parser::IniFile;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n",
-        ))
-        .expect("minimal rules");
-        let fixed = IniFile::from_str(
-            "[TeamTypes]\n0=BASE\n[BASE]\nScript=BASE_SCRIPT\nTaskForce=BASE_TF\n\
-             [ScriptTypes]\n0=BASE_SCRIPT\n[BASE_SCRIPT]\n0=2,0\n\
-             [TaskForces]\n0=BASE_TF\n[BASE_TF]\n0=1,E1\n",
-        );
-        let map = IniFile::from_str(
-            "[TeamTypes]\n0=MAP_EARLIER\n1=BASE\n\
-             [MAP_EARLIER]\nScript=EARLIER_SCRIPT\nTaskForce=EARLIER_TF\n\
-             [BASE]\nScript=LATER_SCRIPT\nTaskForce=LATER_TF\n\
-             [ScriptTypes]\n0=LATER_SCRIPT\n1=EARLIER_SCRIPT\n\
-             [EARLIER_SCRIPT]\n0=11,1\n[LATER_SCRIPT]\n0=22,2\n\
-             [TaskForces]\n0=LATER_TF\n1=EARLIER_TF\n\
-             [EARLIER_TF]\n0=1,E1\n[LATER_TF]\n0=2,E1\n",
-        );
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &map, true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(
-            vm.script_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["BASE_SCRIPT", "EARLIER_SCRIPT", "LATER_SCRIPT"],
-            "fixed then map TeamType source order owns placeholders even when final identity and ScriptTypes orders differ"
-        );
-        assert_eq!(
-            vm.task_force_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["BASE_TF", "EARLIER_TF", "LATER_TF"],
-            "fixed then map TeamType source order owns placeholders even when final identity and TaskForces orders differ"
-        );
-
-        let later = vm.team_types[&interner.get("BASE").unwrap()];
-        assert_eq!(later.script_id, interner.get("LATER_SCRIPT").unwrap());
-        assert_eq!(later.task_force_id, interner.get("LATER_TF").unwrap());
-        assert_eq!(vm.scripts[&later.script_id].actions[0].action_id, 22);
-        assert_eq!(vm.task_forces[&later.task_force_id].entries[0].count, 2);
-        assert_eq!(vm.registry_counts(), (3, 3, 2, 0));
-    }
-
-    #[test]
-    fn gsi_04_05_team_type_none_attachments_use_case_insensitive_first_fallback() {
-        use crate::rules::ini_parser::IniFile;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n",
-        ))
-        .expect("minimal rules");
-        let fixed = IniFile::from_str(
-            "[TeamTypes]\n0=FIRST\n1=FALLBACK\n\
-             [FIRST]\nScript=FIRST_SCRIPT\nTaskForce=FIRST_TF\n\
-             [FALLBACK]\nScript=<NONE>\nTaskForce=NONE\n\
-             [ScriptTypes]\n0=FIRST_SCRIPT\n[FIRST_SCRIPT]\n0=2,0\n\
-             [TaskForces]\n0=FIRST_TF\n[FIRST_TF]\n0=1,E1\n",
-        );
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(""), true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let first = vm.team_types[&interner.get("FIRST").unwrap()];
-        let fallback = vm.team_types[&interner.get("FALLBACK").unwrap()];
-        assert_eq!(fallback.script_id, first.script_id);
-        assert_eq!(fallback.task_force_id, first.task_force_id);
-        assert_eq!(
-            vm.script_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["FIRST_SCRIPT"]
-        );
-        assert_eq!(
-            vm.task_force_order()
-                .iter()
-                .map(|id| interner.resolve(*id))
-                .collect::<Vec<_>>(),
-            ["FIRST_TF"]
-        );
-        assert!(interner.get("<NONE>").is_none());
-        assert!(interner.get("NONE").is_none());
-    }
-
-    #[test]
-    fn gsi_04_05_team_type_none_attachments_refuse_only_when_registry_is_empty() {
-        use crate::rules::ini_parser::IniFile;
-
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n",
-        ))
-        .expect("minimal rules");
-        let fixed =
-            IniFile::from_str("[TeamTypes]\n0=ONLY\n[ONLY]\nScript=NONE\nTaskForce=<NONE>\n");
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(""), true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert_eq!(
-            diagnostics,
-            [
-                TeamAiInstallDiagnostic::MissingTeamTypeScript {
-                    team_type_id: "ONLY".to_string(),
-                    script_id: "NONE".to_string(),
-                    source: TeamAiDefinitionSource::FixedAimd,
-                },
-                TeamAiInstallDiagnostic::MissingTeamTypeTaskForce {
-                    team_type_id: "ONLY".to_string(),
-                    task_force_id: "<NONE>".to_string(),
-                    source: TeamAiDefinitionSource::FixedAimd,
-                },
-            ]
-        );
-        assert!(vm.script_order().is_empty());
-        assert!(vm.task_force_order().is_empty());
-    }
-
-    #[test]
-    #[ignore = "requires extracted retail rulesmd.ini and aimd.ini"]
-    fn gsi_04_05_retail_aimd_installs_all_resolved_definitions_without_teams() {
-        use crate::rules::ini_parser::IniFile;
-
-        let aimd_path = std::env::var_os("VERA20K_RETAIL_AIMD")
-            .expect("set VERA20K_RETAIL_AIMD to extracted retail aimd.ini");
-        let rules_path = std::env::var_os("VERA20K_RETAIL_RULESMD")
-            .expect("set VERA20K_RETAIL_RULESMD to extracted retail rulesmd.ini");
-        let aimd_bytes = std::fs::read(aimd_path).expect("read aimd.ini");
-        let rules_bytes = std::fs::read(rules_path).expect("read rulesmd.ini");
-        assert_eq!(
-            crate::util::sha256::sha256_hex(&aimd_bytes),
-            "5df41eaec00a78d0760ef5eecdf27d65ae1cd537309c7eac973318266986f89d"
-        );
-        assert_eq!(
-            crate::util::sha256::sha256_hex(&rules_bytes),
-            "3d341ef8a13a4b5ab24af2eef48ac94931ac2bb87d950fe3330a07e2d25672ef"
-        );
-        let aimd = IniFile::from_bytes(&aimd_bytes).expect("parse aimd.ini");
-        let rules_ini = IniFile::from_bytes(&rules_bytes).expect("parse rulesmd.ini");
-        let rules = RuleSet::from_ini(&rules_ini).expect("load retail rules");
-        let registry = TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), true);
-        let mut interner = StringInterner::new();
-        let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
-
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(vm.registry_counts(), (132, 88, 163, 165));
-        assert_eq!(
-            vm.team_type_ini
-                .values()
-                .filter(|metadata| metadata.autocreate)
-                .count(),
-            163
-        );
-        assert_eq!(
-            vm.team_types
-                .values()
-                .filter(|team_type| team_type.is_base_defense)
-                .count(),
-            12
-        );
-        let zone_rows = vm
-            .team_type_order()
-            .iter()
-            .map(|id| {
-                let team_type = vm.team_type(*id).expect("ordered TeamType");
-                format!(
-                    "{}\t{}\t{}\t{}\n",
-                    interner.resolve(*id),
-                    team_type.combined_movement_zone as i8,
-                    u8::from(team_type.base_zone_relation_enforced),
-                    u8::from(team_type.transport_crossing_required),
-                )
-            })
-            .collect::<String>();
-        assert_eq!(zone_rows.lines().count(), 163);
-        assert_eq!(
-            vm.team_types
-                .values()
-                .filter(|team_type| !team_type.base_zone_relation_enforced)
-                .count(),
-            19
-        );
-        assert_eq!(
-            vm.team_types
-                .values()
-                .filter(|team_type| team_type.transport_crossing_required)
-                .count(),
-            0
-        );
-        assert_eq!(
-            crate::util::sha256::sha256_hex(zone_rows.as_bytes()),
-            "1274426ac3e9ce7adc7d4babab8bd9a04b61519cca02a720b0d0a38cd22da2e1",
-            "all stock TeamType post-load zone fields must match the native oracle"
-        );
-        assert_eq!(
-            vm.ai_triggers
-                .values()
-                .filter(|trigger| { matches!(trigger.owner, Some(TeamAiTriggerOwner::Country(_))) })
-                .count(),
-            10
-        );
-        assert_eq!(
-            vm.ai_triggers
-                .values()
-                .filter(|trigger| trigger.object_type.is_some())
-                .count(),
-            109
-        );
-        assert_eq!(
-            vm.ai_triggers
-                .values()
-                .filter(|trigger| trigger.secondary_team_type.is_some())
-                .count(),
-            49
-        );
-        let anti_nuke = vm
-            .ai_trigger(interner.get("0CAD0DCC-G").expect("stock trigger identity"))
-            .expect("resolved stock Allied Anti-Nuke trigger");
-        // AITrigger ReadINI41F5D3..41F60F preserves token0's authored space;
-        // original CRT strtok controls: tools/rules_oracle/ini_token_readers.
-        assert_eq!(anti_nuke.display_name, "Allied Anti-Nuke 1 ");
-        assert_eq!(anti_nuke.owner, Some(TeamAiTriggerOwner::All));
-        assert_eq!(anti_nuke.tokens[3], "9");
-        assert_eq!(anti_nuke.threshold, 9);
-        assert_eq!(anti_nuke.condition, 0);
-        assert_eq!(
-            anti_nuke.object_type,
-            Some(TeamMemberTypeIdentity {
-                category: ObjectCategory::Building,
-                id: interner.get("NAMISL").unwrap(),
-            })
-        );
-        assert_eq!(&anti_nuke.comparison_mask[..5], &[1, 0, 0, 0, 3]);
-        assert_eq!(
-            anti_nuke.weights,
-            [
-                NativeF64Bits::from_bits(70.0_f64.to_bits()),
-                NativeF64Bits::from_bits(10.0_f64.to_bits()),
-                NativeF64Bits::from_bits(70.0_f64.to_bits()),
-            ]
-        );
-        assert!(anti_nuke.multiplayer);
-        assert_eq!(anti_nuke.side, 1);
-        assert!(!anti_nuke.storage_flag_d1);
-        assert_eq!(anti_nuke.difficulty_enabled, [false, true, true]);
-        assert!(vm.teams.is_empty());
-
-        let threshold_rows = vm
-            .ai_trigger_order()
-            .iter()
-            .map(|id| {
-                let trigger = vm.ai_trigger(*id).expect("ordered AITrigger");
-                format!("{}\t{}\n", interner.resolve(*id), trigger.threshold)
-            })
-            .collect::<String>();
-        assert_eq!(threshold_rows.lines().count(), 165);
-        assert_eq!(
-            crate::util::sha256::sha256_hex(threshold_rows.as_bytes()),
-            "76096bc2d9592ff4c1054c23a38660e74c3860afbc2882db5c6dcc2074da8aad",
-            "every game-mode-nonzero retail AITrigger threshold must match the native oracle"
-        );
-
-        let zero_mode_registry =
-            TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), false);
-        let mut zero_mode_interner = StringInterner::new();
-        let (zero_mode_vm, zero_mode_diagnostics) =
-            TeamScriptVm::from_ini_registry(&zero_mode_registry, &mut zero_mode_interner, &rules);
-        assert!(
-            zero_mode_diagnostics.is_empty(),
-            "{zero_mode_diagnostics:?}"
-        );
-        let zero_mode_rows = zero_mode_vm
-            .ai_trigger_order()
-            .iter()
-            .map(|id| {
-                let trigger = zero_mode_vm.ai_trigger(*id).expect("ordered AITrigger");
-                format!(
-                    "{}\t{}\n",
-                    zero_mode_interner.resolve(*id),
-                    trigger.threshold
-                )
-            })
-            .collect::<String>();
-        assert_eq!(zero_mode_rows.lines().count(), 165);
-        assert_eq!(
-            crate::util::sha256::sha256_hex(zero_mode_rows.as_bytes()),
-            "3253b17c65d2006bf542c38a811ec68ef2847e588dc1f21165e7070af5d5e1f7",
-            "every game-mode-zero retail AITrigger threshold must match the native oracle"
-        );
-        let mode_sensitive = "0C8C51BC-G";
-        assert_eq!(
-            zero_mode_vm
-                .ai_trigger(zero_mode_interner.get(mode_sensitive).unwrap())
-                .unwrap()
-                .threshold,
-            5
-        );
-        assert_eq!(
-            vm.ai_trigger(interner.get(mode_sensitive).unwrap())
-                .unwrap()
-                .threshold,
-            11
         );
     }
 }

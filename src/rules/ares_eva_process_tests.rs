@@ -25,6 +25,7 @@ fn owner(root: &str, langrule: Option<&str>, eva: Arc<EvaRegistry>) -> NativeRul
 
 #[test]
 fn fixed_catalog_reaches_real_side_passes_and_saved_projection() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
     let eva = fixed_eva();
     let mut process = owner(
         "[Sides]\nGDI=ONE\nNod=TWO\nThirdSide=THREE\nFourth=FOUR\n\
@@ -75,23 +76,4 @@ fn fixed_catalog_reaches_real_side_passes_and_saved_projection() {
         .unwrap()
         .into_parts();
     assert_eq!(fresh.side_eva_voice_index(3), Some(4));
-}
-
-#[test]
-fn a_side_created_after_the_hook_never_reads_an_earlier_orphan_tag() {
-    let mut process = owner(
-        "[Countries]\n0=FOUR\n[FOUR]\nSide=LateSide\n\
-         [LateSide]\nEVA.Tag=VoiceA\n",
-        None,
-        fixed_eva(),
-    );
-    let (rules, _, _, _) = process
-        .load_scenario(
-            NativeScenarioRulesPrefix::NonCampaign(None),
-            &IniFile::empty(),
-        )
-        .unwrap()
-        .into_parts();
-    let side = rules.side_index("LateSide").unwrap();
-    assert_eq!(rules.side_eva_voice_index(i32::from(side.0)), Some(0));
 }

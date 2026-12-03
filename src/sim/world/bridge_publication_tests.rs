@@ -3,6 +3,11 @@ use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampFamily};
 use crate::map::resolved_terrain::DynamicTerrainCellState;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::cell_content::cell_object_list_location;
+use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 #[path = "bridge_rim_publication_tests.rs"]
 mod rim;
@@ -21,7 +26,7 @@ fn rules() -> RuleSet {
 }
 
 fn world(rules: &RuleSet, anchor_state: u8) -> Simulation {
-    family_world(rules, anchor_state, 25, BridgeStampFamily::Nesw)
+    family_world(rules, anchor_state, 25, BridgeStampFamily::Nesw, 0)
 }
 
 fn family_world(
@@ -29,11 +34,12 @@ fn family_world(
     anchor_state: u8,
     anchor_overlay: u8,
     stamp: BridgeStampFamily,
+    level: u8,
 ) -> Simulation {
     let cells = (0..9)
         .flat_map(|y| {
             (0..9).map(move |x| {
-                crate::sim::world::lifecycle_tests::common_raw_terrain_cell(x, y, 0, false)
+                crate::sim::world::lifecycle_tests::common_raw_terrain_cell(x, y, level, false)
             })
         })
         .collect();
@@ -49,11 +55,21 @@ fn family_world(
     grid.place_overlay(3, 4, 42, 9);
     let state = BridgeRuntimeState::from_resolved_terrain(&terrain, true, 1);
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    sim.install_resolved_terrain_for_new_map(terrain);
-    sim.bridge_state = Some(state);
-    sim.overlay_grid = Some(grid);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        terrain,
+    );
+    *sim.map.bridge_state = Some(state);
+    *sim.map.overlay_grid = Some(grid);
     sim
 }
 
@@ -81,7 +97,7 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     // The admitted scene supplies this pose after the held constructor.
@@ -108,7 +124,12 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
     hit.impact_z_leptons = 208;
     assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(4, 4).overlay_data,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(4, 4)
+            .overlay_data,
         9
     );
     assert_eq!(sim.scenario_rng.logical_state(), before);
@@ -116,7 +137,12 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
     hit.impact_z_leptons = 209;
     assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
     assert_eq!(
-        sim.overlay_grid.as_ref().unwrap().cell(4, 4).overlay_data,
+        sim.map
+            .overlay_grid
+            .as_ref()
+            .unwrap()
+            .cell(4, 4)
+            .overlay_data,
         15
     );
     assert!(
@@ -140,7 +166,8 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
             .is_none()
     );
     assert_eq!(
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .cell(4, 4)
@@ -154,7 +181,15 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
     let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
         .sim;
-    assert_eq!(restored.bridge_state.as_ref().unwrap().bridge_strength(), 1);
+    assert_eq!(
+        restored
+            .map
+            .bridge_state
+            .as_ref()
+            .unwrap()
+            .bridge_strength(),
+        1
+    );
     assert!(
         restored
             .substrate
@@ -174,19 +209,22 @@ fn bridge_damage_exact_height_runs_body_and_detaches_only_after_collapse() {
 #[test]
 fn wooden_body_damage_collapses_through_the_live_publication_host() {
     let rules = rules();
-    let mut sim = family_world(&rules, 9, 0xed, BridgeStampFamily::Nwse);
+    let mut sim = family_world(&rules, 9, 0xed, BridgeStampFamily::Nwse, 0);
     let cell = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
         .native_cell_identity((4, 4));
     let body = sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
         .native_cell_identity((3, 4));
     let flags = |sim: &Simulation, cell| {
-        sim.resolved_terrain
+        sim.map
+            .resolved_terrain
             .as_ref()
             .unwrap()
             .native_cell_flags(cell)
@@ -195,13 +233,114 @@ fn wooden_body_damage_collapses_through_the_live_publication_host() {
     let hit = event(&mut sim, (3, 4));
 
     assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
-    assert_eq!(sim.cell_overlay(cell).overlay_data, 15);
+    assert_eq!(
+        cell_overlay(
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            cell
+        )
+        .overlay_data,
+        15
+    );
     assert_ne!(flags(&sim, cell) & 0x100, 0);
 
     assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
-    assert_eq!(sim.cell_overlay(cell).overlay_data, 0);
+    assert_eq!(
+        cell_overlay(
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            cell
+        )
+        .overlay_data,
+        0
+    );
     assert_eq!(flags(&sim, cell) & 0x100, 0);
     assert_eq!(flags(&sim, body) & 0x100, 0);
+}
+
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn collapse_hits_incoming_tank_on_depressed_side_lane() {
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::{DriveLocomotionRuntime, at_coord::AtCoordQuery};
+    use crate::sim::occupancy::{CellObjectMember, VEHICLE_OCCUPATION_BIT};
+    use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS};
+
+    let rules = rules();
+    let mut sim = family_world(&rules, 15, 25, BridgeStampFamily::Nesw, 4);
+    *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+        base: 0,
+        off_fc: -9,
+        off_100: -9,
+        off_104: 18,
+        off_108: 18,
+    });
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    let lane = terrain.native_cell_identity((3, 4));
+    terrain.write_native_cell_level(lane, 0);
+    assert_eq!(terrain.corrected_high_bridge_deck_at(lane), Some(8));
+    let head = DriveCoord::cell(3, 4, 8 * GROUND_LEVEL_HEIGHT_LEPTONS);
+    let stock_probe = DriveCoord {
+        z: BRIDGE_DECK_HEIGHT_LEPTONS,
+        ..head
+    };
+
+    // Supply the transition boundary: the tank is linked in the adjacent
+    // cell and has committed its incoming bridge reservation and Drive head.
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 3, 3, 0, &rules)
+        .unwrap();
+    let actor = sim.substrate.entities.get_mut(tank).unwrap();
+    actor.locomotor = Some(
+        crate::sim::movement::locomotor::LocomotorState::for_test_kind(
+            crate::rules::locomotor_type::LocomotorKind::Drive,
+        ),
+    );
+    assert!(
+        actor
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .install_drive_state_for_test(Some(
+                DriveLocomotionRuntime::default().with_head_to_for_test(Some(head)),
+            ))
+    );
+    let at = AtCoordQuery::from_entity(actor).unwrap();
+    assert!(at.matches(head));
+    assert!(!at.matches(stock_probe));
+    assert_eq!(
+        cell_object_list_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(tank)
+        )
+        .unwrap()
+        .0,
+        (3, 3)
+    );
+    sim.substrate
+        .raw_cell_occupation
+        .mark_deck(3, 4, VEHICLE_OCCUPATION_BIT);
+
+    let mut drivers = BridgeDamageDrivers::new(&mut sim, &rules, FrameEffects::default());
+    assert!(drivers.apply_damage_to_cell((3, 4)));
+    assert_eq!(
+        sim.map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .corrected_high_bridge_deck_at(lane),
+        None
+    );
+    assert!(
+        sim.entities()
+            .get(tank)
+            .is_none_or(|actor| !actor.lifecycle.object_alive())
+    );
 }
 
 #[test]
@@ -218,8 +357,8 @@ fn signed_bridge_strength_survives_reader_runtime_dispatch_and_snapshot() {
         assert_eq!(parsed.bridge_rules.strength, strength);
         let rules = rules();
         let mut sim = world(&rules, 9);
-        sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain(
-            sim.resolved_terrain.as_ref().unwrap(),
+        *sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain(
+            sim.map.resolved_terrain.as_ref().unwrap(),
             true,
             parsed.bridge_rules.strength,
         ));
@@ -228,17 +367,22 @@ fn signed_bridge_strength_survives_reader_runtime_dispatch_and_snapshot() {
             .unwrap()
             .sim;
         assert_eq!(
-            restored.bridge_state.as_ref().unwrap().bridge_strength(),
+            restored
+                .map
+                .bridge_state
+                .as_ref()
+                .unwrap()
+                .bridge_strength(),
             strength
         );
         // Snapshots restore map resources separately; exercise the restored
         // authoritative bridge state against the same retained terrain.
-        sim.bridge_state = restored.bridge_state;
+        *sim.map.bridge_state = restored.map.bridge_state.into_inner();
         let mut hit = event(&mut sim, (4, 4));
         hit.damage = i32::MAX;
         assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
         assert_eq!(
-            sim.bridge_state.as_ref().unwrap().bridge_strength(),
+            sim.map.bridge_state.as_ref().unwrap().bridge_strength(),
             strength
         );
         let name = format!("strength_{strength}");
@@ -264,7 +408,6 @@ fn host<'a>(sim: &'a mut Simulation, rules: &'a RuleSet) -> LivePublication<'a> 
         frame_effects: crate::sim::world::FrameEffects::default(),
         sim,
         rules,
-        registry: None,
         collapsed: false,
     }
 }
@@ -277,6 +420,7 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
     // that value with native bit0x200 clear. Collapse must publish current bits
     // to navigation even when that particular flag did not change this write.
     let forward2 = sim
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -287,7 +431,7 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
     // F3/extra may be ordinary ramp projections: their marker-only writes
     // must not erase walkability while the four structural slots collapse.
     for coord in [(1, 4), (6, 4)] {
-        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
         let Cell::Real(index) = terrain.native_cell_identity(coord) else {
             panic!()
         };
@@ -295,8 +439,8 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
         terrain.cells_mut_for_test()[index].bridge_transition = true;
     }
     let before = crate::sim::pathfinding::PathGrid::from_resolved_terrain_with_bridges(
-        sim.resolved_terrain.as_ref().unwrap(),
-        sim.overlay_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref().unwrap(),
+        sim.map.overlay_grid.as_ref(),
     );
     for coord in [(4, 4), (3, 4), (2, 4), (5, 4)] {
         assert!(before.cell(coord.0, coord.1).unwrap().bridge_walkable);
@@ -310,7 +454,7 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     // Ground fallout selects the scene's supplied Cell member, not ctor zero.
@@ -326,20 +470,14 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
         });
     sim.reveal(tank);
     let hit = event(&mut sim, (3, 4));
-    assert!(apply_bridge_damage_events_with_overlay_registry(
-        &mut sim,
-        &rules,
-        &[hit],
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
     assert!(
         sim.substrate
             .entities
             .get(tank)
             .is_none_or(|unit| unit.health.current() == 0)
     );
-    let grid = sim.overlay_grid.as_ref().unwrap();
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(
         grid.cell(4, 4).overlay_id,
         None,
@@ -348,6 +486,7 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
     assert_eq!(grid.cell(3, 4).overlay_id, Some(42));
     for coord in [(4, 4), (3, 4), (2, 4), (5, 4)] {
         let cell = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -355,7 +494,8 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
             .unwrap();
         assert_eq!(cell.bridge_facts.raw_flags, 0x400);
         assert_eq!(
-            sim.overlay_grid
+            sim.map
+                .overlay_grid
                 .as_ref()
                 .unwrap()
                 .cell(coord.0, coord.1)
@@ -372,7 +512,7 @@ fn bridge_publication_production_nonanchor_collapse_keeps_other_overlay_and_runs
         assert!(!path.transition);
         assert_eq!(grid.cell(coord.0, coord.1).overlay_data, 0);
         assert_eq!(
-            *sim.dynamic_terrain_cells.get(&coord).unwrap(),
+            *sim.map.dynamic_terrain_cells.get(&coord).unwrap(),
             DynamicTerrainCellState::capture(cell)
         );
     }
@@ -446,8 +586,11 @@ impl BridgePublicationHost for ReenteringHost<'_> {
     fn middles(&self, family: Family) -> Option<(i32, [i32; 2])> {
         self.live.middles(family)
     }
-    fn fallout(&mut self, c: Cell) {
-        self.live.fallout(c);
+    fn corrected_deck_at(&self, coord: CellCoord) -> Option<i16> {
+        self.live.corrected_deck_at(coord)
+    }
+    fn fallout(&mut self, c: Cell, corrected_deck_level: Option<i16>) {
+        self.live.fallout(c, corrected_deck_level);
         let hit = if c == self.anchor {
             Some((2, 4))
         } else if c == self.forward {
@@ -458,13 +601,7 @@ impl BridgePublicationHost for ReenteringHost<'_> {
         if let Some(coord) = hit {
             self.hits.push(coord);
             let event = event(self.live.sim, coord);
-            let changed = apply_bridge_damage_events_with_overlay_registry(
-                self.live.sim,
-                self.live.rules,
-                &[event],
-                None,
-                crate::sim::world::FrameEffects::default(),
-            );
+            let changed = apply_bridge_damage_events(&mut self.live.sim, self.live.rules, &[event]);
             assert!(!changed);
             assert_eq!(
                 self.state(self.anchor),
@@ -496,6 +633,7 @@ fn bridge_publication_reentrant_cleared_slot_cannot_reenter_through_old_topology
     assert_eq!(
         host.live
             .sim
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()

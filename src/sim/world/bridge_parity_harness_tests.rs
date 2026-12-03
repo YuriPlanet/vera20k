@@ -2,12 +2,10 @@
 //! scenario no committed fixture in this repo covered: a ground vehicle driving
 //! across a **high bridge** under the live `advance_tick` path.
 //!
-//! `global_parity_harness_tests.rs` is the model for the shape (record a
-//! `ReplayLog`, replay it through `ReplayRunner` on a fresh `Simulation`, assert
-//! tick-for-tick hash equality plus a committed final baseline). Every "bridge"
-//! in that harness is the *mission* bridge — a code concept — so a regression in
-//! deck height, the `on_bridge` flag, or the bridge occupancy layer sails
-//! straight through the default `--lib` suite. This file closes that gap.
+//! It records a `ReplayLog`, replays it through `ReplayRunner` on a fresh
+//! `Simulation`, and asserts tick-for-tick hash equality plus a committed final
+//! baseline, so a regression in deck height, the `on_bridge` flag, or the
+//! bridge occupancy layer does not sail through the default `--lib` suite.
 //!
 //! Scope note: the fixture stamps a synthetic span into matching path and resolved terrain rather than
 //! loading a retail map, so it runs with no assets and belongs in the DEFAULT
@@ -37,6 +35,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use std::collections::BTreeSet;
 
 const BRIDGE_HARNESS_SEED: u64 = 0x0B21_D6E5_C0DE;
@@ -409,8 +409,53 @@ const MIN_DISTINCT_DECK_CELLS: usize = 6;
 // e59f6914f, the final facing timer moves166->167 and track residual7->6;
 // route, per-frame replay equality and all three absolute RNG pins still hold.
 // Residual: the fog/alliance digest also differs; final visibility planes match.
-// Previous Rust state pin: 0x4FC5_48E8_B854_D13D.
-const BRIDGE_HARNESS_FINAL_HASH: u64 = 0x8934_6F95_0887_B80C;
+// #3099 adds the permanent-stealth grant byte for every entity, false here.
+// Omitting only that hash fold recovers 0x8934_6F95_0887_B80C; the unchanged
+// replay, route and absolute RNG assertions pass with either hash composition.
+// #3234 removed the entity hash's sensor deposit, a None byte for every object
+// here. It sat in the same run of zero bytes as that grant byte, so the pin
+// returns to the value above. Hash composition only: a temporary control
+// restoring the byte gave the previous value, with every tripwire above green.
+// Control removed. Previous: 0x57D9_C8C7_DA7A_FBD6.
+// The dynamic terrain cells now fold without their presentation-only tile
+// variant, render offset and radar colours (tag v2): hash composition only.
+// A temporary control restoring the v1 fold gave the previous value, with
+// every tripwire above green. Control removed. Previous: 0x8934_6F95_0887_B80C.
+// #3710 folds the game options' room bans (all off here): hash composition
+// only. A temporary control omitting that fold gave the previous value, with
+// every tripwire above green. Control removed. Previous: 0x0722_C90C_F923_6AA2.
+// The fixture's owner seats no client map, so its arrivals no longer
+// materialize that default fog-owner plane: RevealArea writes only a
+// client's PlayerPtr map (`0x00567AB0..0x00567B12`). Only the fog digest
+// moves; route, replay and absolute RNG tripwires above stay green.
+// Previous: 0x8962_19D2_2722_4F7D.
+// An Ares game also folds two retained Ares states for every actor here:
+// AttachEffectClass::Update10058E00 (TechnoClass_Update hook 0x6F9E50 ->
+// 1004B320) settles the type-effect state at Disabled on each actor's first
+// update, since no type sets AttachEffect.Duration, and RecalculateStats
+// 100460A0's attached-cloak byte folds even while false. Hash composition
+// only: a temporary control skipping just those two folds in an Ares game
+// gave the stock value, every per-frame replay diagnostic field matched
+// the stock game's, and every tripwire above stayed green. Control removed.
+// The entity hash now folds `idle_wander` (UnitClass::UpdateVisceroid
+// 0x00737180's direction) for every actor, and an Ares game also folds each
+// Unit's AltOccupation plane (TechnoExt +0x99). Hash composition only: a
+// temporary control skipping just those two folds gave the previous values
+// in both games, with every tripwire above green. Control removed.
+// Previous: 0x534D_F91E_A02A_F8B2, Ares 0xF5A9_CCCB_69E6_AD58.
+// An Ares game no longer folds RecalculateStats100460A0's attached-cloak
+// byte while it is false: the byte moved into the object's Ares part, which a
+// game without Ares never writes, so the fold asks first. Hash composition
+// only, in an Ares game alone: the stock value above is unchanged, and the
+// tripwires below stayed green in both games.
+// Previous Ares: 0x83AC_A9D6_3E40_9C5D.
+fn bridge_harness_final_hash(ares: bool) -> u64 {
+    if ares {
+        0xA06F_A011_54C1_FA40
+    } else {
+        0x0D31_C373_DA29_2EB6
+    }
+}
 
 fn bridge_ini() -> IniFile {
     // One armed ground vehicle and one distant infantryman on a second house, so
@@ -441,9 +486,6 @@ fn bridge_rules() -> RuleSet {
     let art = IniFile::from_str(crate::rules::retail_ini_fixture::GI_ART_EXCERPT);
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-    );
     rules
 }
 
@@ -596,7 +638,8 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
         recruitable_a: true,
         recruitable_b: true,
         group: -1,
-        structure_upgrades: [None, None, None],
+        follows: None,
+        structure_columns: Default::default(),
         structure_ai_sellable: false,
         structure_ai_repairable: false,
         structure_online: true,
@@ -607,34 +650,45 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 /// Spawn order fixes stable ids: 1 = the crossing tank, 2 = a far-away Soviet
 /// rifleman that exists only so neither house is defeated at once.
 fn seed_bridge_scenario(sim: &mut Simulation, rules: &RuleSet) {
-    sim.resolved_terrain = Some(bridge_resolved_terrain(&bridge_grid(), rules));
+    *sim.map.resolved_terrain = Some(bridge_resolved_terrain(&bridge_grid(), rules));
     // Storage dimensions are independent of the isometric Map Size diamond.
     // This narrow synthetic playfield retains the original route and distant
     // actor while supplying the mandatory mode-one constructor input.
-    sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds::from_raw_local_size(
+    *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds::from_raw_local_size(
         16,
         64,
         [2, 2, 12, 56],
     ));
     // A Drive Process searches: the bridge records, zones and Map Size a map
     // load installs.
-    sim.playfield_size_height = Some(64);
-    sim.bridge_state = Some(
+    *sim.playfield_size_height = Some(64);
+    *sim.map.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
-            sim.resolved_terrain.as_ref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
             true,
             rules.bridge_rules.strength,
             (16, 64),
         ),
     );
-    let records = sim.bridge_state.as_ref().unwrap().endpoint_records();
+    let records = sim.map.bridge_state.as_ref().unwrap().endpoint_records();
     assert_eq!(records.len(), 1, "one high-bridge record: {records:?}");
     assert!(records[0].is_high() && records[0].active);
     assert_eq!(
         (records[0].endpoint_a, records[0].endpoint_b),
         ((ENTRY_RAMP_X, SPAN_Y), (EXIT_RAMP_X, SPAN_Y))
     );
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        rules
+    ));
     for (rx, ry) in (APPROACH_A_X..=APPROACH_B_X)
         .map(|rx| (rx, SPAN_Y))
         .chain(std::iter::once((58, 58)))
@@ -642,8 +696,8 @@ fn seed_bridge_scenario(sim: &mut Simulation, rules: &RuleSet) {
         assert!(
             crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(rx), i32::from(ry)),
-                sim.playfield_bounds,
-                sim.resolved_terrain.as_ref(),
+                *sim.playfield_bounds,
+                sim.map.resolved_terrain.as_ref(),
             ),
             "fixture actor/route cell ({rx},{ry}) must be in the native playfield"
         );
@@ -725,7 +779,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
 
     // ---- Record pass: drive the crossing through the live advance_tick path. ----
     let mut rec = Simulation::with_seed(BRIDGE_HARNESS_SEED);
-    rec.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut rec.state_hash_interval, std::num::NonZeroU64::MIN);
     let mut diagnostic = super::global_parity_harness_tests::replay_diagnostic_file("bridge");
     let mut seed = || seed_bridge_scenario(&mut rec, &rules);
     let (_, seed_draws) = if diagnostic.is_some() {
@@ -1001,7 +1055,8 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
         .expect("every replayed frame hashes");
     super::global_parity_harness_tests::print_replay_summary("bridge", &rep);
     assert_eq!(
-        final_hash, BRIDGE_HARNESS_FINAL_HASH,
+        final_hash,
+        bridge_harness_final_hash(rules.ares()),
         "committed bridge-harness baseline drifted. Do not paste the observed value \
          until the tripwires above are still green and you can say which behavior \
          moved; this constant is a Rust-vs-prior-Rust ratchet, not gamemd evidence"

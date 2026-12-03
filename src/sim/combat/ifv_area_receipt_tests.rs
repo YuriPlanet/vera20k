@@ -6,6 +6,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 /// The native companion enters DetonateAtCoord directly. The existing
@@ -13,6 +14,7 @@ use serde_json::Value;
 /// ResolveImpactCoordAndDetonate's later Cluster draws). No death-weapon factory
 /// or receiver health mutation parity is claimed by these six comparisons.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return() {
     use crate::sim::native_identity::NativeUniqueIdCursor;
     use crate::sim::projectile::{
@@ -64,6 +66,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
             .set_binary_frame_for_test(input["binary_frame"].as_u64().unwrap() as u32);
         crate::sim::arena_fixture::flat_arena(&mut world, &rules);
         for cell in world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -93,12 +96,12 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
         } else {
             None
         };
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
-        world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));
-        world.scenario_rng = SimRng::new(input["scenario_rng_seed"].as_u64().unwrap());
+        *world.scenario_rng = SimRng::new(input["scenario_rng_seed"].as_u64().unwrap());
         let coordinate = ProjectileCoord::new(2688, 5248, 624);
         assert_eq!(
             serde_json::json!([coordinate.x, coordinate.y, coordinate.z]),
@@ -163,6 +166,8 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
         // admits its damage smoke before returning to the impact caller.
         // Assert this one excluded allocation explicitly; do not treat the
         // isolated native cursor as a whole-receiver identity golden.
+        // NPatch (#2968): the receiver starts exactly on yellow (100 of 200),
+        // which already counts as yellow, so this hit crosses nothing.
         let receiver_allocations = u32::from(input["receiver_mode"] == "receiver");
         assert_eq!(
             world.particle_systems().len(),
@@ -195,6 +200,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
                     .entities
                     .get(receiver)
                     .unwrap()
+                    .seldom
                     .damage_smoke_system_id
                     .system(),
                 Some(*id)
@@ -206,6 +212,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
                     .entities
                     .get(receiver)
                     .unwrap()
+                    .seldom
                     .damage_smoke_system_id
                     .system()
                     .is_none()
@@ -320,6 +327,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             ));
         crate::sim::arena_fixture::flat_arena(&mut world, &rules);
         for cell in world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -366,7 +374,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             });
             Some(id)
         };
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let he = world.interner.intern("HE");
         if input["null_wh"] == true {
@@ -430,6 +438,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             (10, 20),
             input["damage"].as_i64().unwrap() as i32,
             rules.warhead("HE").unwrap(),
+            true,
             (RAD_NO_ATTACKER, None, he),
             Some(combat_aoe::AoEAirImpact {
                 sub_x: SimFixed::from_num(128),
@@ -437,7 +446,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
                 z_leptons: 624,
             }),
             6,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(
             world.scenario_rng.logical_state(),
@@ -460,12 +469,13 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
                 "{name}"
             );
         }
-        let (_, _, result) = commit_area_with_dispatch(
+        let (_, result) = commit_area_with_dispatch(
             &mut world,
             &mut ReceiverRun::default(),
             &collected.receivers,
             &rules,
             None,
+            &mut Vec::new(),
         );
         assert_eq!(
             i64::from(result as u8),
@@ -497,6 +507,7 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
         world.session.set_binary_frame_for_test(100);
         for cell in world
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -524,7 +535,7 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             }
             ids.push((id, primary));
         }
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let wh = world.interner.intern("AP");
         let weapon = world.interner.intern("105mm");

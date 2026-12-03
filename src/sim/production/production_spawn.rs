@@ -9,11 +9,25 @@ use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::WorldMap;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::DebugTools;
 
 /// The arm of `BuildingClass::ExitObject_Main @ 0x00443C60` that releases a
 /// produced Unit or Infantry. The producer's BuildingType alone picks it
@@ -77,23 +91,53 @@ pub(super) struct DockExit {
 /// `None` is the empty dock Cell, on which both arms answer 0
 /// (`0x00445696`).
 pub(super) fn dock_exit(
-    sim: &Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     producer_id: u64,
     mover: u64,
     offered: (i16, i16),
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Option<DockExit> {
     let cell = crate::sim::docking::building_dock::building_dock_cell(
-        sim,
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        ares_firestorm,
         producer_id,
         mover,
         offered,
         rules,
-        overlay_registry,
     )?;
-    let producer = sim.substrate.entities.get(producer_id)?;
-    let producer_type = sim.entity_object_type(producer, rules)?;
+    let producer = entities.get(producer_id)?;
+    let producer_type = entity_object_type(interner, producer, rules)?;
     let (coordinate, facing) =
         dock_exit_coordinate_and_facing(producer, producer_type, (cell.0 as i16, cell.1 as i16));
     Some(DockExit {
@@ -128,7 +172,7 @@ fn dock_exit_coordinate_and_facing(
         [centre(dock.0), centre(dock.1)],
     );
     let facing = crate::util::direction_tables::quantize::round_facing16_to_8(word);
-    let (width, height) = producer.type_facts.foundation().dimensions();
+    let (width, height) = producer.seldom.type_facts.foundation().dimensions();
     let inward = |cell: i16, base: i16, size: u16| {
         if i32::from(cell) >= i32::from(base) + i32::from(size) {
             cell.wrapping_sub(1)
@@ -158,25 +202,65 @@ fn dock_exit_coordinate_and_facing(
 /// producer to its product, through the shared radio owners, which own the
 /// reciprocal contacts, flags and their cleanup. No class test precedes
 /// them, and their answers are ignored.
-pub fn mark_war_factory_spawn_contact(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+pub(crate) fn mark_war_factory_spawn_contact(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &crate::sim::houses::Houses,
+    ares_tunnels: &crate::sim::ares_tunnel::AresTunnels,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
     producer_id: u64,
     produced_id: u64,
-    effects: FrameEffects<'_>,
+    rules: &RuleSet,
 ) {
     for message in [
         crate::sim::radio::RadioMessage::Hello,
         crate::sim::radio::RadioMessage::Tether,
     ] {
-        crate::sim::radio::transmit(
-            sim,
+        crate::sim::radio::transmit_object_message(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
             producer_id,
             produced_id,
             message,
             crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
+        );
+    }
+}
+
+impl Simulation {
+    /// [`mark_war_factory_spawn_contact`] for fixtures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_war_factory_spawn_contact_for_test(
+        &mut self,
+        rules: &RuleSet,
+        producer_id: u64,
+        produced_id: u64,
+    ) {
+        mark_war_factory_spawn_contact(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
+            producer_id,
+            produced_id,
+            rules,
         );
     }
 }
@@ -190,37 +274,64 @@ impl Simulation {
     /// exclusion, `UnitClass::Is_Ready_To_Commence`'s contact read
     /// (`0x0074433C`) and [`Self::unit_in_contact_war_factory`] ask it.
     pub(crate) fn is_weapons_factory(&self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(id).is_some_and(|building| {
-            building.category() == crate::map::entities::EntityCategory::Structure
-                && self
-                    .entity_object_type(building, rules)
-                    .is_some_and(|object| object.weapons_factory)
-        })
+        is_weapons_factory(&self.substrate.entities, &self.interner, id, rules)
     }
+}
 
-    /// A Unit whose radio contact slot 0 (`0x0065AD30(0)`: the slot itself,
-    /// not the first filled one) is a war factory
-    /// ([`Self::is_weapons_factory`]) that is also the first ground building
-    /// in the Unit's own cell (`0x0047C520`): one still leaving the factory
-    /// that linked it ([`mark_war_factory_spawn_contact`]). Native inlines
-    /// the test in `UnitClass::ReceiveDamage` (`0x00737CB6..0x00737D2E`),
-    /// `TemporalClass::CanWarpTarget` (`0x0071AE50`), the Chrono Warp
-    /// (`SuperClass::Launch 0x006CC7BC..0x006CC858`) and the locomotor imbue
-    /// (`0x0046953E..0x004695E6`).
-    pub(crate) fn unit_in_contact_war_factory(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        unit.category() == crate::map::entities::EntityCategory::Unit
-            && unit.radio_contacts.slot(0).is_some_and(|contact| {
-                self.is_weapons_factory(contact, rules)
-                    && self.substrate.occupancy.first_building_on_layer(
-                        unit.position.rx(),
-                        unit.position.ry(),
-                        MovementLayer::Ground,
-                    ) == Some(contact)
-            })
+/// A Unit whose radio contact slot 0 (`0x0065AD30(0)`: the slot itself,
+/// not the first filled one) is a war factory
+/// ([`Self::is_weapons_factory`]) that is also the first ground building
+/// in the Unit's own cell (`0x0047C520`): one still leaving the factory
+/// that linked it ([`mark_war_factory_spawn_contact`]). Native inlines
+/// the test in `UnitClass::ReceiveDamage` (`0x00737CB6..0x00737D2E`),
+/// `TemporalClass::CanWarpTarget` (`0x0071AE50`), the Chrono Warp
+/// (`SuperClass::Launch 0x006CC7BC..0x006CC858`) and the locomotor imbue
+/// (`0x0046953E..0x004695E6`).
+pub(crate) fn unit_in_contact_war_factory(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    unit_war_factory_contact(occupancy, entities, interner, id, rules).is_some()
+}
+
+/// The war factory of [`Self::unit_in_contact_war_factory`], for the
+/// ReceiveDamage site whose Ares hook also reads its type.
+pub(crate) fn unit_war_factory_contact(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let unit = entities.get(id)?;
+    if unit.category() != crate::map::entities::EntityCategory::Unit {
+        return None;
     }
+    unit.seldom.radio_contacts.slot(0).filter(|&contact| {
+        is_weapons_factory(entities, interner, contact, rules)
+            && occupancy.first_building_on_layer(
+                unit.position.rx(),
+                unit.position.ry(),
+                MovementLayer::Ground,
+            ) == Some(contact)
+    })
+}
+
+/// Whether `id` is a Building whose type sets `WeaponsFactory=`.
+pub(crate) fn is_weapons_factory(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|building| {
+        building.category() == crate::map::entities::EntityCategory::Structure
+            && entity_object_type(interner, building, rules)
+                .is_some_and(|object| object.weapons_factory)
+    })
 }
 
 /// The naval arm's Cell (`0x00444175..0x004443DC`) for a product of
@@ -232,12 +343,22 @@ impl Simulation {
 /// call at `0x004443DC`. FNPC failure is the literal zero cell; the caller still
 /// performs one normal Unlimbo attempt against that result.
 pub(super) fn naval_exit_cell(
-    sim: &Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     producer_id: u64,
     speed_type: SpeedType,
 ) -> Option<(u16, u16)> {
-    let producer = sim.substrate.entities.get(producer_id)?;
-    let Some(origin) = producer_get_coords_cell(&sim.substrate.entities, producer_id) else {
+    let producer = entities.get(producer_id)?;
+    let Some(origin) = producer_get_coords_cell(entities, producer_id) else {
         return Some((0, 0));
     };
     if let Some(rally) = producer.rally_cell()
@@ -246,10 +367,10 @@ pub(super) fn naval_exit_cell(
             (producer.position.rx(), producer.position.ry()),
             origin,
             rally,
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            sim.resolved_terrain.as_ref(),
-            sim.playfield_bounds(),
+            occupancy,
+            entities,
+            terrain,
+            playfield_bounds,
         )
     {
         return Some(candidate);
@@ -261,7 +382,18 @@ pub(super) fn naval_exit_cell(
     // raw goldens: tools/spatial_oracle/nearby_raw_occupation.{py,json,meta.json}.
     // The caller passes a pointer to CellStruct(0,0): no target, the
     // live-frame pick, no RNG draw; final object-list occupancy is off.
-    let cell = sim.nearby_passable_cell(
+    let cell = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
         (i32::from(origin.0), i32::from(origin.1)),
         NearbyArgs::plain(
             PassabilityArgs {
@@ -365,35 +497,24 @@ fn naval_rally_walk_candidate(
 
 /// Naval ExitObject's selected Cell goes through the same concrete Unlimbo
 /// boundary as every Unit constructor; there is no production +1AC port.
-pub(super) fn unlimbo_held_naval_unit(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    stable_id: u64,
+/// Answers the Cell's GetCoords (`0x00486840`), where the caller unlimbos the
+/// unit ([`Simulation::reveal_constructed_object_at_coord_with_overlay_context`]).
+#[must_use = "unlimbo the unit there"]
+pub(super) fn held_naval_unit_coord(
+    map: &WorldMap,
     cell: (u16, u16),
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
-) -> Option<u64> {
-    // The selected Cell's GetCoords (`0x00486840`).
-    let coord = crate::sim::movement::target_cell_coord(
+) -> crate::sim::components::DriveCoord {
+    crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
-        sim.resolved_terrain
+        map.resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
-    );
-    sim.reveal_constructed_object_at_coord_with_overlay_context(
-        stable_id,
-        coord,
-        0x40,
-        crate::sim::world::PlacementEvidence::EvaluateMark,
-        rules,
-        overlay_registry,
-        effects,
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_production))]
 mod tests {
     use super::*;
     use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -446,7 +567,10 @@ mod tests {
                 14,
                 crate::map::entities::EntityCategory::Structure,
             );
-            producer.type_facts.set_foundation_for_test("3x2".into());
+            producer
+                .seldom
+                .type_facts
+                .set_foundation_for_test("3x2".into());
             producer.position.put_location(location);
             let dock = (number("dock", 0) as i16, number("dock", 1) as i16);
             let producer_type = rules.object("GAPILE").unwrap();
@@ -572,34 +696,42 @@ mod tests {
         let mut terrain = flat_terrain(20, 20);
         for cell in terrain.cells_mut_for_test() {
             // Retail ground rows used by the compact admission matrix.
-            cell.speed_costs.float = Some(0);
-            cell.base_speed_costs.float = Some(0);
-            cell.speed_costs.hover = Some(50);
-            cell.base_speed_costs.hover = Some(50);
+            cell.speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
+            cell.base_speed_costs.float =
+                Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO);
+            cell.speed_costs.hover = Some(crate::util::native_x87::NativeF32Bits::from_bits(
+                0x3f00_0000,
+            ));
+            cell.base_speed_costs.hover = Some(crate::util::native_x87::NativeF32Bits::from_bits(
+                0x3f00_0000,
+            ));
         }
-        sim.resolved_terrain = Some(terrain);
+        *sim.map.resolved_terrain = Some(terrain);
         sim.set_playfield_bounds_for_test(Some(test_playfield_bounds()));
         sim
     }
 
-    fn set_admission_water_cell(sim: &mut Simulation, cell: (u16, u16)) {
-        let water = sim
-            .resolved_terrain
+    fn set_admission_water_cell(
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        cell: (u16, u16),
+    ) {
+        let water = resolved_terrain
             .as_mut()
             .unwrap()
             .cell_mut_for_test(cell.0, cell.1)
             .unwrap();
         water.land_type = crate::rules::terrain_rules::LandType::Water.as_index();
-        water.speed_costs.float = Some(100);
-        water.base_speed_costs.float = Some(100);
+        water.speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
+        water.base_speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
     }
 
     #[test]
     fn unit_unlimbo_native_deck_query_keeps_the_callers_ground_pose() {
         let rules = production_admission_rules();
         let mut sim = production_admission_sim();
-        set_admission_water_cell(&mut sim, (8, 8));
+        set_admission_water_cell(&mut sim.map.resolved_terrain, (8, 8));
         let cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -613,14 +745,16 @@ mod tests {
         let stable_id = sim
             .create_production_object_limbo_at_height("DEST", "Americans", 8, 8, 0x40, 3, &rules)
             .unwrap();
+        let coord = held_naval_unit_coord(&sim.map, (8, 8));
         assert_eq!(
-            unlimbo_held_naval_unit(
-                &mut sim,
-                &rules,
+            sim.reveal_constructed_object_at_coord_with_overlay_context(
                 stable_id,
-                (8, 8),
+                coord,
+                0x40,
+                crate::sim::world::PlacementEvidence::EvaluateMark,
+                &rules,
                 None,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             Some(stable_id)
         );

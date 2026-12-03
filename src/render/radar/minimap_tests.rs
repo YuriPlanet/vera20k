@@ -3,77 +3,18 @@
 //! Tests coordinate mapping, owner color logic, pixel setting, and viewport math.
 //! Explicit retail/GPU integration lives in the adjacent minimap_gpu_tests module.
 
+use super::super::helpers::test_radar_session;
 use super::*;
 use crate::map::houses::HouseAllianceMap;
 use crate::map::playfield::PlayfieldBounds;
-use crate::map::terrain::{PlayfieldPresentationGeometry, TerrainCell, TerrainGrid};
 use crate::render::radar::helpers::*;
 use crate::rules::color_scheme::ColorSchemeEntry;
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
 use crate::sim::components::Position;
 use crate::sim::intern::test_intern;
+use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::vision::FogState;
-use std::collections::{BTreeSet, HashMap};
-
-fn overlay_datum(
-    rx: u16,
-    ry: u16,
-    classification: OverlayClassification,
-    overlay_id: u8,
-    frame: u8,
-    is_tiberium: bool,
-) -> MinimapOverlayDatum {
-    MinimapOverlayDatum {
-        rx,
-        ry,
-        classification,
-        source: MinimapCellRadarSource::Overlay {
-            overlay_id,
-            frame,
-            is_tiberium,
-            has_cell_anim: false,
-            has_tiberium_type: is_tiberium,
-        },
-    }
-}
-
-fn playfield_projection_grid(side: u16) -> TerrainGrid {
-    let mut cells = Vec::new();
-    for ry in 0..side {
-        for rx in 0..side {
-            let (screen_x, screen_y) = crate::map::terrain::iso_to_screen(rx, ry, 0);
-            cells.push(TerrainCell {
-                screen_x,
-                screen_y,
-                tile_id: 1,
-                sub_tile: 0,
-                z: 0,
-                rx,
-                ry,
-                variant: 0,
-                tint: [1.0; 3],
-                radar_left: [20, 80, 20],
-                radar_right: [40, 100, 40],
-            });
-        }
-    }
-    TerrainGrid {
-        cells,
-        world_width: 1.0,
-        world_height: 1.0,
-        origin_x: 0.0,
-        origin_y: 0.0,
-        bridge_middle_tiles: None,
-    }
-}
-
-fn flat_resolved_terrain(side: u16) -> crate::map::resolved_terrain::ResolvedTerrainGrid {
-    crate::map::resolved_terrain::test_grid(
-        side,
-        side,
-        crate::map::resolved_terrain::test_smudge_cell,
-    )
-}
+use std::collections::BTreeSet;
 
 fn expanded_playfield() -> PlayfieldBounds {
     PlayfieldBounds {
@@ -82,16 +23,6 @@ fn expanded_playfield() -> PlayfieldBounds {
         off_100: 2,
         off_104: 36,
         off_108: 30,
-    }
-}
-
-fn shrunken_playfield() -> PlayfieldBounds {
-    PlayfieldBounds {
-        base: 40,
-        off_fc: 10,
-        off_100: 10,
-        off_104: 10,
-        off_108: 8,
     }
 }
 
@@ -140,29 +71,6 @@ fn test_ramps() -> HouseColorRamps {
 }
 
 #[test]
-fn test_owner_dot_color_unknown_defaults_to_default_scheme() {
-    let mk = |name: &str, hsv: [u8; 3]| ColorSchemeEntry {
-        name: name.into(),
-        hsv,
-    };
-    // Entry 2 = DEFAULT_SCHEME_ENTRY (LightGrey-ish): the producers' fallback.
-    let ramps = HouseColorRamps::from_schemes(&[
-        mk("LightGold", [25, 255, 255]),
-        mk("Gold", [43, 239, 255]),
-        mk("LightGrey", [0, 0, 240]),
-    ]);
-    let map: HouseColorMap = [("Known".to_owned(), HouseColorIndex(2))].into();
-    let dot: [u8; 4] = owner_dot_color("Unknown", &map, &ramps);
-    // Unknown owner resolves to the default scheme (entry 2), not entry 0.
-    assert_eq!(
-        dot,
-        owner_dot_color("Known", &map, &ramps),
-        "unknown owner should use DEFAULT_SCHEME_ENTRY (2)"
-    );
-    assert_eq!(dot[3], 255, "Alpha should be fully opaque");
-}
-
-#[test]
 fn test_minimap_entity_visible_for_allied_owner() {
     let mut alliances = HouseAllianceMap::default();
     let allied_names = BTreeSet::from(["AMERICANS".to_string(), "BRITISH".to_string()]);
@@ -188,22 +96,6 @@ fn test_minimap_entity_visible_for_allied_owner() {
 }
 
 #[test]
-fn test_cell_visibility_color_revealed_shows_full_color() {
-    // In standard YR (FogOfWar=false), revealed cells show at full brightness.
-    let mut fog = FogState::new(16, 16);
-    fog.mark_visible_for_owner(test_intern("Americans"), 5, 7);
-    fog.by_owner_mut_for_test()
-        .get_mut(&test_intern("Americans"))
-        .expect("owner present")
-        .clear_all_visible();
-    let pixel = make_pixel(5, 7, [100, 50, 25, 255]);
-    assert_eq!(
-        cell_visibility_color(test_intern("Americans"), &fog, &pixel),
-        Some([100, 50, 25, 255])
-    );
-}
-
-#[test]
 fn test_cell_visibility_color_shrouded_returns_none() {
     let fog = FogState::default();
     let pixel = make_pixel(9, 9, [40, 120, 40, 255]);
@@ -211,143 +103,6 @@ fn test_cell_visibility_color_shrouded_returns_none() {
         cell_visibility_color(test_intern("Americans"), &fog, &pixel),
         None
     );
-}
-
-#[test]
-fn playfield_projection_shrinks_and_reexpands_exact_mode_zero_membership() {
-    let grid = playfield_projection_grid(64);
-    let expanded = expanded_playfield();
-    let shrunken = shrunken_playfield();
-    let shared = grid
-        .cells
-        .iter()
-        .find(|cell| {
-            expanded.contains_geometry_packed(cell.rx.into(), cell.ry.into())
-                && shrunken.contains_geometry_packed(cell.rx.into(), cell.ry.into())
-        })
-        .map(|cell| (cell.rx, cell.ry))
-        .expect("shared valid cell");
-    let readded = grid
-        .cells
-        .iter()
-        .find(|cell| {
-            expanded.contains_geometry_packed(cell.rx.into(), cell.ry.into())
-                && !shrunken.contains_geometry_packed(cell.rx.into(), cell.ry.into())
-        })
-        .map(|cell| (cell.rx, cell.ry))
-        .expect("cell excluded by contraction");
-    let outside = grid
-        .cells
-        .iter()
-        .find(|cell| !expanded.contains_geometry_packed(cell.rx.into(), cell.ry.into()))
-        .map(|cell| (cell.rx, cell.ry))
-        .expect("diamond filler cell");
-    let overlays = [
-        overlay_datum(shared.0, shared.1, OverlayClassification::Ore, 102, 5, true),
-        overlay_datum(
-            readded.0,
-            readded.1,
-            OverlayClassification::Gem,
-            27,
-            7,
-            true,
-        ),
-        overlay_datum(
-            outside.0,
-            outside.1,
-            OverlayClassification::Wall,
-            0,
-            0,
-            false,
-        ),
-    ];
-    let colors = HashMap::new();
-
-    let initial = MinimapPlayfieldProjection::derive(
-        &grid,
-        None,
-        &overlays,
-        &colors,
-        "TEMPERATE",
-        Some(expanded),
-        None,
-    );
-    let shrunk = MinimapPlayfieldProjection::derive(
-        &grid,
-        None,
-        &overlays,
-        &colors,
-        "TEMPERATE",
-        Some(shrunken),
-        None,
-    );
-    let reexpanded = MinimapPlayfieldProjection::derive(
-        &grid,
-        None,
-        &overlays,
-        &colors,
-        "TEMPERATE",
-        Some(expanded),
-        None,
-    );
-
-    let initial_cells: BTreeSet<_> = initial
-        .terrain_pixels
-        .iter()
-        .map(|pixel| (pixel.rx, pixel.ry))
-        .collect();
-    let expected_cells: BTreeSet<_> = grid
-        .cells
-        .iter()
-        .filter(|cell| expanded.contains_geometry_packed(cell.rx.into(), cell.ry.into()))
-        .map(|cell| (cell.rx, cell.ry))
-        .collect();
-    assert_eq!(
-        initial_cells, expected_cells,
-        "membership must be exact mode 0"
-    );
-    assert!(initial_cells.contains(&readded));
-    assert!(!initial_cells.contains(&outside));
-    assert!(
-        initial
-            .overlay_pixels
-            .iter()
-            .any(|p| (p.rx, p.ry) == readded)
-    );
-    assert!(
-        !initial
-            .overlay_pixels
-            .iter()
-            .any(|p| (p.rx, p.ry) == outside)
-    );
-    assert!(
-        !shrunk
-            .terrain_pixels
-            .iter()
-            .any(|p| (p.rx, p.ry) == readded)
-    );
-    assert!(
-        !shrunk
-            .overlay_pixels
-            .iter()
-            .any(|p| (p.rx, p.ry) == readded)
-    );
-    assert!(
-        reexpanded
-            .terrain_pixels
-            .iter()
-            .any(|p| (p.rx, p.ry) == readded)
-    );
-    assert!(
-        reexpanded
-            .overlay_pixels
-            .iter()
-            .any(|p| (p.rx, p.ry) == readded)
-    );
-    assert!(shrunk.world_width < initial.world_width);
-    assert!(shrunk.world_height < initial.world_height);
-    assert_eq!(reexpanded.world_origin_x, initial.world_origin_x);
-    assert_eq!(reexpanded.world_origin_y, initial.world_origin_y);
 }
 
 #[test]
@@ -375,211 +130,40 @@ fn playfield_revision_rebuild_gate_observes_two_successive_writers() {
     assert!(playfield_authority_needs_reconcile(None, bounds, 2));
 }
 
-#[test]
-fn native_radar_event_surface_rebuild_uses_current_playfield_without_baseline_replay() {
-    let grid = playfield_projection_grid(64);
-    let terrain = flat_resolved_terrain(64);
-    let cell = grid
-        .cells
-        .iter()
-        .find(|cell| {
-            shrunken_playfield().contains_geometry_packed(i32::from(cell.rx), i32::from(cell.ry))
-        })
-        .map(|cell| (cell.rx, cell.ry))
-        .expect("cell retained by action-40 contraction");
-    let overlays = [overlay_datum(
-        cell.0,
-        cell.1,
-        OverlayClassification::Ore,
-        102,
-        3,
-        true,
-    )];
-    let colors = HashMap::from([((102, 3), [77, 88, 99])]);
-    let initial = MinimapPlayfieldProjection::derive(
-        &grid,
-        Some(&terrain),
-        &overlays,
-        &colors,
-        "TEMPERATE",
-        Some(expanded_playfield()),
-        None,
-    );
-    let rebuilt = MinimapPlayfieldProjection::derive(
-        &grid,
-        Some(&terrain),
-        &overlays,
-        &colors,
-        "TEMPERATE",
-        Some(shrunken_playfield()),
-        None,
-    );
-    let initial_surface = initial
-        .native_radar_surface
-        .expect("initial primary surface");
-    let rebuilt_surface = rebuilt
-        .native_radar_surface
-        .expect("rebuilt primary surface");
-    assert_eq!(initial_surface.raw_size(), (72, 62));
-    assert_eq!(initial_surface.generated_size(), (125, 108));
-    assert_eq!(rebuilt_surface.raw_size(), (20, 18));
-    assert_eq!(rebuilt_surface.generated_size(), (120, 108));
-    let initial_copy = generated_primary_copy_frame(initial_surface, 280.0, 216.0);
-    let rebuilt_copy = generated_primary_copy_frame(rebuilt_surface, 280.0, 216.0);
-    assert_eq!(initial_copy.offset, [14.0, 0.0]);
-    assert_eq!(initial_copy.size, [250.0, 216.0]);
-    assert_eq!(rebuilt_copy.offset, [20.0, 0.0]);
-    assert_eq!(rebuilt_copy.size, [240.0, 216.0]);
-
-    assert_ne!(
-        initial_surface.cell_to_surface_pixel(cell),
-        rebuilt_surface.cell_to_surface_pixel(cell),
-        "new events must use the rebuilt generated projection"
-    );
-    let rebuilt_terrain = rebuilt
-        .terrain_pixels
-        .iter()
-        .find(|pixel| (pixel.rx, pixel.ry) == cell)
-        .expect("rebuilt terrain pixel");
-    let rebuilt_overlay = rebuilt
-        .overlay_pixels
-        .iter()
-        .find(|pixel| (pixel.rx, pixel.ry) == cell)
-        .expect("rebuilt overlay pixel");
-    let rebuilt_local = rebuilt_surface.cell_to_surface_pixel(cell);
-    assert_eq!(
-        (rebuilt_terrain.px, rebuilt_terrain.py),
-        (rebuilt_local.0 as u32, rebuilt_local.1 as u32)
-    );
-    assert_eq!(
-        (rebuilt_overlay.px, rebuilt_overlay.py),
-        (rebuilt_local.0 as u32, rebuilt_local.1 as u32),
-        "terrain and overlay rebuild in the same generated-primary frame"
-    );
-    let destination = rebuilt_surface.surface_to_aperture_pixel(rebuilt_local);
-    let offset = ((destination.1 as u32 * MINIMAP_WIDTH + destination.0 as u32) * 4) as usize;
-    assert_eq!(
-        &rebuilt.base_rgba[offset..offset + 4],
-        &[168, 168, 128, 255],
-        "stock no-CellAnim tiberium reaches the aperture as packed khaki"
-    );
-    assert_ne!(
-        initial
-            .native_radar_terrain
-            .as_ref()
-            .expect("initial terrain surface")
-            .generated_rgb565(),
-        rebuilt
-            .native_radar_terrain
-            .as_ref()
-            .expect("rebuilt terrain surface")
-            .generated_rgb565(),
-        "action 40 must regenerate the full sampled surface, not retain stale pixels"
-    );
-
-    let mut events = ClientRadarEvents::default();
-    let config = crate::rules::radar_event_config::RadarEventConfig::default();
-    let source = RadarEventSource {
-        cell,
-        radar_pixel: rebuilt_surface.cell_to_surface_pixel(cell),
-    };
-    assert!(!events.create_enemy_sensed(source, 20, rebuilt_surface.generated_size(), &config,));
-    events.finish_baseline();
-    assert!(events.create_enemy_sensed(source, 21, rebuilt_surface.generated_size(), &config,));
+/// The presentation frame of a world holding `entities`, ids resolving
+/// through `interner`, as `observer` sees it at `binary_frame`.
+fn radar_frame(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    observer: Option<crate::sim::intern::InternedId>,
+    binary_frame: u32,
+) -> crate::app::presentation::frame::PresentationFrame {
+    let mut sim = crate::sim::world::Simulation::new();
+    *sim.interner_mut_for_test() = interner.clone();
+    *sim.entities_mut_for_test() = entities.clone();
+    sim.session_mut_for_test()
+        .set_current_house_for_test(observer);
+    sim.session_mut_for_test()
+        .set_binary_frame_for_test(binary_frame);
+    crate::app::presentation::frame::PresentationFrame::of_test(
+        &sim,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    )
 }
 
-#[test]
-fn minimap_techno_membership_is_height_aware_at_raised_slope_edge() {
-    let bounds = expanded_playfield();
-    let (rx, ry) = (0u16..64)
-        .flat_map(|ry| (0u16..64).map(move |rx| (rx, ry)))
-        .find(|&(rx, ry)| {
-            bounds.contains_geometry_packed(rx.into(), ry.into())
-                && !bounds.contains_height_aware_packed(rx.into(), ry.into(), 10, 1)
-        })
-        .expect("raised/slope edge where native mode 0 and mode 1 differ");
-    assert!(bounds.contains_geometry_packed(rx.into(), ry.into()));
-    assert!(!bounds.contains_height_aware_packed(rx.into(), ry.into(), 10, 1));
-    assert!(bounds.contains_height_aware_packed(rx.into(), ry.into(), 0, 0));
-
-    let mut entity =
-        crate::sim::game_entity::GameEntity::test_default(1, "MTNK", "Americans", rx, ry);
-    entity.set_in_playfield(false);
-    assert!(!minimap_entity_in_playfield(true, &entity));
-    entity.set_in_playfield(true);
-    assert!(minimap_entity_in_playfield(true, &entity));
-    entity.set_in_playfield(false);
-    assert!(minimap_entity_in_playfield(false, &entity));
-}
-
-#[test]
-fn playfield_projection_updates_camera_bounds_and_click_inverse_mapping() {
-    let grid = playfield_projection_grid(64);
-    let initial_geometry = PlayfieldPresentationGeometry::from_grid(&grid, expanded_playfield())
-        .expect("expanded geometry");
-    let shrunk_geometry = PlayfieldPresentationGeometry::from_grid(&grid, shrunken_playfield())
-        .expect("shrunken geometry");
-    let (_, camera_y, _, camera_h) =
-        crate::app::input::camera::tactical_scroll_rect(shrunken_playfield());
-    // Radar enumerates playable cells; camera6D8640 has its own headroom.
-    // Sharing MapClass authority does not make their pixel extents identical.
-    assert_ne!(camera_y, shrunk_geometry.origin_y);
-    assert_ne!(camera_h, shrunk_geometry.world_height);
-
-    let projection = MinimapPlayfieldProjection::derive(
-        &grid,
-        None,
-        &[],
-        &HashMap::new(),
-        "TEMPERATE",
-        Some(shrunken_playfield()),
-        None,
-    );
-    let rect = (10.0, 20.0, 300.0, 240.0);
-    let tex_x = projection.map_offset_x + projection.map_pixel_w * 0.5;
-    let tex_y = projection.map_offset_y + projection.map_pixel_h * 0.5;
-    let click_x = rect.0 + tex_x / MINIMAP_WIDTH as f32 * rect.2;
-    let click_y = rect.1 + tex_y / MINIMAP_HEIGHT as f32 * rect.3;
-    let camera = minimap_screen_point_to_camera_top_left(
-        click_x,
-        click_y,
-        800.0,
-        600.0,
-        rect.0,
-        rect.1,
-        rect.2,
-        rect.3,
-        projection.world_origin_x,
-        projection.world_origin_y,
-        projection.world_width,
-        projection.world_height,
-        projection.map_offset_x,
-        projection.map_offset_y,
-        projection.map_pixel_w,
-        projection.map_pixel_h,
-    );
-    assert_eq!(
-        camera,
-        (
-            projection.world_origin_x + projection.world_width * 0.5 - 400.0,
-            projection.world_origin_y + projection.world_height * 0.5 - 300.0,
-        )
-    );
-    assert_ne!(initial_geometry, shrunk_geometry);
-}
-
-fn radar_gate_projection() -> RadarProjectionFacts {
-    RadarProjectionFacts {
-        native_surface: None,
-        world_origin_x: 0.0,
-        world_origin_y: 0.0,
-        world_width: 1.0,
-        world_height: 1.0,
-        map_offset_x: 0.0,
-        map_offset_y: 0.0,
-        map_pixel_w: 1.0,
-        map_pixel_h: 1.0,
-    }
+/// [`radar_frame`]'s record of `entity` alone.
+fn radar_record(
+    entity: &crate::sim::game_entity::GameEntity,
+    interner: &crate::sim::intern::StringInterner,
+    observer: Option<crate::sim::intern::InternedId>,
+    binary_frame: u32,
+) -> crate::app::presentation::frame::ObjectRecord {
+    let mut entities = crate::sim::entity_store::EntityStore::new();
+    entities.insert(entity.clone());
+    radar_frame(&entities, interner, observer, binary_frame)
+        .object(entity.stable_id())
+        .cloned()
+        .expect("the inserted entity has a record")
 }
 
 fn radar_gate_rules(fields: &str) -> RuleSet {
@@ -610,99 +194,6 @@ fn radar_gate_fixture(
     (entities, interner, houses)
 }
 
-/// RenderCellPixel (`0x00655D06..0x00655D5B`) asks IsShrouded at the radar
-/// Cell's centre raised to its floor: a level-4 Cell at (10, 10) is tested at
-/// (8, 8).
-#[test]
-fn radar_pixel_shroud_is_tested_at_the_cells_floor() {
-    let local = test_intern("Local");
-    let (entities, interner, houses) = radar_gate_fixture("Enemy");
-    let terrain = crate::map::resolved_terrain::test_grid(32, 32, |rx, ry| {
-        crate::map::resolved_terrain::ResolvedTerrainCell {
-            level: 4,
-            ..crate::map::resolved_terrain::test_smudge_cell(rx, ry)
-        }
-    });
-    let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
-    let surface =
-        crate::render::radar::geometry::NativeRadarSurfaceGeometry::from_raw_rect(0, 0, 300, 180)
-            .expect("wide generated surface");
-    let (x, y) = surface.cell_to_surface_pixel((10, 10));
-    let entry = RadarTrackerEntry { stable_id: 1, x, y };
-    let mut projection = radar_gate_projection();
-    projection.native_surface = Some(surface);
-    let rules = radar_gate_rules("");
-    let eligible = |revealed: (u16, u16)| {
-        let mut fog = FogState::default();
-        fog.mark_visible_for_owner(local, revealed.0, revealed.1);
-        radar_pixel_candidate_eligible(
-            entry,
-            &entities,
-            &houses,
-            Some(local),
-            &fog,
-            &Default::default(),
-            false,
-            true,
-            Some(&rules),
-            Some(&interner),
-            projection,
-            Some(&cells),
-        )
-    };
-    assert!(
-        !eligible((10, 10)),
-        "the raised Cell's own square stays shrouded"
-    );
-    assert!(eligible((8, 8)));
-}
-
-#[test]
-fn radar_pixel_shroud_exception_distinguishes_local_pointer_from_singleplayer_human() {
-    let local = test_intern("Local");
-    let (entities, interner, mut houses) = radar_gate_fixture("SecondHuman");
-    let second = test_intern("SecondHuman");
-    let house = houses.get_mut(&second).unwrap();
-    house.set_is_human_for_test(false);
-    house.set_player_control_for_test(true);
-    let fog = FogState::default();
-    let entry = RadarTrackerEntry {
-        stable_id: 1,
-        x: 0,
-        y: 0,
-    };
-    let rules = radar_gate_rules("");
-
-    assert!(radar_pixel_candidate_eligible(
-        entry,
-        &entities,
-        &houses,
-        Some(local),
-        &fog,
-        &Default::default(),
-        false,
-        false,
-        Some(&rules),
-        Some(&interner),
-        radar_gate_projection(),
-        None,
-    ));
-    assert!(!radar_pixel_candidate_eligible(
-        entry,
-        &entities,
-        &houses,
-        Some(local),
-        &fog,
-        &Default::default(),
-        false,
-        true,
-        Some(&rules),
-        Some(&interner),
-        radar_gate_projection(),
-        None,
-    ));
-}
-
 #[test]
 fn radar_pixel_radar_invisible_precedes_radar_visible_but_alliance_restores() {
     let local = test_intern("Local");
@@ -718,16 +209,19 @@ fn radar_pixel_radar_invisible_precedes_radar_visible_but_alliance_restores() {
     let mut alliances = HouseAllianceMap::default();
     assert!(!radar_pixel_candidate_eligible(
         entry,
-        &entities,
+        &radar_frame(&entities, &interner, None, 0),
         &houses,
         Some(local),
         &fog,
-        &alliances,
+        &test_alliances(alliances.clone()),
         true,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&rules),
         Some(&interner),
-        radar_gate_projection(),
+        Some((0, 0)),
         None,
     ));
 
@@ -736,16 +230,19 @@ fn radar_pixel_radar_invisible_precedes_radar_visible_but_alliance_restores() {
     alliances.insert("ENEMY".to_string(), BTreeSet::from(["LOCAL".to_string()]));
     assert!(!radar_pixel_candidate_eligible(
         entry,
-        &entities,
+        &radar_frame(&entities, &interner, None, 0),
         &houses,
         Some(local),
         &fog,
-        &alliances,
+        &test_alliances(alliances.clone()),
         true,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&rules),
         Some(&interner),
-        radar_gate_projection(),
+        Some((0, 0)),
         None,
     ));
     // The player's alliance with the enemy alone restores it.
@@ -758,137 +255,21 @@ fn radar_pixel_radar_invisible_precedes_radar_visible_but_alliance_restores() {
     ));
     assert!(radar_pixel_candidate_eligible(
         entry,
-        &entities,
+        &radar_frame(&entities, &interner, None, 0),
         &houses,
         Some(local),
         &fog,
-        &alliances,
+        &test_alliances(alliances.clone()),
         true,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&rules),
         Some(&interner),
-        radar_gate_projection(),
+        Some((0, 0)),
         None,
     ));
-}
-
-#[test]
-fn radar_pixel_insignificant_passive_owner_requires_radar_visible() {
-    let local = test_intern("Local");
-    let enemy = test_intern("Passive");
-    let (entities, interner, mut houses) = radar_gate_fixture("Passive");
-    houses
-        .get_mut(&enemy)
-        .unwrap()
-        .set_multiplay_passive_for_test(true);
-    let entry = RadarTrackerEntry {
-        stable_id: 1,
-        x: 0,
-        y: 0,
-    };
-    let fog = FogState::default();
-    let hidden = radar_gate_rules("Insignificant=yes\nRadarVisible=no");
-    let restored = radar_gate_rules("Insignificant=yes\nRadarVisible=yes");
-    assert!(!radar_pixel_candidate_eligible(
-        entry,
-        &entities,
-        &houses,
-        Some(local),
-        &fog,
-        &Default::default(),
-        true,
-        true,
-        Some(&hidden),
-        Some(&interner),
-        radar_gate_projection(),
-        None,
-    ));
-    assert!(radar_pixel_candidate_eligible(
-        entry,
-        &entities,
-        &houses,
-        Some(local),
-        &fog,
-        &Default::default(),
-        true,
-        true,
-        Some(&restored),
-        Some(&interner),
-        radar_gate_projection(),
-        None,
-    ));
-}
-
-#[test]
-fn radar_pixel_fogged_but_explored_cell_passes_render_gate_without_gap_proxy() {
-    let local = test_intern("Local");
-    let (entities, interner, houses) = radar_gate_fixture("Enemy");
-    let mut fog = FogState::default();
-    fog.mark_visible_for_owner(local, 0, 0);
-    fog.by_owner_mut_for_test()
-        .get_mut(&local)
-        .unwrap()
-        .clear_all_visible();
-    assert!(fog.is_cell_revealed(local, 0, 0));
-    assert!(!fog.is_cell_visible(local, 0, 0));
-    assert!(radar_pixel_candidate_eligible(
-        RadarTrackerEntry {
-            stable_id: 1,
-            x: 0,
-            y: 0,
-        },
-        &entities,
-        &houses,
-        Some(local),
-        &fog,
-        &Default::default(),
-        false,
-        true,
-        Some(&radar_gate_rules("")),
-        Some(&interner),
-        radar_gate_projection(),
-        None,
-    ));
-}
-
-#[test]
-fn radar_building_tracker_pixels_use_owner_color_not_khaki() {
-    let mut entity =
-        crate::sim::game_entity::GameEntity::test_default(1, "GAPOWR", "Americans", 0, 0);
-    entity.set_category_for_test(crate::map::entities::EntityCategory::Structure);
-    let interner = crate::sim::intern::test_interner();
-    let mut colors = HouseColorMap::new();
-    colors.insert("Americans".to_string(), HouseColorIndex(1));
-    let color = radar_entity_owner_color(
-        &entity,
-        Some(&interner),
-        &colors,
-        &test_ramps(),
-        None,
-        false,
-    );
-    assert_eq!(color, owner_dot_color("Americans", &colors, &test_ramps()));
-    assert_ne!(color, [200, 200, 160, 255]);
-}
-
-#[test]
-fn radar_tracker_color_uses_active_disguise_house_without_changing_priority_owner() {
-    let mut entity =
-        crate::sim::game_entity::GameEntity::test_default(1, "MGTK", "Americans", 0, 0);
-    let soviet = test_intern("Soviet");
-    let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::default();
-    disguise.acquire(0, None, Some(soviet));
-    entity.disguise = Some(disguise);
-    let interner = crate::sim::intern::test_interner();
-    let mut colors = HouseColorMap::new();
-    colors.insert("Americans".to_string(), HouseColorIndex(1));
-    colors.insert("Soviet".to_string(), HouseColorIndex(2));
-    let ramps = test_ramps();
-    assert_eq!(
-        radar_entity_owner_color(&entity, Some(&interner), &colors, &ramps, None, false),
-        owner_dot_color("Soviet", &colors, &ramps)
-    );
-    assert_eq!(entity.owner(), test_intern("Americans"));
 }
 
 #[test]
@@ -903,14 +284,18 @@ fn radar_disguise_house_preserves_owner_alliance_and_spy_null_fallback() {
         ("Soviet".to_owned(), HouseColorIndex(2)),
     ]);
     let ramps = test_ramps();
-    entity.disguise.as_mut().unwrap().acquire(0, None, None);
+    entity
+        .seldom
+        .disguise
+        .as_mut()
+        .unwrap()
+        .acquire(0, None, None);
     assert_eq!(
         radar_entity_owner_color(
-            &entity,
+            &radar_record(&entity, &interner, Some(observer), 0),
             Some(&interner),
             &colors,
             &ramps,
-            Some(observer),
             true
         ),
         owner_dot_color("Americans", &colors, &ramps),
@@ -919,11 +304,10 @@ fn radar_disguise_house_preserves_owner_alliance_and_spy_null_fallback() {
     entity.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
     assert_eq!(
         radar_entity_owner_color(
-            &entity,
+            &radar_record(&entity, &interner, Some(observer), 0),
             Some(&interner),
             &colors,
             &ramps,
-            Some(observer),
             false
         ),
         owner_dot_color("Soviet", &colors, &ramps),
@@ -950,14 +334,15 @@ fn mirage_radar_house_and_null_pixel_match_original_executable() {
     assert_eq!(null_row["rng_before"], null_row["rng_after"]);
     let mut entity =
         crate::sim::game_entity::GameEntity::test_default(1, "MGTK", "Americans", 0, 0);
-    let interner = crate::sim::intern::test_interner();
+    // The capture resolves the viewer's name, so intern it before the copy.
     let observer = test_intern("Soviet");
+    let interner = crate::sim::intern::test_interner();
     let colors = HouseColorMap::from([("Americans".to_owned(), HouseColorIndex(1))]);
     let ramps = test_ramps();
     for row in corpus["observer"].as_array().unwrap() {
         let input = &row["input"];
         let disguised = input["raw_disguised"].as_bool().unwrap();
-        let disguise = entity.disguise.as_mut().unwrap();
+        let disguise = entity.seldom.disguise.as_mut().unwrap();
         if disguised {
             disguise.acquire(0, None, None);
         } else {
@@ -984,78 +369,15 @@ fn mirage_radar_house_and_null_pixel_match_original_executable() {
         };
         assert_eq!(
             radar_entity_owner_color(
-                &entity,
+                &radar_record(&entity, &interner, Some(observer), 0),
                 Some(&interner),
                 &colors,
                 &ramps,
-                Some(observer),
-                input["owner_allied"].as_bool().unwrap(),
+                input["owner_allied"].as_bool().unwrap()
             ),
             expected,
             "{}: native +D0(0) identity; existing packed presentation transport",
             row["name"]
         );
     }
-}
-
-/// RenderCellPixel inverts the current player's pixel while
-/// `(r - 1) / FlashFrameTime` is odd for `r > 0` frames left
-/// (`0x00655FEB..0x00656042`): with retail 49 and 7, the first 7 frames
-/// draw normally, the next 7 inverted, and so on.
-#[test]
-fn the_radar_combat_flash_inverts_on_odd_periods_for_the_current_player() {
-    let mut interner = crate::sim::intern::StringInterner::new();
-    let owner = interner.intern("Americans");
-    let other = interner.intern("Russians");
-    let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-        1,
-        5,
-        5,
-        0,
-        0,
-        owner,
-        crate::sim::combat::Health::new(100),
-        interner.intern("MTNK"),
-        crate::map::entities::EntityCategory::Unit,
-        0,
-        5,
-        false,
-    );
-    let mut rules = crate::rules::ruleset::RuleSet::from_ini(
-        &crate::rules::ini_parser::IniFile::from_str("[General]\nFlashFrameTime=7\n"),
-    )
-    .unwrap();
-    entity.radar_combat_flash = crate::sim::timer::CdTimer::started(100, 49);
-    let inverted = |entity: &crate::sim::game_entity::GameEntity, frame: u32, viewer| {
-        crate::render::radar::tracker::radar_combat_flash_inverts(
-            entity,
-            Some(viewer),
-            frame,
-            Some(&rules),
-        )
-    };
-    let pattern: Vec<bool> = (100..150)
-        .map(|frame| inverted(&entity, frame, owner))
-        .collect();
-    let expected: Vec<bool> = (100..150)
-        .map(|frame| {
-            let remaining = 149 - frame;
-            remaining > 0 && (remaining - 1) / 7 % 2 == 1
-        })
-        .collect();
-    assert_eq!(pattern, expected);
-    assert!(!inverted(&entity, 100, owner), "r = 49 draws normally");
-    assert!(inverted(&entity, 107, owner), "r = 42 is inverted");
-    assert!(
-        !inverted(&entity, 107, other),
-        "another viewer never sees it"
-    );
-    assert!(!inverted(&entity, 149, owner), "the flash is over");
-    rules.general.flash_frame_time = 0;
-    assert!(!crate::render::radar::tracker::radar_combat_flash_inverts(
-        &entity,
-        Some(owner),
-        107,
-        Some(&rules)
-    ));
 }

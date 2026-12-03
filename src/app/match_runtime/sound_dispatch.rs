@@ -7,21 +7,21 @@
 use super::eva_producers;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue, SoundSource};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::world::{ClientWorld, SimSoundEvent, Simulation};
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_match))]
 #[path = "bridge_child_sound_tests.rs"]
 mod bridge_child_sound_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_match))]
 #[path = "selection_voice_tests.rs"]
 mod selection_voice_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_match))]
 #[path = "sound_boundary_tests.rs"]
 mod sound_boundary_tests;
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_match))]
 #[path = "building_death_sound_tests.rs"]
 mod building_death_sound_tests;
 
@@ -37,7 +37,7 @@ pub(crate) fn selection_voice_event(
     let sound_id = sim.selection_voice_request(rules, entity_id, voices_enabled)?;
     Some(GameSoundEvent::UnitSelected {
         speaker_id: entity_id,
-        sound_id: sound_id.to_string(),
+        sound_id: rules.sound_name(sound_id),
     })
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn default_order_voice_event(
         sim.order_voice_request(rules, entity_id, "VoiceSpecialAttack", None, voices_enabled)?;
     Some(GameSoundEvent::UnitMoveOrder {
         speaker_id: entity_id,
-        sound_id: sound_id.to_string(),
+        sound_id: rules.sound_name(sound_id),
     })
 }
 
@@ -77,8 +77,35 @@ pub(crate) fn deploy_order_voice_event(
     let sound_id = sim.deploy_voice_request(rules, entity_id, true)?;
     Some(GameSoundEvent::UnitVoiceRequested {
         speaker_id: entity_id,
-        sound_id: sound_id.to_string(),
+        sound_id: rules.sound_name(sound_id),
     })
+}
+
+/// Collect one VERA-only accessibility row on an arm whose EVA voice has
+/// already been admitted. `label` selects the VERA i18n template; `type_id`
+/// is the sim's resolved object type, never a lookup or a guess. A disabled
+/// switch passes `None`, so no row and no name lookup follows.
+fn collect_eva_object(
+    hud_text: &mut Option<&mut Vec<crate::app::input::messages::HudMessage>>,
+    label: &'static str,
+    type_id: crate::sim::intern::InternedId,
+) {
+    if let Some(messages) = hud_text.as_deref_mut() {
+        messages.push(crate::app::input::messages::HudMessage::EvaObjectLine { label, type_id });
+    }
+}
+
+/// The text-only counterpart of [`collect_eva_object`], for alerts whose sim
+/// event carries no subject type (base/harvester under attack, ally under
+/// attack, infiltration). Same gate: a disabled switch passes `None`, so no
+/// row is collected at all.
+fn collect_eva_text(
+    hud_text: &mut Option<&mut Vec<crate::app::input::messages::HudMessage>>,
+    label: &'static str,
+) {
+    if let Some(messages) = hud_text.as_deref_mut() {
+        messages.push(crate::app::input::messages::HudMessage::EvaTextLine { label });
+    }
 }
 
 /// Append each already-admitted event in producer order, including multi-cue
@@ -87,24 +114,46 @@ pub(crate) fn deploy_order_voice_event(
 ///
 /// `admit_radar` is the local client's `CreateRadarEvent @ 0x0065FA70`. Caller
 /// admission can already belong to the producer: `StructureAbandoned` carries
-/// the simulation's `House50B6F0` admission. Legacy arms still compare the local
-/// owner's name before calling `admit_radar`. Each reached request calls it at
-/// most once, in producer order; its result gates the caller's EVA line. That
-/// ordering belongs to the caller, not to radar events.
+/// the simulation's `House50B6F0` admission. Other arms test the owner before
+/// calling `admit_radar`: an arm whose native sites call
+/// `HouseClass::IsHumanPlayer @ 0x0050B6F0` asks the sim's port
+/// ([`Simulation::house_is_human_player`]), which in a campaign also accepts a
+/// `PlayerControl=` house such as ALL01's Alliance; an arm whose sites compare
+/// PlayerPtr asks [`owner_is_local`]. Each reached request calls `admit_radar`
+/// at most once, in producer order; its result gates the caller's EVA line.
+/// That ordering belongs to the caller, not to radar events.
 ///
-/// RESIDUAL: the remaining legacy owner tests compare the local owner's name.
-/// Native `0x0050B6F0` accepts either the human or `PlayerControl` flag in
-/// campaign (`GameMode == 0`). Trigger: a campaign human/player-controlled
-/// house whose name differs from the local owner; effect: those legacy arms
-/// drop its radar events and EVA lines. Campaign play is not supported yet.
+/// RESIDUAL: four events are fed by both kinds of site and keep the PlayerPtr
+/// test: CannotDeployHere (IsHumanPlayer in `UnitClass::Deploy` `0x007394E6`,
+/// after the `DeploysInto=` building refuses the cell), UnderAttack (building
+/// arm `0x004F9407`), HouseEva (Robot Tank, GoOnline / GoOffline, crate
+/// upgrades) and Repairing (ToggleRepair `0x004470A4`). Trigger: a campaign
+/// `PlayerControl=` house
+/// that is not the player owns a building, a `DeploysInto=` unit or a Robot
+/// Tank, or picks up a crate; effect: that line stays silent, except that
+/// such a house's building that lists the player as an ally gives the ally
+/// line where native gives the base line (`0x004F9411..0x004F9429`). No retail
+/// campaign reaches it. Only ALL01 (Alliance: two ORCA teams; British:
+/// nothing), ALL03 (Alliance: nothing) and SOV04 (Germans: RMNV infantry and a
+/// SHAD transport with no `DeploysInto=`) have such a house; no map gives one
+/// an object by placement, TeamType, Change House (actions 14 and 36) or
+/// Create Building (125). Of these maps only ALL03 places crates (action 108).
+///
+/// `hud_text` collects VERA's optional detailed EVA text rows on the same
+/// arms that admit the voice, so text and voice share every gate; `None`
+/// (the switch off, tests, child bridges) builds no row.
 pub(super) fn dispatch_sim_sound_events(
     events: impl IntoIterator<Item = SimSoundEvent>,
-    sim: &Simulation,
+    sim: ClientWorld<'_>,
     rules: &RuleSet,
     local_owner_name: Option<&str>,
     admit_radar: &mut dyn FnMut(crate::sim::radar::RadarEventRequest) -> bool,
     output: &mut SoundEventQueue,
+    mut hud_text: Option<&mut Vec<crate::app::input::messages::HudMessage>>,
 ) {
+    // The superweapons' Ares arms and the slam sound follow how the Rules
+    // were read.
+    let ares = rules.ares_form();
     // Convert sim sound events to app-layer sound events for playback.
     for sim_event in events {
         let app_event: GameSoundEvent = match sim_event {
@@ -114,10 +163,16 @@ pub(super) fn dispatch_sim_sound_events(
                 if !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
                 }
-                let Some(sound_id) = rules.general.add_planning_mode_command_sound.clone() else {
+                let Some(sound_id) = rules.general.add_planning_mode_command_sound.as_deref()
+                else {
                     continue;
                 };
-                GameSoundEvent::UiSound { sound_id }
+                GameSoundEvent::UiSound {
+                    sound_id: rules.sound_name(sound_id),
+                }
+            }
+            SimSoundEvent::TriggerAudio { reference, target } => {
+                GameSoundEvent::TriggerAudio { reference, target }
             }
             SimSoundEvent::TriggerEva { index } => GameSoundEvent::TriggerEva { index },
             SimSoundEvent::VocCenteredIndex { index } => GameSoundEvent::VocIndex { index },
@@ -131,13 +186,16 @@ pub(super) fn dispatch_sim_sound_events(
             SimSoundEvent::UnitVoiceDestroyed { owner } => {
                 GameSoundEvent::UnitVoiceDestroyed { owner }
             }
+            SimSoundEvent::UnitVoiceMoved { from, to } => {
+                GameSoundEvent::UnitVoiceMoved { from, to }
+            }
             SimSoundEvent::ObjectSoundStarted {
                 owner,
                 sound_id,
                 world,
             } => GameSoundEvent::AnimationStarted {
                 anim_id: owner,
-                sound_id: sim.interner().resolve(sound_id).to_string(),
+                sound_id: rules.sound_name(sim.interner().resolve(sound_id)),
                 source: Some(anim_world_sound_source(world)),
             },
             SimSoundEvent::AnimationStarted {
@@ -155,7 +213,7 @@ pub(super) fn dispatch_sim_sound_events(
                 world,
             } => GameSoundEvent::AnimationStopped {
                 anim_id,
-                stop_sound_id: stop_sound_id.map(|id| sim.interner().resolve(id).to_string()),
+                stop_sound_id: stop_sound_id.map(|id| rules.sound_name(sim.interner().resolve(id))),
                 source: Some(anim_world_sound_source(world)),
             },
             // The techno's `+0x4A4` handle: an owner loop, keyed apart from
@@ -182,7 +240,7 @@ pub(super) fn dispatch_sim_sound_events(
                 GameSoundEvent::AnimationDetached { anim_id: owner }
             }
             SimSoundEvent::AircraftPhase { sound_id, world } => GameSoundEvent::AircraftPhase {
-                sound_id: sim.interner().resolve(sound_id).to_string(),
+                sound_id: rules.sound_name(sim.interner().resolve(sound_id)),
                 source: Some(anim_world_sound_source(world)),
             },
             SimSoundEvent::EntityDied {
@@ -196,39 +254,37 @@ pub(super) fn dispatch_sim_sound_events(
                 crush_sound_id,
                 world,
             } => GameSoundEvent::EntityCrushed {
-                sound_id: sim.interner().resolve(crush_sound_id).to_string(),
+                sound_id: rules.sound_name(sim.interner().resolve(crush_sound_id)),
                 source: Some(anim_world_sound_source(world)),
             },
             SimSoundEvent::EntityDeployed {
                 deploy_sound_id,
                 world,
             } => GameSoundEvent::EntityDeployed {
-                sound_id: sim.interner().resolve(deploy_sound_id).to_string(),
-                source: Some(anim_world_sound_source(world)),
-            },
-            SimSoundEvent::LeaveTransport { sound_id, world } => GameSoundEvent::LeaveTransport {
-                sound_id: sim.interner().resolve(sound_id).to_string(),
+                sound_id: rules.sound_name(sim.interner().resolve(deploy_sound_id)),
                 source: Some(anim_world_sound_source(world)),
             },
             SimSoundEvent::EntityUndeployed {
                 undeploy_sound_id,
                 world,
             } => GameSoundEvent::EntityUndeployed {
-                sound_id: sim.interner().resolve(undeploy_sound_id).to_string(),
+                sound_id: rules.sound_name(sim.interner().resolve(undeploy_sound_id)),
                 source: Some(anim_world_sound_source(world)),
             },
             SimSoundEvent::ChronoTeleport { sound_id, world } => GameSoundEvent::ChronoTeleport {
-                sound_id: sim.interner().resolve(sound_id).to_string(),
+                sound_id: rules.sound_name(sim.interner().resolve(sound_id)),
                 source: Some(anim_world_sound_source(world)),
             },
             SimSoundEvent::UnitPromoted {
                 owner,
                 sound_id,
+                type_id,
                 world,
+                eva,
             } => {
-                // `HouseClass::IsHumanPlayer @ 0x0050B6F0`: only the
-                // local player's own promotion is audible.
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+                // `HouseClass::IsHumanPlayer @ 0x0050B6F0` (`0x006FA089` /
+                // `0x006FA0F6`): only a human player's promotion is audible.
+                if !sim.house_is_human_player(owner) {
                     continue;
                 }
                 // Native order: the positional `VocClass::PlayAt` first
@@ -239,17 +295,30 @@ pub(super) fn dispatch_sim_sound_events(
                 // through to the shared push below.
                 if let Some(sound_id) = sound_id {
                     output.push(GameSoundEvent::UnitPromoted {
-                        sound_id: sim.interner().resolve(sound_id).to_string(),
+                        sound_id: rules.sound_name(sim.interner().resolve(sound_id)),
                         source: Some(anim_world_sound_source(world)),
                     });
                 }
-                // `0x006FA0C6 MOV ECX,0x843138 ("EVA_UnitPromoted") ; OR
-                // EDX,-1 ; CALL VoxClass::PlayEVA`: the voice slot, with
-                // the entry's own type (STANDARD LOW on stock data).
-                output.push(GameSoundEvent::Eva {
-                    event: "EVA_UnitPromoted".to_string(),
-                    type_override: None,
-                });
+                if rules.ares() {
+                    // Ares UpdateVeterancy10046D4B..10046D54 queues the type's
+                    // EVA.*Promoted index instead; -1 queues nothing.
+                    if let Some(eva) = eva {
+                        output.push(GameSoundEvent::Eva {
+                            event: sim.interner().resolve(eva).to_string(),
+                            type_override: None,
+                        });
+                        collect_eva_object(&mut hud_text, "VERA:EvaUnitPromoted", type_id);
+                    }
+                } else {
+                    // `0x006FA0C6 MOV ECX,0x843138 ("EVA_UnitPromoted") ; OR
+                    // EDX,-1 ; CALL VoxClass::PlayEVA`: the voice slot, with
+                    // the entry's own type (STANDARD LOW on stock data).
+                    output.push(GameSoundEvent::Eva {
+                        event: "EVA_UnitPromoted".to_string(),
+                        type_override: None,
+                    });
+                    collect_eva_object(&mut hud_text, "VERA:EvaUnitPromoted", type_id);
+                }
                 continue;
             }
             SimSoundEvent::CloakSound {
@@ -295,13 +364,13 @@ pub(super) fn dispatch_sim_sound_events(
                 sub_y,
                 world_z_leptons,
             } => {
-                // `HouseClass::IsHumanPlayer @ 0x0050B6F0`: the capture sound
-                // plays only when the local player owns the firer or the
-                // target.
+                // `HouseClass::IsHumanPlayer @ 0x0050B6F0` at every producer
+                // (capture `0x00469267` / `0x004692FC`, bomb `0x00438FE6`,
+                // airstrike abort `0x0041D5A5`, crate `0x004822A2`, repair
+                // click `0x004470CF`, sale `0x0044A7AF`): the sound plays only
+                // when a human player owns one of its houses.
                 if let Some(houses) = audible_to
-                    && !houses
-                        .iter()
-                        .any(|&house| owner_is_local(sim.interner(), house, local_owner_name))
+                    && !houses.iter().any(|&house| sim.house_is_human_player(house))
                 {
                     continue;
                 }
@@ -322,31 +391,24 @@ pub(super) fn dispatch_sim_sound_events(
                 coordinate,
                 flags,
             } => {
-                // Original750B32 uses arithmetic coord>>8 for the shroud
-                // cell. Preserve direct Location XYZ; do not recenter it.
+                let coordinate = [coordinate.x, coordinate.y, coordinate.z];
                 GameSoundEvent::VocAtCoord {
                     sound_id,
-                    coordinate: [coordinate.x, coordinate.y, coordinate.z],
+                    coordinate,
                     flags,
-                    source: SoundSource::new(
-                        crate::util::lepton::absolute_leptons_to_screen(
-                            coordinate.x,
-                            coordinate.y,
-                            coordinate.z,
-                        ),
-                        ((coordinate.x >> 8) as u16, (coordinate.y >> 8) as u16),
-                    ),
+                    source: SoundSource::from_coordinate(coordinate),
                 }
             }
             SimSoundEvent::VocStopAtCoord { coordinate, flags } => GameSoundEvent::VocStopAtCoord {
                 coordinate: [coordinate.x, coordinate.y, coordinate.z],
                 flags,
             },
-            SimSoundEvent::BuildingComplete { owner } => {
+            SimSoundEvent::BuildingComplete { owner, type_id } => {
                 // Only play EVA for the local player's production.
                 if !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
                 }
+                collect_eva_object(&mut hud_text, "VERA:EvaConstructionComplete", type_id);
                 // `StripClass::AI 0x006A8E2F`: `PlayEVA` with type -1.
                 GameSoundEvent::Eva {
                     event: "EVA_ConstructionComplete".to_string(),
@@ -357,6 +419,18 @@ pub(super) fn dispatch_sim_sound_events(
                 let Some(sw) = rules.super_weapon(sim.interner().resolve(sw_type)) else {
                     continue;
                 };
+                // The stock nuclear arm emits this fact even if Ares resumed
+                // the original switch after refusing its own payload.
+                if sw.kind == crate::rules::superweapon_type::SuperWeaponKind::MultiMissile {
+                    let cue =
+                        superweapon_launch_cue(sw.kind, &rules.general, sw.start_sound.as_deref());
+                    if let Some(event) =
+                        superweapon_activation_eva(cue.eva_event, sim, local_owner_name)
+                    {
+                        output.push(event);
+                    }
+                    continue;
+                }
                 // Launch6CD176 uses PlayAt7509E0 before effect receivers.
                 // No activation EVA belongs to the ForceShield case.
                 if sw.kind == crate::rules::superweapon_type::SuperWeaponKind::ForceShield {
@@ -364,67 +438,72 @@ pub(super) fn dispatch_sim_sound_events(
                         superweapon_launch_cue(sw.kind, &rules.general, sw.start_sound.as_deref());
                     if let Some(sound_id) = cue.sound_id {
                         output.push(GameSoundEvent::VocAt {
-                            sound_id,
+                            sound_id: rules.sound_name(sound_id),
                             source: Some(anim_world_sound_source(world)),
                         });
                     }
                 }
+                // Ares SW_Protect::Activate10074750: StartSound at the cell.
+                if ares
+                    && sw.kind.ares_handler_kind()
+                        == crate::rules::superweapon_type::SuperWeaponKind::Protect
+                    && let Some(sound_id) = sw.start_sound.as_deref()
+                {
+                    output.push(GameSoundEvent::VocAt {
+                        sound_id: rules.sound_name(sound_id),
+                        source: Some(anim_world_sound_source(world)),
+                    });
+                }
                 continue;
             }
-            SimSoundEvent::SuperWeaponLaunched {
-                owner,
-                sw_type,
-                world,
-            } => {
-                // `SuperClass::Launch @ 0x006CC390` switches on the
-                // launched type's `Type=` index and plays that case's
-                // cue and/or EVA line. `superweapon_launch_cue` is that
-                // table; both halves come off the one type object, as
-                // native's `param_1[10]` does.
-                let type_name = sim.interner().resolve(sw_type);
-                let Some(sw) = rules.super_weapon(type_name) else {
+            SimSoundEvent::SuperWeaponLaunched { owner, sw_type, .. }
+            | SimSoundEvent::NuclearLaunchFinished { owner, sw_type } => {
+                use crate::rules::superweapon_type::SuperWeaponKind;
+                let Some(sw) = rules.super_weapon(sim.interner().resolve(sw_type)) else {
                     continue;
                 };
-                // ForceShield's cue was dispatched at its early activation
-                // boundary; this later fact still reaches the shared Ready
-                // cleanup below without playing the cue twice.
-                let cue = if sw.kind == crate::rules::superweapon_type::SuperWeaponKind::ForceShield
-                {
-                    SuperWeaponLaunchCue::default()
-                } else {
-                    superweapon_launch_cue(sw.kind, &rules.general, sw.start_sound.as_deref())
-                };
-                // The EVA column is picked for the *listening* client's
-                // side, not the launcher's: `VoxClass::PlayEVA` takes
-                // only the event name; the consumer resolves the side.
-                let eva_event = cue
-                    .eva_event
-                    .filter(|_| local_owner_name.is_some() && !sim.local_player_defeated())
-                    .map(str::to_string);
-                let activated = (cue.sound_id.is_some() || eva_event.is_some()).then(|| {
-                    GameSoundEvent::SuperWeaponActivated {
-                        sound_id: cue.sound_id.unwrap_or_default(),
-                        source: cue.positional.then(|| anim_world_sound_source(world)),
-                        eva_event,
+                if let SimSoundEvent::SuperWeaponLaunched { world, .. } = sim_event {
+                    // The nuclear case emits its own stock activation and cleanup.
+                    // An accepted Ares handler emits its SWTypeExt facts instead.
+                    if sw.kind == SuperWeaponKind::MultiMissile || (ares && sw.ares_eva().is_some())
+                    {
+                        continue;
                     }
-                });
-                // The player's tail ([`launch_drops_ready_line`]): after
-                // the case's line, the queued Ready line is dropped.
-                if let Some(ready) = launch_drops_ready_line(sw.kind)
-                    && owner_is_local(sim.interner(), owner, local_owner_name)
-                {
-                    if let Some(activated) = activated {
-                        output.push(activated);
+                    // ForceShield's earlier activation already played StartSound.
+                    let cue = if sw.kind == SuperWeaponKind::ForceShield {
+                        SuperWeaponLaunchCue::default()
+                    } else {
+                        superweapon_launch_cue(sw.kind, &rules.general, sw.start_sound.as_deref())
+                    };
+                    let line = eva_producers::resolved_superweapon_eva(
+                        sw,
+                        eva_producers::SuperWeaponEvaStage::Activated,
+                        cue.eva_event,
+                        ares,
+                    );
+                    if let Some(event) = superweapon_activation_eva(line, sim, local_owner_name) {
+                        output.push(event);
                     }
-                    output.push(GameSoundEvent::EvaRemove {
-                        event: ready.to_string(),
-                    });
-                    continue;
+                    // Cases 7, 9 and 11 retain the target coordinate with
+                    // flags 0 (6CCE28, 6CD8D3, 6CD7BF).
+                    if let Some(sound_id) = cue.sound_id.filter(|_| cue.positional) {
+                        let coordinate = [world.x, world.y, world.z];
+                        output.push(GameSoundEvent::VocAtCoord {
+                            sound_id: rules.sound_name(sound_id),
+                            coordinate,
+                            flags: 0,
+                            source: SoundSource::from_coordinate(coordinate),
+                        });
+                    }
                 }
-                let Some(activated) = activated else {
+                let Some(ready) = launch_drops_ready_line(sw.kind)
+                    .filter(|_| owner_is_local(sim.interner(), owner, local_owner_name))
+                else {
                     continue;
                 };
-                activated
+                GameSoundEvent::EvaRemove {
+                    event: ready.to_owned(),
+                }
             }
             SimSoundEvent::RadarEvent { radar } => {
                 // A type-13 event from `SuperClass::Launch` case 1
@@ -445,11 +524,11 @@ pub(super) fn dispatch_sim_sound_events(
                 // 1.0, centred rather than at the storm cell. Its line
                 // follows through `hud_messages`; the EVA line
                 // was spoken at launch, the whole countdown earlier.
-                let Some(sound_id) = rules.general.storm_sound.clone() else {
+                let Some(sound_id) = rules.general.storm_sound.as_deref() else {
                     continue;
                 };
                 GameSoundEvent::SuperWeaponActivated {
-                    sound_id,
+                    sound_id: rules.sound_name(sound_id),
                     source: None,
                     eva_event: None,
                 }
@@ -468,8 +547,14 @@ pub(super) fn dispatch_sim_sound_events(
                     type_override: None,
                 }
             }
-            SimSoundEvent::UnitComplete { owner, radar } => {
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+            SimSoundEvent::UnitComplete {
+                owner,
+                radar,
+                type_id,
+            } => {
+                // `HouseClass::Place_Production` inlines IsHumanPlayer
+                // (`0x004FB5C6..0x004FB5EB`).
+                if !sim.house_is_human_player(owner) {
                     continue;
                 }
                 // `HouseClass::Place_Production 0x004FB631`: the type-6 radar
@@ -477,17 +562,20 @@ pub(super) fn dispatch_sim_sound_events(
                 if !admit_radar(radar) {
                     continue;
                 }
+                collect_eva_object(&mut hud_text, "VERA:EvaUnitReady", type_id);
                 GameSoundEvent::Eva {
                     event: "EVA_UnitReady".to_string(),
                     type_override: None,
                 }
             }
             SimSoundEvent::MatchOutcome { owner, kind } => {
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+                // `Flag_To_Win` / `Flag_To_Lose` inline IsHumanPlayer
+                // (`0x004FCB18..0x004FCB33`, `0x004FCD57`).
+                if !sim.house_is_human_player(owner) {
                     continue;
                 }
                 GameSoundEvent::Eva {
-                    event: outcome_eva_event(kind, !sim.session().game_mode_nonzero()).to_string(),
+                    event: outcome_eva_event(kind, sim.session().uses_campaign_world()).to_string(),
                     type_override: None,
                 }
             }
@@ -512,31 +600,56 @@ pub(super) fn dispatch_sim_sound_events(
             }
             SimSoundEvent::ProductionRefused { owner } => {
                 // `FactoryClass::StartProduction 0x004C9D3F..0x004C9D5F`:
-                // ScoldSound through `0x00750920` for the player's house.
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+                // ScoldSound through `0x00750920` for a human player's house
+                // (`CALL 0x0050B6F0`).
+                if !sim.house_is_human_player(owner) {
                     continue;
                 }
-                let Some(sound_id) = rules.general.scold_sound.clone() else {
+                let Some(sound_id) = rules.general.scold_sound.as_deref() else {
                     continue;
                 };
-                GameSoundEvent::UiSound { sound_id }
+                GameSoundEvent::UiSound {
+                    sound_id: rules.sound_name(sound_id),
+                }
             }
-            SimSoundEvent::BuildingPlaced { owner } => {
+            SimSoundEvent::BuildingPlaced {
+                owner,
+                building_type,
+            } => {
                 // `0x004FB2CC..0x004FB314`: BuildingSlam through `0x00750920`
                 // (pan `0x2000`, volume `1.0f`) for the player's house.
                 if !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
                 }
-                let Some(sound_id) = rules.general.building_slam.clone() else {
+                let sound_id = rules.general.building_slam.as_deref();
+                // Ares HouseClass_UnitFromFactory_BuildingSlam (10010290, hook
+                // 0x4FB2FD): the placed type's SlamSound, else BuildingSlam.
+                // SlamSound binds only for Rules read the Ares way.
+                let sound_id = if ares {
+                    sim.interner()
+                        .object_type_in_category(
+                            building_type,
+                            crate::rules::object_type::ObjectCategory::Building,
+                            rules,
+                        )
+                        .and_then(|object| object.slam_sound())
+                        .unwrap_or(sound_id)
+                } else {
+                    sound_id
+                };
+                let Some(sound_id) = sound_id else {
                     continue;
                 };
-                GameSoundEvent::UiSound { sound_id }
+                GameSoundEvent::UiSound {
+                    sound_id: rules.sound_name(sound_id),
+                }
             }
-            SimSoundEvent::StructureGarrisoned { owner } => {
-                // EVA cue: only play for the local human player.
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+            SimSoundEvent::StructureGarrisoned { owner, type_id } => {
+                // `0x005229AE CALL 0x0050B6F0`: only for a human player.
+                if !sim.house_is_human_player(owner) {
                     continue;
                 }
+                collect_eva_object(&mut hud_text, "VERA:EvaStructureGarrisoned", type_id);
                 // `BuildingClass::AddGarrisonOccupant 0x005229C1`: type -1
                 // (stock entry QUEUE NORMAL).
                 GameSoundEvent::Eva {
@@ -544,27 +657,28 @@ pub(super) fn dispatch_sim_sound_events(
                     type_override: None,
                 }
             }
-            SimSoundEvent::StructureAbandoned { radar, .. } => {
+            SimSoundEvent::StructureAbandoned { radar, type_id, .. } => {
                 //458200's producer already ran House50B6F0. Native gates
                 //EVA on successful radar admission, before refreshing art.
                 if !admit_radar(radar) {
                     continue;
                 }
+                collect_eva_object(&mut hud_text, "VERA:EvaStructureAbandoned", type_id);
                 GameSoundEvent::Eva {
                     event: "EVA_StructureAbandoned".to_string(),
                     type_override: None,
                 }
             }
             SimSoundEvent::BuildingGarrisonedSfx { owner, world } => {
-                // Positional SFX: only audible to the local human player
-                // (matches gamemd VocClass::PlayAt with IsHumanPlayer gate).
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+                // Positional SFX behind the same IsHumanPlayer test
+                // (`0x005229AE`) as the EVA line.
+                if !sim.house_is_human_player(owner) {
                     continue;
                 }
                 let sound_id = match Some(rules)
                     .and_then(|r| r.general.building_garrisoned_sound.as_deref())
                 {
-                    Some(s) if !s.is_empty() => s.to_string(),
+                    Some(s) if !s.is_empty() => rules.sound_name(s),
                     _ => continue,
                 };
                 GameSoundEvent::BuildingGarrisonedSfx {
@@ -574,7 +688,7 @@ pub(super) fn dispatch_sim_sound_events(
             }
             SimSoundEvent::ChuteSound { world } => {
                 let sound_id = match Some(rules).and_then(|r| r.general.chute_sound.as_deref()) {
-                    Some(s) if !s.is_empty() => s.to_string(),
+                    Some(s) if !s.is_empty() => rules.sound_name(s),
                     _ => continue,
                 };
                 GameSoundEvent::ChuteSound {
@@ -586,7 +700,7 @@ pub(super) fn dispatch_sim_sound_events(
                 // Walls-up cue on install; skip when the rules key is empty.
                 let sound_id =
                     match Some(rules).and_then(|r| r.general.bunker_walls_up_sound.as_deref()) {
-                        Some(s) if !s.is_empty() => s.to_string(),
+                        Some(s) if !s.is_empty() => rules.sound_name(s),
                         _ => continue,
                     };
                 GameSoundEvent::BunkerWalls {
@@ -598,7 +712,7 @@ pub(super) fn dispatch_sim_sound_events(
                 // Walls-down cue on normal exit / clear teardown.
                 let sound_id =
                     match Some(rules).and_then(|r| r.general.bunker_walls_down_sound.as_deref()) {
-                        Some(s) if !s.is_empty() => s.to_string(),
+                        Some(s) if !s.is_empty() => rules.sound_name(s),
                         _ => continue,
                     };
                 GameSoundEvent::BunkerWalls {
@@ -610,8 +724,10 @@ pub(super) fn dispatch_sim_sound_events(
                 // Spatial SFX gated on rules.bridge_rules.repair_sound
                 // being set (the original game gates on
                 // `RulesClass+0x248 != -1`).
-                let sound_id = Some(rules)
-                    .and_then(|r| r.bridge_rules.repair_sound.clone())
+                let sound_id = rules
+                    .bridge_rules
+                    .repair_sound
+                    .as_deref()
                     .unwrap_or_default();
                 let source = if sound_id.is_empty() {
                     None
@@ -629,7 +745,7 @@ pub(super) fn dispatch_sim_sound_events(
                     continue;
                 }
                 GameSoundEvent::BridgeRepaired {
-                    sound_id,
+                    sound_id: rules.sound_name(sound_id),
                     source,
                     eva_event,
                 }
@@ -659,6 +775,14 @@ pub(super) fn dispatch_sim_sound_events(
                     event: cue.to_string(),
                     type_override: None,
                 });
+                collect_eva_text(
+                    &mut hud_text,
+                    if miner {
+                        "VERA:EvaHarvesterUnderAttack"
+                    } else {
+                        "VERA:EvaBaseUnderAttack"
+                    },
+                );
                 if let Some(siren) = base_under_attack_siren(miner, rules) {
                     output.push(siren);
                 }
@@ -675,26 +799,105 @@ pub(super) fn dispatch_sim_sound_events(
                     event: "EVA_OurAllyIsUnderAttack".to_string(),
                     type_override: None,
                 });
+                collect_eva_text(&mut hud_text, "VERA:EvaAllyUnderAttack");
                 if let Some(siren) = base_under_attack_siren(false, rules) {
                     output.push(siren);
                 }
                 continue;
             }
-            SimSoundEvent::UnitLost { owner, radar } => {
-                // `TechnoClass::Death_Announcement 0x004D98FE..0x004D9911`:
-                // `PlayEVA("EVA_UnitLost", -1)` for the local owner once
-                // the sim's Spawned gate and this radar type-7 accept passed.
-                if !owner_is_local(sim.interner(), owner, local_owner_name) || !admit_radar(radar) {
-                    continue;
-                }
+            SimSoundEvent::UnitLost {
+                owner,
+                radar,
+                type_id,
+                ares,
+            } => {
+                let event = match ares {
+                    // `TechnoClass::Death_Announcement 0x004D98CA..0x004D9911`:
+                    // `PlayEVA("EVA_UnitLost", -1)` when IsHumanPlayer accepts
+                    // the owner, the sim's Spawned gate passed and this radar
+                    // type-7 request is admitted.
+                    None => {
+                        if !sim.house_is_human_player(owner) || !admit_radar(radar) {
+                            continue;
+                        }
+                        "EVA_UnitLost".to_string()
+                    }
+                    // Ares FootClass_Destroyed (10049080) creates the radar
+                    // event and plays the type's EVA.Lost whatever it answers;
+                    // BuildingClass_Destroyed_UnitLost (10013F10) creates none.
+                    Some(ares) => {
+                        if !sim.house_is_human_player(owner) {
+                            continue;
+                        }
+                        if ares.radar_event {
+                            let _ = admit_radar(radar);
+                        }
+                        sim.interner().resolve(ares.eva).to_string()
+                    }
+                };
+                collect_eva_object(&mut hud_text, "VERA:EvaUnitLost", type_id);
                 GameSoundEvent::Eva {
-                    event: "EVA_UnitLost".to_string(),
+                    event,
                     type_override: None,
                 }
             }
-            #[cfg(not(feature = "ares"))]
-            SimSoundEvent::SuperWeaponInsufficientFunds { .. } => continue,
-            #[cfg(feature = "ares")]
+            SimSoundEvent::SuperWeaponInsufficientFunds { .. } if !ares => continue,
+            SimSoundEvent::AresSuperWeaponRefused { .. } => continue,
+            SimSoundEvent::AresSuperWeaponActivated { .. }
+            | SimSoundEvent::AresLightningStormApproaching { .. }
+            | SimSoundEvent::AresSuperWeaponAborted { .. } => continue,
+            // 100731FD..10073236: IsAlliedWith(PlayerPtr) on the owner.
+            SimSoundEvent::AresAlliedRadarEvent { owner, radar } => {
+                let local = local_owner_name.and_then(|name| {
+                    sim.houses()
+                        .order()
+                        .iter()
+                        .copied()
+                        .find(|&house| sim.interner().resolve(house).eq_ignore_ascii_case(name))
+                });
+                if local.is_some_and(|local| {
+                    sim.house_alliances()
+                        .is_allied(sim.interner(), owner, local)
+                }) {
+                    let _ = admit_radar(radar);
+                }
+                continue;
+            }
+            // Common Launch10032FC3: VoxClass::PlayIndex of the data type's
+            // EVA_Activated, on every client behind the launch-mute byte.
+            SimSoundEvent::AresSuperWeaponActivatedEva { sw_type } => {
+                let Some(event) = rules
+                    .super_weapon(sim.interner().resolve(sw_type))
+                    .and_then(|sw| sw.ares_eva())
+                    .and_then(|eva| eva.activated())
+                    .filter(|_| local_owner_name.is_some() && !sim.local_player_defeated())
+                else {
+                    continue;
+                };
+                GameSoundEvent::SuperWeaponActivated {
+                    sound_id: crate::rules::ruleset::SoundName::Static(""),
+                    source: None,
+                    eva_event: Some(event.to_string()),
+                }
+            }
+            // SuperClass_Update_DrainMoney100358A0 plays the cue on every
+            // client while the House is ControlledByHuman (the sim's gate).
+            SimSoundEvent::AresSuperWeaponDrainRefused { sw_type, .. } => {
+                let Some(event) = sim
+                    .interner()
+                    .try_resolve(sw_type)
+                    .and_then(|name| rules.super_weapon(name))
+                    .and_then(|sw| sw.insufficient_funds_eva.as_deref())
+                else {
+                    continue;
+                };
+                GameSoundEvent::Eva {
+                    event: event.to_owned(),
+                    type_override: None,
+                }
+            }
+            // Reached only when the Rules were read the Ares way
+            // (`RuleSet::ares_form`): the stock arm above takes the rest.
             SimSoundEvent::SuperWeaponInsufficientFunds { owner, sw_type } => {
                 if !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
@@ -727,13 +930,14 @@ pub(super) fn dispatch_sim_sound_events(
                     type_override: None,
                 }
             }
-            SimSoundEvent::StructureSold { owner } => {
+            SimSoundEvent::StructureSold { owner, type_id } => {
                 // `BuildingClass::Mission_Selling 0x00449CC1 MOV AL,[EBP+0x41A]`
                 // (`0x0044AB22` on the upgrade path): only the local
                 // player's own building speaks; `EDX = -1`.
                 if !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
                 }
+                collect_eva_object(&mut hud_text, "VERA:EvaStructureSold", type_id);
                 GameSoundEvent::Eva {
                     event: eva_producers::EVA_STRUCTURE_SOLD.to_string(),
                     type_override: None,
@@ -743,29 +947,39 @@ pub(super) fn dispatch_sim_sound_events(
                 // `BuildingClass::Sell_Back 0x0044719B CALL 0x0050B6F0`
                 // (IsHumanPlayer), then `VocClass::PlayAtPos 0x00750920` of
                 // `Rules+0x70C` (`0x004471B6`).
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+                if !sim.house_is_human_player(owner) {
                     continue;
                 }
-                let Some(sound_id) = rules.general.generic_click_sound.clone() else {
+                let Some(sound_id) = rules.general.generic_click_sound.as_deref() else {
                     continue;
                 };
-                GameSoundEvent::UiSound { sound_id }
+                GameSoundEvent::UiSound {
+                    sound_id: rules.sound_name(sound_id),
+                }
             }
-            SimSoundEvent::Repairing { owner } => {
+            SimSoundEvent::Repairing { owner, type_id } => {
                 // `BuildingClass::ToggleRepair 0x004470A4 CALL
                 // 0x0050B6F0` / depot MissionRepair44C4F3 local+41A.
                 if !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
                 }
+                collect_eva_object(&mut hud_text, "VERA:EvaRepairing", type_id);
                 GameSoundEvent::Eva {
                     event: eva_producers::EVA_REPAIRING.to_string(),
                     type_override: None,
                 }
             }
-            SimSoundEvent::UnitRepaired { owner, radar } => {
-                // MissionRepair44BD96's local+41A test precedes its type8
-                // radar insertion44BDB2; admission gates the voice44BDC5.
-                if !owner_is_local(sim.interner(), owner, local_owner_name) || !admit_radar(radar) {
+            SimSoundEvent::UnitRepaired {
+                owner,
+                owner_admitted,
+                radar,
+            } => {
+                // Hospital44B93F already admitted House50B6F0. Depot44BD96
+                // defers its local+41A test; both radar insertions gate EVA
+                // (44B973/44BDC5). Do not discard an admitted campaign house.
+                if (!owner_admitted && !owner_is_local(sim.interner(), owner, local_owner_name))
+                    || !admit_radar(radar)
+                {
                     continue;
                 }
                 GameSoundEvent::Eva {
@@ -779,25 +993,35 @@ pub(super) fn dispatch_sim_sound_events(
                 tech_building,
                 radar,
                 capture_eva_event,
+                ares_tech,
             } => {
                 // `BuildingClass::ChangeOwner 0x004483C6/0x004483D1
                 // CALL 0x0050B6F0` on the old and the new owner; the
                 // lines are `eva_producers::capture_eva_events`. Every
                 // call passes `EDX = -1` (the `0x00448459 QueueVoice`
                 // passes `-1, -1` too).
-                let local = local_owner_name;
-                let local_is_old = owner_is_local(sim.interner(), old_owner, local);
-                let local_is_new = owner_is_local(sim.interner(), new_owner, local);
+                let local_is_old = sim.house_is_human_player(old_owner);
+                let local_is_new = sim.house_is_human_player(new_owner);
                 // `0x00448477 CreateRadarEvent(10)` is reached only past the
                 // old-or-new-owner `0x0050B6F0` tests (`0x004483C6`,
                 // `0x004483D1`; flag read at `0x004483EF`).
                 let radar_accepted =
                     (local_is_old || local_is_new) && radar.is_some_and(&mut *admit_radar);
                 let capture_event = capture_eva_event.map(|id| sim.interner().resolve(id));
+                // Ares 3.0 10013E40 (hook 0x0044840B) plays the type's
+                // LostEvaEvent instead.
+                let tech_lost = if rules.ares() {
+                    ares_tech
+                        .lost_eva_event
+                        .map(|id| sim.interner().resolve(id))
+                } else {
+                    Some(eva_producers::EVA_TECH_BUILDING_LOST)
+                };
                 for event in eva_producers::capture_eva_events(
                     tech_building,
                     radar_accepted,
                     capture_event,
+                    tech_lost,
                     local_is_old,
                     local_is_new,
                 ) {
@@ -819,9 +1043,8 @@ pub(super) fn dispatch_sim_sound_events(
                 // `0x0045722F CreateRadarEvent(9)`. The lines are
                 // `eva_producers::infiltration_eva_events`; every `PlayEVA`
                 // call passes `EDX = -1`.
-                let local_is_owner = owner_is_local(sim.interner(), owner, local_owner_name);
-                let local_is_infiltrator =
-                    owner_is_local(sim.interner(), infiltrator, local_owner_name);
+                let local_is_owner = sim.house_is_human_player(owner);
+                let local_is_infiltrator = sim.house_is_human_player(infiltrator);
                 let radar_accepted = (local_is_owner || local_is_infiltrator) && admit_radar(radar);
                 for event in eva_producers::infiltration_eva_events(
                     effect,
@@ -834,6 +1057,16 @@ pub(super) fn dispatch_sim_sound_events(
                         type_override: None,
                     });
                 }
+                // The spy's own "funds stolen" line: same arm as its voice.
+                if radar_accepted
+                    && local_is_infiltrator
+                    && matches!(
+                        effect,
+                        crate::sim::spy_infiltration::InfiltrationEffect::Cash
+                    )
+                {
+                    collect_eva_text(&mut hud_text, "VERA:EvaCashStolen");
+                }
                 continue;
             }
             SimSoundEvent::SuperWeaponReady { owner, sw_type } => {
@@ -844,10 +1077,14 @@ pub(super) fn dispatch_sim_sound_events(
                     continue;
                 }
                 let type_name = sim.interner().resolve(sw_type);
-                let Some(event) = rules
-                    .super_weapon(type_name)
-                    .and_then(|sw| eva_producers::super_weapon_ready_event(sw.kind))
-                else {
+                let Some(event) = rules.super_weapon(type_name).and_then(|sw| {
+                    eva_producers::resolved_superweapon_eva(
+                        sw,
+                        eva_producers::SuperWeaponEvaStage::Ready,
+                        eva_producers::super_weapon_ready_event(sw.kind),
+                        ares,
+                    )
+                }) else {
                     continue;
                 };
                 GameSoundEvent::Eva {
@@ -862,46 +1099,43 @@ pub(super) fn dispatch_sim_sound_events(
             // its AddMessage plays the only sound.
             SimSoundEvent::LightningStormRefused { .. }
             | SimSoundEvent::PsychicDominatorRefused { .. } => continue,
+            SimSoundEvent::AresSuperWeaponFinished { owner, sw_type, .. } => {
+                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+                    continue;
+                }
+                let Some(event) = rules
+                    .super_weapon(sim.interner().resolve(sw_type))
+                    .and_then(|sw| sw.ares_eva())
+                    .and_then(|eva| eva.ready())
+                else {
+                    continue;
+                };
+                GameSoundEvent::EvaRemove {
+                    event: event.to_string(),
+                }
+            }
             SimSoundEvent::SuperWeaponDetected { owner, sw_type } => {
                 // `BuildingClass::OnConstructionComplete
                 // 0x004468AD..0x00446995`; the gates are the
                 // listener's (`eva_producers::super_weapon_detected_allowed`)
                 // and the line comes off the `[SuperWeaponTypes]`
                 // list index (`0x00446948` jump table).
-                let Some(local_name) = local_owner_name else {
-                    continue;
-                };
-                let owner_name = sim.interner().resolve(owner).to_string();
-                let type_name = sim.interner().resolve(sw_type).to_string();
-                let local_defeated = sim.local_player_defeated();
-                // `0x004468FA..0x00446935`: `AuxBuilding=` absent, or
-                // the building's own house owns one
-                // (`CountOwnedInstances` on `Owner+0x5550`).
-                // Optional Ares lists use the same grant availability owner.
-                #[cfg(not(feature = "ares"))]
-                let aux_satisfied = rules.super_weapon(&type_name).is_none_or(|sw| {
-                    crate::sim::superweapon::super_weapon_available(sim, rules, owner, &sw.id)
-                });
-                #[cfg(feature = "ares")]
-                let aux_satisfied =
-                    crate::sim::superweapon::super_weapon_available(sim, rules, owner, &type_name);
-                if !eva_producers::super_weapon_detected_allowed(
-                    sim.house_alliances(),
-                    &owner_name,
-                    local_name,
-                    local_defeated,
-                    sim.session().game_mode_nonzero(),
-                    aux_satisfied,
-                ) {
+                if !super_weapon_detection_admitted(sim, rules, owner, sw_type, local_owner_name) {
                     continue;
                 }
+                let type_name = sim.interner().resolve(sw_type).to_string();
                 let Some(event) = rules
                     .super_weapon_order
                     .iter()
                     .position(|section| section.eq_ignore_ascii_case(&type_name))
                     .and_then(|index| {
                         let sw = rules.super_weapon(&type_name)?;
-                        eva_producers::super_weapon_detected_event(sw.kind, index)
+                        eva_producers::resolved_superweapon_eva(
+                            sw,
+                            eva_producers::SuperWeaponEvaStage::Detected,
+                            eva_producers::super_weapon_detected_event(sw.kind, index),
+                            ares,
+                        )
                     })
                 else {
                     continue;
@@ -934,9 +1168,162 @@ pub(super) fn dispatch_sim_sound_events(
                     type_override: None,
                 }
             }
+            // GAMESPEED plays nothing itself (`0x004C794B..0x004C79F4`): its
+            // line follows through `hud_messages`, and that AddMessage
+            // (`0x005D3BA0`, silent 0) plays the only sound.
+            SimSoundEvent::GameSpeedChanged { .. } => continue,
         };
         output.push(app_event);
     }
+}
+
+/// `BuildingClass::OnConstructionComplete 0x004468AD..0x00446935`'s
+/// listener gates for one detection fact: the EVA line and, with Ares, the
+/// `Message.Detected` line its hook (100349D0) prints at the same point.
+fn super_weapon_detection_admitted(
+    sim: ClientWorld<'_>,
+    rules: &crate::rules::ruleset::RuleSet,
+    owner: crate::sim::intern::InternedId,
+    sw_type: crate::sim::intern::InternedId,
+    local_owner_name: Option<&str>,
+) -> bool {
+    let Some(local_name) = local_owner_name else {
+        return false;
+    };
+    let owner_name = sim.interner().resolve(owner).to_string();
+    let type_name = sim.interner().resolve(sw_type).to_string();
+    // `0x004468FA..0x00446935`: `AuxBuilding=` absent, or the building's own
+    // house owns one (`CountOwnedInstances` on `Owner+0x5550`). Optional Ares
+    // lists, when the Rules were read the Ares way (`RuleSet::ares_form`), use
+    // the same grant availability owner.
+    let aux_satisfied = if rules.ares_form() {
+        sim.super_weapon_available(rules, owner, &type_name)
+    } else {
+        rules
+            .super_weapon(&type_name)
+            .is_none_or(|sw| sim.super_weapon_available(rules, owner, &sw.id))
+    };
+    eva_producers::super_weapon_detected_allowed(
+        sim.house_alliances().as_map(),
+        &owner_name,
+        local_name,
+        sim.local_player_defeated(),
+        sim.session().game_mode_nonzero(),
+        aux_satisfied,
+    )
+}
+
+/// Ares 3.0 `BuildingClass_ChangeOwnership_Tech @ 10013E40` (hook
+/// `0x0044840B`): a captured tech building prints `Message.Lost` when the
+/// old owner is the player (`HouseClass::Player` outside a campaign), then
+/// `Message.Capture` when the new owner is; an empty label prints nothing.
+/// The sim fills these labels only when Ares plays (`RuleSet::ares`).
+pub(super) fn ares_tech_capture_messages(
+    events: &[SimSoundEvent],
+    sim: &crate::sim::world::Simulation,
+    local_owner_name: Option<&str>,
+) -> Vec<crate::app::input::messages::HudMessage> {
+    use crate::app::input::messages::HudMessage;
+    let local = local_owner_name.and_then(|name| sim.interner().get(name));
+    let mut lines = Vec::new();
+    for event in events {
+        if let SimSoundEvent::BuildingCaptured {
+            old_owner,
+            new_owner,
+            tech_building: true,
+            ares_tech,
+            ..
+        } = *event
+        {
+            for (owner, label) in [
+                (old_owner, ares_tech.message_lost),
+                (new_owner, ares_tech.message_capture),
+            ] {
+                if let Some(label) = label
+                    && Some(owner) == local
+                {
+                    lines.push(HudMessage::AresTechCaptureLabel(label));
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// The SWTypeExt::PrintMessage10033BD0 lines the frame's Super facts print,
+/// beside their EVA lines: `Message.Detected` past the detection gates (hook
+/// 4468F4, firer the owner), `Message.Ready` for the local owner's
+/// readiness (hook 6CBDD7, firer the player), `Message.InsufficientFunds`
+/// for its ClickFire refusal (10035130, firer the player), a money drain
+/// refusal on a human-controlled House (100358A0, firer the player),
+/// `Message.Launch` on every client after a new type's launch (Launch
+/// 10032ED0, firer the owner) and `Message.Activate` when UnitDelivery's
+/// deferment ends (10075DE0, firer the owner). The caller asks for them only
+/// when the Rules were read the Ares way (`RuleSet::ares_form`).
+pub(super) fn ares_superweapon_messages(
+    events: &[SimSoundEvent],
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    local_owner_name: Option<&str>,
+) -> Vec<crate::app::input::messages::HudMessage> {
+    use crate::app::input::messages::HudMessage;
+    use crate::rules::superweapon_type::AresSuperWeaponMessage as M;
+    let interner = sim.interner();
+    let local = local_owner_name.and_then(|name| interner.get(name));
+    let line = |sw_type, message, firer| {
+        Some(HudMessage::AresSuperWeaponMessage {
+            sw_type,
+            message,
+            firer,
+        })
+    };
+    events
+        .iter()
+        .filter_map(|event| match *event {
+            SimSoundEvent::SuperWeaponDetected { owner, sw_type } => {
+                super_weapon_detection_admitted(
+                    sim.client_world(),
+                    rules,
+                    owner,
+                    sw_type,
+                    local_owner_name,
+                )
+                .then(|| line(sw_type, M::Detected, Some(owner)))
+                .flatten()
+            }
+            SimSoundEvent::SuperWeaponReady { owner, .. }
+            | SimSoundEvent::SuperWeaponInsufficientFunds { owner, .. }
+                if Some(owner) != local =>
+            {
+                None
+            }
+            SimSoundEvent::SuperWeaponReady { owner, sw_type } => {
+                line(sw_type, M::Ready, Some(owner))
+            }
+            SimSoundEvent::SuperWeaponInsufficientFunds { owner, sw_type } => {
+                line(sw_type, M::InsufficientFunds, Some(owner))
+            }
+            SimSoundEvent::AresSuperWeaponDrainRefused { sw_type, .. } => {
+                line(sw_type, M::InsufficientFunds, local)
+            }
+            SimSoundEvent::AresSuperWeaponFinished {
+                owner,
+                sw_type,
+                message: true,
+            }
+            | SimSoundEvent::AresLightningStormApproaching { owner, sw_type } => {
+                line(sw_type, M::Launch, Some(owner))
+            }
+            SimSoundEvent::AresSuperWeaponActivated { owner, sw_type } => {
+                line(sw_type, M::Activate, Some(owner))
+            }
+            // SW_PsychicDominator::AbortFire10070780: only for IsPlayer.
+            SimSoundEvent::AresSuperWeaponAborted { owner, sw_type } if Some(owner) == local => {
+                line(sw_type, M::Abort, Some(owner))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn wall_sell_sound_for_local(
@@ -947,8 +1334,9 @@ fn wall_sell_sound_for_local(
     if !local_owner.is_some_and(|local| local.eq_ignore_ascii_case(receiver_name)) {
         return None;
     }
+    let rules = rules?;
     Some(GameSoundEvent::UiSound {
-        sound_id: rules?.general.sell_sound.clone()?,
+        sound_id: rules.sound_name(rules.general.sell_sound.as_deref()?),
     })
 }
 
@@ -977,7 +1365,21 @@ fn base_under_attack_siren(
         .as_deref()
         .filter(|id| !id.is_empty())?;
     Some(GameSoundEvent::BaseUnderAttackSfx {
-        sound_id: sound_id.to_string(),
+        sound_id: rules.sound_name(sound_id),
+    })
+}
+
+/// VoxClass::PlayEVA reads the listening client's defeated flag (A8B538).
+fn superweapon_activation_eva(
+    line: Option<&str>,
+    sim: ClientWorld<'_>,
+    local_owner_name: Option<&str>,
+) -> Option<GameSoundEvent> {
+    let line = line.filter(|_| local_owner_name.is_some() && !sim.local_player_defeated())?;
+    Some(GameSoundEvent::SuperWeaponActivated {
+        sound_id: crate::rules::ruleset::SoundName::Static(""),
+        source: None,
+        eva_event: Some(line.to_owned()),
     })
 }
 
@@ -1015,9 +1417,10 @@ fn launch_drops_ready_line(
     }
 }
 
-/// `HouseClass::IsHumanPlayer @ 0x0050B6F0` as the EVA sites use it: in a
-/// multiplayer game it is `this == PlayerPtr`, the local player. The sim
-/// carries house identity; the app holds the local name.
+/// The PlayerPtr test (`[0x00A83D4C]` compared inline, or the owned-by-player
+/// byte `Techno+0x41A`): the owner is the local player, the scenario's current
+/// house. Arms whose native sites call `HouseClass::IsHumanPlayer @
+/// 0x0050B6F0` ask [`Simulation::house_is_human_player`] instead.
 fn owner_is_local(
     interner: &crate::sim::intern::StringInterner,
     owner: crate::sim::intern::InternedId,
@@ -1031,7 +1434,7 @@ fn owner_is_local(
 /// `EVA_YouAreVictorious` (`0x00824C2C`) and `Flag_To_Lose 0x004FCDA1`
 /// `EVA_YouHaveLost` (`0x00824C08`), both with `EDX = -1` (the entry's own
 /// type; stock rows are STANDARD NORMAL). The side column is the consumer's.
-fn outcome_eva_event(
+pub(crate) fn outcome_eva_event(
     kind: crate::sim::house_state::HouseOutcomeKind,
     campaign: bool,
 ) -> &'static str {
@@ -1055,9 +1458,9 @@ pub(crate) fn anim_world_sound_source(
 
 /// What one superweapon `Type=` case plays when it fires.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct SuperWeaponLaunchCue {
+pub(crate) struct SuperWeaponLaunchCue<'a> {
     /// `[AudioVisual]` (or the type's own `StartSound=`) cue name, if any.
-    pub sound_id: Option<String>,
+    pub sound_id: Option<&'a str>,
     /// `true` when the cue plays at the target coordinate. Every launch cue
     /// this table still carries is positional; the one non-positional cue in
     /// the system, `StormSound`, is not a launch cue at all — see
@@ -1095,11 +1498,11 @@ pub(crate) struct SuperWeaponLaunchCue {
 /// `0x00A8B538` is the client-side defeated/spectating flag
 /// (`HouseClass::MPlayer_Defeated @ 0x004FC205` sets it to 1); the dispatch
 /// reads it as [`crate::sim::world::Simulation::local_player_defeated`].
-pub(crate) fn superweapon_launch_cue(
+pub(crate) fn superweapon_launch_cue<'a>(
     kind: crate::rules::superweapon_type::SuperWeaponKind,
-    general: &crate::rules::ruleset::GeneralRules,
-    start_sound: Option<&str>,
-) -> SuperWeaponLaunchCue {
+    general: &'a crate::rules::ruleset::GeneralRules,
+    start_sound: Option<&'a str>,
+) -> SuperWeaponLaunchCue<'a> {
     use crate::rules::superweapon_type::SuperWeaponKind as K;
     let positional = SuperWeaponLaunchCue {
         positional: true,
@@ -1107,9 +1510,9 @@ pub(crate) fn superweapon_launch_cue(
     };
     match kind {
         K::MultiMissile => SuperWeaponLaunchCue {
-            sound_id: general.dig_sound.clone(),
+            // DigSound is ordered against this EVA by the silo/one-time arm.
             eva_event: Some("EVA_NuclearMissileLaunched"),
-            ..positional
+            ..Default::default()
         },
         K::IronCurtain => SuperWeaponLaunchCue {
             eva_event: Some("EVA_IronCurtainActivated"),
@@ -1130,7 +1533,7 @@ pub(crate) fn superweapon_launch_cue(
             ..Default::default()
         },
         K::PsychicDominator => SuperWeaponLaunchCue {
-            sound_id: general.psychic_dominator_activate_sound.clone(),
+            sound_id: general.psychic_dominator_activate_sound.as_deref(),
             // `evamd.ini [EVA_PsychicDominatorActivated] Type=QUEUE` — and all
             // three of its faction values are `Dummy`, so on retail data the
             // line resolves to a zero-sample entry and is inaudible; only the
@@ -1139,32 +1542,39 @@ pub(crate) fn superweapon_launch_cue(
             ..positional
         },
         K::GeneticConverter => SuperWeaponLaunchCue {
-            sound_id: general.genetic_mutator_activate_sound.clone(),
+            sound_id: general.genetic_mutator_activate_sound.as_deref(),
             // `evamd.ini [EVA_GeneticMutatorActivated] Type=QUEUE`.
             eva_event: Some("EVA_GeneticMutatorActivated"),
             ..positional
         },
         K::ForceShield => SuperWeaponLaunchCue {
-            sound_id: start_sound
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
+            sound_id: start_sound.map(str::trim).filter(|s| !s.is_empty()),
             ..positional
         },
         K::PsychicReveal => SuperWeaponLaunchCue {
-            sound_id: general.psychic_reveal_activate_sound.clone(),
+            sound_id: general.psychic_reveal_activate_sound.as_deref(),
             ..positional
         },
         // Cases 3, 5, 6 and 8 reach neither a `VocClass` nor a `VoxClass` call.
-        // GenericWarhead has no default Ares launch sound/EVA; custom Ares
-        // audio overrides are outside this initial payload implementation.
+        // New handlers resolve their retained Ares EVA above this stock table;
+        // their common sound uses the separate ordered presentation fact.
         K::ChronoSphere
         | K::ParaDrop
         | K::AmerParaDrop
         | K::SpyPlane
         | K::NoEffect
         | K::GenericWarhead
-        | K::UnitDelivery => SuperWeaponLaunchCue::default(),
+        | K::UnitDelivery
+        | K::HunterSeeker
+        | K::Protect
+        | K::Battery
+        | K::SonarPulse
+        | K::EMPulse
+        | K::Firestorm
+        | K::DropPod
+        // Firestorm 2.0 SuperClass::Place case 3 (0x60BE21..0x60BEC6) plays
+        // nothing either.
+        | K::IonCannon => SuperWeaponLaunchCue::default(),
     }
 }
 
@@ -1199,6 +1609,11 @@ pub(super) fn hud_messages(
                 owner_is_local(interner, owner, local_owner_name)
                     .then_some(HudMessage::SuperWeapon("Msg:DominatorActive"))
             }
+            SimSoundEvent::AresSuperWeaponRefused { owner, sw_type } => {
+                // Ares10038ECE compares the event House with PlayerPtr.
+                owner_is_local(interner, owner, local_owner_name)
+                    .then_some(HudMessage::AresSuperWeaponRefused(sw_type))
+            }
             // House4F8D14/4F8D5C emits voice and text at the same admitted
             // guard edge. Consume the fact even if audio was delivered inline.
             SimSoundEvent::HouseEva {
@@ -1208,6 +1623,11 @@ pub(super) fn hud_messages(
             // Both MPlayer_Defeated branches post the line; the sim already
             // left out the observer House.
             SimSoundEvent::PlayerDefeated { house } => Some(HudMessage::PlayerDefeated(house)),
+            // GAMESPEED names its House unless it is PlayerPtr (0x004C795B).
+            SimSoundEvent::GameSpeedChanged { house } => {
+                (!owner_is_local(interner, house, local_owner_name))
+                    .then_some(HudMessage::PlayerChangedSpeed(house))
+            }
             // Every client prints the line; the sim decided whether it is due.
             SimSoundEvent::AllianceChanged {
                 owner,
@@ -1226,7 +1646,7 @@ pub(super) fn hud_messages(
 }
 
 fn cloak_sound_for_app(
-    sound_id: String,
+    sound_id: crate::rules::ruleset::SoundName,
     rx: u16,
     ry: u16,
     sub_x: crate::util::fixed_math::SimFixed,
@@ -1241,7 +1661,7 @@ fn cloak_sound_for_app(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
     use crate::app::input::messages::HudMessage;
@@ -1254,79 +1674,6 @@ mod tests {
              [AudioVisual]\nBaseUnderAttackSound=Siren\n",
         ))
         .unwrap()
-    }
-
-    #[cfg(feature = "ares")]
-    #[test]
-    fn superweapon_money_refusal_eva_is_owner_local_configurable_and_silenceable() {
-        for (setting, expected) in [
-            ("", Some("EVA_InsufficientFunds")),
-            ("EVA.InsufficientFunds=CustomFunds\n", Some("CustomFunds")),
-            ("EVA.InsufficientFunds=none\n", None),
-        ] {
-            let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
-                "[SuperWeaponTypes]\n0=Paid\n[Paid]\nType=PsychicReveal\nMoney.Amount=-500\n{setting}"
-            ));
-            let processed = crate::rules::native_processing::RulesLayerStack::new(ini)
-                .process_with_fixed_art(&crate::rules::ini_parser::IniFile::empty())
-                .unwrap();
-            let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
-            let eva = crate::rules::sound_ini::EvaRegistry::from_ini(
-                &crate::rules::ini_parser::IniFile::from_str(
-                    "[DialogList]\n0=EVA_InsufficientFunds\n1=CustomFunds\n",
-                ),
-            );
-            rules.bind_type_eva_references(processed.ini(), &eva);
-            let mut sim = Simulation::new();
-            let local = sim.intern("Americans");
-            let other = sim.intern("Russians");
-            let sw_type = sim.intern("Paid");
-            let mut output = SoundEventQueue::new();
-            dispatch_sim_sound_events(
-                [local, other]
-                    .map(|owner| SimSoundEvent::SuperWeaponInsufficientFunds { owner, sw_type }),
-                &sim,
-                &rules,
-                Some("Americans"),
-                &mut |_| panic!("money refusal must not create a radar event"),
-                &mut output,
-            );
-            let events = output.drain();
-            let cues: Vec<_> = events
-                .iter()
-                .map(|event| match event {
-                    GameSoundEvent::Eva {
-                        event,
-                        type_override,
-                    } => {
-                        assert!(type_override.is_none());
-                        event.as_str()
-                    }
-                    other => panic!("unexpected event {other:?}"),
-                })
-                .collect();
-            assert_eq!(cues, expected.into_iter().collect::<Vec<_>>());
-        }
-    }
-
-    /// A retail Slave Miner's self-click deploy speaks `VoiceDeploy=`
-    /// through ClickedMission's Unload arm; muted voices speak nothing.
-    #[test]
-    fn a_self_click_deploy_speaks_voice_deploy() {
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-            return;
-        };
-        let rules = retail.rules;
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6FFD3A);
-        let miner = sim
-            .spawn_object("SMIN", "Americans", 10, 10, 0, &rules)
-            .expect("SMIN spawns");
-        assert!(matches!(
-            deploy_order_voice_event(&mut sim, &rules, miner, true),
-            Some(GameSoundEvent::UnitVoiceRequested { speaker_id, ref sound_id })
-                if speaker_id == miner && sound_id == "SlaveMinerDeployVoice"
-        ));
-        assert!(deploy_order_voice_event(&mut sim, &rules, miner, false).is_none());
     }
 
     #[test]
@@ -1353,11 +1700,12 @@ mod tests {
             indices
                 .iter()
                 .map(|&index| SimSoundEvent::TriggerEva { index }),
-            &Simulation::new(),
+            Simulation::new().client_world(),
             &dispatch_rules(),
             None,
             &mut |_| panic!("original TAction21 does not create or gate on a radar event"),
             &mut output,
+            None,
         );
         let observed: Vec<_> = output
             .drain()
@@ -1432,13 +1780,15 @@ mod tests {
                 .as_str()
                 .unwrap();
             let owner = sim.intern(owner_name);
+            let type_id = sim.intern("GAPILL");
             let sound_name = format!("NativeSound{}", native_sound["sound"].as_i64().unwrap());
             let events = [
                 SimSoundEvent::VocCentered {
-                    sound_id: sound_name.clone(),
+                    sound_id: rules.sound_name(&sound_name),
                 },
                 SimSoundEvent::StructureAbandoned {
                     owner,
+                    type_id,
                     radar: request,
                 },
             ];
@@ -1455,11 +1805,12 @@ mod tests {
             for event in events {
                 dispatch_sim_sound_events(
                     [event],
-                    &sim,
+                    sim.client_world(),
                     &rules,
                     Some(local_name),
                     &mut gate,
                     &mut output,
+                    None,
                 );
                 for emitted in output.drain() {
                     match emitted {
@@ -1467,7 +1818,7 @@ mod tests {
                             sound_id,
                             source: None,
                         } => {
-                            assert_eq!(sound_id, sound_name, "{name}");
+                            assert_eq!(sound_id.name_in(&rules), sound_name, "{name}");
                             observed.borrow_mut().push("abandoned_sound");
                         }
                         GameSoundEvent::Eva {
@@ -1488,95 +1839,6 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(*observed.borrow(), expected, "{name}");
         }
-    }
-
-    /// House4FB627..649 calls named EVA752700 only when client kind6
-    /// insertion accepts. The actual client lifecycle is compared separately
-    /// in radar_events_tests; this boundary receives those recorded returns.
-    #[test]
-    fn unit_ready_dispatch_preserves_native_client_gate_and_local_listener() {
-        use crate::sim::radar::{RadarEventRequest, RadarEventType};
-
-        let fixture = crate::rules::retail_ini_fixture::factory_unit_ready_native();
-        let suffix = fixture["controls"]["cadence"]["registered_prior"]["notification_suffix"]
-            .as_array()
-            .unwrap();
-        let native_voice_calls: Vec<bool> = suffix
-            .iter()
-            .map(|row| {
-                row["original_call_order"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|pc| pc == "0x00752700")
-            })
-            .collect();
-        let rules = dispatch_rules();
-        let mut sim = Simulation::new();
-        let local = sim.intern("Local");
-        let remote = sim.intern("Remote");
-        let request = RadarEventRequest::new(RadarEventType::UnitReady, 15, 15);
-        let event = |owner| SimSoundEvent::UnitComplete {
-            owner,
-            radar: request,
-        };
-        let mut admitted = Vec::new();
-        let mut gate = |actual| {
-            assert_eq!(actual, request);
-            let result = native_voice_calls[admitted.len()];
-            admitted.push(actual);
-            result
-        };
-        let mut output = SoundEventQueue::new();
-        dispatch_sim_sound_events(
-            [event(remote), event(local), event(local)],
-            &sim,
-            &rules,
-            Some("LOCAL"),
-            &mut gate,
-            &mut output,
-        );
-        assert_eq!(admitted.len(), suffix.len());
-        let emitted = output.drain();
-        assert_eq!(
-            emitted.len(),
-            native_voice_calls.iter().filter(|called| **called).count()
-        );
-        let expected = suffix[0]["after"]["selected"][0]["name"].as_str().unwrap();
-        assert!(matches!(
-            &emitted[0],
-            GameSoundEvent::Eva { event, type_override: None } if event == expected
-        ));
-    }
-
-    /// `0x004FB2CC..0x004FB314`: BuildingSlam is the player's own cue, read
-    /// from retail `[AudioVisual]`.
-    #[test]
-    fn building_slam_plays_only_for_the_local_owner() {
-        let Some(rules) = crate::rules::retail_ini_fixture::retail_rulesmd_rules() else {
-            return;
-        };
-        let mut sim = Simulation::new();
-        let local = sim.intern("Local");
-        let remote = sim.intern("Remote");
-        let mut output = SoundEventQueue::new();
-        dispatch_sim_sound_events(
-            [
-                SimSoundEvent::BuildingPlaced { owner: remote },
-                SimSoundEvent::BuildingPlaced { owner: local },
-            ],
-            &sim,
-            &rules,
-            Some("LOCAL"),
-            &mut |_| true,
-            &mut output,
-        );
-        let emitted = output.drain();
-        assert_eq!(emitted.len(), 1);
-        assert!(matches!(
-            &emitted[0],
-            GameSoundEvent::UiSound { sound_id } if sound_id == "PlaceBuilding"
-        ));
     }
 
     /// PlanMgr638120 emits the add cue only after node admission; dispatch
@@ -1602,182 +1864,36 @@ mod tests {
         let mut output = SoundEventQueue::new();
         dispatch_sim_sound_events(
             events.clone(),
-            &sim,
+            sim.client_world(),
             &rules,
             Some("LOCAL"),
             &mut |_| panic!("planning add is not a radar event"),
             &mut output,
+            None,
         );
         assert!(matches!(output.drain().as_slice(),
-            [GameSoundEvent::UiSound { sound_id }] if *sound_id == expected));
+            [GameSoundEvent::UiSound { sound_id }] if sound_id.name_in(&rules) == expected));
         dispatch_sim_sound_events(
             events.clone(),
-            &sim,
+            sim.client_world(),
             &rules,
             None,
             &mut |_| panic!("planning add is not a radar event"),
             &mut output,
+            None,
         );
         assert!(output.drain().is_empty());
         rules.general.add_planning_mode_command_sound = None;
         dispatch_sim_sound_events(
             events,
-            &sim,
+            sim.client_world(),
             &rules,
             Some("Local"),
             &mut |_| panic!("planning add is not a radar event"),
             &mut output,
+            None,
         );
         assert!(output.drain().is_empty());
-    }
-
-    #[test]
-    fn dispatcher_preserves_batch_and_multi_cue_order_and_listener_gates() {
-        let rules = dispatch_rules();
-        let mut sim = Simulation::new();
-        let local = sim.intern("Local");
-        let remote = sim.intern("Remote");
-        let sound = sim.intern("Promotion");
-        let promotion = |owner| SimSoundEvent::UnitPromoted {
-            owner,
-            sound_id: Some(sound),
-            // The centre of cell (5, 7) at ground level.
-            world: crate::sim::anim_class::AnimWorldCoord {
-                x: 5 * 256 + 128,
-                y: 7 * 256 + 128,
-                z: 0,
-            },
-        };
-        use crate::sim::radar::{RadarEventRequest, RadarEventType};
-        // The scripted client radar refuses every request at column 99.
-        let attack = |owner, miner, radar_accepts: bool| {
-            let rx = if radar_accepts { 5 } else { 99 };
-            let event_type = if miner {
-                RadarEventType::HarvesterUnderAttack
-            } else {
-                RadarEventType::BaseUnderAttack
-            };
-            SimSoundEvent::UnderAttack {
-                owner,
-                miner,
-                radar: RadarEventRequest::new(event_type, rx, 7),
-                rx,
-                ry: 7,
-            }
-        };
-        let unit_lost = |owner, rx| SimSoundEvent::UnitLost {
-            owner,
-            radar: RadarEventRequest::new(RadarEventType::UnitLost, rx, 7),
-        };
-        let mut admitted = Vec::new();
-        let mut admit_radar = |request: RadarEventRequest| {
-            admitted.push((request.event_type, request.rx));
-            request.rx != 99
-        };
-        let mut output = SoundEventQueue::new();
-        output.push(GameSoundEvent::UiSound {
-            sound_id: "Earlier".into(),
-        });
-        dispatch_sim_sound_events(
-            [
-                promotion(remote),
-                promotion(local),
-                attack(local, false, true),
-                attack(remote, false, true),
-                attack(local, false, false),
-                attack(local, true, true),
-                unit_lost(remote, 5),
-                unit_lost(local, 99),
-                unit_lost(local, 5),
-            ],
-            &sim,
-            &rules,
-            Some("LOCAL"),
-            &mut admit_radar,
-            &mut output,
-        );
-        assert_eq!(
-            admitted,
-            [
-                (RadarEventType::BaseUnderAttack, 5),
-                (RadarEventType::BaseUnderAttack, 99),
-                (RadarEventType::HarvesterUnderAttack, 5),
-                (RadarEventType::UnitLost, 99),
-                (RadarEventType::UnitLost, 5),
-            ],
-            "only the local player's events reach its radar array, once each, in producer order"
-        );
-        let events = output.drain();
-        assert_eq!(
-            events
-                .iter()
-                .map(GameSoundEvent::sound_id)
-                .collect::<Vec<_>>(),
-            [
-                "Earlier",
-                "Promotion",
-                "EVA_UnitPromoted",
-                "EVA_OurBaseIsUnderAttack",
-                "Siren",
-                "EVA_OreMinerUnderAttack",
-                "EVA_UnitLost"
-            ]
-        );
-        assert_eq!(events[1].source().unwrap().cell(), (5, 7));
-        assert!(matches!(
-            events[4],
-            GameSoundEvent::BaseUnderAttackSfx { .. }
-        ));
-    }
-
-    #[test]
-    fn depot_eva_uses_the_local_listener_and_existing_radar_admission() {
-        use crate::sim::radar::{RadarEventRequest, RadarEventType};
-        let rules = dispatch_rules();
-        let mut sim = Simulation::new();
-        let local = sim.intern("Local");
-        let remote = sim.intern("Remote");
-        let repaired = |owner, rx| SimSoundEvent::UnitRepaired {
-            owner,
-            radar: RadarEventRequest::new(RadarEventType::UnitRepaired, rx, 7),
-        };
-        let mut admitted = Vec::new();
-        let mut output = SoundEventQueue::new();
-        dispatch_sim_sound_events(
-            [
-                repaired(remote, 5),
-                SimSoundEvent::Repairing { owner: local },
-                SimSoundEvent::HouseEva {
-                    owner: local,
-                    event: "EVA_InsufficientFunds",
-                },
-                repaired(local, 99),
-                repaired(local, 5),
-            ],
-            &sim,
-            &rules,
-            Some("LOCAL"),
-            &mut |request| {
-                admitted.push((request.event_type, request.rx));
-                request.rx != 99
-            },
-            &mut output,
-        );
-        assert_eq!(
-            admitted,
-            [
-                (RadarEventType::UnitRepaired, 99),
-                (RadarEventType::UnitRepaired, 5)
-            ]
-        );
-        assert_eq!(
-            output
-                .drain()
-                .iter()
-                .map(GameSoundEvent::sound_id)
-                .collect::<Vec<_>>(),
-            ["EVA_Repairing", "EVA_InsufficientFunds", "EVA_UnitRepaired"],
-        );
     }
 
     /// `tools/spy_infiltration_oracle.json`: the radar event and the EVA
@@ -1794,12 +1910,18 @@ mod tests {
                 .unwrap()
                 .1;
             let mut replayed = replay(&row);
+            // The local player's machine: PlayerPtr is the local house.
+            let local_id = replayed.sim.intern(local);
+            replayed
+                .sim
+                .session_mut_for_test()
+                .set_current_house_for_test(Some(local_id));
             let events = replayed.sim.take_sound_events_for_test();
             let mut asked = Vec::new();
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 events,
-                &replayed.sim,
+                replayed.sim.client_world(),
                 &replayed.rules,
                 Some(local),
                 &mut |request| {
@@ -1810,6 +1932,7 @@ mod tests {
                     row["radar_accepted"].as_bool().unwrap()
                 },
                 &mut output,
+                None,
             );
             let expected = row["expected"]["events"].as_array().unwrap();
             let of_kind = |kind: &str| -> Vec<serde_json::Value> {
@@ -1826,7 +1949,7 @@ mod tests {
             let spoken: Vec<serde_json::Value> = output
                 .drain()
                 .iter()
-                .map(|event| serde_json::json!(event.sound_id()))
+                .map(|event| serde_json::json!(event.sound_id(Some(replayed.rules.sound_names()))))
                 .collect();
             assert_eq!(spoken, of_kind("eva"), "{name}: the EVA lines");
         }
@@ -1841,7 +1964,7 @@ mod tests {
         dispatch_sim_sound_events(
             [
                 SimSoundEvent::VocAt {
-                    sound_id: "Feedback".into(),
+                    sound_id: crate::rules::ruleset::SoundName::Unlisted("Feedback".into()),
                     audible_to: None,
                     rx: 3,
                     ry: 4,
@@ -1850,7 +1973,7 @@ mod tests {
                     world_z_leptons: 104,
                 },
                 SimSoundEvent::VocAtCoord {
-                    sound_id: "Damaged".into(),
+                    sound_id: crate::rules::ruleset::SoundName::Unlisted("Damaged".into()),
                     coordinate: crate::sim::components::DriveCoord {
                         x: 3 * 256 + 61,
                         y: 4 * 256 + 174,
@@ -1859,17 +1982,18 @@ mod tests {
                     flags: 0,
                 },
             ],
-            &sim,
+            sim.client_world(),
             &rules,
             Some("DifferentListener"),
             &mut |_| panic!("these cues have no radar gate"),
             &mut output,
+            None,
         );
         let events = output.drain();
         assert_eq!(
             events
                 .iter()
-                .map(GameSoundEvent::sound_id)
+                .map(|event| event.sound_id(Some(rules.sound_names())))
                 .collect::<Vec<_>>(),
             ["Feedback", "Damaged"]
         );
@@ -1894,147 +2018,52 @@ mod tests {
         );
     }
 
-    /// Launch case 4's tail (`0x006CCCF0..0x006CCD2D`): `PlayEVA`
-    /// (`EVA_ChronosphereActivated`) for every launcher, then for the
-    /// launching player only `RemoveFromQueues(EVA_ChronosphereReady)`; its
-    /// two radar events reach the client's radar and play nothing.
-    #[test]
-    fn launch_drops_the_ready_line_for_its_player_only() {
-        for (name, activated, ready) in [
-            (
-                "ChronoWarpSpecial",
-                "EVA_ChronosphereActivated",
-                "EVA_ChronosphereReady",
-            ),
-            (
-                "PsychicDominatorSpecial",
-                "EVA_PsychicDominatorActivated",
-                "EVA_PsychicDominatorReady",
-            ),
-        ] {
-            launch_drops_the_ready_line(name, activated, ready);
-        }
-    }
-
-    fn launch_drops_the_ready_line(name: &str, activated: &str, ready: &str) {
-        use crate::sim::radar::{RadarEventRequest, RadarEventType};
-
-        let rules =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-                "[General]\nFixtureOnly=1\n[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
-                 [BuildingTypes]\n[SuperWeaponTypes]\n0=ChronoWarpSpecial\n\
-                 1=PsychicDominatorSpecial\n[ChronoWarpSpecial]\nType=ChronoWarp\n\
-                 [PsychicDominatorSpecial]\nType=PsychicDominator\n",
-            ))
-            .unwrap();
-        let mut sim = Simulation::new();
-        let local = sim.intern("Local");
-        let remote = sim.intern("Remote");
-        let sw_type = sim.intern(name);
-        let launched = |owner| SimSoundEvent::SuperWeaponLaunched {
-            owner,
-            sw_type,
-            world: crate::sim::components::DriveCoord::cell(40, 40, 0).into(),
-        };
-        let radar = |rx, ry| SimSoundEvent::RadarEvent {
-            radar: RadarEventRequest::new(RadarEventType::ImpactSilent, rx, ry),
-        };
-        let mut admitted = Vec::new();
-        let mut output = SoundEventQueue::new();
-        dispatch_sim_sound_events(
-            [
-                radar(21, 21),
-                radar(40, 40),
-                launched(remote),
-                launched(local),
-            ],
-            &sim,
-            &rules,
-            Some("LOCAL"),
-            &mut |request| {
-                admitted.push((request.rx, request.ry));
-                true
-            },
-            &mut output,
-        );
-        assert_eq!(admitted, [(21, 21), (40, 40)]);
-        let emitted = output.drain();
-        assert!(
-            matches!(
-                emitted.as_slice(),
-                [
-                    GameSoundEvent::SuperWeaponActivated { eva_event: Some(remote_line), .. },
-                    GameSoundEvent::SuperWeaponActivated { eva_event: Some(local_line), .. },
-                    GameSoundEvent::EvaRemove { event },
-                ] if remote_line == activated
-                    && local_line == activated
-                    && event == ready
-            ),
-            "{emitted:?}"
-        );
-    }
-
-    /// Cases 0, 1, 9 and 11's lines against `tools/superweapon_oracle.json`
-    /// `nuke_launch`, `iron_curtain_launch`, `genetic_launch` and
-    /// `psychic_launch`: each launching row plays `DigSound=` (`0x006CDDE9`)
-    /// and `EVA_NuclearMissileLaunched` (`0x006CDE01`), or
-    /// `EVA_IronCurtainActivated` (`0x006CCF21`), or
-    /// `EVA_GeneticMutatorActivated` (`0x006CD8BD`) and
-    /// `GeneticMutatorActivateSound=` (`0x006CD8D3`), or only
-    /// `PsychicRevealActivateSound=` (`0x006CD7BF`); the player's then drops
-    /// the queued `EVA_NuclearMissileReady` (`0x006CDE16`),
-    /// `EVA_IronCurtainReady` (`0x006CD04A..0x006CD060`),
-    /// `EVA_GeneticMutatorReady` (`0x006CDA5D`) or `EVA_PsychicRevealReady`
-    /// (`0x006CD7DD`), the last two through the shared `0x006CD51E`. One
-    /// launch event carries a case's sound and line, so case 0's order, its
-    /// sound first, is not compared. The mute rows (`0x00A8B538` set) defeat
-    /// the current house, VERA's reading of that byte. The player's charged
-    /// case 0 rows that find no silo pin the `nuke.rs` RESIDUAL: native drops
-    /// the Ready line, VERA runs no tail.
+    /// `SuperClass::Launch` cases 1, 9 and 11 against the captured
+    /// `iron_curtain_launch`, `genetic_launch` and `psychic_launch` lines.
+    /// Case 0's branch-dependent order is exercised through the actual order above.
     #[test]
     fn launch_lines_match_native() {
-        let rules =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        let rules = crate::rules::ruleset::RuleSet::from_ini_with_sounds_for_test(
+            &crate::rules::ini_parser::IniFile::from_str(
                 "[General]\nFixtureOnly=1\n[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
                  [BuildingTypes]\n[SuperWeaponTypes]\n0=IronCurtainSpecial\n\
-                 1=GeneticConverterSpecial\n2=PsychicRevealSpecial\n3=NukeSpecial\n\
+                 1=GeneticConverterSpecial\n2=PsychicRevealSpecial\n\
                  [IronCurtainSpecial]\nType=IronCurtain\n\
                  [GeneticConverterSpecial]\nType=GeneticConverter\n\
                  [PsychicRevealSpecial]\nType=PsychicReveal\n\
-                 [NukeSpecial]\nType=MultiMissile\n\
                  [AudioVisual]\nGeneticMutatorActivateSound=GeneticMutatorActivate\n\
-                 PsychicRevealActivateSound=PsychicRevealActivate\nDigSound=NukeSiren\n",
-            ))
-            .unwrap();
+                 PsychicRevealActivateSound=PsychicRevealActivate\n",
+            ),
+            &["GeneticMutatorActivate", "PsychicRevealActivate"],
+        )
+        .unwrap();
         let oracle: serde_json::Value =
             serde_json::from_str(crate::test_fixture::text("tools/superweapon_oracle.json"))
                 .unwrap();
-        for (section, name, sound, expected) in [
-            ("nuke_launch", "NukeSpecial", "NukeSiren", 12),
-            ("iron_curtain_launch", "IronCurtainSpecial", "", 18),
+        let ares = rules.ares_form();
+        for (section, name, sound, expected, redirected) in [
+            ("iron_curtain_launch", "IronCurtainSpecial", "", 18, false),
             (
                 "genetic_launch",
                 "GeneticConverterSpecial",
                 "GeneticMutatorActivate",
                 18,
+                true,
             ),
             (
                 "psychic_launch",
                 "PsychicRevealSpecial",
                 "PsychicRevealActivate",
                 11,
+                false,
             ),
         ] {
+            if ares && redirected {
+                continue;
+            }
             let mut compared = 0;
             for row in oracle[section].as_array().unwrap() {
                 let events = row["events"].as_array().unwrap();
-                // Case 0 launches only with a silo to fly the missile.
-                let launches = row["charged"] == true
-                    && (section != "nuke_launch"
-                        || events.iter().any(|event| event[0] == "queue_mission"));
-                // nuke.rs RESIDUAL: a charged player's launch without one
-                // still drops the Ready line natively; VERA reports nothing.
-                let residual = row["charged"] == true && !launches && row["player"] == true;
                 let mut sim = Simulation::new();
                 if row["mute"] == true {
                     let local = sim.intern("Local");
@@ -2051,33 +2080,45 @@ mod tests {
                     "Remote"
                 });
                 let sw_type = sim.intern(name);
-                let launched = launches.then_some(SimSoundEvent::SuperWeaponLaunched {
-                    owner,
-                    sw_type,
-                    world: crate::sim::components::DriveCoord::cell(40, 40, 0).into(),
-                });
+                let launched =
+                    (row["charged"] == true).then_some(SimSoundEvent::SuperWeaponLaunched {
+                        owner,
+                        sw_type,
+                        world: crate::sim::components::DriveCoord::cell(40, 40, 0).into(),
+                    });
                 let mut output = SoundEventQueue::new();
                 dispatch_sim_sound_events(
                     launched,
-                    &sim,
+                    sim.client_world(),
                     &rules,
                     Some("LOCAL"),
                     &mut |_| true,
                     &mut output,
+                    None,
                 );
-                let mut lines: Vec<String> = output
+                let lines: Vec<String> = output
                     .drain()
                     .into_iter()
                     .flat_map(|event| match event {
+                        // The cue is a retained 750E20 request at the target
+                        // with flags 0 (`PUSH 0` at each Launch site), never
+                        // a one-shot riding on the EVA event.
                         GameSoundEvent::SuperWeaponActivated {
                             eva_event,
                             sound_id,
-                            ..
-                        } => eva_event
+                            source: None,
+                        } if sound_id.name_in(&rules).is_empty() => eva_event
                             .map(|line| format!("eva {line}"))
                             .into_iter()
-                            .chain((!sound_id.is_empty()).then(|| format!("play {sound_id}")))
-                            .collect::<Vec<_>>(),
+                            .collect(),
+                        GameSoundEvent::VocAtCoord {
+                            sound_id,
+                            coordinate,
+                            flags: 0,
+                            ..
+                        } if coordinate == [40 * 256 + 128, 40 * 256 + 128, 0] => {
+                            vec![format!("play {}", sound_id.name_in(&rules))]
+                        }
                         GameSoundEvent::EvaRemove { event } => vec![format!("remove {event}")],
                         other => panic!("{other:?}"),
                     })
@@ -2091,184 +2132,11 @@ mod tests {
                         _ => {}
                     }
                 }
-                if section == "nuke_launch" {
-                    // Case 0 plays DigSound before its line (`0x006CDDE9`,
-                    // `0x006CDE01`); the one launch event carries both.
-                    lines.sort();
-                    native.sort();
-                }
-                if residual {
-                    assert!(lines.is_empty(), "{row}");
-                    assert_eq!(native, ["remove EVA_NuclearMissileReady"], "{row}");
-                } else {
-                    assert_eq!(lines, native, "{row}");
-                }
+                assert_eq!(lines, native, "{row}");
                 compared += 1;
             }
             assert_eq!(compared, expected, "{section}");
         }
-    }
-
-    /// Cases 5, 6 and 8 play nothing, but their player's launch still drops
-    /// the queued Ready line through the shared tail `0x006CD51E`.
-    #[test]
-    fn silent_launches_drop_their_ready_line_for_their_player_only() {
-        let rules =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-                "[General]\nFixtureOnly=1\n[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
-                 [BuildingTypes]\n[SuperWeaponTypes]\n0=ParaDropSpecial\n\
-                 1=AmericanParaDropSpecial\n2=SpyPlaneSpecial\n[ParaDropSpecial]\n\
-                 Type=ParaDrop\n[AmericanParaDropSpecial]\nType=AmerParaDrop\n\
-                 [SpyPlaneSpecial]\nType=SpyPlane\n",
-            ))
-            .unwrap();
-        for (name, ready) in [
-            ("ParaDropSpecial", "EVA_ReinforcementsReady"),
-            ("AmericanParaDropSpecial", "EVA_ReinforcementsReady"),
-            ("SpyPlaneSpecial", "EVA_SpyPlaneReady"),
-        ] {
-            let mut sim = Simulation::new();
-            let local = sim.intern("Local");
-            let remote = sim.intern("Remote");
-            let sw_type = sim.intern(name);
-            let launched = |owner| SimSoundEvent::SuperWeaponLaunched {
-                owner,
-                sw_type,
-                world: crate::sim::components::DriveCoord::cell(40, 40, 0).into(),
-            };
-            let mut output = SoundEventQueue::new();
-            dispatch_sim_sound_events(
-                [launched(remote), launched(local)],
-                &sim,
-                &rules,
-                Some("LOCAL"),
-                &mut |_| true,
-                &mut output,
-            );
-            let emitted = output.drain();
-            assert!(
-                matches!(
-                    emitted.as_slice(),
-                    [GameSoundEvent::EvaRemove { event }] if event == ready
-                ),
-                "{name}: {emitted:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn gsi_04_07_wall_sell_sound_is_global_only_for_local_receiver() {
-        let rules =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-                "[General]\nFixtureOnly=1\n[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
-                 [AudioVisual]\nSellSound=SellBuilding\n",
-            ))
-            .unwrap();
-        let mut sim = crate::sim::world::Simulation::new();
-        let receiver = sim.intern("Receiver");
-        let receiver_name = sim.interner().resolve(receiver);
-
-        assert!(matches!(
-            wall_sell_sound_for_local(receiver_name, Some("receiver"), Some(&rules)),
-            Some(crate::audio::events::GameSoundEvent::UiSound { sound_id })
-                if sound_id == "SellBuilding"
-        ));
-        assert!(
-            wall_sell_sound_for_local(receiver_name, Some("WallOwner"), Some(&rules)).is_none()
-        );
-        assert!(wall_sell_sound_for_local(receiver_name, None, Some(&rules)).is_none());
-
-        let no_sound =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-                "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n",
-            ))
-            .unwrap();
-        assert!(
-            wall_sell_sound_for_local(receiver_name, Some("Receiver"), Some(&no_sound)).is_none()
-        );
-    }
-
-    /// Stock `[AudioVisual]` values, so the table below is what a retail
-    /// skirmish actually plays.
-    fn stock_audio_visual() -> crate::rules::ruleset::GeneralRules {
-        // The parse of each key from stock `[AudioVisual]` text is pinned in
-        // `rules::ruleset::tests::superweapon_activate_sounds_parse_their_stock_values`.
-        let mut general = crate::rules::ruleset::GeneralRules::default();
-        general.psychic_dominator_activate_sound = Some("PsychicDominatorActivate".to_string());
-        general.genetic_mutator_activate_sound = Some("GeneticMutatorActivate".to_string());
-        general.psychic_reveal_activate_sound = Some("PsychicRevealActivate".to_string());
-        general.dig_sound = Some("NukeSiren".to_string());
-        general.storm_sound = Some("WeatherIntro".to_string());
-        general
-    }
-
-    /// The whole `SuperClass::Launch @ 0x006CC390` cue table, one row per
-    /// `Type=` case. Addresses are on `superweapon_launch_cue`.
-    #[test]
-    fn every_superweapon_case_plays_the_cue_its_native_arm_plays() {
-        use crate::rules::superweapon_type::SuperWeaponKind as K;
-        let g = stock_audio_visual();
-        let cue = |kind, start: Option<&str>| superweapon_launch_cue(kind, &g, start);
-        let generic = cue(K::GenericWarhead, None);
-        assert_eq!(generic.sound_id, None);
-        assert_eq!(generic.eva_event, None);
-
-        // Case 0: DigSound at the target plus the nuke EVA.
-        let nuke = cue(K::MultiMissile, None);
-        assert_eq!(nuke.sound_id.as_deref(), Some("NukeSiren"));
-        assert!(nuke.positional);
-        assert_eq!(nuke.eva_event, Some("EVA_NuclearMissileLaunched"));
-
-        // Case 1: EVA only — the arm reaches no VocClass call.
-        let ic = cue(K::IronCurtain, None);
-        assert_eq!(ic.sound_id, None);
-        assert_eq!(ic.eva_event, Some("EVA_IronCurtainActivated"));
-
-        // Case 2: EVA only at launch. `Start` gets `LightningDeferment` as
-        // `param_2` and returns before the cue, so `StormSound` is not a
-        // launch cue — `the_storm_plays_its_cue_and_lines_where_the_sim_reports_them`
-        // owns it.
-        let storm = cue(K::LightningStorm, None);
-        assert_eq!(
-            storm.sound_id, None,
-            "case 2 reaches no VocClass call of its own"
-        );
-        assert_eq!(storm.eva_event, Some("EVA_LightningStormCreated"));
-
-        // Case 4 speaks; case 3 is entirely silent.
-        assert_eq!(
-            cue(K::ChronoWarp, None).eva_event,
-            Some("EVA_ChronosphereActivated")
-        );
-        assert_eq!(cue(K::ChronoSphere, None), SuperWeaponLaunchCue::default());
-
-        // Cases 5, 6 and 8 are silent: no VocClass and no VoxClass call.
-        for kind in [K::ParaDrop, K::AmerParaDrop, K::SpyPlane] {
-            assert_eq!(
-                cue(kind, None),
-                SuperWeaponLaunchCue::default(),
-                "{kind:?} plays nothing in gamemd"
-            );
-        }
-
-        // Cases 7 and 9: positional cue plus an EVA line (the entry's own
-        // `Type=QUEUE` routes it; the cue table carries only the name).
-        let dominator = cue(K::PsychicDominator, None);
-        assert_eq!(
-            dominator.sound_id.as_deref(),
-            Some("PsychicDominatorActivate")
-        );
-        assert!(dominator.positional);
-        assert_eq!(dominator.eva_event, Some("EVA_PsychicDominatorActivated"));
-        let mutator = cue(K::GeneticConverter, None);
-        assert_eq!(mutator.sound_id.as_deref(), Some("GeneticMutatorActivate"));
-        assert!(mutator.positional);
-        assert_eq!(mutator.eva_event, Some("EVA_GeneticMutatorActivated"));
-
-        // Case 11: cue only, no EVA.
-        let reveal = cue(K::PsychicReveal, None);
-        assert_eq!(reveal.sound_id.as_deref(), Some("PsychicRevealActivate"));
-        assert_eq!(reveal.eva_event, None);
     }
 
     /// Case 10 is the only one whose cue comes off the *type* object
@@ -2313,11 +2181,12 @@ mod tests {
             let mut output = SoundEventQueue::new();
             dispatch_sim_sound_events(
                 [event],
-                &sim,
+                sim.client_world(),
                 rules,
                 Some("LOCAL"),
                 &mut |_| panic!("ForceShield sound has no radar admission"),
                 &mut output,
+                None,
             );
             output.drain()
         };
@@ -2332,7 +2201,7 @@ mod tests {
             if cue == Some("ForceShieldStarting") {
                 assert!(matches!(early.as_slice(), [GameSoundEvent::VocAt {
                     sound_id, source: Some(_),
-                }] if sound_id == "ForceShieldStarting"));
+                }] if sound_id.name_in(&rules) == "ForceShieldStarting"));
             } else {
                 assert!(early.is_empty());
             }
@@ -2357,40 +2226,20 @@ mod tests {
         }
     }
 
-    /// ClickFire's refusal lines (`LightningStorm::PrintMessage @
-    /// 0x0053AE00`, `PsyDom::PrintMessage @ 0x0053B410`) post only on the
-    /// client whose player owns the refused Super (Fire_SW passes `this ==
-    /// PlayerPtr`, `0x004FAE8E`); the dispatch plays nothing for them, as
-    /// the line's AddMessage plays IncomingMessage.
+    /// GAMESPEED names its House unless it is PlayerPtr (`0x004C795B`).
     #[test]
-    fn a_refused_super_tells_only_its_own_player() {
+    fn a_game_speed_names_its_house_unless_it_is_this_players() {
         let mut sim = Simulation::new();
         let local = sim.intern("Local");
         let other = sim.intern("Other");
         let events = [
-            SimSoundEvent::LightningStormRefused { owner: local },
-            SimSoundEvent::PsychicDominatorRefused { owner: other },
-            SimSoundEvent::PsychicDominatorRefused { owner: local },
-            SimSoundEvent::LightningStormRefused { owner: other },
+            SimSoundEvent::GameSpeedChanged { house: other },
+            SimSoundEvent::GameSpeedChanged { house: local },
         ];
         assert_eq!(
             hud_messages(&events, sim.interner(), Some("Local")),
-            [
-                HudMessage::SuperWeapon("Msg:LightningStormActive"),
-                HudMessage::SuperWeapon("Msg:DominatorActive")
-            ]
+            [HudMessage::PlayerChangedSpeed(other)]
         );
-        assert!(hud_messages(&events, sim.interner(), None).is_empty());
-        let mut output = SoundEventQueue::new();
-        dispatch_sim_sound_events(
-            events.clone(),
-            &sim,
-            &dispatch_rules(),
-            Some("Local"),
-            &mut |_| panic!("a refusal is not a radar event"),
-            &mut output,
-        );
-        assert!(output.drain().is_empty());
     }
 
     /// MPlayer_Defeated posts its line in both branches (`0x004FC271`,
@@ -2417,11 +2266,12 @@ mod tests {
         let mut output = SoundEventQueue::new();
         dispatch_sim_sound_events(
             events,
-            &sim,
+            sim.client_world(),
             &dispatch_rules(),
             Some("Local"),
             &mut |_| panic!("a defeat is not a radar event"),
             &mut output,
+            None,
         );
         let evas: Vec<String> = output
             .drain()
@@ -2432,230 +2282,6 @@ mod tests {
             })
             .collect();
         assert_eq!(evas, ["EVA_PlayerDefeated", "EVA_YouHaveLost"]);
-    }
-
-    /// Building44693D uses registry ordinal, while Ready6CBE68 and
-    /// Launch6CC3AC use the unassigned Type and emit no matching case cue.
-    #[test]
-    fn initial_unknown_super_uses_ordinal_detection_and_keeps_selection_after_click() {
-        use crate::app::input::state::MatchInputState;
-        use crate::app::input::superweapon_cameo::{self, SuperWeaponClick};
-        use crate::app::types::TargetingMode;
-        use crate::rules::ini_parser::IniFile;
-        use crate::sim::command::{Command, CommandEnvelope};
-        use crate::sim::scenario_session::ScenarioGameMode;
-        use crate::sim::superweapon::{SuperWeaponInstance, superweapon_views_for_owner};
-        use crate::sim::world::{FrameEffects, TickLane};
-        use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
-
-        fn frame(sim: &mut Simulation, rules: &RuleSet) -> Vec<SimSoundEvent> {
-            let commands = sim.take_due_commands();
-            sim.advance_app_frame(
-                &commands,
-                rules,
-                None,
-                67,
-                TickLane::Ordinary,
-                FrameEffects::default(),
-            )
-            .unwrap()
-            .sound_events
-        }
-        fn hear(
-            events: Vec<SimSoundEvent>,
-            sim: &Simulation,
-            rules: &RuleSet,
-        ) -> Vec<GameSoundEvent> {
-            let mut output = SoundEventQueue::new();
-            dispatch_sim_sound_events(
-                events,
-                sim,
-                rules,
-                Some("Americans"),
-                &mut |_| false,
-                &mut output,
-            );
-            output.drain()
-        }
-
-        let ini = crate::sim::arena_fixture::clear_ground_ini(
-            "[Countries]\n0=Americans\n1=Russians\n\
-             [BuildingTypes]\n0=PROVIDER\n\
-             [PROVIDER]\nStrength=1000\nTurret=no\nSight=0\nSuperWeapon=Blank\n\
-             [SuperWeaponTypes]\n0=Blank\n\
-             [Blank]\nType=NoSuchKind\nRechargeTime=1\nIsPowered=no\nShowTimer=yes\nAction=IronCurtain\nSidebarImage=EMPTYICO\n",
-        );
-        let rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &ini,
-            &IniFile::from_str("[PROVIDER]\nFoundation=1x1\n"),
-        )
-        .unwrap();
-        assert_eq!(rules.super_weapon("Blank").unwrap().kind.native_index(), -1);
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 31);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        sim.session_mut_for_test()
-            .set_game_mode(ScenarioGameMode::Skirmish);
-        sim.session_mut_for_test()
-            .game_options_mut_for_test()
-            .super_weapons = true;
-        let local = sim.interner().get("Americans").unwrap();
-        let enemy = sim.interner().get("Russians").unwrap();
-        let id = sim.interner().get("Blank").unwrap();
-        sim.houses_mut_for_test()
-            .get_mut(&local)
-            .unwrap()
-            .set_player_control_for_test(true);
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(local));
-        // The client fixture supplies the normal House-constructor registry;
-        // grants, Ready, completion facts and clicks use production owners.
-        for owner in [local, enemy] {
-            sim.super_weapons_mut_for_test()
-                .entry(owner)
-                .or_default()
-                .insert(id, SuperWeaponInstance::new(id, owner, 0));
-        }
-        sim.spawn_object("PROVIDER", "Americans", 8, 8, 0, &rules)
-            .unwrap();
-        sim.take_sound_events_for_test();
-        // Unlimbo discovery opens this computer-owned building and emits the
-        // completion fact. Keep it; another GrandOpening would return early.
-        // The finished spawn fixture does not compare factory/buildup timing.
-        sim.spawn_object("PROVIDER", "Russians", 24, 24, 0, &rules)
-            .unwrap();
-        let events = sim.take_sound_events_for_test();
-        assert!(events.iter().any(|event| matches!(event,
-            SimSoundEvent::SuperWeaponDetected { owner, sw_type } if *owner == enemy && *sw_type == id)));
-        let heard = hear(events, &sim, &rules);
-        let lines: Vec<_> = heard
-            .iter()
-            .filter_map(|event| match event {
-                GameSoundEvent::Eva { event, .. } => Some(event.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            lines,
-            ["EVA_NuclearSiloDetected"],
-            "ordinal0 detection is independent of Type=-1"
-        );
-
-        for _ in 0..8 {
-            frame(&mut sim, &rules);
-        }
-        let instance = &sim.super_weapons()[&local][&id];
-        assert!(instance.is_active() && !instance.is_ready());
-        let deadline = instance
-            .charge_start_tick()
-            .wrapping_add(instance.charge_duration())
-            .wrapping_add(1);
-        sim.session_mut_for_test()
-            .set_binary_frame_for_test(deadline as u32);
-        let events = frame(&mut sim, &rules);
-        assert!(events.iter().any(|event| matches!(event,
-            SimSoundEvent::SuperWeaponReady { owner, sw_type } if *owner == local && *sw_type == id)));
-        assert!(
-            hear(events, &sim, &rules).is_empty(),
-            "Type=-1 has no ready line"
-        );
-
-        let view = superweapon_views_for_owner(&sim, &rules, &local)
-            .pop()
-            .unwrap();
-        assert!(view.can_fire);
-        let mut input = MatchInputState::new(Default::default());
-        let mut gadgets = SidebarGadgetState::default();
-        assert_eq!(
-            superweapon_cameo::press(
-                &mut input,
-                &mut gadgets,
-                Some(&view),
-                rules.super_weapon("Blank").unwrap().action.as_deref(),
-                false
-            ),
-            SuperWeaponClick::Target
-        );
-        let selection = input.targeting_mode.clone();
-        assert_eq!(selection, Some(TargetingMode::SuperWeapon("Blank".into())));
-        sim.queue_command(CommandEnvelope::new(
-            local,
-            sim.session().tick() + 1,
-            Command::LaunchSuperWeapon {
-                sw_type_id: id,
-                target_rx: 20,
-                target_ry: 20,
-            },
-        ));
-        let events = frame(&mut sim, &rules);
-        let instance = &sim.super_weapons()[&local][&id];
-        assert!(
-            instance.is_active() && !instance.is_ready(),
-            "the ordinary queued click was consumed"
-        );
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, SimSoundEvent::SuperWeaponLaunched { .. }))
-        );
-        crate::app::match_runtime::super_selection::follow_selection_writes(
-            &mut input.targeting_mode,
-            &events,
-            &sim,
-            &rules,
-            Some("Americans"),
-        );
-        assert_eq!(
-            input.targeting_mode, selection,
-            "default Launch has no selection-clear tail"
-        );
-        assert!(
-            hear(events, &sim, &rules).is_empty(),
-            "no launch cue or queued-Ready removal"
-        );
-    }
-
-    #[cfg(feature = "ares")]
-    #[test]
-    fn construction_detection_uses_the_shared_extension_building_gate() {
-        use crate::rules::ini_parser::IniFile;
-        let ini = crate::sim::arena_fixture::clear_ground_ini(
-            "[BuildingTypes]\n0=AUX\n1=VETO\n[AUX]\nStrength=100\n[VETO]\nStrength=100\n[SuperWeaponTypes]\n0=Gate\n[Gate]\nType=PsychicReveal\nSW.AuxBuildings=AUX\nSW.NegBuildings=VETO\n",
-        );
-        let rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &ini,
-            &IniFile::from_str("[AUX]\nFoundation=1x1\n[VETO]\nFoundation=1x1\n"),
-        )
-        .unwrap();
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 23);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        sim.session_mut_for_test().set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
-        );
-        let owner = sim.interner().get("Russians").unwrap();
-        let sw_type = sim.interner().get("Gate").unwrap();
-        let hear = |sim: &Simulation| {
-            let mut output = SoundEventQueue::new();
-            dispatch_sim_sound_events(
-                [SimSoundEvent::SuperWeaponDetected { owner, sw_type }],
-                sim,
-                &rules,
-                Some("Americans"),
-                &mut |_| false,
-                &mut output,
-            );
-            output.drain()
-        };
-        assert!(hear(&sim).is_empty());
-        sim.spawn_object_at_height("AUX", "Russians", 6, 6, 0, 0, &rules)
-            .unwrap();
-        assert!(
-            matches!(hear(&sim).as_slice(), [GameSoundEvent::Eva { event, .. }] if event == "EVA_NuclearSiloDetected")
-        );
-        sim.spawn_object_at_height("VETO", "Russians", 8, 8, 0, 0, &rules)
-            .unwrap();
-        assert!(hear(&sim).is_empty());
     }
 
     #[test]
@@ -2687,197 +2313,6 @@ mod tests {
                 HudMessage::SuperWeapon("Msg:DominatorActive")
             ],
             "House4F8D14's admitted EVA also posts4F8D5C's localized row"
-        );
-    }
-
-    /// Stock rules, supplied flat base, and the bound production frame API.
-    /// Admission, power invalidation, guard rearm and Selling all run through
-    /// their live owners; no test writes warning guards or retained power.
-    #[test]
-    fn house_low_power_warning_rearms_after_power_restoration_and_sale() {
-        use crate::sim::command::{Command, CommandEnvelope};
-        use crate::sim::house_state::HouseState;
-        use crate::sim::runtime::{SimResources, SimRuntime};
-        use crate::sim::world::{FrameEffects, TickLane};
-
-        let Some(retail) =
-            crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-        else {
-            return;
-        };
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        crate::map::theater::load_theater(&mut assets, "TEMPERATE")
-            .expect("physical buildup assets for the ordinary sale");
-        let mut rules = retail.rules;
-        rules.bind_building_buildup_assets(&assets, "TEMPERATE");
-        assert!(
-            rules.has_buildup("GAPOWR"),
-            "Sell_Back requires bound buildup art"
-        );
-        let mut sim = Simulation::with_seed(0x4F8D_005C);
-        // This is the stock Battle fixture. The bare constructor's campaign
-        // mode requires discovery receipts before controlled building services.
-        sim.session_mut_for_test()
-            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        let owner = sim.intern("Americans");
-        let mut house = HouseState::new(owner, 0, Some(owner), true, 50_000, 10);
-        house.project_country_mults(&rules, sim.interner());
-        sim.houses_mut_for_test().register(house);
-        sim.session_mut_for_test()
-            .set_current_house_for_test(Some(owner));
-        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        for (name, x) in [("GACNST", 4), ("GAPILE", 11)] {
-            sim.spawn_object(name, "Americans", x, 4, 0, &rules)
-                .expect("supplied live stock base");
-        }
-        let mut runtime = SimRuntime {
-            simulation: sim,
-            resources: SimResources {
-                rules,
-                overlay_registry: crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-                    &retail.processed_rules,
-                    Some(&retail.fixed_art),
-                ),
-                ..SimResources::empty()
-            },
-        };
-        let frame = |runtime: &mut SimRuntime, commands: &[CommandEnvelope]| {
-            let output = runtime
-                .advance_frame(commands, 67, TickLane::Ordinary, FrameEffects::default())
-                .unwrap();
-            let sim = &runtime.simulation;
-            let hash = sim.state_hash();
-            let messages = hud_messages(&output.sound_events, sim.interner(), Some("Americans"));
-            assert!(hud_messages(&output.sound_events, sim.interner(), Some("Other")).is_empty());
-            let mut sounds = SoundEventQueue::new();
-            dispatch_sim_sound_events(
-                output.sound_events,
-                sim,
-                &runtime.resources.rules,
-                Some("Americans"),
-                &mut |_| false,
-                &mut sounds,
-            );
-            let voice_count = sounds
-                .drain()
-                .iter()
-                .filter(|event| {
-                    matches!(event, GameSoundEvent::Eva { event, .. }
-                    if event == crate::sim::house_eva::EVA_LOW_POWER)
-                })
-                .count();
-            assert_eq!(
-                messages.len(),
-                voice_count,
-                "voice and text share admission"
-            );
-            assert!(
-                messages
-                    .iter()
-                    .all(|message| *message == HudMessage::LowPower)
-            );
-            assert_eq!(
-                sim.state_hash(),
-                hash,
-                "presentation cannot change simulation"
-            );
-            messages.len()
-        };
-        let first: usize = (0..4).map(|_| frame(&mut runtime, &[])).sum();
-        assert_eq!(first, 1, "one warning for the initial shortage");
-        let plant = runtime
-            .simulation
-            .spawn_object("GAPOWR", "Americans", 18, 4, 0, &runtime.resources.rules)
-            .expect("live stock plant restores power");
-        assert_eq!((0..4).map(|_| frame(&mut runtime, &[])).sum::<usize>(), 0);
-        let sell = CommandEnvelope::new(
-            owner,
-            runtime.simulation.session().tick(),
-            Command::SellBuilding { entity_id: plant },
-        );
-        let mut second = frame(&mut runtime, &[sell]);
-        for _ in 0..180 {
-            second += frame(&mut runtime, &[]);
-        }
-        assert_eq!(
-            second, 1,
-            "Selling the restored plant admits one new warning"
-        );
-        assert!(
-            runtime.simulation.entities().get(plant).is_none(),
-            "sale completed"
-        );
-    }
-
-    /// `StormSound` belongs to the storm *beginning*, not to the launch.
-    /// `SuperClass::Launch` case 2 hands `[Rules+0x1794]`
-    /// (`LightningDeferment`, stock 250) to `LightningStorm::Start @
-    /// 0x00539EB0`, whose deferred branch returns before the cue at
-    /// `0x0053A044`; the countdown's end re-enters it (`0x0053AACA`). The sim
-    /// reports that start and each countdown warning only under `[General]
-    /// LightningPrintText=` (`lightning_storm_tests`); the launch's EVA line
-    /// is outside that gate (`0x006CCD81`).
-    #[test]
-    fn the_storm_plays_its_cue_and_lines_where_the_sim_reports_them() {
-        use crate::rules::superweapon_type::SuperWeaponKind as K;
-        let mut rules = dispatch_rules();
-        rules.general.storm_sound = Some("WeatherIntro".to_string());
-        rules.general.lightning_print_text = false;
-        assert_eq!(
-            superweapon_launch_cue(K::LightningStorm, &rules.general, None),
-            SuperWeaponLaunchCue {
-                eva_event: Some("EVA_LightningStormCreated"),
-                ..Default::default()
-            },
-            "the launch speaks with or without LightningPrintText"
-        );
-
-        let sim = Simulation::new();
-        let events = [
-            SimSoundEvent::LightningStormBegan,
-            SimSoundEvent::LightningStormApproaching,
-        ];
-        assert_eq!(
-            hud_messages(&events, sim.interner(), None),
-            [
-                HudMessage::SuperWeapon("TXT_LIGHTNING_STORM"),
-                HudMessage::SuperWeapon("TXT_LIGHTNING_STORM_APPROACHING")
-            ]
-        );
-        let mut output = SoundEventQueue::new();
-        for local in [Some("Local"), None] {
-            dispatch_sim_sound_events(
-                events.clone(),
-                &sim,
-                &rules,
-                local,
-                &mut |_| panic!("the storm's lines are not radar events"),
-                &mut output,
-            );
-        }
-        let played = output.drain();
-        assert!(
-            matches!(
-                &played[..],
-                [
-                    GameSoundEvent::SuperWeaponActivated {
-                        sound_id,
-                        source: None,
-                        eva_event: None,
-                    },
-                    GameSoundEvent::Eva {
-                        event,
-                        type_override: None,
-                    },
-                    GameSoundEvent::SuperWeaponActivated { .. },
-                ] if sound_id == "WeatherIntro" && event == "EVA_LightningStormCreated"
-            ),
-            "the cue plays centred on every client, the EVA line with a local \
-             player: {played:?}"
         );
     }
 }

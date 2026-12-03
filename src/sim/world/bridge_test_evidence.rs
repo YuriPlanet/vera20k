@@ -1,20 +1,38 @@
 //! Terrain/navigation evidence and snapshot restoration shared by physical bridge witnesses.
 use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
 use crate::rules::terrain_rules::LandType;
+use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
+use crate::sim::movement::path_batch::batch_path_searches;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::world::Simulation;
+use crate::sim::world::command_schedule::queue_commands;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
+use crate::sim::world::techno_ai::batch_target_scans;
 use serde_json::{Value, json};
 
 pub(super) fn navigation_snapshot(
-    sim: &Simulation,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    tick: u64,
     name: &str,
     points: impl IntoIterator<Item = (u16, u16)>,
 ) -> Value {
-    let zones = sim.zone_grid.as_ref().unwrap();
+    let zones = zone_grid.unwrap();
     let mut copied = zones.clone();
     let base = copied.base_topology_mut_for_test();
-    let terrain = sim.resolved_terrain.as_ref().unwrap();
-    let bridges = sim.bridge_state.as_ref().unwrap();
+    let terrain = resolved_terrain.unwrap();
+    let bridges = bridge_state.unwrap();
     let hierarchy = zones
         .hierarchy_for(crate::rules::locomotor_type::MovementZone::Normal)
         .unwrap();
@@ -25,8 +43,8 @@ pub(super) fn navigation_snapshot(
             let records: Vec<_> =
                 (0..graph.record_slot_count())
                     .map(|index| {
-                        graph.record(index as u16).map_or(Value::Null, |record| {
-                let edges: Vec<_> = graph.edges(index as u16).iter()
+                        graph.record(index as crate::sim::pathfinding::zone_map::ZoneId).map_or(Value::Null, |record| {
+                let edges: Vec<_> = graph.edges(index as crate::sim::pathfinding::zone_map::ZoneId).iter()
                     .map(|edge| [u32::from(edge.neighbor), u32::from(edge.flag)]).collect();
                 json!({"parent":record.parent,"zone_type":record.zone_type,"edges":edges})
             })
@@ -65,14 +83,14 @@ pub(super) fn navigation_snapshot(
             "zone_type": c.zone_type, "land": c.land_type,
             "tile": c.final_tile_index, "subtile": c.final_sub_tile,
             "bridge_flags": c.bridge_facts.raw_flags,
-            "overlay": sim.overlay_grid.as_ref().unwrap().cell(x, y).overlay_id,
+            "overlay": overlays.unwrap().cell(x, y).overlay_id,
             "cached_class": base.movement_classes()[index], "cached_height": base.levels()[index],
-            "base_id": cluster, "raw_row7": base.raw_zone_ids_by_row()[7].get(usize::from(cluster)),
+            "base_id": cluster, "raw_row7": base.raw_zone_ids_by_row()[7].get(cluster as usize),
         }))
     }).collect();
     json!({
         "name": name,
-        "origin": {"boundary":name,"tick":sim.session.tick(),"binary_frame":sim.session.binary_frame()},
+        "origin": {"boundary":name,"tick":tick,"binary_frame":binary_frame},
         "width": zones.width(), "height": zones.height(),
         "native_size": base.native_bridge_source_size(),
         "classes": base.movement_classes(), "levels": base.levels(), "records": records,
@@ -107,24 +125,55 @@ pub(super) fn restored_retail(
     )
     .unwrap()
     .sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(live));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.map.resolved_terrain,
+        &mut restored.map.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(live),
+    );
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    restored.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.substrate.base_reservations,
+        restored.map.resolved_terrain.as_ref(),
+        &restored.map.shared_cell_dummy,
+        &mut restored.trigger_runtime,
+    );
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.map.resolved_terrain,
+        &restored.map.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         pristine.clone(),
-        live.terrain_speed_config.clone(),
+        *live.terrain_speed_config,
         &resources.rules,
     );
     restored
         .restore_map_authority_after_snapshot_load(
             &resources.rules,
-            &resources.overlay_registry,
+            resources.rules.overlay_registry(),
             None,
         )
         .unwrap();
-    restored.resolve_type_handles(&resources.rules);
-    restored.rebuild_lighting_sources_after_load(&resources.rules);
+    resolve_type_handles(
+        &mut restored.interner,
+        &mut restored.rule_handles,
+        &resources.rules,
+    );
+    rebuild_lighting_sources_after_load(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &mut restored.lighting_sources,
+        &resources.rules,
+    );
     restored
 }
 
@@ -153,6 +202,9 @@ pub fn visit_starting_mtnk_concrete_attack(
     ),
 ) {
     use crate::sim::world::{FrameEffects, TickLane};
+    if !crate::test_fixture::RECORDED_STOCK_START_IDS {
+        return;
+    }
     let profile =
         crate::test_fixture::json("tools/map_observation.low-concrete-bridge.example.json");
     let native =
@@ -183,14 +235,15 @@ pub fn visit_starting_mtnk_concrete_attack(
         launch,
     )
     .unwrap();
-    scene.runtime.simulation.batch_path_searches();
+    batch_path_searches(&mut scene.runtime.simulation.path_batch);
+    batch_target_scans(&mut scene.runtime.simulation.scan_batch);
     // Periodic frame hashes feed replay and sync checks, which nothing here
     // reads; an interval no tick reaches skips them (11-12% of each frame in
     // this unoptimized test build).
-    scene
-        .runtime
-        .simulation
-        .hash_state_every(std::num::NonZeroU64::MAX);
+    hash_state_every(
+        &mut scene.runtime.simulation.state_hash_interval,
+        std::num::NonZeroU64::MAX,
+    );
     let owner = scene.sim().session.current_house().unwrap();
     let orders: Vec<_> = profile["commands"]
         .as_array()
@@ -233,6 +286,7 @@ pub fn visit_starting_mtnk_concrete_attack(
     let center = |scene: &HeadlessScenario| {
         scene
             .sim()
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -246,7 +300,11 @@ pub fn visit_starting_mtnk_concrete_attack(
     let mut guarding = false;
     let mut shots = 0;
     let mut dispatched = 0;
-    for step in 1..=profile["ticks"].as_u64().unwrap() {
+    // Each AP hit damages the bridge only when the Scenario draw falls under
+    // its 65 damage out of BridgeStrength=1500, and every House's play draws
+    // the same stream, so the second success comes at no fixed shot. Four
+    // profiles' frames bound a run that never collapses the bridge.
+    for step in 1..=4 * profile["ticks"].as_u64().unwrap() {
         let due: Vec<_> = orders
             .iter()
             .filter(|order| order.execute_tick == step - 1)
@@ -266,7 +324,7 @@ pub fn visit_starting_mtnk_concrete_attack(
         dispatched += due.len();
         let output = scene
             .runtime
-            .advance_frame(&due, 22, TickLane::Ordinary, FrameEffects::default())
+            .advance_frame(&due, 22, TickLane::Ordinary, &mut FrameEffects::default())
             .unwrap();
         assert!(output.tick.frame_committed);
         let fired = output
@@ -289,7 +347,7 @@ pub fn visit_starting_mtnk_concrete_attack(
             );
             assert_eq!(next, Some(stages[phase]));
             for (x, data) in [(86, 0), (87, 1), (88, 2)] {
-                let live = scene.sim().overlay_grid.as_ref().unwrap().cell(x, 54);
+                let live = scene.sim().map.overlay_grid.as_ref().unwrap().cell(x, 54);
                 assert_eq!(
                     (live.overlay_id, live.overlay_data),
                     (Some(stages[phase]), data)
@@ -350,7 +408,7 @@ pub fn visit_starting_mtnk_concrete_attack(
         visit(label, &mut scene, Some(&output));
     }
     panic!(
-        "normal starting MTNK must reach damage, collapse and settled Guard within the profile bound"
+        "normal starting MTNK must reach damage, collapse and settled Guard within four profiles' frames"
     );
 }
 
@@ -358,6 +416,30 @@ pub(super) fn load_anytown_concrete() -> HeadlessScenario {
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
     let map = std::env::var("VERA20K_ANYTOWN_MAP").unwrap_or_else(|_| "XMP03T4.MAP".to_owned());
     crate::headless_scenario::load(&retail, &map, 0).unwrap()
+}
+
+pub(super) fn load_anytown_concrete_from_path(path: &std::path::Path) -> HeadlessScenario {
+    let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+    let map = path.to_string_lossy();
+    crate::headless_scenario::load(&retail, &map, 0).unwrap()
+}
+
+pub(super) fn retail_anytown_map_bytes() -> Vec<u8> {
+    use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+
+    let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+    let assets = AssetManager::new(&retail, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+    let loaded =
+        crate::map::source::load_map_by_name_or_path_with_assets(&retail, "XMP03T4.MAP", &assets)
+            .unwrap();
+    let (length, digest) = loaded
+        .source
+        .physical_identity()
+        .expect("retail Anytown has physical map bytes");
+    crate::map::source::prepare_transfer_map_source(&loaded.source, &assets)
+        .unwrap()
+        .read(digest, length)
+        .unwrap()
 }
 
 pub(super) fn load_shrapnel() -> HeadlessScenario {
@@ -390,12 +472,10 @@ fn damage_bridge(
         impact_z_leptons: z,
         is_ion_cannon: false,
     };
-    super::bridge_orchestrator::apply_bridge_damage_events_with_overlay_registry(
+    super::bridge_orchestrator::apply_bridge_damage_events(
         &mut runtime.simulation,
         &runtime.resources.rules,
         &[event],
-        Some(&runtime.resources.overlay_registry),
-        crate::sim::world::FrameEffects::default(),
     )
 }
 
@@ -453,6 +533,7 @@ pub fn visit_retail_high_bridge_stages(
     let facts = |scene: &HeadlessScenario, point: (u16, u16)| {
         scene
             .sim()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -463,6 +544,7 @@ pub fn visit_retail_high_bridge_stages(
     let live = |scene: &HeadlessScenario, point: (u16, u16)| {
         *scene
             .sim()
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -681,7 +763,7 @@ fn repair_ordinary_bridge(
             start.1,
             0,
             &runtime.resources.rules,
-            &runtime.resources.overlay_registry,
+            runtime.resources.rules.overlay_registry(),
         )
         .expect("ordinary Engineer bank placement");
     let orders = producer(&runtime.simulation, &runtime.resources.rules, engineer, hut);
@@ -689,18 +771,29 @@ fn repair_ordinary_bridge(
         !orders.is_empty(),
         "collapsed bridge input must produce a repair order"
     );
-    runtime.simulation.queue_commands(orders);
+    queue_commands(
+        &runtime.simulation.session,
+        &mut runtime.simulation.pending_commands,
+        &runtime.simulation.local_commands,
+        &runtime.simulation.dispatch_reserved_slots,
+        &mut runtime.simulation.frame_command_admissions,
+        *runtime.simulation.replaying_recorded_commands,
+        orders,
+    );
     let mut consumed = false;
     let mut published = false;
     for _ in 0..1200 {
-        let due = scene.runtime.simulation.take_due_commands();
+        let due = take_due_commands(
+            &scene.runtime.simulation.session,
+            &mut scene.runtime.simulation.pending_commands,
+        );
         let output = scene
             .runtime
             .advance_frame(
                 &due,
                 SIM_TICK_MS,
                 crate::sim::world::TickLane::Ordinary,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         published |= output.tick.bridge_state_changed;
@@ -738,6 +831,7 @@ fn assert_repaired_ground_row(
     for x in width {
         let c = scene
             .sim()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -746,6 +840,7 @@ fn assert_repaired_ground_row(
         assert!(
             scene
                 .sim()
+                .map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -772,7 +867,16 @@ pub(super) fn assert_navigation_fields_equal(actual: &Value, expected: &Value, p
 }
 
 pub(super) fn rebuilt_graphs(sim: &Simulation) -> Value {
-    crate::sim::world::bridge_test_evidence::navigation_snapshot(sim, "restored", [])["graphs"]
+    crate::sim::world::bridge_test_evidence::navigation_snapshot(
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        sim.session.tick(),
+        "restored",
+        [],
+    )["graphs"]
         .take()
 }
 
@@ -780,8 +884,16 @@ pub(super) fn navigation_authority(
     sim: &Simulation,
     points: impl IntoIterator<Item = (u16, u16)>,
 ) -> Value {
-    let mut result =
-        crate::sim::world::bridge_test_evidence::navigation_snapshot(sim, "saved", points);
+    let mut result = crate::sim::world::bridge_test_evidence::navigation_snapshot(
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        sim.session.tick(),
+        "saved",
+        points,
+    );
     // Map resize reconstructs the shared dummy; it isn't saved cell authority.
     result.as_object_mut().unwrap().remove("dummy");
     result.as_object_mut().unwrap().remove("origin");

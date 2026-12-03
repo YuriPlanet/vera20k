@@ -4,7 +4,8 @@
 //! Building transition is compared through `change_owner_with_rules`; the
 //! separate retail world tests exercise the Rust Engineer command and Walk.
 //! Tail rows start with supplied current ownership and mission state and call
-//! only `sell_after_owner_change`. No Selling frame or host refund is advanced.
+//! only `sell_after_owner_change`. Selling rows execute two building visits,
+//! through the upgrade refund and the following host-sale stage-zero tail.
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
@@ -14,8 +15,12 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::power_system::PowerState;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::clone_scenario_rng;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -77,6 +82,12 @@ fn scene(row: &Value) -> (Simulation, RuleSet, InternedId) {
             "[{kind}]\nStrength={}\nCost={cost}\n",
             signed(&native_type["strength"])
         ));
+        if input["turret_types"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name.as_str() == Some(kind)))
+        {
+            text.push_str("Turret=yes\n");
+        }
     }
     let mut rules = RuleSet::from_ini(&IniFile::from_str(&text)).unwrap();
     let object = rules.object(host).unwrap();
@@ -90,14 +101,19 @@ fn scene(row: &Value) -> (Simulation, RuleSet, InternedId) {
             assert_eq!(upgrade["super_weapon"], -1);
             assert!(object.super_weapon.is_none());
             assert_eq!(upgrade["turret"], false);
-            assert!(!object.has_turret);
+            assert_eq!(
+                object.has_turret,
+                input["turret_types"]
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(|kind| kind == &upgrade["name"]))
+            );
         }
     }
     if boolean(&before["buildup"]) {
         rules.set_buildup_control_for_test(host, [0, 4, 1]);
     }
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(ScenarioGameMode::from_game_mode(signed(
@@ -155,6 +171,7 @@ fn scene(row: &Value) -> (Simulation, RuleSet, InternedId) {
     );
     if boolean(&before["c4"]) {
         building
+            .building
             .pending_c4_detonation
             .set_for_test(Some(PendingC4Detonation::new(
                 crate::sim::timer::CdTimer::started(now as i32, 100),
@@ -183,7 +200,7 @@ fn state(sim: &Simulation, rules: &RuleSet, new_owner: InternedId) -> Value {
         "queued": building.mission.queued().raw(),
         "status": building.mission.handler_state(),
         "buildup": rules.has_buildup(sim.interner.resolve(building.type_ref())),
-        "c4": building.pending_c4_detonation.pending().is_some(),
+        "c4": building.building.pending_c4_detonation.pending().is_some(),
         "upgrade_count": building.building_upgrades().count(),
         "upgrade_slots": building.building_upgrades().types().map(|kind|
             kind.map(|kind| sim.interner.resolve(kind))),
@@ -203,12 +220,24 @@ fn compare(row: &Value, joined: bool) {
     );
     let initial = sim.entities().get(BUILDING).unwrap().initial_owner();
     let next_id = sim.next_stable_object_id();
-    let native_id = sim.native_identity_cursor();
+    let native_id = native_identity_cursor(sim.native_unique_ids.as_ref());
     let rng = sim.scenario_rng().logical_state();
     if joined {
-        sim.change_owner_with_rules(BUILDING, new_owner, &rules, None, FrameEffects::default());
+        sim.change_owner_with_rules(
+            BUILDING,
+            new_owner,
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        );
     } else {
-        sell_after_owner_change(&mut sim, &rules, BUILDING, None, FrameEffects::default());
+        sell_after_owner_change(
+            &mut sim,
+            &rules,
+            BUILDING,
+            None,
+            &mut FrameEffects::default(),
+        );
     }
     assert_eq!(
         state(&sim, &rules, new_owner),
@@ -232,7 +261,7 @@ fn compare(row: &Value, joined: bool) {
         "{label}: stable identity allocation"
     );
     assert_eq!(
-        sim.native_identity_cursor()
+        native_identity_cursor(sim.native_unique_ids.as_ref())
             .unwrap()
             .wrapping_sub(native_id.unwrap()),
         u32::try_from(delta).unwrap(),
@@ -250,10 +279,102 @@ fn captured_building_sale_matches_original_joined_owner_transitions() {
 }
 
 #[test]
+fn ai_capture_sale_uses_admitted_rules_on_the_owner_transition() {
+    let row = corpus()["joined_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["name"] == "ai_capture")
+        .unwrap();
+    let campaign = ScenarioGameMode::from_game_mode(0);
+    let skirmish = ScenarioGameMode::from_game_mode(5);
+    let campaign_rules = campaign.stock_rule_policy(None);
+    let campaign_with_sale = campaign_rules.with_uses_ai_economy(true);
+    for (mode, policy, player_control, expect_sale) in [
+        (campaign, campaign_rules, false, false),
+        (skirmish, skirmish.stock_rule_policy(None), true, true),
+        (campaign, campaign_with_sale, false, true),
+        (campaign, campaign_with_sale, true, false),
+    ] {
+        let (mut sim, rules, new_owner) = scene(row);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
+        sim.houses
+            .get_mut(&new_owner)
+            .unwrap()
+            .set_player_control_for_test(player_control);
+        sim.change_owner_with_rules(
+            BUILDING,
+            new_owner,
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        );
+        let building = sim.entities().get(BUILDING).unwrap();
+        assert_eq!(
+            building.mission.current().known() == Some(MissionType::Selling),
+            expect_sale,
+        );
+    }
+}
+
+#[test]
 fn captured_building_sale_matches_original_tail_gates_and_upgrade_refunds() {
     let rows = corpus()["tail_cases"].as_array().unwrap();
     assert!(!rows.is_empty());
     for row in rows {
         compare(row, false);
+    }
+}
+
+#[test]
+fn turret_upgrade_selling_matches_original_refund_constructor_and_rng_visits() {
+    use crate::sim::rng::SimRng;
+
+    for row in corpus()["selling_cases"].as_array().unwrap() {
+        let (mut sim, rules, owner) = scene(row);
+        let next_id = sim.next_stable_object_id();
+        let native_id = native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap();
+        let initial = &row["rng_before"];
+        *sim.scenario_rng = SimRng::from_native_state_hex_for_test(name(&initial["scenario"]));
+        *sim.main_rng = SimRng::from_native_state_hex_for_test(name(&initial["main"]));
+        *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(name(&initial["mapgen"]));
+        let mut constructors = 0;
+        for phase in row["phases"].as_array().unwrap() {
+            let draws = phase["draws"].as_array().unwrap();
+            let mut expected_rng = clone_scenario_rng(&sim.scenario_rng);
+            for draw in draws {
+                assert_eq!(draw["entry"], 0x65C780);
+                assert_eq!(draw["site"], 0x6F3254);
+                assert_eq!(
+                    u64::from(expected_rng.next_u32()),
+                    draw["result"].as_u64().unwrap()
+                );
+            }
+            constructors += draws.len() as u64;
+            sim.session
+                .set_binary_frame_for_test(phase["frame"].as_u64().unwrap() as u32);
+            sim.visit_building_down(BUILDING, &rules, None, &mut FrameEffects::default());
+            assert_eq!(state(&sim, &rules, owner), phase["state"]);
+            for (actual, stream) in [
+                (sim.scenario_rng().logical_state(), "scenario"),
+                (sim.main_rng.logical_state(), "main"),
+                (sim.mapgen_rng.logical_state(), "mapgen"),
+            ] {
+                assert_eq!(
+                    actual,
+                    SimRng::from_native_state_hex_for_test(name(&phase["rng"][stream]))
+                        .logical_state()
+                );
+            }
+            assert_eq!(sim.next_stable_object_id(), next_id + constructors);
+            assert_eq!(
+                native_identity_cursor(sim.native_unique_ids.as_ref()),
+                Some(native_id + constructors as u32)
+            );
+        }
+        assert_eq!(
+            constructors as i64,
+            row["object_id_counter_delta"].as_i64().unwrap()
+        );
     }
 }

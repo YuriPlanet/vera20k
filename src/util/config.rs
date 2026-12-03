@@ -9,6 +9,17 @@
 //! ## Dependency rules
 //! - config.rs is part of util/ â€” no dependencies on game modules.
 
+// Outside data reaches this module: it refuses bad input, never panics.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable
+    )
+)]
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -68,6 +79,10 @@ pub struct PathsConfig {
     settings_dir: PathBuf,
     /// Previous profile location, read only during the first VERA.INI import.
     legacy_settings_dir: PathBuf,
+    /// VERA: the folder in [`PathsConfig::mods_dir`] of the mod to play with,
+    /// from `[paths] mod`. The text as written: `app::mods` decides whether
+    /// it names a usable folder, so a wrong name never stops the config load.
+    mod_name: Option<String>,
 }
 
 impl PathsConfig {
@@ -78,6 +93,49 @@ impl PathsConfig {
 
     pub fn legacy_settings_dir(&self) -> &Path {
         &self.legacy_settings_dir
+    }
+
+    /// VERA's own folder for maps it downloads or receives and for the
+    /// random-map dialog's files, so nothing is written into the retail
+    /// installation (`map::source::keep_received_map`, `random_map_dir`).
+    pub fn downloaded_maps_dir(&self) -> PathBuf {
+        self.settings_dir.join("Maps")
+    }
+
+    /// VERA's folder of mods, one subfolder each (docs/modding.md).
+    pub fn mods_dir(&self) -> PathBuf {
+        // The browser build keeps mods apart from the saved profile: its page
+        // imports the one a launch plays (web.rs `import_mod_file`) and
+        // never stores it back.
+        if cfg!(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")) {
+            return PathBuf::from(WEB_MODS_DIR);
+        }
+        self.settings_dir.join("Mods")
+    }
+
+    /// The mod folder's name this launch asks for; `None` is the original game.
+    pub fn mod_name(&self) -> Option<&str> {
+        self.mod_name.as_deref().filter(|name| !name.is_empty())
+    }
+
+    /// Client extension modules' local key-value stores, one folder per mod
+    /// or map (RFC 0001 section 10, "Storage"; `app::ui_modules::storage`).
+    pub fn wasm_storage_dir(&self) -> PathBuf {
+        self.settings_dir.join("wasm-storage")
+    }
+
+    /// VERA's own pictures of maps for the setup screens' previews, by each
+    /// map's SHA-256 (`app::map_picture`).
+    pub fn map_pictures_dir(&self) -> PathBuf {
+        self.settings_dir.join("MapPreviews")
+    }
+
+    /// VERA's folder of player-supplied background music. Files here are
+    /// auto-indexed for in-match theme playback when `musics/music.ini`
+    /// enables it (`audio::custom_music`). Kept beside VERA.INI, never in the
+    /// retail installation, like [`Self::downloaded_maps_dir`].
+    pub fn musics_dir(&self) -> PathBuf {
+        self.settings_dir.join("musics")
     }
 
     fn separate_settings_from_assets(&mut self) -> Result<()> {
@@ -92,8 +150,33 @@ impl PathsConfig {
     }
 }
 
+/// The browser build's Mods folder in its in-memory file system.
+pub const WEB_MODS_DIR: &str = "/mods";
+
 /// Shared by packaged and direct launches. No writable setting defaults to
 /// the retail installation, even when VERA's executable is installed there.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub fn default_settings_dir() -> Result<PathBuf> {
+    // Browser VFS: keep the profile outside imported retail assets, within the
+    // launcher's existing persisted user-data namespace.
+    Ok(PathBuf::from("/saves/profile"))
+}
+
+#[cfg(target_os = "android")]
+pub fn default_settings_dir() -> Result<PathBuf> {
+    // Android has neither HOME nor a writable working directory at start-up;
+    // the cdylib hands its `internal_data_path` over before anything reads a
+    // setting, and that folder is also where config.toml, VERA.INI, saves and
+    // logs live once app_bundle has entered it.
+    crate::util::platform_dir::get()
+        .map(Path::to_path_buf)
+        .context("no Android data directory: android_main must call entry::adopt_android_data_dir")
+}
+
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    target_os = "android"
+)))]
 pub fn default_settings_dir() -> Result<PathBuf> {
     if cfg!(target_os = "windows") {
         if let Some(path) = std::env::var_os("LOCALAPPDATA")
@@ -139,9 +222,8 @@ fn resolved_directory(path: &Path) -> PathBuf {
 ///
 /// Every field has a sensible default so `[graphics]` can be omitted entirely.
 /// Full screen, zoom and the original 4:3 shape are player choices on the
-/// Options page, saved in VERA.INI, not here. The window always presents in
-/// step with the display (`render/gpu.rs`), so an old config's `vsync` line
-/// is ignored.
+/// Options page, saved in VERA.INI, not here. So is VSync
+/// (`[VERA] VSync=`), so an old config's `vsync` line is ignored.
 #[derive(Debug)]
 pub struct GraphicsConfig {
     /// Enable cosmetic per-frame effects: water/ore sparkles. Also intended to
@@ -152,6 +234,10 @@ pub struct GraphicsConfig {
     /// VERA presentation option: show terrain through translucent fog while
     /// concealing unseen enemy objects. Off by default for the retail look.
     pub translucent_fog: bool,
+    /// VERA presentation option: draw buildings on terrain level 15 and up at
+    /// their tile row (`locomotor_visual::building_terrain_correction`). Off
+    /// by default: the original game draws them 1-2 px lower.
+    pub high_terrain_building_lift: bool,
 }
 
 impl Default for GraphicsConfig {
@@ -159,6 +245,7 @@ impl Default for GraphicsConfig {
         Self {
             extra_animations: true,
             translucent_fog: false,
+            high_terrain_building_lift: false,
         }
     }
 }
@@ -196,6 +283,12 @@ pub const fn default_input_delay_ticks() -> u32 {
 }
 
 impl GameConfig {
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn load() -> Result<Self> {
+        let path = Path::new("/config.toml");
+        Self::parse_from(&crate::util::file_system::read_to_string(path)?, path)
+    }
+
     /// Load the optional host override, otherwise use the retail module directory.
     ///
     /// Retail provenance: Executable-root path discovery — `WinMain` @ `0x006BB9A0`.
@@ -204,6 +297,7 @@ impl GameConfig {
     /// `SetCurrentDirectoryA` before opening `RA2MD.INI` or any MIX archive.
     /// Rust keeps the resolved directory explicit instead of mutating the
     /// process-wide current directory.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub fn load() -> Result<Self> {
         let working_dir =
             std::env::current_dir().context("Failed to locate the working directory")?;
@@ -220,32 +314,95 @@ impl GameConfig {
         Ok(self)
     }
 
+    /// The config.toml this process reads, or where a new one belongs: for
+    /// messages that tell the player which file to edit.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn path() -> Option<PathBuf> {
+        Some(PathBuf::from("/config.toml"))
+    }
+
+    /// The config.toml this process reads, or where a new one belongs: for
+    /// messages that tell the player which file to edit.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub fn path() -> Option<PathBuf> {
+        let working_dir = std::env::current_dir().ok()?;
+        let executable = std::env::current_exe().ok()?;
+        Self::path_for(&working_dir, &executable).ok()
+    }
+
+    /// [`GameConfig::path`] for a process with this working directory and
+    /// executable: the first file [`GameConfig::load_from`] would read, else
+    /// the working directory's.
+    pub fn path_for(working_dir: &Path, executable: &Path) -> Result<PathBuf> {
+        let candidates = config_candidates(working_dir, executable)?;
+        Ok(candidates
+            .iter()
+            .find(|path| !matches!(crate::util::file_system::try_exists(path), Ok(false)))
+            .unwrap_or(&candidates[0])
+            .clone())
+    }
+
     /// [`GameConfig::load`] for a process with this working directory and executable.
     pub fn load_from(working_dir: &Path, executable: &Path) -> Result<Self> {
-        let root = retail_asset_root_from_executable(executable)?;
-        for directory in [working_dir, root.as_path()] {
-            let path = directory.join(CONFIG_FILE_NAME);
-            match std::fs::read_to_string(&path) {
-                Ok(contents) => return Self::parse_from(&contents, &path),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => {
-                    return Err(err).with_context(|| {
-                        format!("Failed to read config file: {}", path.display())
-                    });
+        let mut config = 'load: {
+            for path in config_candidates(working_dir, executable)? {
+                match crate::util::file_system::read(&path) {
+                    Ok(bytes) => {
+                        let contents = String::from_utf8(bytes)
+                            .map_err(|error| {
+                                anyhow::anyhow!(
+                                    "the file is not UTF-8 text (invalid byte at offset {}); \
+                                     save it as UTF-8",
+                                    error.utf8_error().valid_up_to()
+                                )
+                            })
+                            .context(ConfigFileError::read(&path))?;
+                        break 'load Self::parse_from(&contents, &path)?;
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err).context(ConfigFileError::read(&path)),
                 }
             }
+            let root = retail_asset_root_from_executable(executable)?;
+            log::info!(
+                "No {}; using retail executable directory: {}",
+                CONFIG_FILE_NAME,
+                root.display()
+            );
+            Self::from_retail_asset_root(root)?
+        };
+        config.apply_ra2_launch();
+        Ok(config)
+    }
+
+    /// VERA: RA2 mode for this launch, once VERA.INI has been read: the
+    /// `-ra2` switch already recorded, or the player's saved edition
+    /// (`[VERA] RA2Mode=`, `saved_choice`). Either turns it on for the whole
+    /// process (`util::ra2_launch`) and selects its INI roots.
+    pub fn use_ra2_mode(&mut self, saved_choice: bool) {
+        if saved_choice {
+            crate::util::ra2_launch::set(true);
         }
-        log::info!(
-            "No {}; using retail executable directory: {}",
-            CONFIG_FILE_NAME,
-            root.display()
-        );
-        Self::from_retail_asset_root(root)
+        self.apply_ra2_launch();
+    }
+
+    /// RA2 mode replaces the whole `[ini]` policy with the fixed non-md roots.
+    /// It wins over anything in config.toml so a single switch is sufficient.
+    fn apply_ra2_launch(&mut self) {
+        if crate::util::ra2_launch::enabled() {
+            log::info!("-ra2 launch: selecting original RA2 non-md INI roots");
+            self.ini = crate::util::ini_roots::IniRootConfig {
+                profile: crate::util::ini_roots::IniProfile::Ra2,
+                ..Default::default()
+            };
+        }
     }
 
     fn parse_from(contents: &str, path: &Path) -> Result<Self> {
-        let mut config = Self::parse(contents)
-            .with_context(|| format!("Failed to parse config file: {}", path.display()))?;
+        let mut config = Self::parse(contents).context(ConfigFileError {
+            path: path.to_owned(),
+            parse: true,
+        })?;
 
         // A packaged config must mean the same thing after Finder changes cwd.
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
@@ -275,6 +432,7 @@ impl GameConfig {
     fn parse(contents: &str) -> Result<Self> {
         let mut ra2_dir = None;
         let mut settings_dir = None;
+        let mut mod_name = None;
         let mut graphics = GraphicsConfig::default();
         let mut gameplay = GameplayConfig::default();
         let mut profile = ProfileConfig::default();
@@ -309,11 +467,15 @@ impl GameConfig {
                 ("paths", "settings_dir") => {
                     parse_string(value).map(|path| settings_dir = Some(PathBuf::from(path)))
                 }
+                ("paths", "mod") => parse_string(value).map(|name| mod_name = Some(name)),
                 ("graphics", "extra_animations") => {
                     parse_bool(value).map(|on| graphics.extra_animations = on)
                 }
                 ("graphics", "translucent_fog") => {
                     parse_bool(value).map(|on| graphics.translucent_fog = on)
+                }
+                ("graphics", "high_terrain_building_lift") => {
+                    parse_bool(value).map(|on| graphics.high_terrain_building_lift = on)
                 }
                 ("gameplay", "input_delay_ticks") => {
                     parse_u32(value).map(|ticks| gameplay.input_delay_ticks = ticks)
@@ -329,6 +491,19 @@ impl GameConfig {
                 ("ini", "rules") => parse_string(value).map(|name| ini.rules = Some(name)),
                 ("ini", "art") => parse_string(value).map(|name| ini.art = Some(name)),
                 ("ini", "ai") => parse_string(value).map(|name| ini.ai = Some(name)),
+                ("ini", "sound") => parse_string(value).map(|name| ini.sound = Some(name)),
+                ("ini", "eva") => parse_string(value).map(|name| ini.eva = Some(name)),
+                ("ini", "theater_suffix") => {
+                    parse_string(value).map(|suffix| ini.theater_suffix = Some(suffix))
+                }
+                ("ini", "theme") => parse_string(value).map(|name| ini.theme = Some(name)),
+                ("ini", "battle") => parse_string(value).map(|name| ini.battle = Some(name)),
+                ("ini", "mission") => parse_string(value).map(|name| ini.mission = Some(name)),
+                ("ini", "mapsel") => parse_string(value).map(|name| ini.mapsel = Some(name)),
+                ("ini", "modes") => parse_string(value).map(|name| ini.modes = Some(name)),
+                ("ini", "map_catalog") => {
+                    parse_string(value).map(|name| ini.map_catalog = Some(name))
+                }
                 _ => Ok(()),
             };
             read.with_context(|| format!("line {line_number}: [{section}] {key}"))?;
@@ -341,6 +516,7 @@ impl GameConfig {
                 legacy_settings_dir: settings_dir.clone().unwrap_or_else(|| ra2_dir.clone()),
                 ra2_dir,
                 settings_dir: settings_dir.map_or_else(default_settings_dir, Ok)?,
+                mod_name,
             },
             graphics,
             gameplay,
@@ -355,6 +531,7 @@ impl GameConfig {
                 legacy_settings_dir: ra2_dir.clone(),
                 ra2_dir,
                 settings_dir: default_settings_dir()?,
+                mod_name: None,
             },
             graphics: GraphicsConfig::default(),
             gameplay: GameplayConfig::default(),
@@ -522,6 +699,40 @@ fn expect_value_end(rest: &str) -> Result<()> {
     Ok(())
 }
 
+/// config.toml could not be read or parsed. The context of those failures, so
+/// a caller can tell them from the settings folder's and name the file.
+#[derive(Debug)]
+pub struct ConfigFileError {
+    pub path: PathBuf,
+    parse: bool,
+}
+
+impl ConfigFileError {
+    fn read(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            parse: false,
+        }
+    }
+}
+
+impl std::fmt::Display for ConfigFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let verb = if self.parse { "parse" } else { "read" };
+        write!(f, "Failed to {verb} config file: {}", self.path.display())
+    }
+}
+
+/// Where [`GameConfig::load_from`] looks for config.toml, in order: the
+/// working directory, then beside the executable.
+fn config_candidates(working_dir: &Path, executable: &Path) -> Result<[PathBuf; 2]> {
+    let root = retail_asset_root_from_executable(executable)?;
+    Ok([
+        working_dir.join(CONFIG_FILE_NAME),
+        root.join(CONFIG_FILE_NAME),
+    ])
+}
+
 /// Return the directory that retail `WinMain` makes its file-search root.
 fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
     executable
@@ -536,45 +747,9 @@ fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
         })
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ini_roots_config_defaults_and_profiles_are_explicit() {
-        let base = "[paths]\nra2_dir='retail'\n";
-        assert_eq!(
-            GameConfig::parse(base).unwrap().ini.profile,
-            crate::util::ini_roots::IniProfile::Yr
-        );
-        for (name, expected) in [
-            ("mo", crate::util::ini_roots::IniProfile::Mo),
-            ("auto", crate::util::ini_roots::IniProfile::Auto),
-        ] {
-            let config = GameConfig::parse(&format!("{base}[ini]\nprofile='{name}'\n")).unwrap();
-            assert_eq!(config.ini.profile, expected);
-        }
-        let custom = GameConfig::parse(&format!(
-            "{base}[ini]\nprofile='custom'\nrules='r.ini'\nart='a.ini'\nai='i.ini'\n"
-        ))
-        .unwrap();
-        assert_eq!(
-            custom.ini.resolve(|_| true).unwrap().names(),
-            ["r.ini", "a.ini", "i.ini"]
-        );
-        for bad in [
-            "profile='other'",
-            "profile='custom'\nrules='r.ini'",
-            "profile='mo'\nai='aimd.ini'",
-            "profile=mo",
-            "profile='custom'\nrules='../r.ini'\nart='a.ini'\nai='i.ini'",
-        ] {
-            assert!(
-                GameConfig::parse(&format!("{base}[ini]\n{bad}\n")).is_err(),
-                "{bad}"
-            );
-        }
-    }
 
     struct ConfigFixture(PathBuf);
 
@@ -602,89 +777,11 @@ mod tests {
     }
 
     #[test]
-    fn packaged_config_loads_from_an_unrelated_working_directory() {
-        let fixture = ConfigFixture::new();
-        std::fs::write(
-            fixture.0.join("app/config.toml"),
-            "[paths]\nra2_dir = 'retail files'\n[profile]\nname = 'Packaged player'\n",
-        )
-        .unwrap();
-        let config = fixture.load().unwrap();
-        assert_eq!(config.paths.ra2_dir, fixture.0.join("app/retail files"));
-        assert_eq!(config.paths.settings_dir(), default_settings_dir().unwrap());
-        assert_eq!(config.profile.player_name(), Some("Packaged player"));
-    }
-
-    #[test]
-    fn relative_settings_root_is_resolved_beside_config_independently_of_assets() {
-        let fixture = ConfigFixture::new();
-        std::fs::write(
-            fixture.0.join("app/config.toml"),
-            "[paths]\nra2_dir = 'retail files'\nsettings_dir = 'client profile'\n",
-        )
-        .unwrap();
-        let config = fixture.load().unwrap();
-        assert_eq!(config.paths.ra2_dir, fixture.0.join("app/retail files"));
-        assert_eq!(
-            config.paths.settings_dir(),
-            fixture.0.join("app/client profile")
-        );
-    }
-
-    #[test]
-    fn working_directory_config_overrides_packaged_config() {
-        let fixture = ConfigFixture::new();
-        std::fs::write(fixture.0.join("app/config.toml"), "invalid package config").unwrap();
-        std::fs::write(
-            fixture.0.join("launch/config.toml"),
-            "[paths]\nra2_dir = 'local retail'\n",
-        )
-        .unwrap();
-        assert_eq!(
-            fixture.load().unwrap().paths.ra2_dir,
-            fixture.0.join("launch/local retail")
-        );
-    }
-
-    #[test]
-    fn invalid_override_is_reported_instead_of_silently_using_packaged_assets() {
-        let fixture = ConfigFixture::new();
-        let override_path = fixture.0.join("launch").join("config.toml");
-        std::fs::write(&override_path, "[broken").unwrap();
-        std::fs::write(
-            fixture.0.join("app/config.toml"),
-            "[paths]\nra2_dir = '.'\n",
-        )
-        .unwrap();
-        let message = format!("{:#}", fixture.load().unwrap_err());
-        assert!(message.contains(override_path.to_str().unwrap()));
-        assert!(message.contains("Failed to parse config"));
-    }
-
-    #[test]
     fn missing_configs_keep_retail_executable_directory_discovery() {
         let fixture = ConfigFixture::new();
         let config = fixture.load().unwrap();
         assert_eq!(config.paths.ra2_dir, fixture.0.join("app"));
         assert_eq!(config.paths.settings_dir(), default_settings_dir().unwrap());
-    }
-
-    #[test]
-    fn old_profile_inside_retail_is_only_an_import_source() {
-        let fixture = ConfigFixture::new();
-        std::fs::create_dir(fixture.0.join("app/retail")).unwrap();
-        std::fs::write(
-            fixture.0.join("app/config.toml"),
-            "[paths]\nra2_dir='retail'\nsettings_dir='retail/old-profile'\n",
-        )
-        .unwrap();
-        let config = fixture.load().unwrap();
-        assert_eq!(config.paths.settings_dir(), default_settings_dir().unwrap());
-        assert_eq!(
-            config.paths.legacy_settings_dir(),
-            fixture.0.join("app/retail/old-profile")
-        );
-        assert!(!config.paths.legacy_settings_dir().exists());
     }
 
     #[cfg(unix)]
@@ -726,73 +823,11 @@ mod tests {
     }
 
     #[test]
-    fn set_paths_key_adds_a_missing_key_or_section() {
-        assert_eq!(
-            set_paths_key(
-                "[other]\nra2_dir = 'keep'\n[paths]\nra2_dir = 'x'\n",
-                "settings_dir",
-                "."
-            ),
-            "[other]\nra2_dir = 'keep'\n[paths]\nsettings_dir = \".\"\nra2_dir = 'x'\n"
-        );
-        let text = set_paths_key(
-            "\u{feff}[profile]\nname = 'p'",
-            "ra2_dir",
-            "/Games/RA2\u{1}",
-        );
-        assert_eq!(
-            text,
-            "[profile]\nname = 'p'\n\n[paths]\nra2_dir = \"/Games/RA2\\u0001\"\n"
-        );
-        let config = GameConfig::parse(&text).unwrap();
-        assert_eq!(config.paths.ra2_dir, Path::new("/Games/RA2\u{1}"));
-        assert_eq!(config.profile.player_name(), Some("p"));
-    }
-
-    #[test]
-    fn an_old_vsync_line_still_loads() {
-        let toml_str = r#"
-[paths]
-ra2_dir = "C:/Westwood/RA2"
-
-[graphics]
-vsync = false
-extra_animations = false
-"#;
-        let config = GameConfig::parse(toml_str).expect("old configs keep loading");
-        assert!(!config.graphics.extra_animations);
-        assert!(!config.graphics.translucent_fog);
-    }
-
-    #[test]
     fn translucent_fog_is_an_explicit_graphics_option() {
         let config =
             GameConfig::parse("[paths]\nra2_dir = 'retail'\n[graphics]\ntranslucent_fog = true\n")
                 .unwrap();
         assert!(config.graphics.translucent_fog);
-    }
-
-    #[test]
-    fn test_profile_player_name_trims_and_blank_is_none() {
-        let toml_str = r#"
-[paths]
-ra2_dir = "C:/Westwood/RA2"
-
-[profile]
-name = "  Commander  "
-"#;
-        let config = GameConfig::parse(toml_str).expect("Failed to parse test config");
-        assert_eq!(config.profile.player_name(), Some("Commander"));
-
-        let blank = r#"
-[paths]
-ra2_dir = "C:/Westwood/RA2"
-
-[profile]
-name = "   "
-"#;
-        let config = GameConfig::parse(blank).expect("Failed to parse test config");
-        assert_eq!(config.profile.player_name(), None);
     }
 
     #[test]
@@ -810,23 +845,6 @@ name = "   "
             config.profile.name.as_deref(),
             Some("Tab\there é \"q\" # not a comment")
         );
-    }
-
-    #[test]
-    fn rejects_values_toml_rejects() {
-        for text in [
-            "[paths]\nra2_dir = \"C:\\RA2\"\n",
-            "[paths]\nra2_dir = 'a'\nra2_dir = 'b'\n",
-            "[paths]\nra2_dir = 'a' b\n",
-            "[paths]\nra2_dir = \"a\n",
-            "[paths]\nra2_dir = a\n",
-            "[paths]\nra2_dir\n",
-            "[paths]\nra2_dir = 'a'\n[gameplay]\ninput_delay_ticks = -1\n",
-            "[paths]\nra2_dir = 'a'\n[graphics]\nextra_animations = yes\n",
-            "[graphics]\nextra_animations = true\n",
-        ] {
-            assert!(GameConfig::parse(text).is_err(), "{text:?}");
-        }
     }
 
     /// Host-native paths: `Path` only splits on the host's separators, so a

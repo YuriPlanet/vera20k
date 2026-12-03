@@ -1,0 +1,594 @@
+//! What a death sets off: death weapons, postmortem callbacks, death and
+//! detonation anims, and debris.
+
+use super::*;
+
+#[test]
+fn gsi_04_07_damage_postmortem_exact_zero_callbacks_precede_restore() {
+    use crate::sim::world::LifecycleTestEvent;
+
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n\
+         [VehicleTypes]\n0=SOURCE\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n0=BARREL\n\
+         [Warheads]\n0=DelayWH\n\
+         [SOURCE]\nStrength=100\nArmor=heavy\nCost=100\n\
+         [BARREL]\nStrength=5\nArmor=concrete\nCost=700\nCanC4=yes\n\
+         EligibleForDelayKill=yes\n\
+         [DelayWH]\nCellSpread=1\nPercentAtMax=1\nCausesDelayKill=yes\n\
+         DelayKillFrames=5\nDelayKillAtMax=1\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let rules = RuleSet::from_ini(&ini).expect("PostMortem callback rules");
+    let mut sim = crate::sim::world::Simulation::new();
+    let source_id = sim
+        .spawn_object("SOURCE", "SourceHouse", 6, 5, 0, &rules)
+        .expect("source spawns");
+    let target_id = sim
+        .spawn_object("BARREL", "VictimHouse", 8, 5, 0, &rules)
+        .expect("eligible target spawns");
+    let source_owner = sim.substrate.entities.get(source_id).unwrap().owner();
+    let victim_owner = sim.substrate.entities.get(target_id).unwrap().owner();
+    register_computer_houses(&mut sim.houses, &[source_owner, victim_owner]);
+    let arm_source_target = |sim: &mut crate::sim::world::Simulation| {
+        let source = sim.substrate.entities.get_mut(source_id).unwrap();
+        set_mission(
+            source,
+            MissionType::Attack,
+            MissionId::from_known(MissionType::Guard),
+        );
+        source
+            .attack_target
+            .set_for_test(Some(TargetKind::Entity(target_id)));
+    };
+    arm_source_target(&mut sim);
+    sim.substrate
+        .entities
+        .get_mut(target_id)
+        .unwrap()
+        .seldom
+        .selection
+        .set_selected_for_test(true);
+    let delay_wh = sim.interner.intern("DelayWH");
+
+    let hit = |sim: &mut crate::sim::world::Simulation| {
+        sim.commit_noncombat_aoe_hits(
+            &rules,
+            None,
+            &[EntityDamageEvent::area(
+                target_id,
+                10,
+                0,
+                source_id,
+                Some(source_owner),
+                delay_wh,
+            )],
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+    };
+    hit(&mut sim);
+
+    let pending = sim
+        .substrate
+        .entities
+        .get(target_id)
+        .unwrap()
+        .building
+        .pending_c4_detonation
+        .pending()
+        .expect("PostMortem arms the shared timer after callbacks");
+    assert_eq!(pending.timer().start_frame(), 0);
+    assert_eq!(pending.timer().duration(), 5);
+    assert_eq!(pending.source_entity_id(), None);
+    let target = sim.substrate.entities.get(target_id).unwrap();
+    assert_eq!(target.health.current(), 1);
+    assert!(target.lifecycle.object_alive() && !target.lifecycle.in_limbo());
+    assert!(target.seldom.in_logic_vector.is_member() && target.lifecycle.cell_marked());
+    assert!(
+        !target.seldom.selection.is_selected(),
+        "ObjectClass::Detach_All(1) deselects before detach"
+    );
+    assert!(sim.substrate.occupancy.contains_entity(8, 5, target_id));
+    assert!(!sim.substrate.pending_delete.contains_object(&target_id));
+    assert_eq!(
+        target.seldom.kill_record.killer(),
+        None,
+        "the synchronous callback consumes attribution before HP1 restore"
+    );
+    let source = sim.substrate.entities.get(source_id).unwrap();
+    assert_eq!(source.mission.current().known(), Some(MissionType::Guard));
+    assert!(source.attack_target.target().is_none());
+    assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 1);
+    assert_eq!(sim.houses[&source_owner].stats().buildings_killed(), 1);
+    assert_eq!(sim.houses[&source_owner].economy().score(), 700);
+
+    let events = sim.lifecycle_test_events_for_test();
+    let kill_index = events
+        .iter()
+        .position(|event| {
+            *event
+                == (LifecycleTestEvent::RecordKillBookkeeping {
+                    stable_id: target_id,
+                })
+        })
+        .expect("kill callback was traced");
+    let destroy_index = events
+        .iter()
+        .position(|event| {
+            *event
+                == LifecycleTestEvent::DestroyNotifyBoundary {
+                    stable_id: target_id,
+                }
+        })
+        .expect("Destroy notify boundary was traced");
+    let radio_index = events
+        .iter()
+        .position(|event| {
+            *event
+                == (LifecycleTestEvent::DestroyRadioBreakCompleted {
+                    stable_id: target_id,
+                })
+        })
+        .expect("Building Destroy broadcasts BREAK");
+    let deselect_index = events
+        .iter()
+        .position(|event| {
+            *event
+                == (LifecycleTestEvent::DestroyDeselected {
+                    stable_id: target_id,
+                })
+        })
+        .expect("Object Destroy deselects");
+    let source_detach_index = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    listener_id,
+                    target_alive: true,
+                    target_in_limbo: false,
+                } if *expired_id == target_id && *listener_id == source_id
+            )
+        })
+        .expect("represented source receives pointer expiry");
+    assert!(
+        kill_index < radio_index
+            && radio_index < deselect_index
+            && deselect_index < destroy_index
+            && destroy_index < source_detach_index
+    );
+    assert!(!events.iter().any(|event| {
+        matches!(
+            event,
+            LifecycleTestEvent::UninitClassPre { stable_id }
+                | LifecycleTestEvent::UninitAliveCleared { stable_id }
+                | LifecycleTestEvent::PendingDeleteQueued { stable_id }
+                if *stable_id == target_id
+        )
+    }));
+
+    // A later equal candidate is longer than the four frames remaining. Native
+    // keeps the original timer bytes, but reruns Object's exact-zero callbacks.
+    let original_pending = pending;
+    sim.session.set_binary_frame_for_test(1);
+    arm_source_target(&mut sim);
+    sim.clear_lifecycle_test_events_for_test();
+    hit(&mut sim);
+    let target = sim.substrate.entities.get(target_id).unwrap();
+    assert_eq!(target.health.current(), 1);
+    assert_eq!(
+        target.building.pending_c4_detonation.pending(),
+        Some(original_pending)
+    );
+    assert!(target.lifecycle.object_alive() && target.seldom.in_logic_vector.is_member());
+    assert!(sim.substrate.occupancy.contains_entity(8, 5, target_id));
+    assert!(!sim.substrate.pending_delete.contains_object(&target_id));
+    assert_eq!(sim.houses[&victim_owner].stats().buildings_lost(), 2);
+    assert_eq!(sim.houses[&source_owner].stats().buildings_killed(), 2);
+    assert_eq!(sim.houses[&source_owner].economy().score(), 1_400);
+    assert!(sim.lifecycle_test_events_for_test().iter().any(|event| {
+        *event
+            == (LifecycleTestEvent::RecordKillBookkeeping {
+                stable_id: target_id,
+            })
+    }));
+    assert!(
+        sim.substrate
+            .entities
+            .get(source_id)
+            .unwrap()
+            .attack_target
+            .target()
+            .is_none()
+    );
+}
+
+/// The death arm's gate, then the payload it admits.
+fn death_arm_payload(
+    rules: &RuleSet,
+    obj: &crate::rules::object_type::ObjectType,
+    veterancy: u16,
+    current_weapon_number: i32,
+    current_weapon: Option<&str>,
+    interner: &mut StringInterner,
+) -> Option<(i32, InternedId, InternedId)> {
+    let numbered_weapon =
+        super::combat_weapon::weapon_for_index(obj, veterancy, current_weapon_number)
+            .and_then(|record| record.weapon_id)
+            .and_then(|weapon_id| rules.weapon(weapon_id));
+    let current_weapon = current_weapon.and_then(|weapon_id| rules.weapon(weapon_id));
+    super::death_arm_explodes(obj, veterancy, numbered_weapon)
+        .then(|| super::fire_death_weapon_payload(rules, obj, current_weapon, interner))
+        .flatten()
+        .map(|payload| (payload.damage, payload.warhead, payload.weapon_ref))
+}
+
+#[test]
+fn gsi_04_07_damage_death_weapon_gate_selection_and_native_damage() {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n\
+         [VehicleTypes]\n0=FV\n1=NANRCT\n2=SLOTGATE\n3=DEFAULTED\n4=CURRENT\n5=EARLYDEFAULT\n\
+         [AircraftTypes]\n\
+         [BuildingTypes]\n\
+         [FV]\nStrength=200\nArmor=light\nPrimary=HoverMissile\nDeathWeapon=CRNuke\n\
+         [NANRCT]\nStrength=1000\nArmor=concrete\nExplodes=yes\nDeathWeapon=NukePayload\nDeathWeaponDamageModifier=.5\n\
+         [SLOTGATE]\nStrength=100\nArmor=light\nPrimary=Ordinary\nSecondary=SuicideGun\nDeathWeapon=SlotBoom\n\
+         [DEFAULTED]\nStrength=601\nArmor=light\nExplodes=yes\n\
+         [CURRENT]\nStrength=100\nArmor=light\nExplodes=yes\nPrimary=Ordinary\nDeathWeaponDamageModifier=.5\n\
+         [EARLYDEFAULT]\nStrength=1\nSecondary=DefaultDeath\n\
+         [HoverMissile]\nDamage=25\nWarhead=OrdinaryWH\n\
+         [CRNuke]\nDamage=999\nWarhead=NukeWH\n\
+         [NukePayload]\nDamage=600\nWarhead=NukeWH\n\
+         [Ordinary]\nDamage=40\nWarhead=OrdinaryWH\n\
+         [SuicideGun]\nDamage=40\nWarhead=OrdinaryWH\nSuicide=yes\n\
+         [SlotBoom]\nDamage=225\nWarhead=SlotWH\n\
+         [DefaultDeath]\nDamage=999\nWarhead=DefaultWH\n\
+         [CombatDamage]\nDeathWeapon=DefaultDeath\n\
+         [OrdinaryWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [NukeWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [SlotWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [DefaultWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let rules = RuleSet::from_ini(&ini).expect("death-weapon producer rules");
+    let mut interner = test_interner();
+
+    assert_eq!(
+        death_arm_payload(
+            &rules,
+            rules.object("FV").unwrap(),
+            0,
+            0,
+            None,
+            &mut interner,
+        ),
+        None,
+        "DeathWeapon without Explodes/current Suicide is inert (stock FV shape)"
+    );
+
+    let (nanrct_damage, nanrct_wh, nanrct_weapon) = death_arm_payload(
+        &rules,
+        rules.object("NANRCT").unwrap(),
+        0,
+        0,
+        None,
+        &mut interner,
+    )
+    .unwrap();
+    assert_eq!(nanrct_damage, 300, "ftol(600 * 0.5f) must be 300");
+    assert_eq!(interner.resolve(nanrct_wh), "NukeWH");
+    assert_eq!(interner.resolve(nanrct_weapon), "NukePayload");
+
+    assert_eq!(
+        death_arm_payload(
+            &rules,
+            rules.object("SLOTGATE").unwrap(),
+            0,
+            0,
+            None,
+            &mut interner,
+        ),
+        None,
+        "ordinary current Primary does not admit the helper"
+    );
+    // The gate reads the weapon at CurrentWeaponNumber (`GetWeapon(+0x138)`).
+    let (suicide_damage, suicide_wh, suicide_weapon) = death_arm_payload(
+        &rules,
+        rules.object("SLOTGATE").unwrap(),
+        0,
+        1,
+        Some("Ordinary"),
+        &mut interner,
+    )
+    .unwrap();
+    assert_eq!(suicide_damage, 225);
+    assert_eq!(interner.resolve(suicide_wh), "SlotWH");
+    assert_eq!(interner.resolve(suicide_weapon), "SlotBoom");
+
+    // The payload fires GetCurrentWeapon (vtable `+0x3F4`).
+    let (current_damage, current_wh, current_weapon) = death_arm_payload(
+        &rules,
+        rules.object("CURRENT").unwrap(),
+        0,
+        0,
+        Some("Ordinary"),
+        &mut interner,
+    )
+    .unwrap();
+    assert_eq!(current_damage, 20);
+    assert_eq!(interner.resolve(current_wh), "OrdinaryWH");
+    assert_eq!(interner.resolve(current_weapon), "Ordinary");
+
+    let (default_damage, default_wh, default_weapon) = death_arm_payload(
+        &rules,
+        rules.object("DEFAULTED").unwrap(),
+        0,
+        0,
+        None,
+        &mut interner,
+    )
+    .unwrap();
+    assert_eq!(
+        default_damage, 300,
+        "Rules fallback is ftol(Strength * 0.5)"
+    );
+    assert_eq!(interner.resolve(default_wh), "DefaultWH");
+    assert_eq!(interner.resolve(default_weapon), "DefaultDeath");
+}
+
+#[test]
+fn v3_killing_aoe_emits_exactly_one_detonation_anim() {
+    // V3 splash kills a low-HP target with no Explosion= list. Only ONE
+    // detonation occurred, so ONE AnimList anim starts; the kill adds none.
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n\n\
+         [VehicleTypes]\n0=MTNK\n1=WEAK\n\n\
+         [AircraftTypes]\n\n\
+         [BuildingTypes]\n\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nPrimary=V3W\n\n\
+         [WEAK]\nStrength=10\nArmor=heavy\nSpeed=6\n\n\
+         [V3W]\nDamage=200\nROF=20\nRange=10\nWarhead=V3WH\n\n\
+         [Animations]\n0=V3EXP\n\
+         [V3WH]\nCellSpread=1\nPercentAtMax=1\nAnimList=V3EXP\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("v3 kill test rules should parse");
+    initialize_fixture_anim_types(&mut rules);
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1, "MTNK", 5, 5, 300));
+    store.insert(make_entity(2, "WEAK", 8, 5, 10)); // dies in one hit
+    let mut interner = test_interner();
+    install_entity_attack_target_for_test(&mut store, 1, 2);
+
+    align_attackers_to_targets(&mut store);
+    let result = tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(1));
+
+    assert_eq!(
+        result.consequences.effects().despawned_ids.len(),
+        1,
+        "target must die (test setup invariant)"
+    );
+    assert_eq!(
+        result.fixture_anims.len(),
+        1,
+        "kill must start exactly one anim — no double from the kill handler"
+    );
+}
+
+/// Fire_Death_Weapon's bullet takes DetonateAtCoord's tail (`0x00469AA4`)
+/// inside the dying object's ReceiveDamage: an Inviso death weapon scatters
+/// its anim by one raw Scenario draw, ahead of the outer shot's anim, and
+/// draws no cluster successor (`0x0070D782` calls DetonateAtCoord directly).
+// Phobos `ROF.RandomDelay` (`0x006FD0B5`) redraws the full-rearm jitter, so
+// this stock golden only holds without the capability.
+#[cfg(not(feature = "phobos"))]
+#[test]
+fn an_inviso_death_weapon_scatters_its_anim_inside_the_receiver() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n\n\
+         [VehicleTypes]\n0=TNK\n1=DEMO\n\n\
+         [AircraftTypes]\n\n\
+         [BuildingTypes]\n\n\
+         [TNK]\nStrength=300\nArmor=heavy\nSpeed=6\nPrimary=TANKW\n\n\
+         [DEMO]\nStrength=100\nArmor=light\nSpeed=6\nPrimary=DEMOW\nExplodes=yes\n\n\
+         [TANKW]\nDamage=100\nROF=20\nRange=10\nWarhead=TANKHIT\n\n\
+         [DEMOW]\nDamage=200\nROF=50\nRange=4\nProjectile=DEMOP\nWarhead=DEMOWH\n\n\
+         [DEMOP]\nInviso=yes\n\n\
+         [TANKHIT]\nCellSpread=0\nPercentAtMax=1\nAnimList=TANKEXP\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\n\
+         [Animations]\n0=TANKEXP\n1=UCEXPLOD\n\
+         [DEMOWH]\nCellSpread=2\nPercentAtMax=0.5\nAnimList=UCEXPLOD\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("Inviso demo rules should parse");
+    initialize_fixture_anim_types(&mut rules);
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1, "TNK", 5, 5, 300));
+    store.insert(make_entity(2, "DEMO", 8, 5, 100));
+    let mut interner = test_interner();
+    install_entity_attack_target_for_test(&mut store, 1, 2);
+
+    let mut scenario_rng = SimRng::new(1);
+    let mut expected_rng = scenario_rng.clone();
+    // FireAt's GetROF jitter, then the death weapon's scatter around its
+    // GetCoords. The tank's shot names no BulletType: no scatter, no cluster.
+    expected_rng.next_range_u32_inclusive(0, 2);
+    let demo = (8, 5, SimFixed::from_num(128), SimFixed::from_num(128));
+    let death_anim = inviso_scatter::scatter_inviso_effect_coord(
+        crate::map::cell_index::CellGrid::Retail,
+        &mut expected_rng,
+        demo.0,
+        demo.1,
+        demo.2,
+        demo.3,
+    );
+    align_attackers_to_targets(&mut store);
+    let result = tick(&mut store, &rules, &mut interner, 0, &mut scenario_rng);
+
+    assert_eq!(scenario_rng.logical_state(), expected_rng.logical_state());
+    assert_eq!(store.get(2).unwrap().health.current(), 0);
+    let ucexplod = interner.intern("UCEXPLOD");
+    let tankexp = interner.intern("TANKEXP");
+    assert_eq!(
+        result
+            .fixture_anims
+            .iter()
+            .map(|anim| anim.type_id)
+            .collect::<Vec<_>>(),
+        vec![ucexplod, tankexp]
+    );
+    assert_eq!(constructed_anim_coord(&result.fixture_anims[0]), death_anim);
+    assert_ne!(death_anim, demo, "seed 1 moves the anim");
+}
+
+/// A dying building throws its debris from its GetCoords (`vtable+0x48` at
+/// `0x007024FC`), which for a building is the foundation centre
+/// (`BuildingClass::GetCoords @ 0x00447AC0`: Location + (W*128 - 128,
+/// H*128 - 128)), 20 leptons up — not from its top-left cell.
+#[test]
+fn a_dying_buildings_debris_leaves_from_its_centre() {
+    let ini = IniFile::from_str(
+        "[General]\nMetallicDebris=DBRIS1LG\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [BuildingTypes]\n0=BIG\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nCost=700\nPrimary=105mm\n\
+         [BIG]\nStrength=1\nArmor=heavy\nMinDebris=1\nMaxDebris=2\n\
+         [105mm]\nDamage=65\nROF=50\nRange=6\nWarhead=AP\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let art = IniFile::from_str("[BIG]\nFoundation=3x3\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art)
+        .expect("building debris fixture parses");
+
+    let mut store = EntityStore::new();
+    let _ = test_intern("BIG");
+    let mut building = make_structure_entity(2, "BIG", 8, 5, 0, 1);
+    // Construction stamps the type's `Foundation=3x3`.
+    building
+        .seldom
+        .type_facts
+        .set_foundation_for_test("3x3".to_string().into());
+    let location = (
+        8 * 256 + building.position.sub_x().to_num::<i32>(),
+        5 * 256 + building.position.sub_y().to_num::<i32>(),
+    );
+    store.insert(building);
+    let mut interner = test_interner();
+
+    let effects = run_combat_death_handoff(&mut store, &rules, &mut interner, &[2], &[]);
+
+    let debris = interner.intern("DBRIS1LG");
+    let spawns: Vec<_> = effects
+        .explosion_effects
+        .iter()
+        .filter(|effect| effect.shp_name == debris)
+        .map(|effect| effect.death.expect("an exact construction").coord)
+        .collect();
+    assert_eq!(spawns.len(), 1, "MinDebris=1, MaxDebris=2 pins one piece");
+    assert_eq!(
+        (spawns[0].x, spawns[0].y),
+        (location.0 + 256, location.1 + 256),
+        "one cell in from the top-left for a 3x3"
+    );
+}
+
+/// A destroyed harvester throws `[VoxelAnims]` tyres, and its budget never
+/// reaches the SHP arms.
+///
+/// gamemd-derived: with `DebrisTypes.Count > 0` the loop at `0x007022FE`
+/// drains the budget to zero before either SHP arm is tested, so a type that
+/// names `DebrisTypes=` throws VXL debris and nothing else. All 36 stock
+/// `DebrisTypes=` lines name `TIRE`, and 32 of the 36 reach the block in gamemd
+/// — `CMON`, `FV`, `HORV` and `HTK` spell `Maxdebris=` and so get the default 0.
+/// `[HARV]` spells `MaxDebris=6` exactly, with `DebrisMaximums=4`.
+#[test]
+fn gsi_05_14_a_dying_harvester_throws_voxel_tires_and_no_shp_debris() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nMetallicDebris=DBRIS1LG,DBRIS2LG,DBRIS3LG\n\
+         [VoxelAnims]\n1=TIRE\n\
+         [TIRE]\nElasticity=0.8\nMinAngularVelocity=12.0\nMaxAngularVelocity=24.0\n\
+         MinZVel=28.0\nMaxZVel=32.0\nMaxXYVel=10.0\nDuration=150\n\
+         [VehicleTypes]\n0=MTNK\n1=HTNK\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nCost=700\nPrimary=105mm\n\
+         [HTNK]\nStrength=1\nArmor=heavy\nSpeed=4\nCost=900\nPrimary=105mm\n\
+         MinDebris=5\nMaxDebris=6\nDebrisTypes=TIRE\nDebrisMaximums=4\n\
+         [105mm]\nDamage=65\nROF=50\nRange=6\nWarhead=AP\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("voxel-debris fixture parses");
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"));
+    let _ = test_intern("HTNK");
+    store.insert(make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"));
+    let mut interner = test_interner();
+    install_entity_attack_target_for_test(&mut store, 1, 2);
+    align_attackers_to_targets(&mut store);
+
+    let result = tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(5));
+
+    // MinDebris == MaxDebris - 1 pins the budget at 5 with no draw, and the
+    // loop drains exactly that many.
+    assert_eq!(result.consequences.effects().voxel_debris.len(), 5);
+    let names: Vec<&str> = result
+        .consequences
+        .effects()
+        .explosion_effects
+        .iter()
+        .map(|effect| interner.resolve(effect.shp_name))
+        .collect();
+    assert!(
+        !names.iter().any(|n| n.starts_with("DBRI")),
+        "the voxel loop spends the whole budget: {names:?}"
+    );
+    // ObjectUnlimbo7494E9 retains the wreck Location; only Bounce gets
+    // the constructor's ten-lepton lift74950C before its first AI visit.
+    for piece in &result.consequences.effects().voxel_debris {
+        assert_eq!(piece.object.duration(), 150);
+        assert_eq!(piece.object.world_coord().z, 0);
+        assert_eq!(piece.object.bounce().position_leptons().z, 10);
+    }
+}
+
+/// A type with `MaxDebris=0` costs the shared stream nothing.
+///
+/// `TEST ECX,ECX / JLE 0x00702572` at `0x00702291` skips the whole block above
+/// the budget draw. No `[InfantryTypes]` section authors `MaxDebris=` at all —
+/// 0 of the 65 — so this is the common case, and consuming a draw here would
+/// shift the cursor for every later consumer in the tick.
+#[test]
+fn gsi_05_14_a_type_without_maxdebris_takes_no_draw() {
+    let ini = "[General]\nMetallicDebris=DBRIS1LG,DBRIS2LG,DBRIS3LG\n\
+         [VehicleTypes]\n0=MTNK\n1=HTNK\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nCost=700\nPrimary=105mm\n\
+         [HTNK]\nStrength=1\nArmor=heavy\nSpeed=4\nCost=900\nPrimary=105mm\n\
+         [105mm]\nDamage=65\nROF=50\nRange=6\nWarhead=AP\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+    let rules = RuleSet::from_ini(&IniFile::from_str(ini)).expect("no-debris fixture parses");
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity_owned(1, "MTNK", 5, 5, 300, "Soviet"));
+    let _ = test_intern("HTNK");
+    store.insert(make_entity_owned(2, "HTNK", 8, 5, 1, "Americans"));
+    let mut interner = test_interner();
+    install_entity_attack_target_for_test(&mut store, 1, 2);
+    align_attackers_to_targets(&mut store);
+
+    let result = tick(&mut store, &rules, &mut interner, 0, &mut SimRng::new(64));
+    assert!(result.consequences.effects().voxel_debris.is_empty());
+    let names: Vec<&str> = result
+        .consequences
+        .effects()
+        .explosion_effects
+        .iter()
+        .map(|effect| interner.resolve(effect.shp_name))
+        .collect();
+    assert!(
+        !names.iter().any(|n| n.starts_with("DBRI")),
+        "no MaxDebris= means no debris at all: {names:?}"
+    );
+}

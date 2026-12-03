@@ -10,21 +10,34 @@
 use super::{ExplosionEffect, ProjectileCoord, RuleSet, WarheadType};
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback_leptons};
 use crate::sim::intern::InternedId;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::superweapon::lightning_storm::LightningStorm;
+use crate::sim::terrain_object::TerrainObjectStore;
+#[cfg(all(test, tests_sim_combat_d_z))]
 use crate::sim::world::Simulation;
+use crate::sim::world::effective_shared_cell_dummy;
 use crate::util::fixed_math::SimFixed;
 
-fn cell_at(world: &Simulation, coord: ProjectileCoord) -> CellRef<'_> {
-    if world.resolved_terrain.is_some() {
-        get_cellclass_fallback_leptons(world.resolved_terrain.as_ref(), coord.x, coord.y)
+fn cell_at<'w>(
+    terrain: Option<&'w crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &'w crate::map::resolved_terrain::SharedCellDummy,
+    coord: ProjectileCoord,
+) -> CellRef<'w> {
+    if terrain.is_some() {
+        get_cellclass_fallback_leptons(terrain, coord.x, coord.y)
     } else {
-        let cell = world.effective_shared_cell_dummy();
+        let cell = effective_shared_cell_dummy(terrain, shared_cell_dummy);
         cell.stamp_coord(coord.x / 256, coord.y / 256);
         CellRef::Dummy { cell }
     }
 }
 
-pub(crate) fn land_at(world: &Simulation, coord: ProjectileCoord) -> i32 {
-    match cell_at(world, coord) {
+pub(crate) fn land_at(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
+    coord: ProjectileCoord,
+) -> i32 {
+    match cell_at(terrain, shared_cell_dummy, coord) {
         CellRef::Real(cell) => i32::from(cell.land_type),
         CellRef::Dummy { cell } => cell.land_type(),
     }
@@ -32,39 +45,39 @@ pub(crate) fn land_at(world: &Simulation, coord: ProjectileCoord) -> i32 {
 
 /// Object::GetHeight and the first-ground-object gate at Bullet469AF0..469BCF.
 pub(crate) fn bullet_land(
-    world: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
     rules: &RuleSet,
     coordinate: ProjectileCoord,
     on_bridge: bool,
     receiver_dispatched: bool,
+    ignore_units: bool,
 ) -> i32 {
-    let floor = crate::sim::projectile::projectile_ground_z(
-        world.resolved_terrain.as_ref(),
-        &world.effective_shared_cell_dummy(),
+    let surface = crate::sim::projectile::projectile_surface_z(
+        terrain,
+        &effective_shared_cell_dummy(terrain, shared_cell_dummy),
         coordinate,
+        on_bridge,
     );
-    let height = coordinate.z.wrapping_sub(floor).wrapping_sub(if on_bridge {
-        crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
-    } else {
-        0
-    });
+    let height = coordinate.z.wrapping_sub(surface);
     if height >= 2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32 {
         return -1;
     }
-    let land = land_at(world, coordinate);
-    if land == 2 && receiver_dispatched {
+    let land = land_at(terrain, shared_cell_dummy, coordinate);
+    if land == 2 && receiver_dispatched && !ignore_units {
         // 469B45..469B87 reads exactly the ground list's first object, not
         // any naval object in the cell and not the bridge deck's list.
-        let first = match cell_at(world, coordinate) {
-            CellRef::Real(cell) => world
-                .substrate
-                .occupancy
+        let first = match cell_at(terrain, shared_cell_dummy, coordinate) {
+            CellRef::Real(cell) => occupancy
                 .cell_objects(
                     cell.rx,
                     cell.ry,
                     crate::sim::movement::locomotor::MovementLayer::Ground,
-                    world
-                        .terrain_objects
+                    terrain_objects
                         .cell_index()
                         .get(&(cell.rx, cell.ry))
                         .copied(),
@@ -73,10 +86,9 @@ pub(crate) fn bullet_land(
             CellRef::Dummy { .. } => None,
         };
         if let Some(crate::sim::occupancy::CellObjectMember::Entity(id)) = first
-            && let Some(unit) = world.substrate.entities.get(id)
+            && let Some(unit) = entities.get(id)
             && unit.category() == crate::map::entities::EntityCategory::Unit
-            && world
-                .interner
+            && interner
                 .object_type(unit.type_ref(), rules)
                 .is_some_and(|kind| kind.naval && !kind.underwater)
         {
@@ -86,7 +98,7 @@ pub(crate) fn bullet_land(
     land
 }
 
-fn damage_band(list: &[String], damage: i32, step: i32) -> Option<&str> {
+fn damage_band<'a>(list: &'a [impl AsRef<str>], damage: i32, step: i32) -> Option<&'a str> {
     // Native uses signed division after an upper clamp. Negative indices read
     // before the vector allocation; Rust deterministically rejects that native
     // invalid-memory case rather than inventing an animation or an RNG draw.
@@ -95,53 +107,199 @@ fn damage_band(list: &[String], damage: i32, step: i32) -> Option<&str> {
         .checked_mul(step)?
         .checked_sub(1)?;
     let index = usize::try_from(damage.min(last) / step).ok()?;
-    list.get(index).map(String::as_str)
+    list.get(index).map(AsRef::as_ref)
+}
+
+/// The selected AnimList/SplashList entry and whether the water splash list
+/// supplied it. The Bullet tail needs `splashed` to choose the interval,
+/// scatter and CreateAll settings Phobos reads in its late hook.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SelectedAnim {
+    pub name: InternedId,
+    /// Only the Phobos Bullet tail reads this.
+    #[cfg_attr(
+        not(feature = "phobos"),
+        expect(dead_code, reason = "the Phobos tail reads it")
+    )]
+    pub splashed: bool,
 }
 
 pub(crate) fn select(
-    world: &mut Simulation,
+    interner: &mut crate::sim::intern::StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
+    lightning_storm: &LightningStorm,
     rules: &RuleSet,
     warhead: &WarheadType,
     damage: i32,
     land: i32,
     coordinate: ProjectileCoord,
+    crit_active: bool,
 ) -> Option<InternedId> {
-    if damage == 0 {
+    select_with_context(
+        interner,
+        rng,
+        terrain,
+        shared_cell_dummy,
+        lightning_storm,
+        rules,
+        warhead,
+        damage,
+        land,
+        coordinate,
+        crit_active,
+    )
+    .map(|selection| selection.name)
+}
+
+pub(crate) fn select_with_context(
+    interner: &mut crate::sim::intern::StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
+    lightning_storm: &LightningStorm,
+    rules: &RuleSet,
+    warhead: &WarheadType,
+    damage: i32,
+    land: i32,
+    coordinate: ProjectileCoord,
+    crit_active: bool,
+) -> Option<SelectedAnim> {
+    // Phobos `WarheadTypeExt::CreateAnimsOnZeroDamage` (`0x48A4F3`): a zero
+    // packet normally returns no animation; the key (or its `[General]`
+    // fallback) lets selection continue with damage 0.
+    #[cfg(feature = "phobos")]
+    let create_zero_damage = warhead
+        .phobos_anim
+        .create_anims_on_zero_damage(&rules.phobos_warhead_anim);
+    #[cfg(not(feature = "phobos"))]
+    let create_zero_damage = false;
+    if damage == 0 && !create_zero_damage {
         return None;
     }
+    // Phobos `SelectDamageAnimation_NegativeZeroDamage` (`0x48A4F3`) and
+    // Ares 3.0 SelectDamageAnimation_FixNegatives (1005D070, hook 0x48A4F9):
+    // a negative packet selects by its magnitude (`std::abs`, wrapping).
+    let damage = if (rules.ares() || crate::rules::PHOBOS_ENABLED) && damage < 0 {
+        damage.wrapping_neg()
+    } else {
+        damage
+    };
     // 48A50D..48A592: water's Conventional branch precedes the weather
     // override, and the cell's structural flag suppresses splash selection.
     if land == 2
         && warhead.conventional
-        && cell_at(world, coordinate).bridge_flags_0x1180()
+        && cell_at(terrain, shared_cell_dummy, coordinate).bridge_flags_0x1180()
             & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
             == 0
     {
         let floor = crate::sim::projectile::projectile_ground_z(
-            world.resolved_terrain.as_ref(),
-            &world.effective_shared_cell_dummy(),
+            terrain,
+            &effective_shared_cell_dummy(terrain, shared_cell_dummy),
             coordinate,
         );
         if coordinate.z < floor.wrapping_add(2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32) {
-            return damage_band(&rules.combat_damage.splash_list, damage, 35)
-                .map(|name| world.interner.intern(name));
+            // Phobos `WarheadTypeClass_AnimList_SplashList` (`0x48A551`): a
+            // present per-warhead list replaces the global list; a present
+            // empty list stays empty and selects nothing.
+            #[cfg(feature = "phobos")]
+            let splash_names = warhead.phobos_anim.splash_list_names(rules);
+            #[cfg(not(feature = "phobos"))]
+            let splash_names = rules.combat_damage.splash_list.as_slice();
+            #[cfg(feature = "phobos")]
+            let pick_random = warhead.phobos_anim.splash_list_pick_random;
+            #[cfg(not(feature = "phobos"))]
+            let pick_random = false;
+            // Phobos evaluates the PickRandom range before its `size() > 0`
+            // check, so an empty list still consumes the native
+            // `RandomRanged(0, -1)` (one swapped-bounds draw).
+            let random_index = pick_random.then(|| {
+                rng.next_range_i32_inclusive(
+                    0,
+                    i32::try_from(splash_names.len()).expect("native SplashList count fits i32")
+                        - 1,
+                )
+            });
+            if splash_names.is_empty() {
+                return None;
+            }
+            let name: &str = match random_index {
+                Some(index) => splash_names[index as usize].as_ref(),
+                None => damage_band(&splash_names, damage, 35)?,
+            };
+            return Some(SelectedAnim {
+                name: interner.intern(name),
+                splashed: true,
+            });
         }
+    }
+    // Ares hook 48A59A (100377E0): a current Ares storm's own warhead and
+    // bolt explosion come first; no Ares storm is current without Ares.
+    if let Some(name) = crate::sim::superweapon::lightning_storm::ares_bolt_explosion(
+        &*interner,
+        lightning_storm,
+        rules,
+        warhead,
+    ) {
+        return Some(SelectedAnim {
+            name: interner.intern(name),
+            splashed: false,
+        });
     }
     // 48A594..48A5A6 compares the retained LightningWarhead pointer, then
     // returns WeatherConBoltExplosion (including its null default).
     if !rules.general.lightning_warhead.is_empty() && warhead.id == rules.general.lightning_warhead
     {
-        return (!rules.general.weather_con_bolt_explosion.is_empty()).then(|| {
-            world
-                .interner
-                .intern(&rules.general.weather_con_bolt_explosion)
+        if rules.general.weather_con_bolt_explosion.is_empty() {
+            return None;
+        }
+        return Some(SelectedAnim {
+            name: interner.intern(&rules.general.weather_con_bolt_explosion),
+            splashed: false,
         });
     }
+    // Phobos `SelectDamageAnimation_CritAnim` (`0x48A5B3`, ahead of the
+    // AnimList count load and empty test at `0x48A5BB`): an active crit
+    // replaces the damage animation with a `Crit.AnimList` entry while that
+    // list stays off the affected targets, even when `AnimList=` is empty.
+    #[cfg(feature = "phobos")]
+    if crit_active
+        && !warhead.crit.anim_list().is_empty()
+        && !warhead.crit.anim_on_affected_targets(rules.crit_globals())
+    {
+        let list = warhead.crit.anim_list();
+        // `Crit.AnimList.PickRandom.Get(AnimList.PickRandom)`.
+        let crit_pick_random = warhead
+            .crit
+            .anim_list_pick_random
+            .unwrap_or(warhead.phobos_anim.anim_list_pick_random);
+        let index = if warhead.em_effect || crit_pick_random {
+            rng.next_range_i32_inclusive(
+                0,
+                i32::try_from(list.len() - 1).expect("native AnimList count fits i32"),
+            ) as usize
+        } else {
+            // `std::min(size * 25 - 1, (size_t)nDamage) / 25`: the unsigned
+            // cast sends a negative packet to the last entry.
+            (list.len() * 25 - 1).min(damage as u32 as usize) / 25
+        };
+        return Some(SelectedAnim {
+            name: interner.intern(&list[index]),
+            splashed: false,
+        });
+    }
+    #[cfg(not(feature = "phobos"))]
+    let _ = crit_active;
     if warhead.anim_list.is_empty() {
         return None;
     }
-    let name = if warhead.em_effect {
-        let index = world.scenario_rng.next_range_i32_inclusive(
+    #[cfg(feature = "phobos")]
+    let pick_random = warhead.em_effect || warhead.phobos_anim.anim_list_pick_random;
+    #[cfg(not(feature = "phobos"))]
+    let pick_random = warhead.em_effect;
+    let name = if pick_random {
+        let index = rng.next_range_i32_inclusive(
             0,
             i32::try_from(warhead.anim_list.len() - 1).expect("native AnimList count fits i32"),
         );
@@ -149,25 +307,264 @@ pub(crate) fn select(
     } else {
         damage_band(&warhead.anim_list, damage, 25)?
     };
-    Some(world.interner.intern(name))
+    Some(SelectedAnim {
+        name: interner.intern(name),
+        splashed: false,
+    })
 }
 
 /// Build the selected animation's sole delivery packet. The caller decides
 /// when to construct it relative to its own damage and RNG operations.
-pub(crate) fn effect(
-    world: &mut Simulation,
+pub(crate) fn explosion_effect(
+    interner: &mut crate::sim::intern::StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
+    lightning_storm: &LightningStorm,
     rules: &RuleSet,
     warhead: &WarheadType,
     damage: i32,
     land: i32,
     selection_coordinate: ProjectileCoord,
     placement: ProjectileCoord,
+    crit_active: bool,
 ) -> Option<ExplosionEffect> {
-    let shp_name = select(world, rules, warhead, damage, land, selection_coordinate)?;
+    let shp_name = select(
+        interner,
+        rng,
+        terrain,
+        shared_cell_dummy,
+        lightning_storm,
+        rules,
+        warhead,
+        damage,
+        land,
+        selection_coordinate,
+        crit_active,
+    )?;
     Some(placed_effect(shp_name, placement))
 }
 
+/// `AnimExt::SetAnimOwnerHouseKind(pAnim, pHouse, nullptr, false, true)` for
+/// this tail: a `MakeInfantry=` type uses `MakeInfantryOwner`, a
+/// `CreateUnit=` type overrides it with `CreateUnit.Owner`, and anything else
+/// keeps the invoker House. `Random` draws one House in native array order.
+#[cfg(feature = "phobos")]
+fn anim_owner_house(
+    interner: &crate::sim::intern::StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    houses: &mut crate::sim::houses::Houses,
+    rules: &RuleSet,
+    type_id: InternedId,
+    invoker: Option<InternedId>,
+) -> Option<InternedId> {
+    use crate::rules::ares_warhead::HouseSelector;
+    let (make_owner, create_unit) = {
+        let name = interner.resolve(type_id);
+        rules
+            .art()
+            .anim_runtime_config(name)
+            .map_or((None, None), |config| {
+                (
+                    (config.make_infantry > -1).then_some(config.phobos_make_infantry_owner),
+                    config.phobos_create_unit,
+                )
+            })
+    };
+    let kind = create_unit
+        .map(|(owner, _)| owner)
+        .or(make_owner)
+        .unwrap_or(HouseSelector::Default);
+    let random_house = if kind == HouseSelector::Random {
+        let order = houses.order();
+        if order.is_empty() {
+            None
+        } else {
+            let index = rng.next_range_i32_inclusive(0, order.len() as i32 - 1) as usize;
+            order.get(index).copied()
+        }
+    } else {
+        None
+    };
+    crate::sim::world::house_kind(
+        interner,
+        &*houses,
+        kind,
+        invoker,
+        invoker,
+        invoker,
+        None,
+        rules,
+        random_house,
+    )
+}
+
+/// Phobos' `BulletClass_Logics_DamageAnimSelected` (`0x469C46`) late tail:
+/// place the animation against the cell floor, expand CreateAll lists, gate
+/// on the shared creation interval, and scatter each constructed animation
+/// independently.
+#[cfg(feature = "phobos")]
+pub(crate) fn bullet_effects(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &mut crate::sim::intern::StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    warhead_anim_runtime: &mut crate::sim::world::gated::WarheadAnimRuntime,
+    houses: &mut crate::sim::houses::Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
+    rules: &RuleSet,
+    warhead: &WarheadType,
+    warhead_ref: InternedId,
+    selection: SelectedAnim,
+    inviso: bool,
+    placement: ProjectileCoord,
+    source_id: u64,
+    crit_active: bool,
+    invoker_house: Option<InternedId>,
+) -> Vec<ExplosionEffect> {
+    // `MapClass::GetCellFloorHeight 0x00578080` runs before the interval
+    // queue. `PlayAnimAboveSurface` lifts the animation to the floor;
+    // `PlayAnimUnderground=no` then drops it when the floor is still above
+    // the result. Each constructed animation keeps `AnimZAdjust`.
+    let cell_height = crate::sim::projectile::projectile_ground_z(
+        terrain,
+        &effective_shared_cell_dummy(terrain, shared_cell_dummy),
+        placement,
+    );
+    let base_z = if warhead.phobos_anim.play_anim_above_surface {
+        placement.z.max(cell_height)
+    } else {
+        placement.z
+    };
+    if cell_height > base_z && !warhead.phobos_anim.play_anim_underground {
+        return Vec::new();
+    }
+    let placement = ProjectileCoord::new(placement.x, placement.y, base_z);
+    let z_adjust = warhead
+        .phobos_anim
+        .anim_z_adjust(&rules.phobos_warhead_anim);
+    // Phobos' tail assigns `pOwner ? pOwner->Owner : BulletExt::FirerHouse`
+    // to each constructed animation; the caller supplies that house.
+
+    let interval = if selection.splashed {
+        warhead.phobos_anim.splash_list_creation_interval
+    } else {
+        warhead.phobos_anim.anim_list_creation_interval
+    };
+    // Phobos uses the Techno's shared counter only for a positive interval
+    // with a live owner; otherwise the warhead type owns it. The gate runs
+    // before any list expansion so a skipped detonation interns nothing.
+    let allowed = if interval > 0
+        && let Some(source) = entities.get_mut(source_id)
+    {
+        source
+            .seldom
+            .wh_anim_remaining_creation_interval
+            .interval_allows(interval)
+    } else {
+        warhead_anim_runtime.interval_allows(warhead_ref, interval)
+    };
+    if !allowed {
+        return Vec::new();
+    }
+
+    // Phobos replaces its single selected type only when the relevant
+    // CreateAll key is on; an expansion whose list is empty then creates
+    // nothing (e.g. the lightning override with an empty AnimList) instead of
+    // falling back to the selected type.
+    let create_all_types = if selection.splashed {
+        warhead.phobos_anim.splash_list_create_all.then(|| {
+            warhead
+                .phobos_anim
+                .splash_list_names(rules)
+                .into_iter()
+                .map(|name| interner.intern(name))
+                .collect::<Vec<_>>()
+        })
+    } else {
+        let crit_replaces = crit_active
+            && !warhead.crit.anim_list().is_empty()
+            && !warhead.crit.anim_on_affected_targets(rules.crit_globals());
+        if crit_replaces {
+            warhead
+                .crit
+                .anim_list_create_all
+                .unwrap_or(warhead.phobos_anim.anim_list_create_all)
+                .then(|| {
+                    warhead
+                        .crit
+                        .anim_list()
+                        .iter()
+                        .map(|name| interner.intern(name))
+                        .collect::<Vec<_>>()
+                })
+        } else {
+            warhead.phobos_anim.anim_list_create_all.then(|| {
+                warhead
+                    .anim_list
+                    .iter()
+                    .map(|name| interner.intern(name))
+                    .collect::<Vec<_>>()
+            })
+        }
+    };
+    let types = create_all_types.unwrap_or_else(|| vec![selection.name]);
+
+    let (scatter_min, scatter_max) = if selection.splashed {
+        (
+            warhead.phobos_anim.splash_list_scatter_min,
+            warhead.phobos_anim.splash_list_scatter_max,
+        )
+    } else {
+        (
+            warhead.phobos_anim.anim_list_scatter_min,
+            warhead.phobos_anim.anim_list_scatter_max,
+        )
+    };
+    let allow_scatter = scatter_max >= 0 || scatter_min >= 0 || inviso;
+    let mut effects = Vec::with_capacity(types.len());
+    for type_id in types {
+        let coordinate = if allow_scatter {
+            let distance = if scatter_max >= 0 || scatter_min >= 0 {
+                rng.next_range_i32_inclusive(scatter_min, scatter_max)
+            } else {
+                32
+            };
+            let (x, y) = super::inviso_scatter::random_direction_coord(
+                crate::sim::world::cell_grid(playfield_bounds, playfield_size_height, terrain),
+                &mut *rng,
+                placement.x,
+                placement.y,
+                distance,
+                super::inviso_scatter::RandomDirectionSnap::Preserve,
+            );
+            ProjectileCoord::new(x, y, placement.z)
+        } else {
+            placement
+        };
+        let mut effect = placed_effect_with_z_adjust(type_id, coordinate, z_adjust);
+        effect.owner_house =
+            anim_owner_house(&*interner, rng, houses, rules, type_id, invoker_house);
+        effects.push(effect);
+    }
+    effects
+}
+
 pub(crate) fn placed_effect(shp_name: InternedId, placement: ProjectileCoord) -> ExplosionEffect {
+    placed_effect_with_z_adjust(
+        shp_name,
+        placement,
+        crate::sim::anim_class::COMBAT_EXPLOSION_Z_ADJUST,
+    )
+}
+
+pub(crate) fn placed_effect_with_z_adjust(
+    shp_name: InternedId,
+    placement: ProjectileCoord,
+    z_adjust: i32,
+) -> ExplosionEffect {
     let (rx, ry, sub_x, sub_y, world_z) = projectile_impact_cell(placement);
     ExplosionEffect {
         shp_name,
@@ -177,6 +574,8 @@ pub(crate) fn placed_effect(shp_name: InternedId, placement: ProjectileCoord) ->
         sub_y,
         z: impact_z_byte(world_z.div_euclid(crate::util::lepton::LEPTONS_PER_LEVEL as i32)),
         world_z,
+        z_adjust,
+        owner_house: None,
         death: None,
     }
 }
@@ -205,7 +604,7 @@ pub(crate) fn projectile_impact_cell(
     (rx, ry, sub_x, sub_y, impact.z)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod tests {
     use super::*;
     use crate::sim::rng::SimRng;
@@ -248,14 +647,21 @@ mod tests {
         ))
         .unwrap();
         let mut world = Simulation::new();
-        let dummy = world.effective_shared_cell_dummy();
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+        );
         let rows = native["dummy_land_controls"].as_array().unwrap();
         assert_eq!(dummy.land_type(), rows[0]["land"].as_i64().unwrap() as i32);
         let clean_hash = world.state_hash();
         for row in &rows[1..4] {
             dummy.test_set_land_type(row["supplied_land"].as_i64().unwrap() as i32);
             assert_eq!(
-                land_at(&world, ProjectileCoord::new(1_000_000, 0, 0)),
+                land_at(
+                    world.map.resolved_terrain.as_ref(),
+                    &world.map.shared_cell_dummy,
+                    ProjectileCoord::new(1_000_000, 0, 0)
+                ),
                 row["land"].as_i64().unwrap() as i32
             );
             assert_eq!(serde_json::json!(dummy.snapshot().coord), row["coord"]);
@@ -269,12 +675,19 @@ mod tests {
             clean_hash,
             "live fallback land affects subsequent impact choice"
         );
-        world.reconstruct_cellclass_dummy_for_map_resize();
+        crate::sim::world::reconstruct_cellclass_dummy_for_map_resize(
+            &mut world.substrate.raw_cell_occupation,
+            &mut world.substrate.base_reservations,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &mut world.trigger_runtime,
+        );
         assert_eq!(dummy.land_type(), rows[4]["land"].as_i64().unwrap() as i32);
         assert_eq!(world.state_hash(), clean_hash);
     }
 
     #[test]
+    #[ignore = "slow; CI runs it"]
     fn first_ground_occupant_and_area_receipt_match_native_naval_selection() {
         use crate::map::entities::EntityCategory;
         use crate::rules::ini_parser::IniFile;
@@ -321,7 +734,7 @@ mod tests {
             for id in ["Americans", "FV", "DEST"] {
                 crate::sim::intern::test_intern(id);
             }
-            world.interner = crate::sim::intern::test_interner();
+            *world.interner = crate::sim::intern::test_interner();
             let mut terrain = crate::map::resolved_terrain::test_flat_ground_grid(32);
             let cell = terrain.cell_mut_for_test(10, 20).unwrap();
             cell.level = input["level"].as_u64().unwrap() as u8;
@@ -354,7 +767,19 @@ mod tests {
             let coordinate = ProjectileCoord::new(2688, 5248, input["z"].as_i64().unwrap() as i32);
             let on_bridge = input["on_bridge"].as_bool().unwrap();
             let dispatched = input["direct"] == 0;
-            let land = bullet_land(&world, &rules, coordinate, on_bridge, dispatched);
+            let land = bullet_land(
+                &world.substrate.occupancy,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
+                &rules,
+                coordinate,
+                on_bridge,
+                dispatched,
+                false,
+            );
             assert_eq!(
                 land,
                 row["passed"]["land"].as_i64().unwrap() as i32,
@@ -362,12 +787,17 @@ mod tests {
             );
             let before = world.scenario_rng.logical_state();
             let selected = select(
-                &mut world,
+                &mut world.interner,
+                &mut world.scenario_rng,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
+                &world.lightning_storm,
                 &rules,
                 rules.warhead("HE").unwrap(),
                 25,
                 land,
                 coordinate,
+                false,
             );
             assert_eq!(
                 selected.map(|id| world.interner.resolve(id)),
@@ -409,7 +839,19 @@ mod tests {
                     .occupancy
                     .add(10, 20, 1, MovementLayer::Ground, None, insertion);
                 assert_eq!(
-                    bullet_land(&world, &rules, coordinate, on_bridge, dispatched),
+                    bullet_land(
+                        &world.substrate.occupancy,
+                        &world.substrate.entities,
+                        &world.interner,
+                        &world.terrain_objects,
+                        world.map.resolved_terrain.as_ref(),
+                        &world.map.shared_cell_dummy,
+                        &rules,
+                        coordinate,
+                        on_bridge,
+                        dispatched,
+                        false
+                    ),
                     land,
                     "later naval member"
                 );
@@ -423,7 +865,19 @@ mod tests {
                     CellListInsertion::PrependNonBuilding,
                 );
                 assert_eq!(
-                    bullet_land(&world, &rules, coordinate, on_bridge, dispatched),
+                    bullet_land(
+                        &world.substrate.occupancy,
+                        &world.substrate.entities,
+                        &world.interner,
+                        &world.terrain_objects,
+                        world.map.resolved_terrain.as_ref(),
+                        &world.map.shared_cell_dummy,
+                        &rules,
+                        coordinate,
+                        on_bridge,
+                        dispatched,
+                        false
+                    ),
                     land,
                     "naval deck member"
                 );
@@ -439,7 +893,19 @@ mod tests {
                         expected["input"]["z"].as_i64().unwrap() as i32,
                     );
                     assert_eq!(
-                        bullet_land(&world, &rules, probe, false, true),
+                        bullet_land(
+                            &world.substrate.occupancy,
+                            &world.substrate.entities,
+                            &world.interner,
+                            &world.terrain_objects,
+                            world.map.resolved_terrain.as_ref(),
+                            &world.map.shared_cell_dummy,
+                            &rules,
+                            probe,
+                            false,
+                            true,
+                            false
+                        ),
                         expected["passed"]["land"].as_i64().unwrap() as i32,
                         "{height_name} with nonnaval head"
                     );
@@ -479,11 +945,17 @@ mod tests {
             {
                 assert_eq!(
                     bullet_land(
-                        &world,
+                        &world.substrate.occupancy,
+                        &world.substrate.entities,
+                        &world.interner,
+                        &world.terrain_objects,
+                        world.map.resolved_terrain.as_ref(),
+                        &world.map.shared_cell_dummy,
                         &rules,
                         coordinate,
                         input["on_bridge"].as_bool().unwrap(),
-                        input["direct"] == 0
+                        input["direct"] == 0,
+                        false
                     ),
                     land,
                     "{name} caller land"
@@ -498,12 +970,17 @@ mod tests {
                 None
             } else {
                 select(
-                    &mut world,
+                    &mut world.interner,
+                    &mut world.scenario_rng,
+                    world.map.resolved_terrain.as_ref(),
+                    &world.map.shared_cell_dummy,
+                    &world.lightning_storm,
                     &rules,
                     &warhead,
                     input["damage"].as_i64().unwrap() as i32,
                     land,
                     coordinate,
+                    false,
                 )
             };
             assert_eq!(
@@ -530,5 +1007,139 @@ mod tests {
                 "{name}"
             );
         }
+    }
+}
+
+#[cfg(all(test, tests_sim_combat_d_z, feature = "phobos"))]
+mod phobos_enhancement_tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+
+    fn animation_rules(keys: &str, splash_global: &str, general: &str) -> RuleSet {
+        let ini = IniFile::from_str(&format!(
+            "[General]\n{general}\n\
+             [CombatDamage]\nSplashList={splash_global}\n\
+             [Warheads]\n0=WH\n\
+             [Animations]\n0=A\n1=B\n2=C\n3=D\n4=G1\n5=G2\n\
+             [WH]\nAnimList=A,B\nConventional=yes\n{keys}\n"
+        ));
+        RuleSet::from_ini(&ini).unwrap()
+    }
+
+    fn name(interner: &crate::sim::intern::StringInterner, id: InternedId) -> String {
+        interner.resolve(id).to_owned()
+    }
+
+    #[test]
+    fn zero_damage_pick_random_and_create_all() {
+        let plain = animation_rules("", "", "");
+        let mut world = Simulation::with_seed(7);
+        assert!(
+            select_with_context(
+                &mut world.interner,
+                &mut world.scenario_rng,
+                world.map.resolved_terrain.as_ref(),
+                &world.map.shared_cell_dummy,
+                &world.lightning_storm,
+                &plain,
+                plain.warhead("WH").unwrap(),
+                0,
+                0,
+                ProjectileCoord::new(0, 0, 0),
+                false,
+            )
+            .is_none(),
+            "zero damage is silent without CreateAnimsOnZeroDamage"
+        );
+
+        let zero = animation_rules("CreateAnimsOnZeroDamage=yes\n", "", "");
+        let mut world = Simulation::with_seed(7);
+        let selected = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &zero,
+            zero.warhead("WH").unwrap(),
+            0,
+            0,
+            ProjectileCoord::new(0, 0, 0),
+            false,
+        )
+        .expect("zero damage creates the first AnimList entry");
+        assert_eq!(name(&world.interner, selected.name), "A");
+
+        let random = animation_rules(
+            "CreateAnimsOnZeroDamage=yes\nAnimList.PickRandom=yes\n",
+            "",
+            "",
+        );
+        let mut world = Simulation::with_seed(7);
+        let before = world.scenario_rng.native_state_hex();
+        let selected = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &random,
+            random.warhead("WH").unwrap(),
+            0,
+            0,
+            ProjectileCoord::new(0, 0, 0),
+            false,
+        )
+        .unwrap();
+        assert_ne!(world.scenario_rng.native_state_hex(), before);
+        assert!(matches!(
+            name(&world.interner, selected.name).as_str(),
+            "A" | "B"
+        ));
+
+        let all = animation_rules("AnimList.CreateAll=yes\n", "", "");
+        let mut world = Simulation::with_seed(7);
+        let selection = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &all,
+            all.warhead("WH").unwrap(),
+            50,
+            0,
+            ProjectileCoord::new(0, 0, 0),
+            false,
+        )
+        .unwrap();
+        let warhead_ref = world.interner.intern("WH");
+        let effects = bullet_effects(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &all,
+            all.warhead("WH").unwrap(),
+            warhead_ref,
+            selection,
+            false,
+            ProjectileCoord::new(2_560, 5_120, 0),
+            0,
+            false,
+            None,
+        );
+        assert_eq!(
+            effects
+                .iter()
+                .map(|effect| name(&world.interner, effect.shp_name))
+                .collect::<Vec<_>>(),
+            vec!["A", "B"]
+        );
     }
 }

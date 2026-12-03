@@ -10,6 +10,7 @@ use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition, TeamTarget};
 use crate::sim::timer::CdTimer;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 fn integer(value: &Value) -> i32 {
@@ -45,7 +46,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     // Keep the native world-lepton poses without granting this tail fixture
     // a claim about the original map's terrain or preceding placement.
-    let template = sim.resolved_terrain.as_ref().unwrap().cells()[0].clone();
+    let template = sim.map.resolved_terrain.as_ref().unwrap().cells()[0].clone();
     let cells = (0..128)
         .flat_map(|ry| (0..128).map(move |rx| (rx, ry)))
         .map(|(rx, ry)| {
@@ -61,7 +62,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
     sim.session.set_map_width_for_test(128);
     sim.session.set_map_height_for_test(128);
     assert!(sim.rebuild_dynamic_navigation(rules));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -123,6 +124,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
                 integer(&before["dispatch_timer"][2]),
             );
             actor
+                .seldom
                 .rearm_timer
                 .set_for_test(timer(&before["rearm_timer"]));
             actor
@@ -208,12 +210,12 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
         }
         team["advance_pending"] = row["before"]["team"]["advance_pending"].clone();
         team["leaving_map"] = row["before"]["team"]["is_leaving_map"].clone();
-        sim.team_script_vm = serde_json::from_value(vm).unwrap();
+        *sim.team_script_vm = serde_json::from_value(vm).unwrap();
         Some(id)
     };
-    sim.main_rng = serde_json::from_value(row["rng_before"]["main"].clone()).unwrap();
-    sim.scenario_rng = serde_json::from_value(row["rng_before"]["scenario"].clone()).unwrap();
-    sim.mapgen_rng = serde_json::from_value(row["rng_before"]["mapgen"].clone()).unwrap();
+    *sim.main_rng = serde_json::from_value(row["rng_before"]["main"].clone()).unwrap();
+    *sim.scenario_rng = serde_json::from_value(row["rng_before"]["scenario"].clone()).unwrap();
+    *sim.mapgen_rng = serde_json::from_value(row["rng_before"]["mapgen"].clone()).unwrap();
     (sim, members, targets, team)
 }
 
@@ -258,12 +260,12 @@ fn assert_boundary(
             "{name}: status"
         );
         assert_eq!(
-            actor.weapon_burst.index(),
+            actor.seldom.weapon_burst.index(),
             integer(&after["burst"]),
             "{name}: burst"
         );
         assert_eq!(
-            actor.rearm_timer.timer(),
+            actor.seldom.rearm_timer.timer(),
             timer(&after["rearm_timer"]),
             "{name}: rearm"
         );
@@ -363,10 +365,7 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
     else {
         return;
     };
-    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/projectile_oracle/fire_once.json",
-    ))
-    .unwrap();
+    let corpus = crate::test_fixture::json("tools/projectile_oracle/fire_once.json");
     assert_eq!(corpus["cases"].as_array().unwrap().len(), 13);
     let mut compared = 0;
     for row in corpus["cases"].as_array().unwrap() {
@@ -400,8 +399,7 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
                 &snap,
                 &weapon,
                 bullet,
-                None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
         });
         assert!(draws.is_empty());
@@ -412,12 +410,12 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
             restored.restore_after_snapshot_load().unwrap();
             // Keep the separate save reader's Scenario reseed out of this
             // FireOnce retained-state comparison.
-            restored.scenario_rng = sim.scenario_rng.clone();
+            *restored.scenario_rng = (*sim.scenario_rng).clone();
             assert_boundary(&restored, row, &members, targets, team);
             restored.run_team_ai_pass(
                 &retail.rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
             let state = restored.team_script_vm.team(team.unwrap()).unwrap();
             assert_eq!(state.cursor(), 1);

@@ -8,6 +8,8 @@
 use super::*;
 use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::greatest_threat_represented;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::fixed_math::SimFixed;
 
 /// A repair IFV at (16, 16) on `mission` and a damaged allied Grizzly
@@ -15,7 +17,7 @@ use crate::util::fixed_math::SimFixed;
 /// scan picks and the Grizzly.
 fn repair_scan(rules: &RuleSet, offset: (i32, i32), mission: MissionType) -> (Option<u64>, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let ifv = sim
         .spawn_object("FV", "Americans", 16, 16, 64, rules)
@@ -31,13 +33,15 @@ fn repair_scan(rules: &RuleSet, offset: (i32, i32), mission: MissionType) -> (Op
             rules,
         )
         .expect("Grizzly");
+    // The player's own Grizzly: the campaign scan gate needs +0x41A.
+    crate::sim::arena_fixture::own(&mut sim, tank);
     let mode = rules.object("ENGINEER").expect("ENGINEER").ifv_mode;
     let ifv_type = rules.object("FV").expect("FV");
     sim.substrate
         .entities
         .get_mut(ifv)
         .unwrap()
-        .set_gunner_weapon(mode, ifv_type);
+        .set_gunner_weapon(mode, ifv_type, rules.ares());
     let grizzly = sim.substrate.entities.get_mut(tank).unwrap();
     grizzly
         .position
@@ -50,7 +54,32 @@ fn repair_scan(rules: &RuleSet, offset: (i32, i32), mission: MissionType) -> (Op
     sim.substrate
         .mission_assign_exact(ifv, MissionId::from_known(mission), frame)
         .unwrap();
-    let pick = sim.greatest_threat_represented(rules, None, ifv, ScanMission::Guard, None);
+    let pick = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        ifv,
+        ScanMission::Guard,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
     (pick, tank)
 }
 
@@ -65,6 +94,18 @@ fn repair_scan(rules: &RuleSet, offset: (i32, i32), mission: MissionType) -> (Op
 /// InRange decides.
 #[test]
 fn a_guarding_repair_ifv_walks_only_the_adjacent_cells() {
+    guarding_repair_ifv_walk(false);
+}
+
+/// [`a_guarding_repair_ifv_walks_only_the_adjacent_cells`] in a game read the
+/// Ares way.
+#[test]
+fn ares_guarding_repair_ifv_walks_only_the_adjacent_cells() {
+    guarding_repair_ifv_walk(true);
+}
+
+fn guarding_repair_ifv_walk(ares_way: bool) {
+    let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };

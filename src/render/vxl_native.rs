@@ -9,22 +9,22 @@
 //! 756590 adds Z words and dispatches the depth-tested leaves 757980/757BF0
 //! (leaf table `0x00846840`).
 //!
-//! RESIDUAL (UseBuffer state across draws). VERA always draws the ordinary
-//! style: each draw starts from a clear depth map and the flag follows the
-//! drawn type. Native keeps the colour buffer (0xB2FF78), depth map, the
-//! previous draw's crop rect (0xB2FB60..6C, stored by 754510 at
-//! `0x007546A1` and by 7542F0) and 0xB43180 across every draw. Each draw
-//! starts with 753E00: its first call (0x8467E0) clears both buffers whole;
-//! later calls clear the colour buffer over the previous rect, inclusive
-//! (whole when that rect leaves the map), and the depth map over the same
-//! rect only while the flag is set (`0x00753EC5`). The uncached part draw
-//! 706ED0 sets the flag for a UseBuffer type before its clear and clears it
-//! after; the uncached shadow draw 707280 sets it before its clear
-//! (`0x007072FC`) and again after (`0x0070744B`), and never clears it. While
-//! it is set every caller rasterizes depth-tested, and 706640 stores what a
-//! miss rendered. Reproducing this needs a runtime native-order software
-//! voxel pass with native's cache lifetime (related: issue #828); VERA bakes
-//! its atlas at load and its pose cache in presentation order.
+//! The flag's state across draws, and the image caches that keep what a
+//! miss rendered, are [`crate::render::voxel_image_cache`]'s; a draw takes
+//! the style through `VxlRenderParams::use_buffer`. Native also keeps the
+//! colour buffer (0xB2FF78), depth map and the previous draw's crop rect
+//! (0xB2FB60..6C, stored by 754510 at `0x007546A1` and by 7542F0) across
+//! every draw. Each draw starts with 753E00: its first call (0x8467E0)
+//! clears both buffers whole; later calls clear the colour buffer over the
+//! previous rect, inclusive (whole when that rect leaves the map), and the
+//! depth map over the same rect only while the flag is set (`0x00753EC5`).
+//! The image cache owner keeps the depth map and passes it to a draw that
+//! reads it ([`prepare_draw`]'s `depth`).
+//! The uncached part draw 706ED0 sets the flag for a UseBuffer type before
+//! its clear and clears it after; the uncached shadow draw 707280 sets it
+//! before its clear (`0x007072FC`) and again after (`0x0070744B`), and never
+//! clears it. While it is set every caller rasterizes depth-tested, and
+//! 706640 stores what a miss rendered.
 //!
 //! Retail UseBuffer types are HIND, SCHD, SCHP and SHAD: VehicleTypes with
 //! the Jumpjet locomotor, SpeedType=Hover and no BalloonHover, so the
@@ -51,13 +51,16 @@
 //! type's caches and resets the 4,000,000-byte pool, called only when a
 //! store finds the pool full (`0x00706AE0`, `0x00706E38`). Which draws fall
 //! between a frame's last SHAD shadow and the next SHAD body depends on draw
-//! order (not traced); the look is not captured against retail.
+//! order, the Display order VERA draws in too.
 //!
-//! Stale depth (rare, not measured): a HIND/SCHD/SCHP part miss (clears the
-//! flag), a shadow cache hit, smaller flag-off draws, then a UseBuffer draw
-//! keeps the miss's depth outside the smaller rect and drops the new draw's
-//! voxels there that are not nearer. SHAD alone never leaves stale depth:
-//! its shadow sets the flag before clearing the body's rect.
+//! Stale depth (#3794): a HIND/SCHD/SCHP part miss (clears the flag), a
+//! shadow cache hit, smaller flag-off draws, then a UseBuffer draw keeps the
+//! miss's depth outside the smaller rect and drops the new draw's voxels
+//! there that are not nearer. Measured here on retail SCHP (frame 1, then
+//! frame 0 a facing step on): 1-2% of its 1,675 pixels after a tank-sized
+//! render, 39% after a 20x20 one. SHAD alone never leaves stale depth: its
+//! shadow sets the flag before clearing the body's rect. The cache owner
+//! keeps that depth and the previous rect across draws.
 //!
 //! A store at depth address 0xFFFF also writes one byte past both 64 KiB
 //! buffers, which is dropped here.
@@ -80,7 +83,7 @@ const ORIENTATIONS: [[i32; 8]; 8] = [
 ];
 
 #[derive(Debug, Clone)]
-pub(super) struct RasterParams {
+pub(crate) struct RasterParams {
     pub column_steps: [i32; 3],
     pub origin_xy: [u16; 2],
     pub axis_xy: [[i16; 2]; 3],
@@ -95,6 +98,8 @@ pub(super) struct RasterParams {
 
 #[derive(Debug)]
 pub(super) struct Section {
+    /// Physical source index, independent of this draw's compact geometry order.
+    pub limb_index: usize,
     #[cfg(test)]
     pub matrix: Mat4,
     #[cfg(test)]
@@ -124,12 +129,15 @@ pub(super) fn prepare_geometry(
     frame: u32,
     draw_matrix: Mat4,
     use_buffer: bool,
+    section: Option<usize>,
 ) -> Option<Geometry> {
     let scale = vxl.limbs.first()?.scale;
-    let mut sections = Vec::with_capacity(vxl.limbs.len());
+    let indices = super::section_indices(vxl, section)?;
+    let mut sections = Vec::with_capacity(indices.len());
     let mut minimum = Vec3::splat(10000.0);
     let mut maximum = Vec3::splat(-10000.0);
-    for (index, limb) in vxl.limbs.iter().enumerate() {
+    for index in indices {
+        let limb = &vxl.limbs[index];
         let sizes = [limb.size_x, limb.size_y, limb.size_z];
         if sizes.contains(&0) {
             return None;
@@ -191,6 +199,7 @@ pub(super) fn prepare_geometry(
             }
         }
         sections.push(Section {
+            limb_index: index,
             #[cfg(test)]
             matrix,
             #[cfg(test)]
@@ -286,6 +295,27 @@ impl Geometry {
         (0..self.paint_order.len())
             .map(move |step| self.paint_order[if self.use_buffer { last - step } else { step }])
     }
+
+    fn paint(
+        &self,
+        vxl: &VxlFile,
+        pages: &[u8; 256],
+        vpl: Option<&super::VplFile>,
+        mut emit: impl FnMut(PaintWrite, u8),
+    ) -> Option<()> {
+        for index in self.raster_order() {
+            let section = &self.sections[index];
+            paint_section(
+                &vxl.limbs[section.limb_index],
+                section,
+                pages,
+                vpl,
+                self.use_buffer,
+                &mut emit,
+            )?;
+        }
+        Some(())
+    }
 }
 
 /// One literal visibility-map store. Order, including stores of zero, decides
@@ -297,6 +327,9 @@ pub(crate) struct PaintWrite {
     /// VERA-internal auxiliary depth for existing independently baked part
     /// composition. The native opaque leaf writes no per-pixel Z value.
     pub depth: f32,
+    /// VERA's HD art voxels: the cursor's first fraction bit of X (bit 0)
+    /// and of Y (bit 1), the half pixel the store reached. Native ignores it.
+    pub half: u8,
 }
 
 pub(crate) struct PreparedDraw {
@@ -329,6 +362,14 @@ impl Cursor {
             Self::Split([x, y, _]) => (y & 0xff00) | (x >> 8),
         }
     }
+
+    /// The first fraction bits of X and Y ([`PaintWrite::half`]).
+    fn half(self) -> u8 {
+        match self {
+            Self::Packed(point) => (((point >> 7) & 1) | ((point >> 22) & 2)) as u8,
+            Self::Split([x, y, _]) => (((x >> 7) & 1) | ((y >> 6) & 2)) as u8,
+        }
+    }
 }
 
 fn column_offset(body: &[u8], table: usize, column: usize) -> Option<i32> {
@@ -344,17 +385,16 @@ fn column_offset(body: &[u8], table: usize, column: usize) -> Option<i32> {
 /// even when skip/count are zero; checked reads bound such streams without
 /// rejecting native-accepted empty runs based on an invented run-count cap.
 ///
-/// With a depth map the section runs UseBuffer's 757980 (forward) or 757BF0
-/// (backward) instead: a voxel draws only when its Z word's high byte is
-/// strictly above the map's, and then stores that byte and its colour at its
-/// pixel and the next one.
+/// The UseBuffer leaves 757980/757BF0 step three separate words. Hand the
+/// caller each candidate and its Z byte in native order, before the shared
+/// depth test, so a prepared raster can run the same draw against new depth.
 fn paint_section(
     limb: &super::VxlLimb,
     section: &Section,
     pages: &[u8; 256],
     vpl: Option<&super::VplFile>,
-    writes: &mut Vec<PaintWrite>,
-    mut depth_map: Option<&mut [u8]>,
+    use_buffer: bool,
+    emit: &mut impl FnMut(PaintWrite, u8),
 ) -> Option<()> {
     let spans = limb.native_spans.as_ref()?;
     let body = &spans.body;
@@ -418,7 +458,7 @@ fn paint_section(
                 continue;
             }
             let mut pos = spans.data_offset.checked_add(offset as usize)?;
-            let mut cursor = if depth_map.is_some() {
+            let mut cursor = if use_buffer {
                 Cursor::Split(std::array::from_fn(|c| {
                     split_origin[c]
                         .wrapping_add(split_axes[1][c].wrapping_mul(y as u16))
@@ -467,31 +507,18 @@ fn paint_section(
                     });
                     let write = PaintWrite {
                         address: cursor.address(),
+                        half: cursor.half(),
                         color,
                         depth: corner.z
                             + x as f32 * depth_steps[0]
                             + y as f32 * depth_steps[1]
                             + z as f32 * depth_steps[2],
                     };
-                    match (cursor, depth_map.as_deref_mut()) {
-                        (Cursor::Split([.., word]), Some(map)) => {
-                            // 757AB8..757B1F, 757CEC..757D53.
-                            let depth = (word >> 8) as u8;
-                            let address = usize::from(write.address);
-                            if depth > map[address] {
-                                map[address] = depth;
-                                writes.push(write);
-                                if let Some(next) = write.address.checked_add(1) {
-                                    map[usize::from(next)] = depth;
-                                    writes.push(PaintWrite {
-                                        address: next,
-                                        ..write
-                                    });
-                                }
-                            }
-                        }
-                        _ => writes.push(write),
-                    }
+                    let z_byte = match cursor {
+                        Cursor::Packed(_) => 0,
+                        Cursor::Split([.., word]) => (word >> 8) as u8,
+                    };
+                    emit(write, z_byte);
                     cursor = step(cursor);
                     z += 1;
                 }
@@ -520,41 +547,405 @@ fn paint_section(
     Some(())
 }
 
-pub(super) fn prepare_draw(
+/// A draw's geometry and the lighting pages its normals select.
+fn prepare_lit(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
     params: &super::VxlRenderParams,
-    vpl: Option<&super::VplFile>,
-) -> Option<PreparedDraw> {
-    if params.scale != 1.0 || vxl.limbs.iter().any(|limb| limb.native_spans.is_none()) {
+) -> Option<(Geometry, [u8; 256])> {
+    if params.scale != 1.0
+        || super::section_indices(vxl, params.section)?
+            .any(|index| vxl.limbs[index].native_spans.is_none())
+    {
         return None;
     }
     let draw_matrix =
         super::voxel_params_draw_rotation(params, super::voxel_facing_step(params.facing));
-    let geometry = prepare_geometry(vxl, hva, params.frame, draw_matrix, params.use_buffer)?;
+    let geometry = prepare_geometry(
+        vxl,
+        hva,
+        params.frame,
+        draw_matrix,
+        params.use_buffer,
+        params.section,
+    )?;
     // 706ED0 calls 753D00 once for the VXL, before submitting its sections;
     // VoxelAnimClass::DrawIt calls 753C80 instead (749DA3). Either reads the
     // normal mode from limb zero, not switched for every limb.
     let normals_mode = vxl.limbs.first()?.normals_mode;
     let rotation = glam::Mat3::from_mat4(draw_matrix);
-    let pages = params.lighting.pages(normals_mode, rotation);
-    let mut writes = Vec::with_capacity(vxl.limbs.iter().map(|limb| limb.voxels.len()).sum());
-    let mut depth_map = geometry.use_buffer.then(|| vec![0u8; 65536]);
-    for index in geometry.raster_order() {
-        paint_section(
-            &vxl.limbs[index],
-            &geometry.sections[index],
-            &pages,
-            vpl,
-            &mut writes,
-            depth_map.as_deref_mut(),
-        )?;
+    Some((geometry, params.lighting.pages(normals_mode, rotation)))
+}
+
+/// A crop inside the 256-square buffer, which [`PreparedDraw::crop_indices`]
+/// can read.
+pub(crate) fn crop_fits([_, _, x, y, width, height]: [i32; 6]) -> bool {
+    x >= 0
+        && y >= 0
+        && width > 0
+        && height > 0
+        && x.checked_add(width).is_some_and(|right| right <= 256)
+        && y.checked_add(height).is_some_and(|bottom| bottom <= 256)
+}
+
+/// UseBuffer's compare and pair of byte stores (757AB8..757B1F,
+/// 757CEC..757D53). Only the first pixel tests depth. The second can
+/// overwrite a larger value; the last address has no neighbor in the map.
+#[inline]
+fn store_buffered_depth(map: &mut [u8], address: u16, z: u8) -> bool {
+    let first = usize::from(address);
+    if z <= map[first] {
+        return false;
     }
+    map[first] = z;
+    if let Some(next) = address.checked_add(1) {
+        map[usize::from(next)] = z;
+    }
+    true
+}
+
+#[derive(Clone, Copy)]
+struct BufferedVoxel {
+    address: u16,
+    color: u8,
+    z: u8,
+}
+
+struct DepthRow {
+    start: u16,
+    len: u16,
+}
+
+impl DepthRow {
+    fn addresses(&self) -> std::ops::Range<usize> {
+        let start = usize::from(self.start);
+        start..start + usize::from(self.len)
+    }
+}
+
+/// A physical VXL part's 757980/757BF0 candidates in native order. Each
+/// draw still runs against the shared depth left by the preceding parts.
+/// The crop limits the displayed picture only; depth stores can lie outside.
+pub(crate) struct BufferedVoxelRaster {
+    rect: [i32; 6],
+    voxels: Box<[BufferedVoxel]>,
+    clean_rows: Box<[DepthRow]>,
+    clean_depth: Box<[u8]>,
+}
+
+impl BufferedVoxelRaster {
+    /// The retained raster cache budget. A sparse external model larger
+    /// than this worst-case encoding can use the ordinary live renderer.
+    pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
+
+    pub(crate) fn prepare(
+        vxl: &VxlFile,
+        hva: Option<&HvaFile>,
+        params: &super::VxlRenderParams,
+        vpl: Option<&super::VplFile>,
+    ) -> Option<Self> {
+        if !params.use_buffer {
+            return None;
+        }
+        let (geometry, pages) = prepare_lit(vxl, hva, params)?;
+        if !crop_fits(geometry.rect) {
+            return None;
+        }
+        // Each admitted encoded run consumes at most size_z candidates per
+        // column, including a malformed reverse stream. Bound preparation
+        // before accumulating it, leaving room for the entire 256² depth.
+        let max_candidates =
+            (Self::MAX_BYTES - 65536 - 256 * size_of::<DepthRow>() - size_of::<Self>())
+                / size_of::<BufferedVoxel>();
+        let volume = geometry.sections.iter().try_fold(0usize, |sum, section| {
+            let [x, y, z] = section.params.sizes.map(usize::from);
+            sum.checked_add(x * y * z)
+        })?;
+        if volume > max_candidates {
+            return None;
+        }
+        let mut voxels = Vec::new();
+        let mut clean = vec![0u8; 65536];
+        geometry.paint(vxl, &pages, vpl, |write, z| {
+            // A zero Z always fails the unsigned strict comparison.
+            if z != 0 {
+                voxels.push(BufferedVoxel {
+                    address: write.address,
+                    color: write.color,
+                    z,
+                });
+                store_buffered_depth(&mut clean, write.address, z);
+            }
+        })?;
+        // Every nonzero candidate's first address has nonzero final depth:
+        // a prior store either rejected it or it wrote there. Every written
+        // neighbor likewise stays nonzero. These row spans therefore cover
+        // all inputs and outputs of a draw on clear depth, including spill
+        // outside the visible crop. Holes only make the clear test stricter.
+        let mut clean_rows = Vec::new();
+        let mut clean_depth = Vec::new();
+        for (y, row) in clean.chunks_exact(256).enumerate() {
+            if let (Some(left), Some(right)) = (
+                row.iter().position(|&z| z != 0),
+                row.iter().rposition(|&z| z != 0),
+            ) {
+                clean_rows.push(DepthRow {
+                    start: (y * 256 + left) as u16,
+                    len: (right + 1 - left) as u16,
+                });
+                clean_depth.extend_from_slice(&row[left..=right]);
+            }
+        }
+        Some(Self {
+            rect: geometry.rect,
+            voxels: voxels.into_boxed_slice(),
+            clean_rows: clean_rows.into_boxed_slice(),
+            clean_depth: clean_depth.into_boxed_slice(),
+        })
+    }
+
+    pub(crate) fn rect(&self) -> [i32; 6] {
+        self.rect
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + std::mem::size_of_val(self.voxels.as_ref())
+            + std::mem::size_of_val(self.clean_rows.as_ref())
+            + self.clean_depth.len()
+    }
+
+    /// Append an accepted voxel's primary address and palette index,
+    /// including index zero. The GPU applies its same-color neighbor store.
+    /// For a known picture on the GPU only the next part's depth is needed.
+    pub(crate) fn apply(&self, depth: &mut super::DepthMap, mut accepted: Option<&mut Vec<u32>>) {
+        if accepted.is_none()
+            && self
+                .clean_rows
+                .iter()
+                .all(|row| depth[row.addresses()].iter().all(|&z| z == 0))
+        {
+            let mut source = self.clean_depth.as_ref();
+            for row in &self.clean_rows {
+                let (values, rest) = source.split_at(usize::from(row.len));
+                depth[row.addresses()].copy_from_slice(values);
+                source = rest;
+            }
+            return;
+        }
+        for voxel in &self.voxels {
+            if store_buffered_depth(depth, voxel.address, voxel.z)
+                && let Some(accepted) = accepted.as_deref_mut()
+            {
+                accepted.push(u32::from(voxel.address) | (u32::from(voxel.color) << 16));
+            }
+        }
+    }
+}
+
+/// An ordinary draw's raster before its stores, for the GPU to execute: the
+/// sections in 754510's raster order with their 8.8 parameters, the lighting
+/// pages, and the crop.
+#[derive(Debug, Clone)]
+pub(crate) struct NativeRaster {
+    pub sections: Vec<(usize, RasterParams)>,
+    pub pages: [u8; 256],
+    pub rect: [i32; 6],
+}
+
+/// [`prepare_draw`]'s preparation of a draw that is not depth-tested, with a
+/// crop it can read; None where that draw takes another path.
+pub(super) fn prepare_raster(
+    vxl: &VxlFile,
+    hva: Option<&HvaFile>,
+    params: &super::VxlRenderParams,
+) -> Option<NativeRaster> {
+    if params.use_buffer {
+        return None;
+    }
+    let (geometry, pages) = prepare_lit(vxl, hva, params)?;
+    if !crop_fits(geometry.rect) {
+        return None;
+    }
+    Some(NativeRaster {
+        sections: geometry
+            .raster_order()
+            .map(|index| {
+                let section = &geometry.sections[index];
+                (section.limb_index, section.params.clone())
+            })
+            .collect(),
+        pages,
+        rect: geometry.rect,
+    })
+}
+
+/// One run of an encoded column: the empty cells below it and its voxels'
+/// colour and normal bytes, bottom to top.
+#[derive(PartialEq)]
+struct Run {
+    skip: u8,
+    voxels: Vec<[u8; 2]>,
+}
+
+/// The runs 7DF9C0 reads forward from a column's start offset, with the
+/// reads and checks of [`paint_section`]'s forward arm.
+fn forward_runs(body: &[u8], mut pos: usize, nz: usize) -> Option<Vec<Run>> {
+    let mut runs = Vec::new();
+    let mut z = 0usize;
+    while z < nz {
+        let skip = *body.get(pos)?;
+        let count = usize::from(*body.get(pos.checked_add(1)?)?);
+        pos = pos.checked_add(2)?;
+        z = z.checked_add(usize::from(skip))?;
+        if z.checked_add(count)? > nz {
+            return None;
+        }
+        let mut voxels = Vec::with_capacity(count);
+        for _ in 0..count {
+            voxels.push([*body.get(pos)?, *body.get(pos.checked_add(1)?)?]);
+            pos = pos.checked_add(2)?;
+        }
+        z += count;
+        body.get(pos)?;
+        pos = pos.checked_add(1)?;
+        runs.push(Run { skip, voxels });
+    }
+    Some(runs)
+}
+
+/// The runs 7DFAE0 reads backward from a column's end offset, top run
+/// first, each run's voxels put back bottom to top, with the reads and
+/// checks of [`paint_section`]'s backward arm.
+fn backward_runs(body: &[u8], mut pos: usize, nz: usize) -> Option<Vec<Run>> {
+    let mut runs = Vec::new();
+    let mut z = 0usize;
+    while z < nz {
+        let count = usize::from(*body.get(pos)?);
+        pos = pos.checked_sub(1)?;
+        if z.checked_add(count)? > nz {
+            return None;
+        }
+        let mut voxels = Vec::with_capacity(count);
+        for _ in 0..count {
+            let normal = *body.get(pos)?;
+            let color = *body.get(pos.checked_sub(1)?)?;
+            pos = pos.checked_sub(2)?;
+            voxels.push([color, normal]);
+        }
+        z += count;
+        voxels.reverse();
+        pos = pos.checked_sub(1)?;
+        let skip = *body.get(pos)?;
+        pos = pos.saturating_sub(1);
+        z = z.checked_add(usize::from(skip))?;
+        if z > nz {
+            return None;
+        }
+        runs.push(Run { skip, voxels });
+    }
+    Some(runs)
+}
+
+/// A section's voxels as the GPU raster reads them, column by column and
+/// bottom to top. Each is `[column x, column y, colour, normal]`, `[place
+/// among its column's voxels, the column's voxel count, run, run count]`
+/// as bytes, and where its column's run skips start in `skips`.
+pub(crate) struct SectionVoxels {
+    pub voxels: Vec<[u32; 3]>,
+    pub skips: Vec<u8>,
+}
+
+/// `limb`'s columns for the GPU raster, or None when a draw of them could
+/// fail or when the forward and backward walks read different voxels, so
+/// such a section keeps the CPU raster. A column's backward walk is then its
+/// forward walk mirrored: a voxel `j` places up a column of `n`, in run `r`,
+/// is reached after the skips of the runs above it and `n - 1 - j` steps.
+pub(crate) fn section_voxels(limb: &super::VxlLimb) -> Option<SectionVoxels> {
+    let spans = limb.native_spans.as_ref()?;
+    let body = &spans.body[..];
+    let [nx, ny, nz] = [limb.size_x, limb.size_y, limb.size_z].map(usize::from);
+    let mut voxels = Vec::new();
+    let mut skips = Vec::new();
+    for column in 0..nx * ny {
+        let start = column_offset(body, spans.start_offset, column)?;
+        let end = column_offset(body, spans.end_offset, column)?;
+        if start < 0 && end < 0 {
+            continue;
+        }
+        let forward = forward_runs(
+            body,
+            spans
+                .data_offset
+                .checked_add(usize::try_from(start).ok()?)?,
+            nz,
+        )?;
+        let mut backward = backward_runs(
+            body,
+            spans.data_offset.checked_add(usize::try_from(end).ok()?)?,
+            nz,
+        )?;
+        backward.reverse();
+        let count: usize = forward.iter().map(|run| run.voxels.len()).sum();
+        if backward != forward || count > 255 || forward.len() > 255 {
+            return None;
+        }
+        let first_skip = u32::try_from(skips.len()).ok()?;
+        skips.extend(forward.iter().map(|run| run.skip));
+        let mut place = 0;
+        for (index, run) in forward.iter().enumerate() {
+            for &[color, normal] in &run.voxels {
+                voxels.push([
+                    u32::from_le_bytes([(column % nx) as u8, (column / nx) as u8, color, normal]),
+                    u32::from_le_bytes([place, count as u8, index as u8, forward.len() as u8]),
+                    first_skip,
+                ]);
+                place += 1;
+            }
+        }
+    }
+    Some(SectionVoxels { voxels, skips })
+}
+
+/// `depth` is the shared depth map a depth-tested draw reads and writes;
+/// None draws on a clear one.
+pub(super) fn prepare_draw(
+    vxl: &VxlFile,
+    hva: Option<&HvaFile>,
+    params: &super::VxlRenderParams,
+    vpl: Option<&super::VplFile>,
+    depth: Option<&mut super::DepthMap>,
+) -> Option<PreparedDraw> {
+    let (geometry, pages) = prepare_lit(vxl, hva, params)?;
+    let mut writes = Vec::with_capacity(vxl.limbs.iter().map(|limb| limb.voxels.len()).sum());
+    let mut clear = Vec::new();
+    let mut depth_map = geometry.use_buffer.then(|| match depth {
+        Some(map) => &mut map[..],
+        None => {
+            clear = vec![0u8; 65536];
+            &mut clear[..]
+        }
+    });
+    geometry.paint(vxl, &pages, vpl, |write, z| {
+        if let Some(map) = depth_map.as_deref_mut() {
+            if store_buffered_depth(map, write.address, z) {
+                writes.push(write);
+                if let Some(next) = write.address.checked_add(1) {
+                    writes.push(PaintWrite {
+                        address: next,
+                        ..write
+                    });
+                }
+            }
+        } else {
+            writes.push(write);
+        }
+    })?;
     Some(PreparedDraw {
         writes,
         rect: geometry.rect,
         #[cfg(test)]
-        depth_map,
+        depth_map: depth_map.map(|map| map.to_vec()),
     })
 }
 
@@ -564,14 +955,7 @@ impl PreparedDraw {
     /// the original does, while reading outside its surface is never allowed.
     pub(crate) fn crop_indices(&self, visibility: &[u8]) -> Option<Vec<u8>> {
         let [_, _, x, y, width, height] = self.rect;
-        if visibility.len() != 65536
-            || x < 0
-            || y < 0
-            || width <= 0
-            || height <= 0
-            || x.checked_add(width)? > 256
-            || y.checked_add(height)? > 256
-        {
+        if visibility.len() != 65536 || !crop_fits(self.rect) {
             return None;
         }
         let mut pixels = Vec::with_capacity((width * height) as usize);
@@ -582,7 +966,9 @@ impl PreparedDraw {
         Some(pixels)
     }
 
-    pub(crate) fn render_cpu(&self) -> Option<super::VxlSprite> {
+    /// The draw's picture rasterized on the CPU; `hd` also makes its
+    /// [`super::VxlHd`] picture.
+    pub(crate) fn render_cpu(&self, hd: bool) -> Option<super::VxlSprite> {
         let mut visibility = vec![0u8; 65536];
         let mut depth = vec![f32::NEG_INFINITY; 65536];
         for write in &self.writes {
@@ -601,6 +987,7 @@ impl PreparedDraw {
             let start = (row * 256 + x) as usize;
             cropped_depth.extend_from_slice(&depth[start..start + width as usize]);
         }
+        let hd = hd.then(|| std::sync::Arc::new(self.render_hd()));
         Some(super::VxlSprite {
             palette_indices,
             depth: cropped_depth,
@@ -608,14 +995,93 @@ impl PreparedDraw {
             height: height as u32,
             offset_x: offset_x as f32,
             offset_y: offset_y as f32,
+            hd,
         })
+    }
+
+    /// VERA's HD art voxels ([`super::VxlHd`]): the same stores in the same
+    /// order on a 512-square buffer, each two by two pixels at its half
+    /// pixel, cropped to twice this draw's crop.
+    fn render_hd(&self) -> super::VxlHd {
+        const SIDE: usize = 512;
+        let mut visibility = vec![0u8; SIDE * SIDE];
+        let mut depth = vec![f32::NEG_INFINITY; SIDE * SIDE];
+        for write in &self.writes {
+            let x = usize::from(write.address & 0xff) * 2 + usize::from(write.half & 1);
+            let y = usize::from(write.address >> 8) * 2 + usize::from(write.half >> 1);
+            let z = if write.color == 0 {
+                f32::NEG_INFINITY
+            } else {
+                write.depth
+            };
+            for (px, py) in [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)] {
+                if px < SIDE && py < SIDE {
+                    visibility[py * SIDE + px] = write.color;
+                    depth[py * SIDE + px] = z;
+                }
+            }
+        }
+        let [_, _, x, y, width, height] = self.rect.map(|v| v.max(0) as usize);
+        let mut palette_indices = Vec::with_capacity(4 * width * height);
+        let mut cropped_depth = Vec::with_capacity(4 * width * height);
+        for row in 2 * y..2 * (y + height) {
+            let start = (row * SIDE + 2 * x).min(SIDE * SIDE);
+            let end = (start + 2 * width).min((row + 1) * SIDE).min(SIDE * SIDE);
+            palette_indices.extend_from_slice(&visibility[start..end]);
+            cropped_depth.extend_from_slice(&depth[start..end]);
+            palette_indices.resize(palette_indices.len() + (2 * width - (end - start)), 0);
+            cropped_depth.resize(
+                cropped_depth.len() + (2 * width - (end - start)),
+                f32::NEG_INFINITY,
+            );
+        }
+        super::VxlHd {
+            palette_indices,
+            depth: cropped_depth,
+        }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn hd_picture_places_each_store_on_its_half_pixel() {
+        let write = |x: u16, y: u16, half: u8, color: u8| PaintWrite {
+            address: y << 8 | x,
+            color,
+            depth: 0.0,
+            half,
+        };
+        let draw = PreparedDraw {
+            // Native pixel (1, 1) on its right and lower half, then (0, 0)
+            // on its corner, then a later zero store erasing (3, 3).
+            writes: vec![
+                write(1, 1, 3, 5),
+                write(0, 0, 0, 7),
+                write(3, 3, 0, 9),
+                write(3, 3, 0, 0),
+            ],
+            rect: [0, 0, 0, 0, 4, 4],
+            depth_map: None,
+        };
+        let hd = draw.render_hd();
+        assert_eq!(hd.palette_indices.len(), 64);
+        let at = |x: usize, y: usize| hd.palette_indices[y * 8 + x];
+        for (x, y) in [(3, 3), (4, 3), (3, 4), (4, 4)] {
+            assert_eq!(at(x, y), 5);
+        }
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            assert_eq!(at(x, y), 7);
+        }
+        assert_eq!(at(2, 2), 0);
+        assert_eq!(at(5, 5), 0);
+        assert_eq!(at(6, 6), 0);
+        assert_eq!(at(7, 7), 0);
+        assert_eq!(hd.palette_indices.iter().filter(|&&c| c != 0).count(), 8);
+    }
 
     fn bytes(hex: &str) -> Vec<u8> {
         hex.as_bytes()
@@ -624,6 +1090,89 @@ mod tests {
             .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn buffered_voxel_program_preserves_shared_depth_and_palette_stores() {
+        let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/voxel_oracle/raster_fixtures.json",
+        ))
+        .unwrap();
+        let model = fixture["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["name"] == "ordinary_sections_use_buffer")
+            .unwrap();
+        let vxl = VxlFile::from_bytes(&bytes(model["vxl"].as_str().unwrap())).unwrap();
+        let hva = HvaFile::from_bytes(&bytes(model["hva"].as_str().unwrap())).unwrap();
+        let vpl =
+            super::super::VplFile::from_bytes(&bytes(model["vpl"].as_str().unwrap())).unwrap();
+        let params = super::super::VxlRenderParams {
+            use_buffer: true,
+            ..Default::default()
+        };
+        let program = BufferedVoxelRaster::prepare(&vxl, Some(&hva), &params, Some(&vpl)).unwrap();
+
+        // A preceding draw outside the body stays intact on either path.
+        let mut depth = [0; 65536];
+        depth[0] = 173;
+        let mut reference_depth = depth;
+        prepare_draw(
+            &vxl,
+            Some(&hva),
+            &params,
+            Some(&vpl),
+            Some(&mut reference_depth),
+        )
+        .unwrap();
+        program.apply(&mut depth, None);
+        assert!(
+            depth == reference_depth,
+            "clean depth when the atlas supplies the picture"
+        );
+
+        // High neighboring bytes must fall when a preceding pixel accepts
+        // a lower voxel, while other high bytes reject the first store.
+        depth = std::array::from_fn(|i| if i % 7 == 0 { 255 } else { 0 });
+        reference_depth = depth;
+        let expected = prepare_draw(
+            &vxl,
+            Some(&hva),
+            &params,
+            Some(&vpl),
+            Some(&mut reference_depth),
+        )
+        .unwrap();
+        let mut stores = Vec::new();
+        program.apply(&mut depth, Some(&mut stores));
+        assert!(
+            depth == reference_depth,
+            "every shared byte, including neighbors outside the crop"
+        );
+        assert!(
+            depth.iter().step_by(7).any(|&z| z < 255),
+            "the lower neighbor case was exercised"
+        );
+        assert_eq!(program.rect(), expected.rect);
+        let expected_stores: Vec<_> = expected
+            .writes
+            .chunks_exact(2)
+            .map(|pair| u32::from(pair[0].address) | (u32::from(pair[0].color) << 16))
+            .collect();
+        assert_eq!(
+            stores, expected_stores,
+            "native command order and palette, including zero"
+        );
+        let mut pixels = [0; 65536];
+        for store in stores {
+            let address = usize::from(store as u16);
+            pixels[address..=address + 1].fill((store >> 16) as u8);
+        }
+        assert_eq!(
+            expected.crop_indices(&pixels).unwrap(),
+            expected.render_cpu(false).unwrap().palette_indices
+        );
     }
 
     fn words(value: &Value) -> Vec<u32> {
@@ -659,7 +1208,8 @@ mod tests {
             words(&case["input_matrix_bits"]),
             "{label} production draw matrix"
         );
-        let geometry = prepare_geometry(vxl, hva, 0, matrix, params.use_buffer).unwrap();
+        let geometry =
+            prepare_geometry(vxl, hva, 0, matrix, params.use_buffer, params.section).unwrap();
         let expected_rect: Vec<i32> = case["rect"]
             .as_array()
             .unwrap()
@@ -743,7 +1293,7 @@ mod tests {
             );
             backward += usize::from(params.reverse);
         }
-        let draw = prepare_draw(vxl, hva, params, Some(vpl)).unwrap();
+        let draw = prepare_draw(vxl, hva, params, Some(vpl), None).unwrap();
         let mut visibility = vec![0u8; 65536];
         let mut zero = 0;
         let mut erased = 0;
@@ -779,7 +1329,7 @@ mod tests {
                 "{label} complete native depth map"
             );
         }
-        let sprite = super::super::render_vxl(vxl, hva, params, Some(vpl));
+        let sprite = super::super::render_vxl(vxl, hva, params, Some(vpl), false);
         assert_eq!(
             sprite.palette_indices,
             draw.crop_indices(&expected).unwrap(),

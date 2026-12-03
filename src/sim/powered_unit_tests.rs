@@ -9,12 +9,18 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::sound_ini::SoundRegistry;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
-use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::command::Command;
+use crate::sim::command::CommandEnvelope;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::rng::SimRng;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::selection_voice_request;
+use crate::sim::world::techno_is_active;
+use crate::sim::world::techno_player_controllable;
 
 fn int(value: &serde_json::Value) -> i32 {
     value.as_i64().expect("integer") as i32
@@ -33,7 +39,8 @@ fn spark_rules() -> RuleSet {
 /// `UnitClass::AI`'s spark block (`0x007360C9..0x007361A4`) through
 /// [`Simulation::deactivated_unit_sparks`]: the phase over the Location, the
 /// Frame and the ID, the two Scenario draws (Y, then X) and the system's
-/// constructor arguments.
+/// constructor arguments. Ares hook736135 adds an IsPowered veto to this
+/// stock block (`powered_by_tests`), which these untyped rows would hit.
 #[test]
 fn offline_sparks_match_original_execution() {
     let vectors: serde_json::Value =
@@ -59,8 +66,24 @@ fn offline_sparks_match_original_execution() {
         sim.session
             .set_binary_frame_for_test(row["frame"].as_u64().unwrap() as u32);
         let seed = row["seed"].as_u64().unwrap();
-        sim.scenario_rng = SimRng::new(seed);
-        sim.deactivated_unit_sparks(1, &rules);
+        *sim.scenario_rng = SimRng::new(seed);
+        deactivated_unit_sparks(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            sim.session.binary_frame(),
+            1,
+            &rules,
+        );
 
         let mut expected = row["expected"].clone();
         let draws = expected.as_object_mut().unwrap().remove("draws").unwrap();
@@ -164,14 +187,21 @@ fn retail_rules_read_the_robot_keys() {
 /// computer `Russians`.
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x0050_E0E0);
-    sim.intern_rule_type_ids(rules);
+    // A loaded match always has an overlay grid, and a Spark particle's
+    // collision query reads it: without one every spark is refused and
+    // retired at once, so an offline tank's spark system is never seen.
+    let (width, height) = {
+        let terrain = sim.map.resolved_terrain.as_ref().expect("arena terrain");
+        (terrain.width(), terrain.height())
+    };
+    *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(width, height));
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session
         .set_current_house_for_test(sim.interner.get("Americans"));
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.map.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)
@@ -212,10 +242,10 @@ fn offline(sim: &Simulation, id: u64) -> bool {
         .is_offline()
 }
 
-fn sounds(events: &[SimSoundEvent], name: &str) -> usize {
+fn sounds(rules: &RuleSet, events: &[SimSoundEvent], name: &str) -> usize {
     events
         .iter()
-        .filter(|event| matches!(event, SimSoundEvent::VocAt { sound_id, .. } if sound_id == name))
+        .filter(|event| matches!(event, SimSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(rules) == name))
         .count()
 }
 
@@ -244,7 +274,7 @@ fn destroy(sim: &mut Simulation, rules: &RuleSet, id: u64) {
             arg6: true,
         },
     );
-    sim.commit_direct_damage_receiver(rules, None, hit, FrameEffects::default());
+    sim.commit_direct_damage_receiver(rules, None, hit, &mut FrameEffects::default());
     assert!(
         sim.substrate
             .entities
@@ -263,7 +293,7 @@ fn cell(sim: &Simulation, id: u64) -> (u16, u16) {
 fn height(sim: &Simulation, id: u64) -> i32 {
     crate::sim::movement::air_movement::current_fly_height(
         sim.substrate.entities.get(id).unwrap(),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
 }
 
@@ -314,15 +344,18 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
         &grid,
         300,
         &mut events,
-        |sim| { sim.has_powered_center(americans) && sim.has_powered_center(russians) }
+        |sim| {
+            has_powered_center(&sim.houses, americans) && has_powered_center(&sim.houses, russians)
+        }
     ));
     assert_eq!(lines(&events, americans, EVA_ROBOT_TANKS_BACK_ONLINE), 1);
     assert_eq!(lines(&events, russians, EVA_ROBOT_TANKS_BACK_ONLINE), 1);
-    assert_eq!(sounds(&events, "RobotTankOnline"), 0);
+    assert_eq!(sounds(&rules, &events, "RobotTankOnline"), 0);
     sim.substrate
         .entities
         .get_mut(tanks[0])
         .unwrap()
+        .seldom
         .selection
         .set_selected_for_test(true);
 
@@ -336,22 +369,59 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
         &mut events,
         |sim| { tanks.iter().all(|&id| offline(sim, id)) }
     ));
-    assert!(!sim.has_powered_center(americans));
+    assert!(!has_powered_center(&sim.houses, americans));
     assert_eq!(lines(&events, americans, EVA_ROBOT_TANKS_OFFLINE), 1);
-    assert_eq!(sounds(&events, "RobotTankOffline"), 2);
+    assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 2);
     let guard = MissionId::from_known(MissionType::Guard);
     for id in tanks {
         let tank = sim.substrate.entities.get(id).unwrap();
-        assert!(!tank.selection.is_selected());
+        assert!(!tank.seldom.selection.is_selected());
         assert!([tank.mission.current(), tank.mission.queued()].contains(&guard));
-        assert!(!sim.techno_player_controllable(id, &rules));
-        assert!(!sim.techno_is_active(id, &rules));
+        assert!(!techno_player_controllable(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            id,
+            &rules
+        ));
+        assert!(!techno_is_active(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            id,
+            &rules
+        ));
     }
     assert!(!offline(&sim, grizzly) && !offline(&sim, rival));
-    assert!(sim.techno_player_controllable(grizzly, &rules));
-    assert!(sim.techno_is_active(grizzly, &rules));
+    assert!(techno_player_controllable(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        grizzly,
+        &rules
+    ));
+    assert!(techno_is_active(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        grizzly,
+        &rules
+    ));
     assert_eq!(
-        sim.selection_voice_request(&rules, tanks[0], true),
+        selection_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.houses,
+            &rules,
+            tanks[0],
+            true
+        ),
         Some("RobotTankSelectDeactivated")
     );
 
@@ -378,10 +448,17 @@ fn losing_and_regaining_the_last_powered_center_switches_robot_tanks() {
         &mut events,
         |sim| { tanks.iter().all(|&id| !offline(sim, id)) }
     ));
-    assert!(sim.has_powered_center(americans));
+    assert!(has_powered_center(&sim.houses, americans));
     assert_eq!(lines(&events, americans, EVA_ROBOT_TANKS_BACK_ONLINE), 1);
-    assert_eq!(sounds(&events, "RobotTankOnline"), 2);
-    assert!(sim.techno_player_controllable(tanks[0], &rules));
+    assert_eq!(sounds(&rules, &events, "RobotTankOnline"), 2);
+    assert!(techno_player_controllable(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        tanks[0],
+        &rules
+    ));
 }
 
 /// Removed_From_Game's arm (`0x0050263B..0x00502776`): a destroyed center
@@ -407,16 +484,16 @@ fn destroying_the_center_switches_its_robot_tanks_off() {
         &grid,
         300,
         &mut events,
-        |sim| sim.has_powered_center(americans)
+        |sim| has_powered_center(&sim.houses, americans)
     ));
 
     events.clear();
     destroy(&mut sim, &rules, center);
     events.extend(sim.sound_events.take_for_test());
     assert!(tanks.iter().all(|&id| offline(&sim, id)));
-    assert!(!sim.has_powered_center(americans));
+    assert!(!has_powered_center(&sim.houses, americans));
     assert_eq!(lines(&events, americans, EVA_ROBOT_TANKS_OFFLINE), 1);
-    assert_eq!(sounds(&events, "RobotTankOffline"), 2);
+    assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 2);
 }
 
 /// ChangeOwner (`0x0070158A..0x007015E6`) runs Removed_From_Game on the old
@@ -448,25 +525,26 @@ fn a_captured_center_counts_for_its_captor_only_at_its_next_edge() {
         &grid,
         300,
         &mut events,
-        |sim| sim.has_powered_center(americans)
+        |sim| has_powered_center(&sim.houses, americans)
     ));
 
     events.clear();
-    sim.change_owner_with_rules(center, russians, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(center, russians, &rules, None, &mut FrameEffects::default());
     events.extend(sim.sound_events.take_for_test());
     assert!(tanks.iter().all(|&id| offline(&sim, id)));
-    assert!(!sim.has_powered_center(americans));
+    assert!(!has_powered_center(&sim.houses, americans));
     assert_eq!(lines(&events, americans, EVA_ROBOT_TANKS_OFFLINE), 1);
-    assert_eq!(sounds(&events, "RobotTankOffline"), 2);
+    assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 2);
     // Working for the Russians, it does not count for them.
     run_until(&mut sim, &rules, &grid, 60, &mut events, |_| false);
-    assert!(!sim.has_powered_center(russians));
+    assert!(!has_powered_center(&sim.houses, russians));
 
     let working = |sim: &Simulation| {
         sim.substrate
             .entities
             .get(center)
             .unwrap()
+            .building
             .building_last_operational
             .is_operational()
     };
@@ -479,7 +557,7 @@ fn a_captured_center_counts_for_its_captor_only_at_its_next_edge() {
         &mut events,
         |sim| !working(sim)
     ));
-    assert!(!sim.has_powered_center(russians));
+    assert!(!has_powered_center(&sim.houses, russians));
     // Without a counted center, the rival goes offline if it moves.
     let rival_was_offline = offline(&sim, rival);
     events.clear();
@@ -490,12 +568,12 @@ fn a_captured_center_counts_for_its_captor_only_at_its_next_edge() {
         &grid,
         300,
         &mut events,
-        |sim| sim.has_powered_center(russians)
+        |sim| has_powered_center(&sim.houses, russians)
     ));
     assert!(working(&sim));
     assert_eq!(lines(&events, russians, EVA_ROBOT_TANKS_BACK_ONLINE), 1);
     assert_eq!(
-        sounds(&events, "RobotTankOnline"),
+        sounds(&rules, &events, "RobotTankOnline"),
         usize::from(rival_was_offline)
     );
     assert!(!offline(&sim, rival));
@@ -511,6 +589,7 @@ fn a_captured_center_counts_for_its_captor_only_at_its_next_edge() {
 /// touches down; from a standing start that is inside its own cell, where
 /// it stays.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn a_robot_tank_without_a_powered_center_goes_offline_when_it_moves() {
     let Some(rules) = retail_rules() else {
         return;
@@ -541,7 +620,7 @@ fn a_robot_tank_without_a_powered_center_goes_offline_when_it_moves() {
     ));
     assert_eq!(cell(&sim, tank), (10, 16));
     assert!(height(&sim, tank) > 0);
-    assert_eq!(sounds(&events, "RobotTankOffline"), 1);
+    assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 1);
     assert_eq!(lines(&events, americans, EVA_ROBOT_TANKS_OFFLINE), 0);
     run_until(&mut sim, &rules, &grid, 120, &mut events, |_| false);
     let rest = sim.substrate.entities.get(tank).unwrap().position;
@@ -555,7 +634,7 @@ fn a_robot_tank_without_a_powered_center_goes_offline_when_it_moves() {
         (rest.rx(), rest.ry(), rest.sub_x(), rest.sub_y())
     );
     assert!(offline(&sim, tank));
-    assert_eq!(sounds(&events, "RobotTankOffline"), 1);
+    assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 1);
 }
 
 /// Retail ROBO through the production frame: an established hover survives
@@ -564,6 +643,7 @@ fn a_robot_tank_without_a_powered_center_goes_offline_when_it_moves() {
 /// then lands the fall through the C4 receiver and removes its occupation.
 /// The same power edges on land leave a living, grounded offline tank.
 #[test]
+#[ignore = "slow; CI runs it"]
 fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
     let Some(mut rules) = retail_rules() else {
         return;
@@ -600,12 +680,12 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         );
         let mut events = Vec::new();
         let established = run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
-            sim.has_powered_center(americans) && height(sim, water_tank) > 0
+            has_powered_center(&sim.houses, americans) && height(sim, water_tank) > 0
         });
         assert!(
             established,
             "center={} water_height={} land_height={} water_offline={} land_offline={}",
-            sim.has_powered_center(americans),
+            has_powered_center(&sim.houses, americans),
             height(&sim, water_tank),
             height(&sim, land_tank),
             offline(&sim, water_tank),
@@ -614,6 +694,7 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         // Change only the terrain under an already established hover. This
         // fixture does not invent altitude, spring offset or locomotor state.
         let terrain_cell = sim
+            .map
             .resolved_terrain
             .as_mut()
             .unwrap()
@@ -665,7 +746,7 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
                 "the native Unit water-death arm emitted the last SplashList animation"
             );
         }
-        assert!(!sim.has_powered_center(americans));
+        assert!(!has_powered_center(&sim.houses, americans));
         assert!(
             !sim.substrate
                 .occupancy
@@ -689,7 +770,7 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 land_tank,
-                sim.resolved_terrain.as_ref()
+                sim.map.resolved_terrain.as_ref()
             ),
             0
         );
@@ -703,9 +784,9 @@ fn robot_tank_state_is_saved_and_hashed() {
     use crate::sim::snapshot::GameSnapshot;
 
     let mut sim = Simulation::new();
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     // Load resets the Scenario Random to seed zero.
-    sim.scenario_rng = SimRng::new(0);
+    *sim.scenario_rng = SimRng::new(0);
     let house = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(house, 0, None, true, 0, 10));
@@ -736,6 +817,7 @@ fn robot_tank_state_is_saved_and_hashed() {
         .entities
         .get_mut(center)
         .unwrap()
+        .building
         .building_powered_center
         .set_for_test(true);
     seen.push(sim.state_hash());
@@ -762,9 +844,71 @@ fn robot_tank_state_is_saved_and_hashed() {
             .entities
             .get(center)
             .unwrap()
+            .building
             .building_powered_center
             .is_counted()
     );
     assert!(restored.has_powered_center(house));
     assert_eq!(restored.state_hash(), sim.state_hash());
+}
+
+/// Ares InfantryClass_UpdatePanic1004CC80 (hook5200B3) and Scatter1004CC60
+/// (hook51D0DD): a Deactivated infantryman's fear only counts down, even a
+/// Fearless one's, and a forced Scatter leaves it standing.
+#[test]
+fn ares_deactivated_infantry_only_counts_fear_down_and_never_scatters() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    use crate::sim::movement::ScatterFlags;
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n0=BRAVE\n[BRAVE]\nStrength=100\nSpeed=4\nFearless=yes\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 5);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    let offline = sim
+        .spawn_object("BRAVE", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let online = sim
+        .spawn_object("BRAVE", "Russians", 20, 20, 0, &rules)
+        .unwrap();
+    sim.resolve_type_handles(&rules);
+    for id in [offline, online] {
+        // A standing (Doing 0) infantryman, which a forced Scatter admits.
+        sim.substrate.entities.get_mut(id).unwrap().mission_leaf =
+            crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 0);
+    }
+    let entity = sim.substrate.entities.get_mut(offline).unwrap();
+    entity.infantry.as_mut().unwrap().set_fear_level_for_test(3);
+    entity.deactivated.set_for_test(true);
+    assert!(
+        !sim.infantry_fear_turn(offline, &rules, None, &mut FrameEffects::default())
+            .unwrap()
+    );
+    let fear = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(offline)
+            .unwrap()
+            .infantry
+            .as_ref()
+            .unwrap()
+            .fear_level()
+    };
+    assert_eq!(fear(&sim), 2);
+    // An admitted null-coordinate Scatter draws its fallback direction.
+    let draws = |sim: &mut Simulation, id| {
+        let before = sim.scenario_rng.logical_state();
+        sim.scatter(
+            id,
+            None,
+            ScatterFlags::new(true, false),
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+        sim.scenario_rng.logical_state() != before
+    };
+    assert!(draws(&mut sim, online), "an active one scatters");
+    assert!(!draws(&mut sim, offline));
 }

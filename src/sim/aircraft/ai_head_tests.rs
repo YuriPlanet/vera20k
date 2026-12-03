@@ -2,6 +2,8 @@
 //! aircraft-Patrol arm after a Restore.
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
+use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::mission::authority::override_mission_on_damage_response;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::{FrameEffects, ObjectAiCtx};
 
@@ -55,13 +57,21 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         .unwrap();
     sim.substrate.mission_commence_exact(plane, 0).unwrap();
 
-    assert!(sim.override_mission_on_damage_response(
+    assert!(override_mission_on_damage_response(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
         plane,
         attacker,
         &rules,
-        Some(&registry),
-        FrameEffects::default()
     ));
+    sim.apply_call_follow_ups_for_test(&rules);
     // Mission_Attack's strike latches it (`0x004184DC`).
     let entity = sim.substrate.entities.get_mut(plane).unwrap();
     assert_eq!(
@@ -69,7 +79,7 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         MissionId::from_known(MissionType::Attack)
     );
     entity.mission_leaf.set_aircraft_action_latch(true);
-    sim.mission_restore_represented(plane, &rules, Some(&registry), FrameEffects::default())
+    sim.mission_restore_represented(plane, &rules, &mut FrameEffects::default())
         .unwrap();
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(
@@ -77,15 +87,33 @@ fn a_latch_left_by_a_restore_clears_at_the_next_ai_head() {
         MissionId::from_known(MissionType::Guard)
     );
     assert_eq!(latch(&sim, plane), 1, "Restore leaves the latch");
-    assert!(!sim.mission_ready_to_commence(plane, &rules));
+    assert!(!mission_ready_to_commence(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        plane,
+        &rules
+    ));
 
-    let ctx = ObjectAiCtx {
+    let mut ctx = ObjectAiCtx {
         overlay_registry: Some(&registry),
         ..ObjectAiCtx::default()
     };
-    sim.object_ai_visit_one(plane, Some(&rules), ctx);
+    sim.object_ai_visit_one(plane, Some(&rules), &mut ctx);
     assert_eq!(latch(&sim, plane), 0, "the AI head clears it");
-    assert!(sim.mission_ready_to_commence(plane, &rules));
+    assert!(mission_ready_to_commence(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        plane,
+        &rules
+    ));
 }
 
 /// The head's mission test over every `+0xAC` around the table's range: only
@@ -122,7 +150,7 @@ fn the_ai_head_keeps_the_latch_only_on_the_tables_four_missions() {
 /// (`0x0070D513..0x0070D532`).
 #[test]
 fn the_detach_sweep_restarts_a_restored_aircraft_patrol() {
-    let (mut sim, rules, registry, plane, target) = two_hornets();
+    let (mut sim, rules, _registry, plane, target) = two_hornets();
     let entity = sim.substrate.entities.get_mut(plane).unwrap();
     entity
         .mission
@@ -141,7 +169,7 @@ fn the_detach_sweep_restarts_a_restored_aircraft_patrol() {
         .attack_target
         .set_for_test(Some(TargetKind::Entity(target)));
 
-    sim.stop_all_targeting_on_detach(target, &rules, Some(&registry), FrameEffects::default());
+    sim.stop_all_targeting_on_detach(target, &rules, &mut FrameEffects::default());
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(
         entity.mission.current(),

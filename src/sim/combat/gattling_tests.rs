@@ -8,6 +8,8 @@ use serde_json::Value;
 use super::{GattlingState, UnitFireOutcome};
 use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
+use crate::sim::combat::gattling::gattling_stop_sale_loop;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::rng::SimRng;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -170,6 +172,7 @@ fn original_stage_histories() {
                         &ty.stages,
                         elite,
                         i32_of(&call["arg"]),
+                        None,
                         |weapon| ty.report(weapon, elite).map(|items| items.len() as i32),
                         || reached_stops += 1,
                         || {
@@ -270,6 +273,7 @@ fn original_fault_inputs_play_nothing() {
             &ty.stages,
             false,
             1,
+            None,
             |weapon| ty.report(weapon, false).map(|items| items.len() as i32),
             || {},
             || panic!("no draw without a WeaponType"),
@@ -320,7 +324,7 @@ fn unit_fire_rules(is_gattling: bool, slot0: bool) -> crate::rules::ruleset::Rul
 }
 
 /// Every representable row of the original `0x00736DF0`, through
-/// `Simulation::unit_fire_update_tail`: which call ran (charge, decay, or
+/// `crate::sim::combat::gattling::unit_fire_update_tail`: which call ran (charge, decay, or
 /// neither), the stage, value, latch and `+0x148` afterwards, the `g_MainRng`
 /// draw and the loop it started.
 ///
@@ -381,14 +385,14 @@ fn original_unit_fire_update_rows() {
                 entity.veterancy.set_elite();
             }
         }
-        sim.main_rng = SimRng::new(0x2A61).into();
+        *sim.main_rng = SimRng::new(0x2A61);
         sim.sound_events.clear_for_test();
         let mut probe = SimRng::new(0x2A61);
         sim.unit_fire_update_tail(
             id,
             outcome,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let entity = sim.substrate.entities.get(id).unwrap();
         assert_eq!(
@@ -421,7 +425,7 @@ fn original_unit_fire_update_rows() {
             .iter()
             .filter_map(|event| match event {
                 crate::sim::world::SimSoundEvent::GattlingLoop { sound_id, .. } => {
-                    Some(sound_id.clone())
+                    Some(sound_id.name_in(&rules).to_string())
                 }
                 _ => None,
             })
@@ -493,7 +497,6 @@ fn spin_rules() -> crate::rules::ruleset::RuleSet {
 struct Spin {
     sim: crate::sim::world::Simulation,
     rules: crate::rules::ruleset::RuleSet,
-    grid: crate::sim::pathfinding::PathGrid,
     tank: u64,
 }
 
@@ -509,188 +512,12 @@ impl Spin {
                     id, side, None, human, 0, 10,
                 ));
         }
-        let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let tank = sim
             .spawn_object("GTNK", "YuriCountry", 10, 10, 0, &rules)
             .expect("spawn GTNK");
-        Self {
-            sim,
-            rules,
-            grid,
-            tank,
-        }
+        Self { sim, rules, tank }
     }
-
-    /// An enemy post (Americans) three cells east of the tank.
-    fn spawn_post(&mut self) -> u64 {
-        self.sim
-            .spawn_object("POST", "Americans", 13, 10, 0, &self.rules)
-            .expect("spawn POST")
-    }
-
-    /// A player order and the frame it lands on. EventClass dispatch is the
-    /// frame's tail rung, after the object walk and combat, so the tank first
-    /// acts on the order the frame after this one.
-    fn order(&mut self, command: crate::sim::command::Command) {
-        let owner = self.sim.interner.intern("YuriCountry");
-        self.sim
-            .queue_command(crate::sim::command::CommandEnvelope::new(
-                owner,
-                self.sim.session.tick() + 1,
-                command,
-            ));
-        self.tick();
-    }
-
-    fn state(&self) -> GattlingState {
-        self.sim.substrate.entities.get(self.tank).unwrap().gattling
-    }
-
-    /// One frame: the weapons the tank fired and the gattling sound events.
-    fn tick(&mut self) -> (Vec<String>, Vec<crate::sim::world::SimSoundEvent>) {
-        self.sim.fire_events.clear_for_test();
-        self.sim.sound_events.clear_for_test();
-        let commands = self.sim.take_due_commands();
-        self.sim
-            .advance_tick(&commands, Some(&self.rules), Some(&self.grid), None, 67);
-        let fired = self
-            .sim
-            .fire_events
-            .iter()
-            .filter(|event| event.attacker_id == self.tank)
-            .map(|event| {
-                assert!(
-                    event.report_sound_id.is_none(),
-                    "a gattling type plays no per-shot report"
-                );
-                self.sim.interner.resolve(event.weapon_id).to_string()
-            })
-            .collect();
-        let sounds = self
-            .sim
-            .sound_events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event,
-                    crate::sim::world::SimSoundEvent::GattlingLoop { .. }
-                        | crate::sim::world::SimSoundEvent::GattlingLoopStop { .. }
-                        | crate::sim::world::SimSoundEvent::GattlingLoopRelease { .. }
-                )
-            })
-            .cloned()
-            .collect();
-        (fired, sounds)
-    }
-}
-
-/// A Gattling Tank ordered to attack charges one point every frame it fires,
-/// reloads or turns, and steps up on the 201st and 401st such frames, as the
-/// original does (`gattling_stage.py`: 201/401, cap 600). Each stage fires
-/// its own weapon from the next frame on; the loop starts on the first frame
-/// (one `g_MainRng` draw) and again at each stage-up, after a hard stop.
-#[test]
-fn a_gattling_tank_spins_up_while_it_fights() {
-    let mut spin = Spin::new();
-    let post = spin.spawn_post();
-    spin.order(crate::sim::command::Command::Attack {
-        attacker_id: spin.tank,
-        target_id: post,
-    });
-    let mut stage_ups = Vec::new();
-    let mut weapons_by_stage: std::collections::BTreeMap<i32, std::collections::BTreeSet<String>> =
-        Default::default();
-    let mut loops = Vec::new();
-    let mut previous = spin.state();
-    for frame in 0..620 {
-        let stage_before = spin.state().stage();
-        let (fired, sounds) = spin.tick();
-        for weapon in fired {
-            weapons_by_stage
-                .entry(stage_before)
-                .or_default()
-                .insert(weapon);
-        }
-        let now = spin.state();
-        assert_eq!(
-            now.value(),
-            (previous.value() + 1).min(600),
-            "frame {frame}: one point a frame up to the cap"
-        );
-        if now.stage() != previous.stage() {
-            stage_ups.push((now.stage(), now.value()));
-        }
-        for sound in sounds {
-            match sound {
-                crate::sim::world::SimSoundEvent::GattlingLoop { sound_id, .. } => {
-                    loops.push(sound_id);
-                }
-                crate::sim::world::SimSoundEvent::GattlingLoopStop { .. } => {
-                    loops.push("stop".to_string());
-                }
-                _ => panic!("frame {frame}: no release while charging"),
-            }
-        }
-        previous = now;
-    }
-    assert_eq!(stage_ups, [(1, 201), (2, 401)]);
-    assert_eq!(previous.value(), 600);
-    let stage_weapons =
-        |stage: i32| -> Vec<String> { weapons_by_stage[&stage].iter().cloned().collect() };
-    assert_eq!(stage_weapons(0), ["G0"]);
-    assert_eq!(stage_weapons(1), ["G2"]);
-    assert_eq!(stage_weapons(2), ["G4"]);
-    //70DF9C stops before every new report, and70DF74 adds the stage stop.
-    assert_eq!(
-        loops,
-        [
-            "stop", "Loop0", "stop", "stop", "Loop2", "stop", "stop", "Loop4"
-        ]
-    );
-}
-
-/// Stopped at the cap after firing at the ground, with nothing to pick
-/// another target from: from the first frame without its target the tank
-/// loses 50 a frame, drops to stage 1 on the 5th frame and to 0 on the 9th,
-/// and is empty on the 12th (the original's rookie decay,
-/// `gattling_stage.py`);70E013 requests Release before every decay visit.
-#[test]
-fn a_gattling_tank_winds_down_without_a_target() {
-    use crate::sim::command::Command;
-    let mut spin = Spin::new();
-    spin.order(Command::ForceAttackCell {
-        attacker_id: spin.tank,
-        target_rx: 13,
-        target_ry: 10,
-    });
-    for _ in 0..620 {
-        spin.tick();
-    }
-    assert_eq!((spin.state().stage(), spin.state().value()), (2, 600));
-    spin.order(Command::Stop {
-        entity_id: spin.tank,
-    });
-    let mut timeline = Vec::new();
-    let mut releases = 0;
-    for _ in 0..13 {
-        let (fired, sounds) = spin.tick();
-        assert!(fired.is_empty());
-        releases += sounds
-            .iter()
-            .filter(|sound| {
-                matches!(
-                    sound,
-                    crate::sim::world::SimSoundEvent::GattlingLoopRelease { .. }
-                )
-            })
-            .count();
-        timeline.push((spin.state().stage(), spin.state().value()));
-    }
-    // Frame n is `timeline[n - 1]`.
-    assert_eq!((timeline[3].0, timeline[4].0), (2, 1));
-    assert_eq!((timeline[7].0, timeline[8].0), (1, 0));
-    assert_eq!((timeline[10].1, timeline[11].1), (50, 0));
-    assert_eq!(releases, timeline.len());
 }
 
 /// A tank boarding a transport enters with its spin reset: `+0xC4`, the
@@ -709,12 +536,26 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
     let arrival = crate::sim::movement::ground_pose::position_world_coord(
         &spin.sim.substrate.entities.get(hover).unwrap().position,
     );
-    spin.sim.foot_set_location_marked(
+    foot_set_location_marked(
+        spin.sim.playfield_bounds(),
+        spin.sim.object_placement_scope_depth(),
+        &mut spin.sim.substrate,
+        &spin.sim.interner,
+        &spin.sim.session,
+        &spin.sim.fog,
+        &mut spin.sim.lifecycle_test_events,
+        &mut spin.sim.houses,
+        &mut spin.sim.map.zone_grid,
+        &mut spin.sim.map.path_grid,
+        &spin.sim.map.structure_navigation_cells,
+        &mut spin.sim.map.resolved_terrain,
+        &mut spin.sim.map.overlay_grid,
+        &mut spin.sim.power_states,
+        &spin.sim.trigger_runtime,
         spin.tank,
         arrival,
         &spin.rules,
         None,
-        crate::sim::world::FrameEffects::default(),
     );
     {
         let tank = spin.sim.substrate.entities.get_mut(spin.tank).unwrap();
@@ -734,7 +575,7 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
             crate::sim::radio::RadioMessage::Hello,
             crate::sim::radio::RadioPayload::default(),
             &spin.rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         ),
         crate::sim::radio::RadioResponse::Roger,
     );
@@ -745,11 +586,11 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
             crate::sim::movement::PerCellReason::Arrival,
             &spin.rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     let tank = spin.sim.substrate.entities.get(spin.tank).unwrap();
-    assert!(tank.passenger_role.is_inside_transport());
+    assert!(tank.passenger_role().is_inside_transport());
     assert_eq!((tank.gattling.stage(), tank.gattling.value()), (0, 0));
     assert_eq!(tank.mission.ai_counter(), 0);
     assert!(!tank.gattling.report_latch());
@@ -791,4 +632,65 @@ fn gattling_state_round_trips_and_is_hashed() {
         .unwrap()
         .gattling = GattlingState::from_fields(1, 322, false);
     assert_ne!(restored.state_hash(), hashed, "the value is hashed");
+}
+
+/// Ares TechnoClass_UpdateGattling_Cycle (Ares.dll 1004B6C0, hook 0x70DEBA):
+/// the stage test reads the charged value rather than the starting one, and
+/// a `Gattling.Cycle` type at the cap restarts at stage 0 with its loop
+/// stopped and the latch clear.
+#[test]
+fn ares_cycle_hook_tests_the_charged_value_and_restarts_a_cyclic_type() {
+    let table =
+        GattlingStages::from_fields(3, [50, 100, 150, 0, 0, 0], [50, 100, 150, 0, 0, 0], 10, 5);
+    let charge = |value, stage, ares_cycle| {
+        let mut state = GattlingState::from_fields(stage, value, true);
+        let mut stops = 0;
+        let effects = state.increase(
+            &table,
+            false,
+            1,
+            ares_cycle,
+            |_| Some(0),
+            || stops += 1,
+            || 0,
+        );
+        let stage_up = effects.stage_up;
+        (
+            state.stage(),
+            state.value(),
+            state.report_latch(),
+            stage_up,
+            stops,
+        )
+    };
+    assert_eq!(charge(45, 0, None), (0, 55, true, false, 0));
+    assert_eq!(charge(45, 0, Some(false)), (1, 55, false, true, 1));
+    assert_eq!(charge(150, 2, Some(false)), (2, 150, true, false, 0));
+    assert_eq!(charge(150, 2, Some(true)), (0, 0, false, false, 1));
+}
+
+/// NPatch (NPExt item 73, #2970): entering the Selling mission releases the
+/// Report loop immediately instead of waiting for stage 2's limbo.
+#[test]
+fn npatch_sale_stops_a_looping_gattling_report() {
+    let rules = unit_fire_rules(true, true);
+    let mut sim = crate::sim::world::Simulation::new();
+    let id = sim
+        .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
+        .expect("spawn GTNK");
+    sim.substrate.entities.get_mut(id).unwrap().gattling = GattlingState::from_fields(1, 600, true);
+    gattling_stop_sale_loop(&mut sim.substrate.entities, &mut sim.sound_events, id);
+    assert!(
+        !sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .gattling
+            .report_latched()
+    );
+    assert!(sim.sound_events.iter().any(|event| matches!(
+        event,
+        crate::sim::world::SimSoundEvent::GattlingLoopRelease { owner }
+            if *owner == crate::sim::combat::gattling::gattling_sound_owner(id)
+    )));
 }

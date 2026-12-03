@@ -18,8 +18,12 @@ use crate::map::entities::{EntityCategory, MapEntity};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
 
 fn slice6_rules() -> RuleSet {
     // Two attack-capable vehicles + an infantry; ranges short enough that no
@@ -43,9 +47,6 @@ fn slice6_rules() -> RuleSet {
     let art = IniFile::from_str(crate::rules::retail_ini_fixture::GI_ART_EXCERPT);
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    rules.bind_animation_sequences(
-        &crate::rules::infantry_sequence::parse_infantry_sequence_registry(&art),
-    );
     rules
 }
 
@@ -78,7 +79,8 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
         recruitable_a: true,
         recruitable_b: true,
         group: -1,
-        structure_upgrades: [None, None, None],
+        follows: None,
+        structure_columns: Default::default(),
         structure_ai_sellable: false,
         structure_ai_repairable: false,
         structure_online: true,
@@ -403,16 +405,59 @@ fn unit(owner: &str, type_id: &str, cx: u16, cy: u16, cat: EntityCategory) -> Ma
 // The native-speed migration (60da53f9c) hashes binary64 Foot/Drive fractions.
 // A temporary projection to the old fixed fields recovers the previous pin,
 // including Stop's rounded fixed0.3; gameplay and absolute RNG checks hold.
-// Previous Rust state pin: 0xAEA5_D31A_37FA_33F9.
-const SLICE6_BASELINE_HASH: u64 = 0x5725_6E95_8F9E_04F8;
+// #3099 adds the permanent-stealth grant byte for every entity, false here.
+// Omitting only that hash fold recovers 0x5725_6E95_8F9E_04F8; the unchanged
+// replay, gameplay and absolute RNG assertions pass with either composition.
+// #3234 removed the entity hash's sensor deposit, a None byte for every object
+// here. It sat in the same run of zero bytes as that grant byte, so the pin
+// returns to the value above. Hash composition only: a temporary control
+// restoring the byte gave the previous value, with every tripwire above green.
+// Control removed. Previous: 0x00C5_304C_C361_38CE.
+// The dynamic terrain cells now fold without their presentation-only tile
+// variant, render offset and radar colours (tag v2): hash composition only.
+// A temporary control restoring the v1 fold gave the previous value, with
+// every tripwire above green. Control removed. Previous: 0x5725_6E95_8F9E_04F8.
+// #3710 folds the game options' room bans (all off here): hash composition
+// only. A temporary control omitting that fold gave the previous value, with
+// every tripwire above green. Control removed. Previous: 0xD3E2_D02E_809A_1CCD.
+// An Ares game also folds two retained Ares states for every actor here:
+// AttachEffectClass::Update10058E00 (TechnoClass_Update hook 0x6F9E50 ->
+// 1004B320) settles the type-effect state at Disabled on each actor's first
+// update, since no type sets AttachEffect.Duration, and RecalculateStats
+// 100460A0's attached-cloak byte folds even while false. Hash composition
+// only: a temporary control skipping just those two folds in an Ares game
+// gave the stock value, every per-frame replay diagnostic field matched
+// the stock game's, and every tripwire above stayed green. Control removed.
+// An Ares game now also folds each Unit's TechnoExt AltOccupation (hooks
+// 0x7441B6/0x744216): hash composition only. A temporary control skipping
+// that fold gave the previous value, with every tripwire above green.
+// Control removed. Previous: 0xF21F_9A9D_57BE_D7E7.
+// Both games now fold each entity's UpdateVisceroid direction (UnitClass+0x6D4,
+// `idle_wander`): hash composition only. A temporary control skipping that fold
+// gave the previous values in both games. Control removed. Previous:
+// 0x5171_FBD3_06C4_D828 (Ares), 0xD8C3_5827_8CA8_5375 (stock).
+// An Ares game no longer folds RecalculateStats100460A0's attached-cloak
+// byte while it is false: the byte moved into the object's Ares part, which a
+// game without Ares never writes, so the fold asks first. Hash composition
+// only, in an Ares game alone: the stock value above is unchanged, and the
+// tripwires below stayed green in both games.
+// Previous Ares: 0x7D9F_30F7_1CBF_1016.
+fn slice6_baseline_hash(ares: bool) -> u64 {
+    if ares {
+        0x949A_7C55_B2F8_4F0B
+    } else {
+        // The Ground display set's order changed (`DisplayLayers::submit`).
+        0x3A0E_D950_8413_8E77
+    }
+}
 
 #[test]
 fn replay_hash_stable_through_slice6() {
     let rules = slice6_rules();
     let mut sim = Simulation::new();
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut sim.state_hash_interval, std::num::NonZeroU64::MIN);
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    let grid = (*sim.path_grid_snapshot().unwrap()).clone();
+    let grid = (*path_grid_snapshot(&sim.map.path_grid).unwrap()).clone();
     // id 1: Americans MTNK (the unit we retask). id 2: enemy MTNK (Soviet, hostile
     // by default — no alliance entry). id 3: Americans E1 (second attacker).
     let mut diagnostic = super::global_parity_harness_tests::replay_diagnostic_file("slice6");
@@ -542,7 +587,16 @@ fn replay_hash_stable_through_slice6() {
                 assert!(distance(coord) < distance(previous));
             }
             paid_coord = Some(coord);
-            assert_eq!(sim.current_speed_for_test(3, &rules), 10);
+            assert_eq!(
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    3,
+                    &rules
+                ),
+                10
+            );
         }
 
         if tick >= 10 {
@@ -583,7 +637,16 @@ fn replay_hash_stable_through_slice6() {
             assert_eq!(tank.mission.mission_start_frame(), 1);
             assert_eq!(tank.mission.movement_bypass_latch(), 0);
             assert!(
-                !sim.mission_ready_to_commence(1, &rules),
+                !mission_ready_to_commence(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    1,
+                    &rules
+                ),
                 "the queued Attack waits for the drive to stop"
             );
             let drive = tank
@@ -707,7 +770,7 @@ fn replay_hash_stable_through_slice6() {
     );
     assert_eq!(
         sim.state_hash(),
-        SLICE6_BASELINE_HASH,
+        slice6_baseline_hash(rules.ares()),
         "scripted-retask state drifted: establish the changed behavior, RNG producer, or hash composition before updating"
     );
 }

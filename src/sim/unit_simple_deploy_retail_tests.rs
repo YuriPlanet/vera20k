@@ -5,9 +5,11 @@ use super::*;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, test_grid};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::house_state::HouseState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::intern_rule_type_ids;
 
 const START: (u16, u16) = (48, 56);
 
@@ -22,7 +24,7 @@ fn frame(sim: &mut Simulation, rules: &RuleSet) {
 fn altitude(sim: &Simulation, id: u64) -> i32 {
     crate::sim::movement::air_movement::current_fly_height(
         sim.substrate.entities.get(id).expect("live stock SCHP"),
-        sim.resolved_terrain.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
     )
 }
 
@@ -101,10 +103,13 @@ fn scene(extra_clear: bool) -> Option<(Simulation, RuleSet, u64)> {
         .terrain_rules
         .semantics_for_land_type(LandType::Rock.as_index())
         .unwrap();
-    assert_eq!(rock.speed_costs.hover, Some(0));
-    assert!(clear.speed_costs.hover.unwrap() > 0);
+    assert_eq!(
+        rock.speed_costs.hover,
+        Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO)
+    );
+    assert!(!clear.speed_costs.hover.unwrap().is_zero());
     let mut sim = Simulation::with_seed(0x739d62);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(ScenarioGameMode::from_legacy_nonzero(true));
@@ -120,8 +125,8 @@ fn scene(extra_clear: bool) -> Option<(Simulation, RuleSet, u64)> {
     }
     sim.session
         .set_current_house_for_test(sim.interner.get("Russians"));
-    sim.fog = crate::sim::vision::FogState::new(96, 96);
-    sim.overlay_grid = Some(OverlayGrid::new(96, 96));
+    *sim.fog = crate::sim::vision::FogState::new(96, 96);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(96, 96));
     let clear_cells = [START, (84, 84), (86, 86), (88, 84)];
     sim.install_resolved_terrain_for_new_map(test_grid(96, 96, |x, y| {
         let is_clear = clear_cells.contains(&(x, y)) || (extra_clear && (x, y) == (49, 56));
@@ -273,7 +278,23 @@ fn deployed(extra_clear: bool) -> Option<(Simulation, RuleSet, u64, u64)> {
     );
     assert_eq!(e.navigation.nav_com(), None);
     assert_eq!(e.attack_target.target(), None);
-    let nearby = sim.techno_nearby_location(id, Some(id), &rules);
+    let nearby = techno_nearby_location(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        Some(id),
+        &rules,
+    );
     assert_eq!(
         nearby.is_some(),
         extra_clear,

@@ -2,6 +2,8 @@
 //! production search/landing/coordinate/Rate/RNG owners as the native fixture.
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::team_script_vm::team_assign_mission_target;
+use crate::sim::world::aircraft_nav_cell_free;
 use crate::sim::world::{FrameEffects, aircraft_search_fixture};
 use serde_json::{Value, json};
 
@@ -88,8 +90,10 @@ impl PatrolHost for Recorder<'_> {
         let coord = nav_target_coordinate(
             self.nav().unwrap(),
             Some(OWNER),
-            self.sim,
-            self.sim.resolved_terrain.as_ref(),
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
         .unwrap();
@@ -140,7 +144,17 @@ impl PatrolHost for Recorder<'_> {
         self.input["moving"].as_bool().unwrap()
     }
     fn nav_cell_free(&mut self) -> bool {
-        self.sim.aircraft_nav_cell_free(OWNER, self.rules)
+        aircraft_nav_cell_free(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.map.resolved_terrain.as_ref(),
+            OWNER,
+            self.rules,
+        )
     }
     fn epilogue(&mut self) -> i32 {
         Simulation::mission_rate_epilogue_for(
@@ -154,6 +168,7 @@ impl PatrolHost for Recorder<'_> {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn patrol_matches_original_states_calls_and_rng() {
     let rows =
         crate::test_fixture::json("tools/spatial_oracle/aircraft_patrol.json")["mission_patrol"]
@@ -266,7 +281,7 @@ fn scene() -> (Simulation, RuleSet, u64) {
         plane,
         Some(NavTargetRef::cell(20, 10)),
         &rules,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     (sim, rules, plane)
 }
@@ -295,16 +310,19 @@ fn patrol_scan_preserves_the_aircraft_class_mask_and_clears_empty_scan_latch() {
         let entity = sim.substrate.entities.get_mut(plane).unwrap();
         entity.mission.set_handler_state(2);
         if narrow {
-            entity.foot_retarget_after_stop.mark_stopped_cannot_fire();
+            entity
+                .seldom
+                .foot_retarget_after_stop
+                .mark_stopped_cannot_fire();
         }
-        super::super::dispatch_mission(&mut sim, plane, &rules, ObjectAiCtx::default());
+        super::super::dispatch_mission(&mut sim, plane, &rules, &mut ObjectAiCtx::default());
         let entity = sim.substrate.entities.get(plane).unwrap();
         assert_eq!(entity.mission.current().known(), Some(MissionType::Patrol));
         assert_eq!(entity.mission.suspended(), MissionId::NONE);
         assert_eq!(entity.attack_target.target(), None);
         assert_eq!(entity.navigation.nav_com(), destination);
         assert!(
-            !entity.foot_retarget_after_stop.get(),
+            !entity.seldom.foot_retarget_after_stop.get(),
             "completed empty Foot scan clears688"
         );
     }
@@ -330,7 +348,7 @@ fn spent_patrol_overrides_enter_and_preserves_suspended_leg() {
         .ammo_mut()
         .unwrap()
         .set_current_for_test(0);
-    super::super::dispatch_mission(&mut sim, plane, &rules, ObjectAiCtx::default());
+    super::super::dispatch_mission(&mut sim, plane, &rules, &mut ObjectAiCtx::default());
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(entity.mission.current().known(), Some(MissionType::Enter));
     assert_eq!(
@@ -342,7 +360,7 @@ fn spent_patrol_overrides_enter_and_preserves_suspended_leg() {
         Some(NavTargetRef::object(dock))
     );
     assert_eq!(entity.mission.handler_state(), 0);
-    super::super::enter_idle_mode_for(&mut sim, plane, &rules, None, FrameEffects::default());
+    super::super::enter_idle_mode_for(&mut sim, plane, &rules, &mut FrameEffects::default());
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(entity.mission.current().known(), Some(MissionType::Patrol));
     assert_eq!(entity.navigation.nav_com(), destination);
@@ -379,12 +397,13 @@ fn spent_patrol_flies_home_lands_reloads_and_guards() {
         }
         entered |= entity.mission.current().known() == Some(MissionType::Enter);
         landed_linked |= crate::sim::movement::air_movement::current_fly_height(entity, None) == 0
-            && entity.radio_contacts.contains(dock)
+            && entity.seldom.radio_contacts.contains(dock)
             && sim
                 .substrate
                 .entities
                 .get(dock)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .contains(plane);
         if landed_linked
@@ -419,19 +438,35 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         .team_script_vm
         .create_team(owner, script, vec![plane, wing], 0);
     let old = TeamTarget::Cell { x: 18, y: 10 };
-    sim.team_assign_mission_target(team, Some(old), &rules, None, FrameEffects::default());
+    team_assign_mission_target(
+        sim.playfield_bounds(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        team,
+        Some(old),
+        &rules,
+    );
     sim.assign_aircraft_destination(
         wing,
         Some(NavTargetRef::cell(18, 10)),
         &rules,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     sim.assign_target_represented(
         wing,
         Some(old.target_kind()),
         &rules,
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     sim.substrate
@@ -440,7 +475,7 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
         .unwrap()
         .mission
         .set_handler_state(0);
-    super::super::dispatch_mission(&mut sim, plane, &rules, ObjectAiCtx::default());
+    super::super::dispatch_mission(&mut sim, plane, &rules, &mut ObjectAiCtx::default());
     let wing = sim.substrate.entities.get(wing).unwrap();
     assert_eq!(
         wing.navigation.nav_com(),
@@ -462,7 +497,7 @@ fn team_do_mission_25_reaches_patrol_dispatch_and_enters_idle() {
     use crate::rules::team_ai_ini::TeamAiDefinitionSource;
     use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
     let (mut sim, rules, plane) = scene();
-    sim.assign_aircraft_destination(plane, None, &rules, FrameEffects::default());
+    sim.assign_aircraft_destination(plane, None, &rules, &mut FrameEffects::default());
     sim.substrate
         .mission_assign_exact(plane, MissionId::from_known(MissionType::Guard), 0)
         .unwrap();
@@ -478,7 +513,7 @@ fn team_do_mission_25_reaches_patrol_dispatch_and_enters_idle() {
     });
     sim.team_script_vm
         .create_team(owner, script, vec![plane], 0);
-    sim.run_team_ai_pass(&rules, None, FrameEffects::default());
+    sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
     // Queue may already commence through its synchronous readiness call.
     sim.substrate.mission_commence_exact(plane, 0).unwrap();
     assert_eq!(
@@ -491,7 +526,7 @@ fn team_do_mission_25_reaches_patrol_dispatch_and_enters_idle() {
             .known(),
         Some(MissionType::Patrol)
     );
-    super::super::dispatch_mission(&mut sim, plane, &rules, ObjectAiCtx::default());
+    super::super::dispatch_mission(&mut sim, plane, &rules, &mut ObjectAiCtx::default());
     assert_ne!(
         sim.substrate
             .entities
@@ -518,9 +553,12 @@ fn authored_retail_harrier_patrol_reaches_dispatch_without_a_destination() {
         .register(crate::sim::house_state::HouseState::new(
             owner, 0, None, true, 0, 10,
         ));
-    let entries = crate::map::entities::parse_map_entities(&IniFile::from_str(
-        "[Basic]\nNewINIFormat=4\n[Aircraft]\n0=Americans,ORCA,256,10,10,0,pAtRoL,None,0,-1,1,1\n",
-    ));
+    let entries = crate::map::entities::parse_map_entities(
+        &IniFile::from_str(
+            "[Basic]\nNewINIFormat=4\n[Aircraft]\n0=Americans,ORCA,256,10,10,0,pAtRoL,None,0,-1,1,1\n",
+        ),
+        4,
+    );
     assert_eq!(entries[0].mission, Some(MissionType::Patrol));
     assert_eq!(sim.spawn_from_map(&entries, Some(&rules)), 1);
     let plane = sim
@@ -549,7 +587,7 @@ fn authored_retail_harrier_patrol_reaches_dispatch_without_a_destination() {
             .nav_com(),
         None
     );
-    sim.object_ai_visit_one(plane, Some(&rules), ObjectAiCtx::default());
+    sim.object_ai_visit_one(plane, Some(&rules), &mut ObjectAiCtx::default());
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_ne!(entity.mission.current().known(), Some(MissionType::Patrol));
     assert!(

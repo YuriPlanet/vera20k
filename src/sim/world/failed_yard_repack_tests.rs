@@ -1,5 +1,7 @@
 //! Selling44A002/44A16B: real Track-on-Water refusal, refund and kept constructor.
 //! Legal custom-map placement; no shipped water-yard or native playback claim.
+//! Ares BuildingClass_Mi_Selling_PutMcv (1005C5D0, hook 0x449FF8) forces the
+//! Put, so there the water cell takes the MCV.
 use super::*;
 use crate::map::map_file::{MapCell, MapFile};
 use crate::rules::locomotor_type::SpeedType;
@@ -8,7 +10,15 @@ use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::snapshot::GameSnapshot;
-use crate::sim::world::{CellActionQuery, MasterFrameTestRung, MoveAction, TickLane};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::master_frame::take_frame_step_trace;
+use crate::sim::world::move_cell_input::cell_move_action;
+use crate::sim::world::object_entry::building_can_enter;
+use crate::sim::world::rally_cell_input::factory_rally_cell_input;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::{CellActionQuery, FrameStep, MoveAction, TickLane};
 
 fn scene() -> Option<(SimRuntime, u64)> {
     let mut retail = crate::rules::retail_ini_fixture::retail_battle_rules()?;
@@ -47,6 +57,7 @@ fn scene() -> Option<(SimRuntime, u64)> {
         .recalc_cells()
         .into_iter()
         .map(|(x, y)| MapCell {
+            legacy_ice_byte: 0,
             rx: x as u16,
             ry: y as u16,
             tile_index: if (14..=22).contains(&x) && (14..=22).contains(&y) {
@@ -59,19 +70,21 @@ fn scene() -> Option<(SimRuntime, u64)> {
         })
         .collect();
     let rules = retail.rules;
-    let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
     let terrain = ResolvedTerrainGrid::build(
         &map,
         Some(&theater),
         Some(&assets),
         Some(&rules.terrain_rules),
-        Some(&registry),
+        Some(rules.overlay_registry()),
         false,
         0,
     );
     let failed_cell = terrain.cell(17, 17).unwrap();
     assert_eq!(failed_cell.land_type, LandType::Water.as_index());
-    assert_eq!(failed_cell.speed_costs.track, Some(0));
+    assert_eq!(
+        failed_cell.speed_costs.track,
+        Some(crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO)
+    );
     assert_eq!(failed_cell.slope_type, 0);
     assert!(!failed_cell.bridge_facts.has_structural_bridge());
     assert_eq!(
@@ -85,17 +98,17 @@ fn scene() -> Option<(SimRuntime, u64)> {
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.session.game_options_mut_for_test().mcv_redeploy = true;
     sim.session.game_options_mut_for_test().short_game = true;
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // Supplied ordinary human roster; authored entities still go through the
     // same Scenario population/placement-scope owner used by app loading.
-    crate::sim::runtime::populate_staged_scenario_with_generated_inits(
+    crate::sim::runtime::populate_staged_fixture(
         &mut sim,
         &map,
         &terrain,
         "TEMPERATE",
         &rules,
-        Some(&registry),
+        Some(rules.overlay_registry()),
         None,
         crate::map::basic::BridgeDestroyabilityMode::CampaignOrEditor,
         &crate::sim::scenario_session::ScenarioDescriptor::default(),
@@ -111,7 +124,18 @@ fn scene() -> Option<(SimRuntime, u64)> {
         },
     )
     .unwrap();
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules
+    ));
     let yard = sim
         .entities()
         .values()
@@ -123,16 +147,18 @@ fn scene() -> Option<(SimRuntime, u64)> {
     Some((
         SimRuntime {
             simulation: sim,
-            resources: SimResources {
+            resources: std::sync::Arc::new(SimResources {
                 rules,
-                overlay_registry: registry,
                 terrain_template: Some(terrain),
-            },
+            }),
         },
         yard,
     ))
 }
 
+// NPatch #2965 pins this retained-constructor behavior as native; under the
+// capability the refused conversion deletes the limbo Unit instead (see
+// `failed_undeploy_defeat_tests`).
 fn assert_retained(sim: &Simulation, owner: InternedId, id: u64) {
     let unit = sim
         .entities()
@@ -146,7 +172,12 @@ fn assert_retained(sim: &Simulation, owner: InternedId, id: u64) {
         (unit.position.rx(), unit.position.ry(), unit.position.z()),
         (0, 0, 0)
     );
-    assert_eq!(unit.body_facing_byte(sim.session().binary_frame()), 0);
+    // 28058fc9d constructs the repacked unit with the yard's DeployFacing
+    // (retail GACNST sets none: 0x80). Residual: gamemd applies it only in a
+    // successful Unlimbo (`TechnoClass::Unlimbo @ 0x006F6CA0` returns at
+    // `0x006F6CB1`'s refusal before its Set_Current), so its kept unit keeps
+    // the constructor's facing; the unit stays in limbo, where none shows.
+    assert_eq!(unit.body_facing_byte(sim.session().binary_frame()), 0x80);
     assert!(!sim.logic_order().contains(&id));
     let tracked = sim.houses.get(&owner).unwrap().tracking();
     assert_eq!(
@@ -174,8 +205,15 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
         .unwrap()
         .economy_mut()
         .set_credits_for_test(initial);
-    let refund =
-        production::techno_refund(&runtime.simulation, &runtime.resources.rules, yard).unwrap();
+    let refund = production::techno_refund(
+        &runtime.simulation.substrate.entities,
+        &runtime.simulation.interner,
+        &runtime.simulation.session,
+        &runtime.simulation.houses,
+        &runtime.resources.rules,
+        yard,
+    )
+    .unwrap();
     assert_eq!(
         refund, 1500,
         "stock3000, neutral human factors and stock50% refund"
@@ -186,43 +224,83 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
     assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
         (i32::from(clicked.0), i32::from(clicked.1)),
         runtime.simulation.playfield_bounds(),
-        runtime.simulation.resolved_terrain.as_ref(),
+        runtime.simulation.map.resolved_terrain.as_ref(),
     ));
     assert_eq!(
-        runtime
-            .simulation
-            .building_can_enter(
-                yard,
-                (clicked.0 as i16, clicked.1 as i16),
-                &runtime.resources.rules,
-                Some(&runtime.resources.overlay_registry),
-            )
-            .unwrap(),
+        building_can_enter(
+            runtime.simulation.playfield_bounds(),
+            runtime.simulation.object_placement_scope_depth(),
+            &runtime.simulation.substrate.occupancy,
+            &runtime.simulation.substrate.raw_cell_occupation,
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.interner,
+            &runtime.simulation.terrain_objects,
+            &runtime.simulation.session,
+            &runtime.simulation.debug_tools,
+            &runtime.simulation.fog,
+            &runtime.simulation.house_alliances,
+            &runtime.simulation.team_script_vm,
+            &runtime.simulation.houses,
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            runtime.simulation.map.overlay_grid.as_ref(),
+            &runtime.simulation.ares_firestorm,
+            yard,
+            (clicked.0 as i16, clicked.1 as i16),
+            &runtime.resources.rules,
+        )
+        .unwrap(),
         0,
         "ordinary marked yard admits the empty clear clicked Cell"
     );
     assert_eq!(
-        runtime
-            .simulation
-            .cell_move_action(
-                owner,
-                yard,
-                clicked,
-                CellActionQuery {
-                    mouse_over: false,
-                    shift: false
-                },
-                &runtime.resources.rules,
-                Some(&runtime.resources.overlay_registry)
-            )
-            .unwrap(),
+        cell_move_action(
+            runtime.simulation.playfield_bounds(),
+            runtime.simulation.object_placement_scope_depth(),
+            &runtime.simulation.substrate.occupancy,
+            &runtime.simulation.substrate.raw_cell_occupation,
+            &runtime.simulation.substrate.entities,
+            &runtime.simulation.interner,
+            &runtime.simulation.terrain_objects,
+            &runtime.simulation.session,
+            &runtime.simulation.debug_tools,
+            &runtime.simulation.fog,
+            &runtime.simulation.house_alliances,
+            &runtime.simulation.team_script_vm,
+            &runtime.simulation.houses,
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            runtime.simulation.map.overlay_grid.as_ref(),
+            &runtime.simulation.ares_firestorm,
+            owner,
+            yard,
+            clicked,
+            CellActionQuery {
+                mouse_over: false,
+                shift: false
+            },
+            &runtime.resources.rules,
+        )
+        .unwrap(),
         MoveAction::Move
     );
-    let archive = runtime
-        .simulation
-        .factory_rally_cell_input(yard, clicked, &runtime.resources.rules)
-        .unwrap()
-        .expect("SetRally search or its real redeploy-yard fallback");
+    let archive = factory_rally_cell_input(
+        runtime.simulation.playfield_bounds(),
+        runtime.simulation.playfield_size_height(),
+        &runtime.simulation.substrate.raw_cell_occupation,
+        &runtime.simulation.substrate.entities,
+        &runtime.simulation.substrate.voxel_anims,
+        &runtime.simulation.interner,
+        &runtime.simulation.terrain_objects,
+        &runtime.simulation.session,
+        &runtime.simulation.houses,
+        runtime.simulation.map.zone_grid.as_ref(),
+        runtime.simulation.map.resolved_terrain.as_ref(),
+        runtime.simulation.map.overlay_grid.as_ref(),
+        yard,
+        clicked,
+        &runtime.resources.rules,
+    )
+    .unwrap()
+    .expect("SetRally search or its real redeploy-yard fallback");
     // Core receiver timing is supplied. The actual input query prepares the
     // archive before semantic Archive+SELL; no client/raw-wire replay claim.
     assert!(runtime.apply_command_for_test(
@@ -248,7 +326,7 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
     let [_, frames, rate] = runtime.resources.rules.buildup_control("GACNST");
     for _ in 0..(frames * rate * 4 + 240) {
         runtime
-            .advance_frame(&[], 33, TickLane::Ordinary, FrameEffects::default())
+            .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::default())
             .unwrap();
         if runtime.simulation.entities().get(yard).is_none() {
             break;
@@ -276,15 +354,13 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
         .expect("real Track/Water Unlimbo refusal retains the constructor")
         .stable_id();
     assert_retained(&runtime.simulation, owner, held);
-    runtime.simulation.take_master_frame_test_trace();
+    take_frame_step_trace(&mut runtime.simulation.frame_step_trace);
     runtime
-        .advance_frame(&[], 33, TickLane::Ordinary, FrameEffects::default())
+        .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::default())
         .unwrap();
     assert!(
-        runtime
-            .simulation
-            .take_master_frame_test_trace()
-            .contains(&MasterFrameTestRung::Houses)
+        take_frame_step_trace(&mut runtime.simulation.frame_step_trace)
+            .contains(&FrameStep::Houses)
     );
     assert!(!runtime.simulation.houses.get(&owner).unwrap().is_defeated());
     assert_retained(&runtime.simulation, owner, held);
@@ -308,9 +384,10 @@ fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game
         .map(|name| runtime.simulation.interner().get(name))
         .collect::<Vec<_>>();
     let tracked = runtime.simulation.houses.get(&owner).unwrap().tracking();
-    assert!(tracked.game_alive(true, base_units.iter().copied(), None, |_| false));
+    let ares = runtime.resources.rules.ares_form();
+    assert!(tracked.game_alive(ares, true, base_units.iter().copied(), None, |_| false));
     assert!(
-        !tracked.game_alive(false, base_units.iter().copied(), None, |_| false),
+        !tracked.game_alive(ares, false, base_units.iter().copied(), None, |_| false),
         "normal-game active counters stay empty"
     );
     let saved = GameSnapshot::save_validated(&runtime.simulation, 0, 0, "failed-yard-repack", 0);

@@ -10,6 +10,8 @@ use crate::sim::movement::at_coord::AtCoordQuery;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
 use crate::sim::world::TickLane;
+use crate::sim::world::cell_content::cell_object_list_location;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
 
 fn hills_battle() -> Option<crate::headless_scenario::HeadlessScenario> {
@@ -34,13 +36,16 @@ fn spawn_mtnk(scene: &mut crate::headless_scenario::HeadlessScenario, p: (u16, u
         .simulation
         .spawn_object("MTNK", &owner_name, p.0, p.1, 0, &runtime.resources.rules)
         .expect("ordinary retail MTNK Unlimbo on physical Hills terrain");
-    runtime
-        .simulation
-        .resolve_type_handles(&runtime.resources.rules);
+    resolve_type_handles(
+        &mut runtime.simulation.interner,
+        &mut runtime.simulation.rule_handles,
+        &runtime.resources.rules,
+    );
     id
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
     let Some(mut scene) = hills_battle() else {
         return;
@@ -51,6 +56,7 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
     let target = (76, 75);
     let cell = runtime
         .simulation
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -86,7 +92,7 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
                 &commands,
                 crate::headless_scenario::SIM_TICK_MS,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         let sim = scene.sim();
@@ -95,7 +101,15 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
             .substrate
             .raw_cell_occupation
             .bits_at(RawCellKey::Real(target.0, target.1), MovementLayer::Bridge);
-        let list = sim.cell_object_list_location(CellObjectMember::Entity(id));
+        let list = cell_object_list_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(id),
+        );
         let matches = AtCoordQuery::from_entity(actor).is_some_and(|q| q.matches(probe));
         if step < 8 || raw != 0 {
             eprintln!(
@@ -118,12 +132,12 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
         let mut drivers = BridgeDamageDrivers::new(
             &mut runtime.simulation,
             &runtime.resources.rules,
-            Some(&runtime.resources.overlay_registry),
             FrameEffects::default(),
         );
         let returned = drivers.apply_damage_to_cell((target.0 as i16, target.1 as i16));
         let sim = &runtime.simulation;
         let structural = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -159,11 +173,19 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
                 "fatal receiver clears the committed deck reservation"
             );
             assert!(
-                sim.cell_object_list_location(CellObjectMember::Entity(id))
-                    .is_none()
+                cell_object_list_location(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.terrain_objects,
+                    sim.map.resolved_terrain.as_ref(),
+                    CellObjectMember::Entity(id)
+                )
+                .is_none()
             );
             assert_eq!(
-                sim.pending_bridge_collapses.at(0),
+                sim.map.pending_bridge_collapses.at(0),
                 None,
                 "Map587180 final clear"
             );
@@ -184,6 +206,7 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
     let Some(mut scene) = hills_battle() else {
         return;
@@ -194,9 +217,12 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
     moving_collapse::apply(
         &mut runtime.simulation,
         &runtime.resources.rules,
-        Some(&runtime.resources.overlay_registry),
-        (76, 75),
-        FrameEffects::default(),
+        Some(runtime.resources.rules.overlay_registry()),
+        PendingBridgeCell {
+            point: (76, 75),
+            corrected_deck_level: None,
+        },
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         runtime.simulation.state_hash(),
@@ -222,7 +248,7 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
             &[command],
             crate::headless_scenario::SIM_TICK_MS,
             TickLane::Ordinary,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     let mut arrived = false;
@@ -255,9 +281,12 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
     moving_collapse::apply(
         &mut runtime.simulation,
         &runtime.resources.rules,
-        Some(&runtime.resources.overlay_registry),
-        (76, 75),
-        FrameEffects::default(),
+        Some(runtime.resources.rules.overlay_registry()),
+        PendingBridgeCell {
+            point: (76, 75),
+            corrected_deck_level: None,
+        },
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         runtime.simulation.state_hash(),
@@ -287,24 +316,45 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
 
     // A native-save pending vector is independent of the next requested cell.
     // Even no-driver587180 clears it before considering these coordinates.
-    runtime.simulation.pending_bridge_collapses.append((76, 75));
-    runtime.simulation.pending_bridge_collapses.append((76, 75));
+    let stale = PendingBridgeCell {
+        point: (76, 75),
+        corrected_deck_level: Some(8),
+    };
+    runtime
+        .simulation
+        .map
+        .pending_bridge_collapses
+        .append(stale);
+    runtime
+        .simulation
+        .map
+        .pending_bridge_collapses
+        .append(stale);
     let mut driver = BridgeDamageDrivers::new(
         &mut runtime.simulation,
         &runtime.resources.rules,
-        Some(&runtime.resources.overlay_registry),
         FrameEffects::default(),
     );
     let no_driver = (90, 44);
     let cell = driver
         .sim
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
         .native_cell_identity(no_driver);
-    assert!(damage_dispatch::select_driver(&mut LiveCells::new(driver.sim), cell).is_none());
+    assert!(
+        damage_dispatch::select_driver(
+            &mut LiveCells::new(
+                driver.sim.map.resolved_terrain.as_ref(),
+                driver.sim.map.overlay_grid.as_ref()
+            ),
+            cell
+        )
+        .is_none()
+    );
     assert!(!driver.apply_damage_to_cell(no_driver));
-    assert_eq!(runtime.simulation.pending_bridge_collapses.at(0), None);
+    assert_eq!(runtime.simulation.map.pending_bridge_collapses.at(0), None);
     assert_eq!(
         runtime.simulation.state_hash(),
         before,
@@ -313,6 +363,7 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
     let Some(mut scene) = hills_battle() else {
         return;
@@ -327,9 +378,11 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
         .simulation
         .spawn_object("TANY", &owner_name, 74, 75, 0, &runtime.resources.rules)
         .expect("ordinary TANY Unlimbo on the physical bank");
-    runtime
-        .simulation
-        .resolve_type_handles(&runtime.resources.rules);
+    resolve_type_handles(
+        &mut runtime.simulation.interner,
+        &mut runtime.simulation.rule_handles,
+        &runtime.resources.rules,
+    );
     let hut = runtime
         .simulation
         .entities()
@@ -340,9 +393,15 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
                 .then_some(id)
         })
         .expect("actual physical Hills CABHUT73,73");
-    let (anchor, _) = ramp_repair::hut_anchor(&mut LiveCells::new(&runtime.simulation), (73, 73))
-        .unwrap()
-        .expect("native hut starter admission");
+    let (anchor, _) = ramp_repair::hut_anchor(
+        &mut LiveCells::new(
+            runtime.simulation.map.resolved_terrain.as_ref(),
+            runtime.simulation.map.overlay_grid.as_ref(),
+        ),
+        (73, 73),
+    )
+    .unwrap()
+    .expect("native hut starter admission");
     assert_eq!(anchor, (76, 75));
     let health = runtime
         .simulation
@@ -353,6 +412,7 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
         .current();
     let cell = runtime
         .simulation
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -387,6 +447,7 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
             .entities()
             .get(hut)
             .unwrap()
+            .building
             .pending_c4_detonation
             .pending();
         if let Some(charge) = pending {
@@ -424,11 +485,12 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
                 &commands,
                 crate::headless_scenario::SIM_TICK_MS,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         let sim = scene.sim();
         let structural = sim
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -444,7 +506,15 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
         let at = actor
             .and_then(AtCoordQuery::from_entity)
             .is_some_and(|q| q.matches(probe));
-        let list = sim.cell_object_list_location(CellObjectMember::Entity(victim));
+        let list = cell_object_list_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(victim),
+        );
         if raw != 0 && at && list.is_some_and(|(p, _)| p != (76, 75)) {
             observed_claim = Some(step + 1);
             eprintln!("C4chain claimstep{} raw{raw:x} list{list:?}", step + 1);
@@ -467,8 +537,8 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
                 health,
                 "hut C4 expiry preserves the hut"
             );
-            assert!(hut.pending_c4_detonation.pending().is_none());
-            assert_eq!(sim.pending_bridge_collapses.at(0), None);
+            assert!(hut.building.pending_c4_detonation.pending().is_none());
+            assert_eq!(sim.map.pending_bridge_collapses.at(0), None);
             return;
         }
     }
@@ -479,18 +549,45 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
 fn pending_bridge_cells_retain_order_duplicates_and_snapshot_state() {
     let mut sim = Simulation::with_seed(0);
     let empty_hash = sim.state_hash();
-    sim.pending_bridge_collapses.append((76, 75));
-    let single_hash = sim.state_hash();
-    assert_ne!(single_hash, empty_hash);
-    sim.pending_bridge_collapses.append((76, 75));
-    sim.pending_bridge_collapses.append((-1, 12));
-    assert_ne!(sim.state_hash(), single_hash);
+    let corrected = PendingBridgeCell {
+        point: (76, 75),
+        corrected_deck_level: Some(8),
+    };
+    let stock = PendingBridgeCell {
+        corrected_deck_level: None,
+        ..corrected
+    };
+    let signed_point = PendingBridgeCell {
+        point: (-1, 12),
+        corrected_deck_level: None,
+    };
+    sim.map.pending_bridge_collapses.append(stock);
+    let stock_hash = sim.state_hash();
+    sim.map.pending_bridge_collapses.clear();
+    sim.map.pending_bridge_collapses.append(corrected);
+    let corrected_hash = sim.state_hash();
+    assert_ne!(
+        corrected_hash, stock_hash,
+        "captured height participates in the hash"
+    );
+    sim.map.pending_bridge_collapses.append(corrected);
+    sim.map.pending_bridge_collapses.append(signed_point);
+    assert_ne!(sim.state_hash(), corrected_hash);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bridge", 0);
     let saved = crate::sim::snapshot::GameSnapshot::load(&bytes).unwrap();
-    assert_eq!(saved.sim.pending_bridge_collapses.at(0), Some((76, 75)));
-    assert_eq!(saved.sim.pending_bridge_collapses.at(1), Some((76, 75)));
-    assert_eq!(saved.sim.pending_bridge_collapses.at(2), Some((-1, 12)));
-    assert_eq!(saved.sim.pending_bridge_collapses.at(3), None);
-    sim.pending_bridge_collapses.clear();
+    assert_eq!(
+        saved.sim.map.pending_bridge_collapses.at(0),
+        Some(corrected)
+    );
+    assert_eq!(
+        saved.sim.map.pending_bridge_collapses.at(1),
+        Some(corrected)
+    );
+    assert_eq!(
+        saved.sim.map.pending_bridge_collapses.at(2),
+        Some(signed_point)
+    );
+    assert_eq!(saved.sim.map.pending_bridge_collapses.at(3), None);
+    sim.map.pending_bridge_collapses.clear();
     assert_eq!(sim.state_hash(), empty_hash);
 }

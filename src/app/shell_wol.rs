@@ -6,6 +6,11 @@
 //! Quick Match runs the same login and then its own runner
 //! (`0x0079FC40`, [`quick_match`]).
 //!
+//! The normal online visit has no welcome: Custom Match is its mode, so
+//! Internet and every return to mode 0 go straight to its sign-in `0x10F`,
+//! whose Back leaves WOL. Its lobby's Quick Match runs the Quick Match runner
+//! and comes back to the lobby. Native diagnostics keep the retail welcome.
+//!
 //! The WOLAPI COM object, its servers and its credential store are outside
 //! the shell: they meet it only through [`WolServiceRequest`] /
 //! [`WolServiceEvent`]. Production uses VERA's authenticated HTTPS lobby and
@@ -14,27 +19,45 @@
 
 pub(crate) mod buddies;
 pub(crate) mod buddy;
+pub(crate) mod leaf;
 mod live_service;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+pub(crate) use live_service::{gallery_categories_get, lobby_get};
 pub(crate) mod lobby;
+mod lobby_phrases;
 mod login;
+pub(crate) mod login_info;
 pub(crate) mod my_info;
 pub(crate) mod options;
 pub(crate) mod page;
 pub(crate) mod persona;
+pub(crate) mod player_card;
 pub(crate) mod quick_match;
 mod service;
 mod test_service;
 pub(crate) mod translation;
 
 pub(crate) use live_service::OnlineCleanup;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) use live_service::discard_spawned_visit;
+pub(crate) use live_service::keep_network_report;
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) use live_service::retire_visit_for_exit;
 pub(crate) use live_service::{
-    local_choices_agreed, online_cleanup_pending, online_exit_ready, online_match_id,
+    DecodedRelayGrant, begin_spawned_match, decode_external_relay_grant,
+    decode_external_watch_grant, end_spawned_match, relay_ticket_is_watch,
 };
-pub(crate) use login::{combo_popup, login_layout, open_login_art};
+pub(crate) use live_service::{
+    local_choices_agreed, online_cleanup_pending, online_match_id, relay_pass_lapsed,
+};
+pub(crate) use login::{account_form_layout, login_layout, status_key as login_status_key};
+/// Android: BACK on the lobby's Create Game or password box.
+pub(crate) use lobby::cancel_popup;
 pub(crate) use service::{
-    NET_STATUS_LOST, WolApiStatus, WolHighScoreRecord, WolLadderRecord, WolLoginAccepted,
-    WolProvider, WolServer, WolServerList, WolServiceEvent, WolServiceRequest, request,
-    service_event,
+    NET_STATUS_LOST, SERVER_STATUS_READY, WolApiStatus, WolHighScoreRecord, WolLadderRecord,
+    WolLoginAccepted, WolMatch, WolProvider, WolServer, WolServerList, WolServiceEvent,
+    WolServiceRequest, service_event,
 };
 pub(crate) use test_service::{
     WolTestGuest, default_buddies as test_service_buddies,
@@ -43,15 +66,50 @@ pub(crate) use test_service::{
 
 /// The wait box's reveal timer and the login drop list's scroll repeats;
 /// the caller schedules the earliest deadline with the other shell timers.
-pub(crate) fn poll(state: &mut AppState) -> Option<std::time::Instant> {
+pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
     [
         service::poll_wait(state),
-        login::poll_scroll_repeat(state),
-        persona::poll_scroll_repeat(state),
-        my_info::poll_scroll_repeat(state),
-        buddy::poll(state),
-        page::poll_scroll_repeat(state),
-        lobby::poll(state),
+        {
+            let open = leaf_lists_open(&state.frontend, &state.dialogs);
+            leaf::poll(&mut state.dialogs, &state.platform.window, open)
+        },
+        buddy::poll(
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.platform.window,
+            &state.strings,
+            &state.renderer,
+        ),
+        page::poll_scroll_repeat(
+            &state.frontend,
+            &mut state.dialogs,
+            &state.platform.window,
+        ),
+        {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            let (at, step) = lobby::poll(
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.maps,
+                &state.platform.window,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &state.settings,
+            );
+            if let Some(step) = step {
+                App::apply_step(state, step);
+            }
+            at
+        },
         quick_match::poll(state),
         live_service::poll(state),
         test_service::poll(state),
@@ -61,16 +119,30 @@ pub(crate) fn poll(state: &mut AppState) -> Option<std::time::Instant> {
     .min()
 }
 
+/// The login, persona and My Information pages' scrollbar repeats run.
+fn leaf_lists_open(frontend: &FrontendState, dialogs: &DialogController) -> bool {
+    matches!(
+        frontend.wol.as_ref().map(|visit| &visit.page),
+        Some(
+            WolPage::Login(_)
+                | WolPage::AutoLoginQuery
+                | WolPage::Locale(_)
+                | WolPage::AddBuddyQuery(_)
+                | WolPage::MyInformation(_)
+        )
+    ) || options::translate_popup(frontend, dialogs).is_some()
+}
+
 /// `0x0077DED0`, called only at `WOL_Main` entry (`0x0077B307`): the
 /// nine `[WOnline]` values from VERA.INI, then `[MultiPlayer] ObserverMode`
 /// (`0x005EE190`). The profile holds what VERA.INI says, so the chat
 /// filter toggles of the last visit revert here.
-pub(crate) fn read_wol_settings(state: &mut AppState) {
-    state.frontend.wol_preferences = state.persistence.options_profile.wol_preferences;
-    state
-        .frontend
-        .multiplayer_shell_runtime
-        .reload_observer_mode();
+pub(crate) fn read_wol_settings(
+    frontend: &mut FrontendState,
+    options_profile: &RetailOptionsProfile,
+) {
+    frontend.wol_preferences = options_profile.wol_preferences();
+    frontend.multiplayer_shell_runtime.reload_observer_mode();
 }
 
 /// `0x0077E110`: at `WOL_Main` entry (`0x0077B31D`, whose music half runs
@@ -78,22 +150,25 @@ pub(crate) fn read_wol_settings(state: &mut AppState) {
 /// and after WOL Options closes. `0x005EE350(0)` re-applies the observer
 /// toggle to the open `0x116`/`0x113`/`0xBB`; at these points none is open
 /// (a returning `0x113` is rebuilt from the toggle), so it is not run.
-pub(crate) fn apply_wol_preferences(state: &mut AppState) {
-    send_wol_preferences(state);
+pub(crate) fn apply_wol_preferences(frontend: &mut FrontendState, audio: &mut AppAudioRuntime) {
+    send_wol_preferences(frontend);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    let lobby_music = state.frontend.wol_preferences.lobby_music != 0;
-    state.audio.apply_wol_lobby_music_rule(lobby_music, now_ms);
+    let lobby_music = frontend.wol_preferences.lobby_music != 0;
+    audio.apply_wol_lobby_music_rule(lobby_music, now_ms);
 }
 
 /// `0x0077E110`'s first half: with the WOLAPI object it sends the language
 /// filter (API+0x7C) and then find/page (API+0x68), whose results are
 /// ignored.
-fn send_wol_preferences(state: &mut AppState) {
-    let live = state.frontend.wol_preferences;
-    if state.frontend.wol.as_ref().is_some_and(|visit| visit.api) {
-        service::request(state, WolServiceRequest::SetLangFilter(live.lang_filter));
+fn send_wol_preferences(frontend: &mut FrontendState) {
+    let live = frontend.wol_preferences;
+    if frontend.wol.as_ref().is_some_and(|visit| visit.api) {
         service::request(
-            state,
+            frontend.wol.as_mut(),
+            WolServiceRequest::SetLangFilter(live.lang_filter),
+        );
+        service::request(
+            frontend.wol.as_mut(),
             WolServiceRequest::SetFindPage {
                 find: live.allow_find,
                 page: live.allow_page,
@@ -103,18 +178,28 @@ fn send_wol_preferences(state: &mut AppState) {
 }
 
 use super::{App, AppState};
-use crate::app::frontend::shell_transition::ShellExitThen;
+use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_layout;
+use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::shell_layout::ShellLayout;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::shell_main_menu::ClientStep;
+use crate::app::shell_network_setup::NetworkSetupProtocol;
 use crate::app::shell_route::ShellRoute;
-use crate::ui::shell::descriptor::DialogId;
-use crate::ui::shell::layout::LaidOutControl;
+use crate::app::strings::Strings;
+use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::descriptor::DialogResourceId;
+use crate::ui::shell::page::PageEvent;
 use crate::ui::wol_login::{WolCredential, WolLoginState};
 use crate::ui::wol_shell::{
-    BOX_NO, BOX_OK, BOX_YES, WAIT_CHECK_STATUS, WAIT_DISCONNECT, WOL_WELCOME_DIALOG, WolBoxButtons,
-    WolMessageBox, WolMode, WolWaitBox, WolWelcomeAction, WolWelcomeLayout, action_for_control,
+    WOL_WELCOME_DIALOG, WolMode, WolWaitBox, WolWelcomeAction, action_for_control,
 };
+use crate::util::config::GameConfig;
 
 /// The custom lobby `0x113`'s controller identity.
-pub(crate) const WOL_LOBBY_DIALOG: DialogId = DialogId(0x0113);
+pub(crate) const WOL_LOBBY_DIALOG: DialogResourceId = DialogResourceId(0x0113);
 
 /// What one WOL page is showing.
 #[derive(Debug, Clone)]
@@ -129,7 +214,7 @@ pub(crate) enum WolPage {
     Login(Box<WolLoginState>),
     /// A message box over the backdrop and what its close leads to.
     Message {
-        message: WolMessageBox,
+        message: crate::ui::shell::modal::ShellBox,
         then: WolBoxThen,
     },
     /// The custom lobby `0x113` (its runner belongs to the lobby chain).
@@ -138,7 +223,7 @@ pub(crate) enum WolPage {
     /// lobby.
     Options(Box<options::WolOptionsPage>),
     /// The auto-login query `0x112` after a dialog login.
-    AutoLoginQuery(Box<crate::ui::wol_persona::WolAutoLoginQuery>),
+    AutoLoginQuery,
     /// The locale page `0xFE` during the connect.
     Locale(Box<crate::ui::wol_persona::WolLocalePage>),
     /// My Information `0x114` (welcome mode 6).
@@ -174,6 +259,7 @@ pub(crate) struct WolVisit {
     /// `[0xA8B244]`; `None` is mode 0.
     mode: Option<WolMode>,
     /// `[0xA8B248]`: the mode the Buddy List runner returns to (0, 4 or 6).
+    /// VERA: also 4 for a Quick Match runner the online lobby started.
     return_mode: Option<WolMode>,
     /// Login category `[0xB73678]`: set once the login flow returned 1.
     authenticated: bool,
@@ -181,8 +267,6 @@ pub(crate) struct WolVisit {
     /// and released only when the visit ends (`0x0077B532` -> `0x00786080`).
     api: bool,
     pub(crate) page: WolPage,
-    /// The status help the welcome's last hit test wrote.
-    pub(crate) status_help: Option<&'static str>,
     /// Server records of the last list (`0xB778D8` count, `0xF8` records)
     /// and the selected record `[0xB76468]` (-1 for none).
     servers: Vec<WolServer>,
@@ -190,14 +274,15 @@ pub(crate) struct WolVisit {
     awaiting: service::Awaiting,
     /// The login flow between its connect and its return.
     flow: Option<service::LoginFlow>,
-    /// `0x10E`'s persona heading and stats (`0x007989AA`), by control id;
-    /// empty without a nickname.
-    pub(crate) welcome_texts: Vec<(u16, String)>,
     provider: WolProvider,
     /// Full retail controls belong to explicit native UI captures only.
     legacy_ui: bool,
+    /// [`ShellLayout::wide`], for the layouts that see the visit alone.
+    pub(crate) wide_menus: bool,
     live_service: Option<live_service::LiveService>,
     requests: Vec<WolServiceRequest>,
+    /// Latest account form submission, including one still queued for the next poll.
+    account_attempt: u64,
     /// The WOLAPI credential store as the service last reported it.
     credentials: Vec<WolCredential>,
     /// `[0xB77AD0]`: the text the login sinks leave for `0x00786EF0`.
@@ -212,6 +297,19 @@ pub(crate) struct WolVisit {
     /// the match and cleared on runner entry (`0x00787973`); the chat sinks
     /// show nothing while it is set.
     in_game: bool,
+    /// VERA: why the last online match ended, until the chat the player
+    /// lands in exists.
+    problem_line: Option<String>,
+    /// VERA: whether the online lobby lets players watch matches, as its
+    /// list of them last answered (docs/lobby-protocol.md "Watching"); `None`
+    /// before the first answer.
+    lobby_watches: Option<bool>,
+    /// VERA: the lobby lets a room's players visit the public lobby, as
+    /// its sign-in answered (docs/lobby-protocol.md "Visiting the lobby").
+    lobby_visits: bool,
+    /// VERA: the lobby takes Multiplayer Campaign rooms: its sign-in offered
+    /// `campaign_rooms` and it has refused no campaign room's options since.
+    lobby_campaign_rooms: bool,
     /// `![0xB77DC0]`: connected to a server. A WOLAPI creation
     /// (`0x00786485`) and a failed login clear it, a connect sets it, and a
     /// lost connection outside a match clears it.
@@ -246,6 +344,14 @@ pub(crate) struct WolVisit {
     page_received: Option<Box<crate::ui::wol_page::WolPageReceived>>,
     /// The Quick Match runner's globals; the opponent outlives the runner.
     quick_match: quick_match::QuickMatchGlobals,
+    /// An external launch's relay match (docs/spawn.md) instead of a visit
+    /// the Internet button opened.
+    spawned: Option<live_service::SpawnedVisit>,
+}
+
+/// [`WolVisit::wide_pages`] of the visit, if there is one.
+pub(crate) fn wide_pages(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(WolVisit::wide_pages)
 }
 
 impl WolVisit {
@@ -257,22 +363,26 @@ impl WolVisit {
             authenticated: false,
             api: false,
             page: WolPage::Welcome,
-            status_help: None,
             servers: Vec::new(),
             selected_server: 0,
             awaiting: service::Awaiting::Nothing,
             flow: None,
-            welcome_texts: Vec::new(),
             provider: WolProvider::Unavailable,
             legacy_ui: false,
+            wide_menus: false,
             live_service: None,
             requests: Vec::new(),
+            account_attempt: 0,
             credentials: Vec::new(),
             last_error: None,
             last_login_result: None,
             motd: None,
             last_pager: None,
             in_game: false,
+            problem_line: None,
+            lobby_watches: None,
+            lobby_visits: false,
+            lobby_campaign_rooms: false,
             connected: false,
             disconnected: false,
             relogin: None,
@@ -286,20 +396,13 @@ impl WolVisit {
             page_dialog: None,
             page_received: None,
             quick_match: Default::default(),
+            spawned: None,
         }
     }
 
-    /// Diagnostics and tests can select a backend without changing presentation.
-    pub(crate) fn set_provider(&mut self, provider: WolProvider) {
-        self.provider = provider;
-    }
-
-    pub(crate) fn welcome_page_spec(&self) -> &'static crate::ui::shell::menu_page::MenuPageSpec {
-        if self.legacy_ui {
-            &crate::ui::wol_shell::WOL_WELCOME_PAGE
-        } else {
-            &crate::ui::wol_shell::WOL_ONLINE_WELCOME_PAGE
-        }
+    /// Whether the visit's pages go wide: the normal online visit's.
+    pub(crate) fn wide_pages(&self) -> bool {
+        self.wide_menus && self.modern_ui()
     }
 
     pub(crate) fn modern_ui(&self) -> bool {
@@ -346,7 +449,7 @@ impl WolVisit {
         }
     }
 
-    pub(crate) fn message(&self) -> Option<&WolMessageBox> {
+    pub(crate) fn message(&self) -> Option<&crate::ui::shell::modal::ShellBox> {
         match &self.page {
             WolPage::Message { message, .. } => Some(message),
             WolPage::Lobby | WolPage::QuickMatch(_) => self.lobby.as_ref()?.message(),
@@ -382,32 +485,52 @@ impl WolVisit {
 }
 
 /// `[0xB77E30]`, the `/reply` target of every WOL chat edit.
-pub(crate) fn last_pager(state: &AppState) -> Option<&str> {
-    state.frontend.wol.as_ref()?.last_pager.as_deref()
+pub(crate) fn last_pager(wol: Option<&WolVisit>) -> Option<&str> {
+    wol?.last_pager.as_deref()
 }
 
 /// A WOL chat edit sent `line`: a locate (`0x0078A470`) keeps its name in
 /// `[0xB76E28]` for the find sink.
-pub(crate) fn chat_sent(state: &mut AppState, line: &crate::ui::wol_chat::WolChatLine) {
+pub(crate) fn chat_sent(wol: Option<&mut WolVisit>, line: &crate::ui::wol_chat::WolChatLine) {
     if let crate::ui::wol_chat::WolChatLine::Locate { name } = line
-        && let Some(visit) = state.frontend.wol.as_mut()
+        && let Some(visit) = wol
     {
         visit.locate_name = Some(String::from_utf16_lossy(name));
     }
 }
 
+/// The online visit is an external launch's relay match: its shell takes no
+/// input, and its end reports the result instead of re-entering the lobby.
+pub(crate) fn spawned_visit(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.spawned.is_some())
+}
+
 /// `[0xB77DC1]`: a WOL match runs.
-pub(crate) fn in_match(state: &AppState) -> bool {
-    state
-        .frontend
-        .wol
-        .as_ref()
-        .is_some_and(|visit| visit.in_game)
+pub(crate) fn in_match(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.in_game)
+}
+
+/// VERA: whether the online lobby lets players watch matches, as its list of
+/// them last answered (docs/lobby-protocol.md "Watching"); `None` before the
+/// first answer.
+pub(crate) fn lobby_watches(wol: Option<&WolVisit>) -> Option<bool> {
+    wol.and_then(|visit| visit.lobby_watches)
+}
+
+/// VERA: whether the online lobby takes Multiplayer Campaign rooms.
+pub(crate) fn lobby_campaign_rooms(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.lobby_campaign_rooms)
+}
+
+/// VERA: whether the online lobby lets a room's players visit the public
+/// lobby, as its sign-in answered; a lobby from before it does not.
+pub(crate) fn lobby_visits(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.lobby_visits)
 }
 
 /// A WOL box (`0x005E2CD0` style 0) with a CSF body.
-pub(crate) fn message_box(state: &AppState, key: &str) -> crate::ui::wol_shell::WolMessageBox {
-    service::message_box(state, key, false)
+pub(crate) fn message_box(strings: &Strings, key: &str) -> crate::ui::shell::modal::ShellBox {
+    service::message_box(strings, strings.text(key), false)
 }
 
 /// Start Game Now's abort (`0x00794D13..0x00794E64`): `0x130` closes,
@@ -418,7 +541,13 @@ pub(crate) fn message_box(state: &AppState, key: &str) -> crate::ui::wol_shell::
 /// RESIDUAL: the Buddy List runner's handling of event 6 is not traced; it
 /// ends the same way here.
 pub(crate) fn start_aborted(state: &mut AppState) {
-    crate::app::shell_network_setup::abandon_for_wol_runner(state);
+    crate::app::shell_network_setup::abandon_for_wol_runner(
+        &mut state.shell_art,
+        &mut state.frontend,
+        &state.shell_layout,
+        &state.maps,
+        &mut state.match_state,
+    );
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.in_game = true;
     }
@@ -437,10 +566,32 @@ fn logout(visit: &mut WolVisit) {
     visit.page_received = None;
 }
 
+/// VERA: show `text` in the chat this online visit next lands in.
+pub(crate) fn hold_problem_line(wol: Option<&mut WolVisit>, text: String) {
+    if let Some(visit) = wol
+        && visit.provider == WolProvider::Online
+    {
+        visit.problem_line = Some(text);
+    }
+}
+
+/// VERA: add `text` to the line waiting for the chat this online visit next
+/// lands in, or let it wait alone.
+pub(crate) fn add_problem_line(wol: Option<&mut WolVisit>, text: String) {
+    if let Some(visit) = wol
+        && visit.provider == WolProvider::Online
+    {
+        visit.problem_line = Some(match visit.problem_line.take() {
+            Some(held) => format!("{held} {text}"),
+            None => text,
+        });
+    }
+}
+
 /// The runner handed over to a WOL match (`[0xB77DC1]` set).
-pub(crate) fn match_started(state: &mut AppState) {
-    quick_match::match_starts(state);
-    if let Some(visit) = state.frontend.wol.as_mut() {
+pub(crate) fn match_started(frontend: &mut FrontendState) {
+    quick_match::match_starts(frontend);
+    if let Some(visit) = frontend.wol.as_mut() {
         visit.in_game = true;
     }
 }
@@ -459,7 +610,16 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
         if postmatch {
             quick_match::postmatch(state);
         } else {
-            quick_match::run(state);
+            quick_match::run(
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &mut state.match_state.session,
+                &state.process_assets,
+                &state.strings,
+                &state.renderer,
+                &state.settings,
+            );
         }
         return;
     }
@@ -468,10 +628,43 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
         .lobby()
         .is_some_and(|lobby| lobby.runner == lobby::Runner::Buddy);
     match (buddy_mode, postmatch, buddy_runner) {
-        (true, false, true) => buddy::stopped(state),
-        (true, _, _) => buddy::open(state),
+        (true, false, true) => buddy::stopped(
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.maps,
+            &state.platform.window,
+            &mut state.match_state,
+            &state.process_assets,
+            &state.strings,
+            &state.renderer,
+            &state.settings,
+        ),
+        (true, _, _) => lobby::open_runner(
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &mut state.match_state.session,
+            &state.process_assets,
+            &state.strings,
+            &state.renderer,
+            &state.settings,
+            lobby::Runner::Buddy,
+        ),
         (false, _, _) => lobby::open(state, postmatch),
     }
+}
+
+/// `WOL_Main` with return mode 4 after a runner returned 0
+/// (`0x0077B491..0x0077B4A6`): the login is kept, the mode-loop pass applies
+/// and the custom lobby runner opens.
+pub(super) fn reopen_lobby(state: &mut AppState) {
+    if let Some(visit) = state.frontend.wol.as_mut() {
+        visit.mode = Some(WolMode::CustomMatch);
+    }
+    apply_wol_preferences(&mut state.frontend, &mut state.audio);
+    lobby::open(state, false);
 }
 
 /// PrepareSession state 0x11 runs `WOL_Main` again. Its game-start exit
@@ -481,366 +674,720 @@ pub(crate) fn open_lobby(state: &mut AppState, postmatch: bool) {
 /// mode-loop apply (`0x0077B402`) and the lobby runner with postmatch set
 /// (`0x0077B44B`) follow.
 pub(crate) fn reenter_after_match(state: &mut AppState) {
-    live_service::match_returned(state);
-    persona::enter_wol_main(state);
-    read_wol_settings(state);
+    if let Some(visit) = state.frontend.wol.as_mut()
+        && matches!(
+            visit.mode,
+            Some(WolMode::QuickMatch | WolMode::QuickCoop | WolMode::PlayBuddy)
+        )
+    {
+        // VERA's kept game room returns only to the custom lobby runner.
+        state.match_state.session.take_network_room_return();
+    }
+    live_service::match_returned(
+        &mut state.frontend,
+        &state.external_launch,
+        &state.match_state.session,
+    );
+    if !App::prepare_multiplayer_settings(
+        &mut state.frontend,
+        &mut state.match_state,
+        &mut state.shell_rules,
+        &mut state.process_assets,
+        &state.random,
+        crate::app::match_runtime::session::SessionMode::Wol,
+    ) {
+        return;
+    }
+    persona::enter_wol_main(&mut state.frontend, state.config.game_config());
+    read_wol_settings(&mut state.frontend, &state.settings);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let lobby_music = state.frontend.wol_preferences.lobby_music != 0;
     let saved_shuffle = state.audio.enter_wol_lobby_music(lobby_music, now_ms);
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.saved_shuffle = saved_shuffle;
     }
-    send_wol_preferences(state);
-    apply_wol_preferences(state);
+    send_wol_preferences(&mut state.frontend);
+    apply_wol_preferences(&mut state.frontend, &mut state.audio);
     open_lobby(state, true);
-}
-
-fn provider_for_visit(
-    test_service: bool,
-    capture_size: Option<winit::dpi::PhysicalSize<u32>>,
-) -> WolProvider {
-    // Stand-in games and players are diagnostic fixtures. A saved test
-    // preference must never replace the real service in ordinary play.
-    if capture_size.is_some() && test_service {
-        WolProvider::TestService
-    } else {
-        WolProvider::Online
-    }
 }
 
 impl App {
     /// State 2 (`0x0052DD57`) then `WOL_Main`: the lobby music takes over
     /// (`0x0077B2D7..0x0077B31D`) and `0x10E` is created after the empty
-    /// backdrop (`0x00798DE0`).
-    pub(super) fn open_wol_welcome_page(state: &mut AppState) {
-        crate::app::shell_main_menu::clear_typed_codes_for_network_session(state);
-        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(state);
-        crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(state);
-        // The message boxes paint from the skirmish chrome atlas.
-        let _ = Self::ensure_skirmish_shell_chrome(state);
-        Self::ensure_wol_welcome_art(state);
-        read_wol_settings(state);
-        let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-        let lobby_music = state.frontend.wol_preferences.lobby_music != 0;
-        let saved_shuffle = state.audio.enter_wol_lobby_music(lobby_music, now_ms);
-        let mut visit = WolVisit::open(saved_shuffle);
-        visit.provider = provider_for_visit(
-            state.persistence.options_profile.wol_test_service,
-            state.platform.capture_client_size,
+    /// backdrop (`0x00798DE0`); the normal online visit signs in instead.
+    /// That first page is the returned step.
+    pub(super) fn open_wol_welcome_page(
+        shell_art: &mut ShellArt,
+        frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        game_config: Option<&GameConfig>,
+        process_assets: &ProcessAssets,
+        renderer: &RendererState,
+        settings: &mut RetailOptionsProfile,
+        audio: &mut AppAudioRuntime,
+    ) -> ClientStep {
+        crate::app::shell_main_menu::clear_typed_codes_for_network_session(
+            &mut frontend.main_menu_shell_state,
+            settings,
         );
-        state.frontend.wol = Some(visit);
+        Self::destroy_current_shell_dialog(frontend, dialogs);
+        // The message boxes paint from the skirmish chrome atlas.
+        let _ = Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
+        read_wol_settings(frontend, settings);
+        let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+        let lobby_music = frontend.wol_preferences.lobby_music != 0;
+        let saved_shuffle = audio.enter_wol_lobby_music(lobby_music, now_ms);
+        let mut visit = WolVisit::open(saved_shuffle);
+        visit.provider = frontend.wol_capture_provider.unwrap_or(WolProvider::Online);
+        visit.set_legacy_ui(shell_layout.native_controls());
+        visit.wide_menus = shell_layout.wide();
+        frontend.wol = Some(visit);
         // Persona I/O is selected by the new visit's provider, never a
         // previous visit (or the absence of one).
-        persona::enter_wol_main(state);
-        persona::fill_welcome(state);
+        persona::enter_wol_main(frontend, game_config);
         // The first mode-loop pass (0x0077B402) applies again.
-        apply_wol_preferences(state);
-        state.frontend.shell_route = ShellRoute::Wol;
-        state
-            .frontend
-            .shell_controller
-            .reset_to(WOL_WELCOME_DIALOG, false);
+        apply_wol_preferences(frontend, audio);
+        frontend.shell_route = ShellRoute::Wol;
+        ClientStep::Now(Box::new(Self::open_wol_home))
     }
 
-    /// `0x0072C7E0` loads the page's art (the background only at 800 wide).
-    pub(crate) fn ensure_wol_welcome_art(state: &mut AppState) -> bool {
-        if state.frontend.wol_welcome_art.is_some() {
-            return true;
-        }
-        let Some(assets) = state.process_assets.manager() else {
-            return false;
+    /// Mode 0's page: the welcome `0x10E` (`0x00798DE0`), or for the normal
+    /// online visit, which has no welcome, its Custom Match sign-in. The
+    /// flow starts over the empty backdrop, as after the welcome's button.
+    fn open_wol_home(state: &mut AppState) {
+        let Some(visit) = state.frontend.wol.as_mut() else {
+            return;
         };
-        let icons: Vec<&str> = crate::ui::wol_shell::WOL_ICONS
-            .iter()
-            .map(|icon| icon.file)
-            .collect();
-        state.frontend.wol_welcome_art = crate::render::main_menu_shell_chrome::build_wol_page_art(
-            &state.renderer.gpu,
-            &state.renderer.batch_renderer,
-            assets,
-            crate::app::frontend::shell_layout::art_key_screen_width(state),
-            ("MultiplaySelection.shp", "MultiplaySelection.pal"),
-            &icons,
-        );
-        state.frontend.wol_welcome_art.is_some()
-    }
-
-    /// Any WOL page owns the shell's input and paint.
-    pub(super) fn wol_active(state: &AppState) -> bool {
-        state.frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-            && state.frontend.shell_route.wol_visit()
-            && state.frontend.wol.is_some()
-    }
-
-    pub(crate) fn wol_welcome_layout(state: &AppState) -> WolWelcomeLayout {
-        crate::app::frontend::shell_layout::wol_welcome_layout(state)
-    }
-
-    /// The page's buttons in hit-test (Z) order.
-    fn wol_button_feed(layout: &WolWelcomeLayout) -> Vec<LaidOutControl> {
-        layout
-            .buttons_in_z_order()
-            .into_iter()
-            .map(|button| LaidOutControl {
-                id: button.id,
-                rect: button.rect,
-            })
-            .collect()
-    }
-
-    /// The buttons of the box that owns input, if one does.
-    fn wol_box_feed(state: &AppState) -> Option<Vec<LaidOutControl>> {
-        let (width, height) = (
-            state.renderer.gpu.config.width as i32,
-            state.renderer.gpu.config.height as i32,
-        );
-        let visit = state.frontend.wol.as_ref()?;
-        if let Some(message) = visit.message() {
-            return Some(match message.buttons {
-                WolBoxButtons::Ok(_) => vec![LaidOutControl {
-                    id: BOX_OK,
-                    rect: crate::ui::shell::modal::body_ok_layout(width, height).ok,
-                }],
-                WolBoxButtons::YesNo { .. } => {
-                    let layout = crate::ui::shell::modal::yes_no_layout(width, height);
-                    vec![
-                        LaidOutControl {
-                            id: BOX_NO,
-                            rect: layout.no,
-                        },
-                        LaidOutControl {
-                            id: BOX_YES,
-                            rect: layout.yes,
-                        },
-                    ]
-                }
-            });
+        if visit.modern_ui() {
+            Self::commit_wol_action(state, WolMode::CustomMatch);
+            return;
         }
-        if visit.waiting() {
-            // A hidden wait box takes no pointer.
-            return Some(match visit.wait_box().filter(|wait| wait.shown) {
-                Some(_) => {
-                    let layout = crate::ui::shell::modal::wait_box_layout(width, height);
-                    vec![
-                        LaidOutControl {
-                            id: WAIT_DISCONNECT,
-                            rect: layout.disconnect,
-                        },
-                        LaidOutControl {
-                            id: WAIT_CHECK_STATUS,
-                            rect: layout.check_status,
-                        },
-                    ]
-                }
-                None => Vec::new(),
+        visit.page = WolPage::Welcome;
+        leaf::open_art(
+            &mut state.frontend,
+            &state.shell_layout,
+            &state.process_assets,
+            &state.renderer,
+            WOL_WELCOME_DIALOG,
+        );
+        state.dialogs.reset_to(WOL_WELCOME_DIALOG);
+        let filled =
+            persona::welcome_texts(&state.frontend, state.config.game_config(), &state.strings);
+        Self::wol_welcome_sync(&mut state.dialogs, &state.renderer, &filled);
+    }
+
+    /// Builds `0x10E`'s widgets once (`filled`: the persona texts its init
+    /// writes, `0x007989AA`) and puts them on the layout; the root.
+    pub(crate) fn wol_welcome_sync(
+        controller: &mut DialogController,
+        renderer: &RendererState,
+        filled: &[(u16, String)],
+    ) -> Option<vera20k_gui::NodeId> {
+        let layout = crate::app::frontend::shell_layout::wol_welcome_layout(&renderer.gpu);
+        let spec = || crate::ui::wol_shell::spec(filled);
+        leaf::sync(
+            controller,
+            &renderer.bit_font,
+            WOL_WELCOME_DIALOG,
+            layout.page.scale,
+            spec,
+            |id| layout.rect_of(id),
+        )
+    }
+
+    /// `0x10E`'s persona texts as its statics show them, by control id.
+    pub(crate) fn wol_welcome_texts(controller: &DialogController) -> Vec<(u16, String)> {
+        let ids = [0x06EF, 0x06F4, 0x06F5, 0x06F0, 0x06F1, 0x0701, 0x0797];
+        ids.map(|id| (id, leaf::text(controller, WOL_WELCOME_DIALOG, id)))
+            .into()
+    }
+
+    /// The control the top dialog's pointer holds (`SetCapture`), by id.
+    pub(crate) fn wol_held(controller: &DialogController) -> Option<u16> {
+        let node = controller.pressed_node_in(controller.top_id()?)?;
+        controller
+            .gui()
+            .id_of(node)
+            .and_then(|id| u16::try_from(id).ok())
+    }
+
+    /// The pointer on the box over the page, else on the welcome. Owner-draw
+    /// buttons play GUIMainButtonSound on the press (`0x00613667..0x00613771`).
+    fn wol_box_or_welcome_pointer(state: &mut AppState, at: leaf::Pointer) {
+        let open = state
+            .frontend
+            .wol
+            .as_ref()
+            .and_then(|visit| match visit.message() {
+                Some(message) => Some(Some(message.clone())),
+                // A hidden wait box takes no pointer.
+                None if visit.waiting() => Some(
+                    visit
+                        .wait_box()
+                        .filter(|wait| wait.shown)
+                        .map(|wait| wait.shell_box.clone()),
+                ),
+                None => None,
             });
+        if let Some(open) = open {
+            let top = state.dialogs.top_id();
+            if let Some(shell_box) = open.filter(|open| top == Some(open.dialog)) {
+                let parts = shell_layout::shell_box_parts(&state.renderer.gpu, &shell_box);
+                let down = match at {
+                    leaf::Pointer::Move => None,
+                    leaf::Pointer::Down => Some(true),
+                    leaf::Pointer::Up => Some(false),
+                };
+                let mut sounds = UiSounds::default();
+                let pressed = Self::shell_box_pointer(
+                    &state.frontend,
+                    &mut state.dialogs,
+                    &state.match_state,
+                    &mut sounds,
+                    &shell_box,
+                    &parts,
+                    down,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                if let Some(answer) = pressed.and_then(|id| shell_box.answer(id)) {
+                    service::box_command(state, answer);
+                }
+            }
+            return;
         }
-        None
+        if Self::wol_welcome_sync(&mut state.dialogs, &state.renderer, &[]).is_none() {
+            return;
+        }
+        // The dialog's hit test writes the status help on a move
+        // (`0x00622CCB`); a pressed button holds the mouse, so none arrives
+        // until the next move after its release.
+        let held = state.dialogs.pressed_node_in(WOL_WELCOME_DIALOG);
+        let events = match at {
+            leaf::Pointer::Move if held.is_some() => {
+                state.frontend.shell_status_line.repaint();
+                Vec::new()
+            }
+            leaf::Pointer::Move => {
+                let mut sounds = UiSounds::default();
+                let events = leaf::pointer(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.platform.window,
+                    &state.match_state,
+                    &mut sounds,
+                    at,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                events
+            }
+            _ => {
+                let mut sounds = UiSounds::default();
+                let result = leaf::pointer_quiet(
+                    &mut state.dialogs,
+                    &state.platform.window,
+                    &state.match_state,
+                    &mut sounds,
+                    at,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                result
+            }
+        };
+        for event in events {
+            let PageEvent::Activated(id) = event else {
+                continue;
+            };
+            match action_for_control(id) {
+                Some(WolWelcomeAction::MainMenu) => Self::leave_shell_dialog(
+                    state,
+                    crate::app::frontend::shell_transition::ShellSlideKind::WolWelcome,
+                    App::return_from_wol,
+                ),
+                Some(WolWelcomeAction::Mode(mode)) => Self::leave_shell_dialog(
+                    state,
+                    crate::app::frontend::shell_transition::ShellSlideKind::WolWelcome,
+                    move |state| App::commit_wol_action(state, mode),
+                ),
+                // No `Community` URL in the registry: nothing happens.
+                Some(WolWelcomeAction::Community) | None => {}
+            }
+        }
     }
 
-    fn wol_page_is_login(state: &AppState) -> bool {
-        state
-            .frontend
-            .wol
-            .as_ref()
-            .is_some_and(|visit| matches!(visit.page, WolPage::Login(_)))
+    pub(super) fn wol_page_is_lobby(wol: Option<&WolVisit>) -> bool {
+        matches!(wol.map(|visit| &visit.page), Some(WolPage::Lobby))
     }
 
-    fn wol_page_is_options(state: &AppState) -> bool {
-        state
-            .frontend
-            .wol
-            .as_ref()
-            .is_some_and(|visit| matches!(visit.page, WolPage::Options(_)))
-    }
-
-    pub(super) fn wol_page_is_lobby(state: &AppState) -> bool {
-        state
-            .frontend
-            .wol
-            .as_ref()
-            .is_some_and(|visit| matches!(visit.page, WolPage::Lobby))
+    /// A box or the wait box (shown or still hidden) owns the input.
+    pub(super) fn wol_box_owns_input(wol: Option<&WolVisit>) -> bool {
+        wol.is_some_and(|visit| visit.message().is_some() || visit.waiting())
     }
 
     /// Start Game Now's `0x130` over Quick Match's backdrop takes the input.
-    fn wol_quick_match_verify(state: &AppState) -> bool {
-        crate::app::shell_network_setup::quick_match(state)
-            && crate::app::shell_network_setup::verify(state).is_some()
+    fn wol_quick_match_verify(protocol: Option<&NetworkSetupProtocol>) -> bool {
+        crate::app::shell_network_setup::quick_match(protocol)
+            && crate::app::shell_network_setup::verify(protocol).is_some()
     }
 
     pub(super) fn handle_wol_mouse_move(state: &mut AppState) {
-        if Self::wol_quick_match_verify(state) {
-            crate::app::shell_network_setup::verify_cursor_moved(state);
-            return;
-        }
-        if page::open(state) {
-            page::cursor_moved(state);
-            return;
-        }
-        if Self::wol_page_is_options(state) {
-            options::cursor_moved(state);
-            return;
-        }
-        if persona::page_open(state) {
-            persona::cursor_moved(state);
-            return;
-        }
-        if my_info::page_open(state) {
-            my_info::cursor_moved(state);
-            return;
-        }
-        if buddy::page_open(state) {
-            buddy::cursor_moved(state);
-            return;
-        }
-        if quick_match::page_open(state) && Self::wol_box_feed(state).is_none() {
-            quick_match::cursor_moved(state);
-            return;
-        }
-        if Self::wol_page_is_lobby(state) && Self::wol_box_feed(state).is_none() {
-            lobby::cursor_moved(state);
-            return;
-        }
-        if Self::wol_page_is_login(state) {
-            login::cursor_moved(state);
-            return;
-        }
-        let (x, y) = state.match_state.input.cursor_px();
-        if let Some(feed) = Self::wol_box_feed(state) {
-            state.frontend.shell_controller.on_pointer_move(x, y, &feed);
-            return;
-        }
-        let layout = Self::wol_welcome_layout(state);
-        let feed = Self::wol_button_feed(&layout);
-        state
-            .frontend
-            .shell_controller
-            .ensure_active(WOL_WELCOME_DIALOG, false);
-        state.frontend.shell_controller.on_pointer_move(x, y, &feed);
-        // The dialog's hit test writes the status help (`0x00622CCB`); a
-        // pressed button holds the mouse, so none arrives meanwhile.
-        if state.frontend.shell_controller.pressed().is_none()
-            && let Some(visit) = state.frontend.wol.as_mut()
-        {
-            visit.status_help = layout.status_help_key(x, y);
-        }
-        state.frontend.shell_status_line.repaint();
+        Self::wol_pointer(state, leaf::Pointer::Move);
     }
 
     pub(super) fn handle_wol_mouse_down(state: &mut AppState) {
-        if Self::wol_quick_match_verify(state) {
-            crate::app::shell_network_setup::verify_mouse(state, true);
-            return;
-        }
-        if page::open(state) {
-            page::mouse(state, true);
-            return;
-        }
-        if Self::wol_page_is_options(state) {
-            options::mouse(state, true);
-            return;
-        }
-        if persona::page_open(state) {
-            persona::mouse(state, true);
-            return;
-        }
-        if my_info::page_open(state) {
-            my_info::mouse(state, true);
-            return;
-        }
-        if buddy::page_open(state) {
-            buddy::mouse(state, true);
-            return;
-        }
-        if quick_match::page_open(state) && Self::wol_box_feed(state).is_none() {
-            quick_match::mouse(state, true);
-            return;
-        }
-        if Self::wol_page_is_lobby(state) && Self::wol_box_feed(state).is_none() {
-            lobby::mouse(state, true);
-            return;
-        }
-        if Self::wol_page_is_login(state) {
-            login::mouse(state, true);
-            return;
-        }
-        let (x, y) = state.match_state.input.cursor_px();
-        let feed = match Self::wol_box_feed(state) {
-            Some(feed) => feed,
-            None => {
-                state
-                    .frontend
-                    .shell_controller
-                    .ensure_active(WOL_WELCOME_DIALOG, false);
-                Self::wol_button_feed(&Self::wol_welcome_layout(state))
-            }
-        };
-        state.frontend.shell_controller.on_pointer_down(x, y, &feed);
-        // Owner-draw buttons play GUIMainButtonSound on the press
-        // (`0x00613667..0x00613771`).
-        if state.frontend.shell_controller.pressed().is_some() {
-            Self::play_main_menu_button_sound(state);
-        }
+        Self::wol_pointer(state, leaf::Pointer::Down);
     }
 
     pub(super) fn handle_wol_mouse_up(state: &mut AppState) {
-        if Self::wol_quick_match_verify(state) {
-            crate::app::shell_network_setup::verify_mouse(state, false);
-            return;
+        Self::wol_pointer(state, leaf::Pointer::Up);
+    }
+
+    /// The pointer on `0x130`, a page dialog, the page under it, or else on
+    /// a box or the welcome. Quick Match and the lobby take none under a box.
+    fn wol_pointer(state: &mut AppState, at: leaf::Pointer) {
+        if Self::wol_quick_match_verify(state.frontend.network_setup_protocol.as_ref()) {
+            let down = match at {
+                leaf::Pointer::Move => None,
+                at => Some(at == leaf::Pointer::Down),
+            };
+            return crate::app::shell_network_setup::verify_pointer(state, down);
         }
-        if page::open(state) {
-            page::mouse(state, false);
-            return;
-        }
-        if Self::wol_page_is_options(state) {
-            options::mouse(state, false);
-            return;
-        }
-        if persona::page_open(state) {
-            persona::mouse(state, false);
-            return;
-        }
-        if my_info::page_open(state) {
-            my_info::mouse(state, false);
-            return;
-        }
-        if buddy::page_open(state) {
-            buddy::mouse(state, false);
-            return;
-        }
-        if quick_match::page_open(state) && Self::wol_box_feed(state).is_none() {
-            quick_match::mouse(state, false);
-            return;
-        }
-        if Self::wol_page_is_lobby(state) && Self::wol_box_feed(state).is_none() {
-            lobby::mouse(state, false);
-            return;
-        }
-        if Self::wol_page_is_login(state) {
-            login::mouse(state, false);
-            return;
-        }
-        let (x, y) = state.match_state.input.cursor_px();
-        if let Some(feed) = Self::wol_box_feed(state) {
-            if let Some(control) = state.frontend.shell_controller.on_pointer_up(x, y, &feed) {
-                service::box_command(state, control);
+        type Handlers = (fn(&mut AppState), fn(&mut AppState, bool));
+        let boxed = Self::wol_box_owns_input(state.frontend.wol.as_ref());
+        let shown = state.frontend.wol.as_ref().map(|visit| &visit.page);
+        let handlers: Option<Handlers> = match shown {
+            _ if page::open(state.frontend.wol.as_ref()) => Some((
+                |state| {
+                    let mut sounds = UiSounds::default();
+                    page::cursor_moved(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.platform.window,
+                        &state.match_state,
+                        &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                },
+                |state, pressed| {
+                    let mut sounds = UiSounds::default();
+                    page::mouse(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &mut state.platform,
+                        &mut state.match_state,
+                        &state.strings,
+                        &state.renderer,
+                        &mut sounds,
+                        pressed,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                },
+            )),
+            Some(WolPage::Options(_)) => Some((options::cursor_moved, options::mouse)),
+            Some(WolPage::AutoLoginQuery | WolPage::Locale(_) | WolPage::AddBuddyQuery(_)) => {
+                Some((
+                    |state| {
+                        let mut sounds = UiSounds::default();
+                        persona::cursor_moved(
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.platform.window,
+                            &state.match_state,
+                            &state.renderer,
+                            &mut sounds,
+                        );
+                        play_ui_sounds(
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
+                            &mut state.audio.sfx_player,
+                            sounds,
+                        );
+                    },
+                    persona::mouse,
+                ))
             }
-            return;
-        }
-        let feed = Self::wol_button_feed(&Self::wol_welcome_layout(state));
-        let Some(activated) = state.frontend.shell_controller.on_pointer_up(x, y, &feed) else {
-            return;
+            Some(WolPage::MyInformation(_)) => Some((
+                |state| {
+                    let mut sounds = UiSounds::default();
+                    my_info::cursor_moved(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.platform.window,
+                        &state.match_state,
+                        &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                },
+                my_info::mouse,
+            )),
+            Some(WolPage::Buddy(_)) => Some((
+                |state| {
+                    let mut sounds = UiSounds::default();
+                    buddy::cursor_moved(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.platform.window,
+                        &state.match_state,
+                        &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                },
+                buddy::mouse,
+            )),
+            Some(WolPage::QuickMatch(_)) if !boxed => Some((
+                |state| {
+                    let mut sounds = UiSounds::default();
+                    quick_match::cursor_moved(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.platform.window,
+                        &state.match_state,
+                        &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                },
+                |state, pressed| {
+                    let mut sounds = UiSounds::default();
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
+                    let step = quick_match::mouse(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
+                        &state.platform.window,
+                        state.config.game_config(),
+                        &state.match_state,
+                        rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &state.renderer,
+                        &state.settings,
+                        &state.exit,
+                        &mut sounds,
+                        pressed,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                    if let Some(step) = step {
+                        Self::apply_step(state, step);
+                    }
+                },
+            )),
+            Some(WolPage::Lobby) if !boxed => Some((lobby::cursor_moved, lobby::mouse)),
+            Some(WolPage::Login(_)) => Some((
+                |state| {
+                    let mut sounds = UiSounds::default();
+                    login::cursor_moved(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.platform.window,
+                        &state.match_state,
+                        &state.renderer,
+                        &mut sounds,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                },
+                |state, pressed| {
+                    let mut sounds = UiSounds::default();
+                    let step = login::mouse(
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.platform.window,
+                        state.config.game_config(),
+                        &state.match_state,
+                        &state.renderer,
+                        &mut sounds,
+                        pressed,
+                    );
+                    play_ui_sounds(
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
+                        &mut state.audio.sfx_player,
+                        sounds,
+                    );
+                    if let Some(step) = step {
+                        Self::apply_step(state, step);
+                    }
+                },
+            )),
+            _ => None,
         };
-        match action_for_control(activated) {
-            Some(WolWelcomeAction::MainMenu) => {
-                Self::leave_shell_dialog(state, ShellExitThen::WolBack)
-            }
-            Some(WolWelcomeAction::Mode(mode)) => {
-                Self::leave_shell_dialog(state, ShellExitThen::WolAction(mode));
-            }
-            // No `Community` URL in the registry: nothing happens.
-            Some(WolWelcomeAction::Community) | None => {}
+        match (handlers, at) {
+            (Some((moved, _)), leaf::Pointer::Move) => moved(state),
+            (Some((_, mouse)), at) => mouse(state, at == leaf::Pointer::Down),
+            (None, at) => Self::wol_box_or_welcome_pointer(state, at),
         }
+    }
+
+    /// VERA's Esc menu (`app::shell_menu`): the boxes, popups and player card
+    /// over a page keep Esc.
+    pub(super) fn wol_leaves_escape(frontend: &FrontendState) -> bool {
+        if Self::wol_quick_match_verify(frontend.network_setup_protocol.as_ref())
+            || page::open(frontend.wol.as_ref())
+        {
+            return false;
+        }
+        let Some(visit) = frontend.wol.as_ref() else {
+            return false;
+        };
+        !visit.waiting()
+            && match &visit.page {
+                WolPage::Login(login) => {
+                    login.policy == crate::ui::wol_login::LoginPolicy::Legacy
+                        && login.account.is_none()
+                }
+                WolPage::Lobby => visit.lobby().is_some_and(|lobby| {
+                    lobby.interactive() && lobby.ui.popup.is_none() && lobby.ui.card.is_none()
+                }),
+                WolPage::Buddy(dialog) => dialog.ui.add.is_none(),
+                _ => true,
+            }
+    }
+
+    /// Android: BACK on the WOL lobby and its pages, which is the page's own
+    /// Back: a popup cancels first, the Options and Quick Match pages close as
+    /// their backs do, the chat view returns to the games, and the games leave
+    /// to the welcome page.
+    pub(crate) fn back_pressed(state: &mut AppState) -> bool {
+        if cancel_popup(state) {
+            Self::clear_back_help(state);
+            return true;
+        }
+        let page = match state.frontend.wol.as_ref().map(|visit| &visit.page) {
+            Some(WolPage::Options(_)) => 1,
+            Some(WolPage::QuickMatch(_)) => 2,
+            Some(WolPage::Message { .. }) => 4,
+            Some(WolPage::Lobby) => 3,
+            _ => return false,
+        };
+        match page {
+            // The Options page's Cancel: it slides out and the lobby comes back.
+            1 => {
+                use crate::app::frontend::shell_transition::ShellSlideKind;
+                let step = crate::app::shell_main_menu::ClientStep::Leave(
+                    ShellSlideKind::WolOptions,
+                    Box::new(|state: &mut AppState| {
+                        options::commit_close(
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                            state.config.game_config(),
+                            &mut state.settings,
+                            &mut state.audio,
+                            None,
+                        )
+                    }),
+                );
+                App::apply_step(state, step);
+            }
+            // Quick Match's Cancel: its runner leaves the search.
+            2 => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                let step = quick_match::cancel(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    state.config.game_config(),
+                    &state.match_state,
+                    rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.renderer,
+                    &state.settings,
+                );
+                if let Some(step) = step {
+                    App::apply_step(state, step);
+                }
+            }
+            // A message box (a failed connect, a lost connection) answers its
+            // OK: its `then` decides where the flow lands.
+            4 => {
+                service::box_command(state, 0);
+            }
+            // The lobby's Back button: the chat view returns to the games, and
+            // the games leave to the welcome page.
+            _ => {
+                let Some(action) = state
+                    .frontend
+                    .wol
+                    .as_mut()
+                    .and_then(|visit| visit.lobby_mut())
+                    .and_then(|lobby| lobby.ui.activate(crate::ui::wol_lobby::BACK))
+                else {
+                    return false;
+                };
+                let step = lobby::dispatch(state, action);
+                if let Some(step) = step {
+                    App::apply_step(state, step);
+                }
+            }
+        }
+        // BACK is not a hover: the opener's help must not stay on the status line.
+        Self::clear_back_help(state);
+        true
+    }
+
+    /// The pointer still reads as over the control BACK came from; move it off
+    /// so the status line's next paint is empty.
+    fn clear_back_help(state: &mut AppState) {
+        if let Some(visit) = state.frontend.wol.as_mut()
+            && let Some(lobby) = visit.lobby_mut()
+        {
+            let _ = lobby.ui.pointer(-1, -1, None);
+        }
+        state.frontend.shell_status_line.reset();
+        state.platform.window.request_redraw();
     }
 
     /// Keys while a WOL page shows. `0x10E` ignores IDOK/IDCANCEL
@@ -853,17 +1400,46 @@ impl App {
         text: Option<&str>,
     ) {
         // 0x130 has no key handling.
-        if Self::wol_quick_match_verify(state) {
+        if !pressed || Self::wol_quick_match_verify(state.frontend.network_setup_protocol.as_ref())
+        {
             return;
         }
-        if pressed && page::open(state) {
-            page::key_press(state, code, text);
-        } else if pressed && Self::wol_page_is_login(state) {
-            login::key_press(state, code, text);
-        } else if pressed && Self::wol_page_is_lobby(state) {
-            lobby::key_press(state, code, text);
-        } else if pressed && buddy::page_open(state) {
-            buddy::key_press(state, code, text);
+        type KeyPress = fn(&mut AppState, Option<winit::keyboard::KeyCode>, Option<&str>);
+        let shown = state.frontend.wol.as_ref().map(|visit| &visit.page);
+        let handler: Option<KeyPress> = match shown {
+            _ if page::open(state.frontend.wol.as_ref()) => Some(|state, code, text| {
+                page::key_press(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &mut state.platform,
+                    &mut state.match_state,
+                    &state.strings,
+                    &state.renderer,
+                    code,
+                    text,
+                )
+            }),
+            Some(WolPage::Login(_)) => Some(|state, code, text| {
+                let step = login::key_press(
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.renderer,
+                    state.config.game_config(),
+                    state.platform.modifiers.live(),
+                    code,
+                    text,
+                );
+                if let Some(step) = step {
+                    Self::apply_step(state, step);
+                }
+            }),
+            Some(WolPage::Lobby) => Some(lobby::key_press),
+            Some(WolPage::Buddy(_)) => Some(buddy::key_press),
+            Some(WolPage::Options(_)) => Some(options::key_press),
+            _ => None,
+        };
+        if let Some(key_press) = handler {
+            key_press(state, code, text);
         }
     }
 
@@ -876,7 +1452,6 @@ impl App {
         visit.mode = Some(mode);
         // 0x00798DB5: the welcome's Buddy List returns to mode 0.
         visit.return_mode = None;
-        visit.status_help = None;
         visit.page = WolPage::Backdrop { wait: None };
         // Mode 6 needs no login (0x0077B3AA): its driver 0x00799D30 only
         // ensures the WOLAPI object and waits for the server list.
@@ -889,14 +1464,13 @@ impl App {
 
     /// The login flow returned 0 (Back, or a failed connect after its box):
     /// mode 0 (`0x0077B3F6`), and the loop runs a fresh `0x10E` with its
-    /// entry slide.
-    pub(crate) fn reopen_wol_welcome(state: &mut AppState) {
+    /// entry slide, or the online sign-in again.
+    pub(super) fn reopen_wol_welcome(state: &mut AppState) {
         let Some(visit) = state.frontend.wol.as_mut() else {
             return;
         };
         visit.mode = None;
         visit.return_mode = None;
-        visit.status_help = None;
         visit.relogin = None;
         visit.flow = None;
         // 0x0077B4D3..0x0077B519: mode 0 needs no login category, so a
@@ -905,18 +1479,12 @@ impl App {
             logout(visit);
             visit.authenticated = false;
         }
-        visit.page = WolPage::Welcome;
-        persona::fill_welcome(state);
+        page::close_stale(&state.frontend, &mut state.dialogs);
         // The mode-loop pass (0x0077B402) before the welcome runs.
-        apply_wol_preferences(state);
-        state.frontend.wol_login_art = None;
+        apply_wol_preferences(&mut state.frontend, &mut state.audio);
+        leaf::free_art(&mut state.frontend.wol_art, crate::ui::wol_login::DIALOG);
         state.frontend.shell_route = ShellRoute::Wol;
-        Self::ensure_wol_welcome_art(state);
-        state
-            .frontend
-            .shell_controller
-            .reset_to(WOL_WELCOME_DIALOG, false);
-        state.platform.window.request_redraw();
+        Self::open_wol_home(state);
     }
 
     /// Main Menu's teardown has run (result 0), or `WOL_Main` returned -2
@@ -927,7 +1495,11 @@ impl App {
         // The UI visit ends here. Its same HTTPS cleanup owner moves into the
         // process frontend until logout acknowledgement/deadline + worker stop;
         // old callbacks never enter a later WOL visit.
-        live_service::leave_visit(state);
+        live_service::leave_visit(
+            &mut state.frontend,
+            &state.platform.window,
+            &mut state.match_state,
+        );
         state
             .frontend
             .multiplayer_shell_runtime
@@ -935,32 +1507,13 @@ impl App {
         if let Some(visit) = state.frontend.wol.take() {
             state.audio.leave_wol_lobby_music(visit.saved_shuffle);
         }
-        state.frontend.wol_welcome_art = None;
-        state.frontend.wol_login_art = None;
-        state.frontend.wol_lobby_art = None;
-        state.frontend.wol_options_art = None;
-        state.frontend.wol_sound_options_art = None;
-        state.frontend.wol_auto_login_art = None;
-        state.frontend.wol_my_info_art = None;
-        state.frontend.wol_buddy_art = None;
-        state.frontend.wol_quick_match_art = None;
+        page::close_stale(&state.frontend, &mut state.dialogs);
+        state.frontend.wol_art.clear();
         state.frontend.shell_route = ShellRoute::MainMenu;
-        crate::app::frontend::main_menu_shell_render::clear_ra2ts_movie_session(state);
-        crate::app::frontend::shell_transition::invalidate_main_menu_dialog_instance(state);
+        Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
         state
-            .frontend
-            .shell_controller
-            .reset_to(crate::ui::shell::descriptor::DialogId(0x00E2), false);
-    }
-
-    /// Status help of the welcome for its status line.
-    pub(crate) fn wol_status_key(state: &AppState) -> Option<&'static str> {
-        state
-            .frontend
-            .wol
-            .as_ref()
-            .filter(|visit| matches!(visit.page, WolPage::Welcome))
-            .and_then(|visit| visit.status_help)
+            .dialogs
+            .reset_to(crate::ui::shell::descriptor::DialogResourceId(0x00E2));
     }
 
     pub(super) fn commit_wol_login_close(state: &mut AppState, result: u16) {

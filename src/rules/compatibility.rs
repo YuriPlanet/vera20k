@@ -6,11 +6,17 @@
 //! catalogs added later belong to the retained Rules registry, not a second
 //! mutable policy on RuleSet or Simulation.
 //!
-//! The four capabilities are orthogonal: Ares, Phobos, NPatch and VeraX
-//! compile independently and combine freely, so every combination needs its
-//! own wire variant. A feature added under one capability must keep working
-//! when the others are compiled in — the modes differ in what they read, never
-//! in whether a feature is available.
+//! The capabilities are orthogonal: Phobos, NPatch and VeraX compile
+//! independently and combine freely, so every combination needs its own wire
+//! variant. A feature added under one capability must keep working when the
+//! others are compiled in — the modes differ in what they read, never in
+//! whether a feature is available.
+//!
+//! Ares, NPatch and its NPExt bug-fix chains are per-game switches now
+//! (`RuleSet::ares`, `RuleSet::npatch`): every build carries their code, so
+//! they are not build capabilities. Their variants stay, so a save from an
+//! `ares` or `npatch` build still reads and is refused; no build records
+//! them any more.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RulesCompatibility {
@@ -35,12 +41,11 @@ pub enum RulesCompatibility {
 
 impl Default for RulesCompatibility {
     fn default() -> Self {
-        Self::from_capabilities(
-            super::ARES_ENABLED,
-            super::PHOBOS_ENABLED,
-            super::NPATCH_ENABLED,
-            super::VERAX_ENABLED,
-        )
+        // NPatch is a per-game switch now (`rules::npatch_switch`), like Ares:
+        // every build carries its code, so it is not a build capability. The
+        // variants below stay for saves a build with the old `npatch` feature
+        // wrote.
+        Self::from_capabilities(false, super::PHOBOS_ENABLED, false, super::VERAX_ENABLED)
     }
 }
 
@@ -100,7 +105,8 @@ impl RulesCompatibility {
         )
     }
 
-    /// Whether this recorded mode includes the NPatch capability.
+    /// Whether this recorded mode includes the NPatch capability (only a
+    /// build from before NPatch became a per-game switch records it).
     pub const fn has_npatch(self) -> bool {
         matches!(
             self,
@@ -131,6 +137,6 @@ impl RulesCompatibility {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_rules_a_n))]
 #[path = "compatibility_tests.rs"]
 mod tests;

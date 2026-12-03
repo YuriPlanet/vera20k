@@ -1,12 +1,106 @@
 //! Replay clock, wrench, rank, health, scale pips and lines in Extras order.
 //! Other status families retain their existing owners and open parity bounds.
-use super::draw_plan_lowering::{ObjectExtrasRun, ObjectLayerPass};
+use super::draw_plan_lowering::{FrameHealthBar, ObjectExtrasRun, ObjectLayerPass};
 use crate::app::presentation::sidebar_render::begin_main_load_pass;
 use crate::app::presentation::ui_overlays::StatusTextRun;
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::selection_overlay::SelectionOverlay;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::render::terrain_draw::{PackedCompositePiece, PackedSpriteKind, TerrainDrawRenderer};
+
+/// Wheel zoom has no stock YR equivalent. Zoomed health strips draw after the
+/// world, on the frame's pixel lattice: mobile strips grow by whole steps and
+/// keep their pixel size for the rest, their middle where the world puts it
+/// (`ui_overlays::unit_strip_pixel_zoom`); building strips follow the
+/// projected roof. Keep retained parent order and
+/// one upload; removing these ranges also suppresses the initial Building
+/// Extras visit. At wheel zoom 1 the original interleaved Display replay
+/// stays authoritative (an Options zoom scales it with the world camera).
+/// The strips are placed on the frame's lattice here, which the world
+/// blitters' whole-world-pixel snap would undo, so they draw through
+/// `vs_frame` with a camera at the world camera's zoom
+/// (`docs/zoom-one-pass.md`).
+pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2], zoom: f32) {
+    if zoom == 1.0 {
+        return;
+    }
+    for run in &mut layer.extras_runs {
+        let ObjectExtrasRun::Status {
+            background,
+            shield_background,
+            fills,
+            ..
+        } = run
+        else {
+            continue;
+        };
+        if background.is_none() && shield_background.is_none() && fills.start == fills.end {
+            continue;
+        }
+        let health = FrameHealthBar {
+            background: background.take(),
+            shield_background: shield_background.take(),
+            fills: std::mem::replace(fills, fills.start..fills.start),
+        };
+        let first = health
+            .background
+            .or(health.shield_background)
+            .unwrap_or(health.fills.start);
+        let origin = layer.extras_instances[first as usize].position;
+        let frame_origin: [f32; 2] =
+            std::array::from_fn(|axis| ((origin[axis] - camera[axis]) * zoom + 0.5).floor());
+        for index in health
+            .background
+            .into_iter()
+            .chain(health.shield_background)
+            .chain(health.fills.clone())
+        {
+            let instance = &mut layer.extras_instances[index as usize];
+            // The producer keeps mobile pips at their pixels times a whole
+            // step and zoomed-out building health at its pixels; other
+            // building rows retain world dimensions.
+            // Snap on the FINAL lattice, never on the native world target.
+            // Quantize one common origin and the integer local offsets:
+            // independently rounding large world coordinates at a half-pixel
+            // tie gives adjacent pips different results after f32 cancellation.
+            for axis in 0..2 {
+                let offset = ((instance.position[axis] - origin[axis]) * zoom).round();
+                instance.position[axis] = camera[axis] + (frame_origin[axis] + offset) / zoom;
+                instance.size[axis] = (instance.size[axis] * zoom).round() / zoom;
+            }
+        }
+        layer.frame_health.push(health);
+    }
+}
+
+/// Final-frame health keeps the same PIPBRD/E00 and PIPS/600 material owner
+/// as native Extras. Zoomed health is UI above the completed battlefield,
+/// before timers/chrome.
+/// Its quads are not snapped to world pixels ([`draw_health_bar`]'s `on_frame`).
+pub(super) fn draw_frame_health<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    batch: &'a BatchRenderer,
+    overlay: Option<&'a SelectionOverlay>,
+    buffer: Option<&'a wgpu::Buffer>,
+    layer: &ObjectLayerPass,
+    cameras: [&'a wgpu::BindGroup; 2],
+) {
+    let (Some(overlay), Some(buffer)) = (overlay, buffer) else {
+        return;
+    };
+    for health in &layer.frame_health {
+        draw_health_bar(
+            pass,
+            batch,
+            overlay,
+            buffer,
+            [health.background, health.shield_background],
+            health.fills.clone(),
+            cameras,
+            true,
+        );
+    }
+}
 
 /// Native6F5190/70A990/6F64A0: rank and PIPBRD E00 consume A (493DF0);
 /// PIPS/PIPS2 600 bypasses A (4912B0). Neither shape reads or writes Z. Commands
@@ -26,7 +120,7 @@ pub(super) fn draw_object_extras(
     let mut next = 0;
     while next < layer.extras_runs.len() {
         if let ObjectExtrasRun::Lines { batch, .. } = &layer.extras_runs[next] {
-            terrain.draw_surface_lines(encoder, color, *batch);
+            terrain.draw_surface_lines(encoder, color, std::slice::from_ref(batch));
             next += 1;
             continue;
         }
@@ -127,23 +221,64 @@ pub(super) fn draw_status_runs(
             continue;
         }
         let end = rank_run_end(runs, next);
-        let run = &runs[next];
-        draw_status_prefix(&mut pass, batch, overlay, buffer, run, (end - next) as u32);
-        let ObjectExtrasRun::Status { self_heal, .. } = run else {
-            unreachable!("line parents fence status attachment passes");
-        };
-        if let (Some(index), Some(shape)) = (self_heal, overlay.pips()) {
-            assert_eq!(
-                instances[*index as usize].draw_state.native_selector_bits(),
-                0
-            );
-            batch.draw_with_buffer_passthrough_range(&mut pass, shape.texture(), buffer, *index, 1);
-        }
-        draw_status_group(&mut pass, batch, overlay, buffer, font, run);
+        draw_status_run(
+            &mut pass,
+            batch,
+            overlay,
+            buffer,
+            font,
+            instances,
+            &runs[next],
+            (end - next) as u32,
+        );
         next = end;
     }
     drop(pass);
     terrain.note_external_passes(encoder, 1);
+}
+
+/// One status parent without a pulse marker: only ordinary stores, which
+/// compose in submission order inside any main load pass. `rank_count`
+/// extends its rank pip over that many following rank-only parents.
+pub(super) fn draw_status_run<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    batch: &'a BatchRenderer,
+    overlay: &'a SelectionOverlay,
+    buffer: &'a wgpu::Buffer,
+    font: Option<&'a BatchTexture>,
+    instances: &[SpriteInstance],
+    run: &ObjectExtrasRun,
+    rank_count: u32,
+) {
+    draw_status_prefix(pass, batch, overlay, buffer, run, rank_count);
+    let ObjectExtrasRun::Status { self_heal, .. } = run else {
+        unreachable!("line parents fence status attachment passes");
+    };
+    if let (Some(index), Some(shape)) = (self_heal, overlay.pips()) {
+        assert_eq!(
+            instances[*index as usize].draw_state.native_selector_bits(),
+            0
+        );
+        batch.draw_with_buffer_passthrough_range(pass, shape.texture(), buffer, *index, 1);
+    }
+    draw_status_group(pass, batch, overlay, buffer, font, run);
+}
+
+/// Whether this status parent's self-heal marker is a packed composite,
+/// which needs passes of its own rather than ordinary stores.
+pub(super) fn has_pulse_marker(run: &ObjectExtrasRun, instances: &[SpriteInstance]) -> bool {
+    pulse_marker(run, instances).is_some()
+}
+
+/// Every pixel one status parent's stores can reach, or `None` when none is
+/// visible.
+pub(super) fn status_footprint(
+    terrain: &TerrainDrawRenderer,
+    tactical: [u32; 4],
+    run: &ObjectExtrasRun,
+    instances: &[SpriteInstance],
+) -> Option<[u32; 4]> {
+    terrain.sprites_footprint(status_instances(run, instances), tactical)
 }
 
 fn pulse_marker<'a>(
@@ -170,6 +305,7 @@ fn status_instances<'a>(
     let ObjectExtrasRun::Status {
         bomb_clock,
         wrench,
+        power_off,
         rank,
         background,
         shield_background,
@@ -184,13 +320,14 @@ fn status_instances<'a>(
         ..
     } = run
     else {
-        unreachable!("a pulse belongs to a status run");
+        unreachable!("only a status run has status instances");
     };
     let mut first = u32::MAX;
     let mut last = 0;
     for index in [
         *bomb_clock,
         *wrench,
+        *power_off,
         *rank,
         *background,
         *shield_background,
@@ -230,8 +367,11 @@ fn draw_status_prefix<'a>(
 ) {
     let ObjectExtrasRun::Status {
         bomb_clock,
+        bomb_image,
         wrench,
+        power_off,
         rank,
+        rank_insignia,
         background,
         shield_background,
         fills,
@@ -241,7 +381,9 @@ fn draw_status_prefix<'a>(
     else {
         unreachable!("line parents fence status attachment passes");
     };
-    if let (Some(index), Some(shape)) = (bomb_clock, overlay.bomb_clock()) {
+    // The instance was cut from the carrier's `IvanBomb.Image` when one
+    // loaded, else BOMBCURS.SHP; its strip's texture is the one to bind.
+    if let (Some(index), Some(shape)) = (bomb_clock, overlay.bomb_strip(*bomb_image)) {
         //6F524E: MOUSEPAL N1, E00/493DF0 consumes A and bypasses Z.
         batch.draw_passthrough_range(pass, shape.texture(), buffer, *index, 1);
     }
@@ -249,25 +391,30 @@ fn draw_status_prefix<'a>(
         //6F5340: MOUSEPAL N1, E00/493DF0 consumes A and bypasses Z.
         batch.draw_passthrough_range(pass, shape.texture(), buffer, *index, 1);
     }
-    if let (Some(index), Some(shape)) = (rank, overlay.pips()) {
+    // Ares 10049FE0 draws POWEROFF.SHP after the wrench with the same flags
+    // (`power_off` is `None` unless the Rules were read the Ares way).
+    if let (Some(index), Some(shape)) = (power_off, overlay.power_off()) {
+        batch.draw_passthrough_range(pass, shape.texture(), buffer, *index, 1);
+    }
+    // A custom insignia rank was cut from its own SHP; binding the PIPS strip
+    // would stretch that whole strip over the insignia's quad.
+    let rank_shape = match rank_insignia {
+        Some(name) => overlay.insignia_shape(name),
+        None => overlay.pips(),
+    };
+    if let (Some(index), Some(shape)) = (rank, rank_shape) {
         batch.draw_passthrough_range(pass, shape.texture(), buffer, *index, rank_count);
     }
-    if let Some(shape) = overlay.pipbrd() {
-        // Both health and Phobos shield borders are PIPBRD/E00. Their UVs
-        // belong to this texture, independently of the following PIPS fills.
-        for index in [background, shield_background].into_iter().flatten() {
-            batch.draw_passthrough_range(pass, shape.texture(), buffer, *index, 1);
-        }
-    }
-    if let Some(shape) = overlay.pips() {
-        batch.draw_with_buffer_passthrough_range(
-            pass,
-            shape.texture(),
-            buffer,
-            fills.start,
-            fills.end - fills.start,
-        );
-    }
+    draw_health_bar(
+        pass,
+        batch,
+        overlay,
+        buffer,
+        [*background, *shield_background],
+        fills.clone(),
+        [batch.camera_bind_group(), batch.surface_camera_bind_group()],
+        false,
+    );
     if let Some(shape) = overlay.scale_pips() {
         //709A90 physical PIPS2 uses plain600 neutral-A/no-Z stores.
         batch.draw_with_buffer_passthrough_range(
@@ -277,6 +424,49 @@ fn draw_status_prefix<'a>(
             scale.start,
             scale.end - scale.start,
         );
+    }
+}
+
+/// Native6F64A0: PIPBRD E00 reads A; PIPS600 bypasses it. Both bypass Z.
+/// `on_frame`: the strip was placed on the frame's pixel lattice
+/// ([`defer_health_to_frame`]), so its quads are not snapped to whole world
+/// pixels, which a zoomed world camera's blitters do.
+fn draw_health_bar<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    batch: &'a BatchRenderer,
+    overlay: &'a SelectionOverlay,
+    buffer: &'a wgpu::Buffer,
+    backgrounds: [Option<u32>; 2],
+    fills: std::ops::Range<u32>,
+    cameras: [&'a wgpu::BindGroup; 2],
+    on_frame: bool,
+) {
+    let draw = |pass: &mut wgpu::RenderPass<'a>,
+                texture: &'a BatchTexture,
+                camera: &'a wgpu::BindGroup,
+                instances: std::ops::Range<u32>| {
+        if on_frame {
+            batch.draw_frame_passthrough_range(pass, texture, buffer, camera, instances);
+        } else {
+            batch.draw_passthrough_range_bound(
+                pass,
+                texture,
+                buffer,
+                camera,
+                instances.start,
+                instances.end - instances.start,
+            );
+        }
+    };
+    if let Some(shape) = overlay.pipbrd() {
+        // Both health and Phobos shield borders are PIPBRD/E00. Their UVs
+        // belong to this texture, independently of the following PIPS fills.
+        for index in backgrounds.into_iter().flatten() {
+            draw(&mut *pass, shape.texture(), cameras[0], index..index + 1);
+        }
+    }
+    if let Some(shape) = overlay.pips() {
+        draw(&mut *pass, shape.texture(), cameras[1], fills);
     }
 }
 
@@ -309,9 +499,10 @@ fn draw_status_group<'a>(
         buffer,
         group_rectangles.clone(),
         group_text.clone(),
+        batch.surface_camera_bind_group(),
     );
-    // Phobos DigitalDisplay: each entry's backing then glyphs in list order,
-    // using the same GAME.FNT material.
+    // Phobos DigitalDisplay, then VERA's Convenience Help rows: each entry's
+    // backing then glyphs in list order, using the same GAME.FNT material.
     for (rectangles, text) in digital_text {
         draw_status_text_material(
             pass,
@@ -321,6 +512,7 @@ fn draw_status_group<'a>(
             buffer,
             rectangles.clone(),
             text.clone(),
+            batch.surface_camera_bind_group(),
         );
     }
     #[cfg(feature = "phobos")]
@@ -350,6 +542,7 @@ pub(super) fn draw_building_status_text(
     buffer: Option<&wgpu::Buffer>,
     font: Option<&BatchTexture>,
     runs: &[StatusTextRun],
+    camera: &wgpu::BindGroup,
 ) {
     let (Some(overlay), Some(buffer)) = (overlay, buffer) else {
         return;
@@ -368,6 +561,7 @@ pub(super) fn draw_building_status_text(
             buffer,
             run.rectangles.clone(),
             run.text.clone(),
+            camera,
         );
     }
     drop(pass);
@@ -384,19 +578,22 @@ fn draw_status_text_material<'a>(
     buffer: &'a wgpu::Buffer,
     rectangles: std::ops::Range<u32>,
     text: std::ops::Range<u32>,
+    camera: &'a wgpu::BindGroup,
 ) {
-    batch.draw_with_buffer_passthrough_range(
+    batch.draw_passthrough_range_bound(
         pass,
         white,
         buffer,
+        camera,
         rectangles.start,
         rectangles.end - rectangles.start,
     );
     if let Some(font) = font {
-        batch.draw_with_buffer_passthrough_range(
+        batch.draw_passthrough_range_bound(
             pass,
             font,
             buffer,
+            camera,
             text.start,
             text.end - text.start,
         );
@@ -410,7 +607,9 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
     let ObjectExtrasRun::Status {
         bomb_clock: None,
         wrench: None,
+        power_off: None,
         rank: Some(first),
+        rank_insignia: first_insignia,
         background: None,
         shield_background: None,
         fills,
@@ -435,7 +634,9 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
     while let Some(ObjectExtrasRun::Status {
         bomb_clock: None,
         wrench: None,
+        power_off: None,
         rank: Some(index),
+        rank_insignia,
         background: None,
         shield_background: None,
         fills,
@@ -452,6 +653,7 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
             || !group_rectangles.is_empty()
             || !group_text.is_empty()
             || *index != *first + (end - start) as u32
+            || rank_insignia != first_insignia
         {
             break;
         }
@@ -459,3 +661,7 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
     }
     end
 }
+
+#[cfg(all(test, tests_app_presentation_render))]
+#[path = "object_extras_tests.rs"]
+mod tests;

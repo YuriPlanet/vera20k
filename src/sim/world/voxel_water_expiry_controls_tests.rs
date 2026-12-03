@@ -6,7 +6,9 @@
 //! flight test supplies neither after construction.
 
 use crate::sim::bounce::BounceState;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::runtime::SimRuntime;
+use crate::sim::world::sim_object_admission::emit_debris_voxel;
 use crate::util::native_x87::NativeF32Bits;
 
 fn loaded() -> Option<crate::headless_scenario::HeadlessScenario> {
@@ -18,13 +20,25 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
     let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
     let rules = &resources.rules;
     let kind = rules.voxel_anim_type_id_by_name("TIRE").unwrap();
-    sim.emit_debris_voxel(
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.map.resolved_terrain,
+        sim.map.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         kind,
         rules.voxel_anim_type(kind),
         None,
         glam::IVec3::new(19972, 28836, 0),
         true,
         &mut Vec::new(),
+        rules,
     )
     .unwrap();
     let ids = sim.voxel_anims().ids();
@@ -49,6 +63,7 @@ fn piece_with_prior(runtime: &mut SimRuntime, z: i32, duration: i32) -> u64 {
 }
 
 #[test]
+#[ignore = "slow; CI runs it"]
 fn tire_water_expiry_requires_strictly_below_the_deck_plane() {
     let Some(loaded) = loaded() else {
         return;
@@ -74,7 +89,8 @@ fn tire_water_expiry_requires_strictly_below_the_deck_plane() {
         let id = piece_with_prior(&mut runtime, floor + height, 1);
         let (sim, resources) = (&mut runtime.simulation, &runtime.resources);
         let rng_before = sim.scenario_rng.native_state_hex();
-        sim.visit_voxel_anim(id, &resources.rules, super::FrameEffects::default());
+        sim.visit_voxel_anim(id, &resources.rules, &mut super::FrameEffects::default())
+            .unwrap();
         let piece = sim
             .voxel_anims()
             .get(id)
@@ -85,8 +101,7 @@ fn tire_water_expiry_requires_strictly_below_the_deck_plane() {
         assert_eq!(sim.display_layers().layer_of(id), None);
         sim.process_pending_delete_with(
             &resources.rules,
-            Some(&resources.overlay_registry),
-            super::FrameEffects::default(),
+            &mut super::FrameEffects::default(),
             1,
             sim.session.started(),
         );
@@ -140,9 +155,10 @@ fn tire_out_of_domain_update_deletes_without_water_expiry_effects() {
         body.rotation(),
     ));
     let rng_before = sim.scenario_rng.native_state_hex();
-    let native_id_before = sim.native_identity_cursor();
+    let native_id_before = native_identity_cursor(sim.native_unique_ids.as_ref());
     let stable_id_before = sim.next_stable_object_id();
-    sim.visit_voxel_anim(id, &resources.rules, super::FrameEffects::default());
+    sim.visit_voxel_anim(id, &resources.rules, &mut super::FrameEffects::default())
+        .unwrap();
     assert!(
         !sim.voxel_anims()
             .get(id)
@@ -154,14 +170,16 @@ fn tire_out_of_domain_update_deletes_without_water_expiry_effects() {
     assert_eq!(sim.display_layers().layer_of(id), None);
     sim.process_pending_delete_with(
         &resources.rules,
-        Some(&resources.overlay_registry),
-        super::FrameEffects::default(),
+        &mut super::FrameEffects::default(),
         1,
         sim.session.started(),
     );
     assert!(sim.voxel_anims().get(id).is_none());
     assert!(sim.anims().next().is_none());
-    assert_eq!(sim.native_identity_cursor(), native_id_before);
+    assert_eq!(
+        native_identity_cursor(sim.native_unique_ids.as_ref()),
+        native_id_before
+    );
     assert_eq!(sim.next_stable_object_id(), stable_id_before);
     assert_eq!(sim.scenario_rng.native_state_hex(), rng_before);
     // This exercises VERA's finite-domain safety policy, not native NaN parity.

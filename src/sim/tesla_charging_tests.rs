@@ -9,6 +9,7 @@ use crate::sim::projectile::{
 };
 use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
 use crate::sim::world::ObjectAiCtx;
+use crate::sim::world::building_operational_state;
 
 struct Fixture {
     sim: Simulation,
@@ -24,6 +25,16 @@ impl Fixture {
         let coil = sim
             .spawn_object("TESLA", "Americans", 12, 12, 0, &rules)
             .unwrap();
+        // The arena's GameMode 0 makes human Americans a controlled campaign
+        // House, whose power scan admits only discovered buildings (508CC7).
+        // Supply that discovered coil; the admission is tested separately.
+        sim.substrate
+            .entities
+            .get_mut(coil)
+            .unwrap()
+            .seldom
+            .discovery
+            .set_discovered_by_current_house_for_test(true);
         let troopers = std::array::from_fn(|i| {
             sim.spawn_object("SHK", "Americans", 11, 12 + i as u16, 0, &rules)
                 .unwrap()
@@ -46,10 +57,33 @@ impl Fixture {
                 source,
                 target.map(TargetKind::Entity),
                 &self.rules,
-                None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
+    }
+
+    /// The adjacency scan as its Guard and AreaGuard callers run it: the
+    /// scan, then the notes it left.
+    fn acquire(&mut self, id: u64) -> bool {
+        let sim = &mut self.sim;
+        let found = acquire_adjacent_tesla_coil(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+            sim.map.overlay_grid.as_ref(),
+            id,
+            &self.rules,
+        );
+        sim.apply_call_follow_ups_for_test(&self.rules);
+        found
     }
 
     fn hit(&mut self, source: u64, target: u64) {
@@ -62,7 +96,7 @@ impl Fixture {
         );
         let at = ground_pose::object_get_coords(
             self.sim.substrate.entities.get(target).unwrap(),
-            self.sim.resolved_terrain.as_ref(),
+            self.sim.map.resolved_terrain.as_ref(),
         );
         let payload = ProjectilePayload::new(
             assault.damage,
@@ -99,6 +133,7 @@ impl Fixture {
             .entities
             .get(self.coil)
             .unwrap()
+            .building
             .tesla_charge
     }
 
@@ -131,8 +166,9 @@ impl Fixture {
             &mut self.sim,
             source,
             &self.rules,
-            ObjectAiCtx::default(),
-        );
+            &mut ObjectAiCtx::default(),
+        )
+        .unwrap();
     }
 }
 
@@ -165,7 +201,7 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
     );
     assert!(
         f.sim
-            .object_ai_visit_one(f.coil, Some(&f.rules), ObjectAiCtx::default())
+            .object_ai_visit_one(f.coil, Some(&f.rules), &mut ObjectAiCtx::default())
     );
     let coil = f.sim.substrate.entities.get(f.coil).unwrap();
     let object = f.rules.object("TESLA").unwrap();
@@ -175,10 +211,13 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
         object,
         &combat_weapon::attacker_facts(coil, object),
         Some(&TargetKind::Entity(target)),
-        &f.sim,
+        &f.sim.substrate.entities,
+        &f.sim.terrain_objects,
+        f.sim.map.overlay_grid.as_ref(),
+        f.sim.session.binary_frame(),
         &f.sim.interner,
-        f.sim.resolved_terrain.as_ref(),
-        Some(f.sim.house_alliances.as_map()),
+        f.sim.map.resolved_terrain.as_ref(),
+        Some(&f.sim.house_alliances),
     )
     .unwrap();
     assert_eq!(
@@ -200,7 +239,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
         .unwrap()
         .health
         .current();
-    let rearm = f.sim.substrate.entities.get(a).unwrap().rearm_timer;
+    let rearm = f.sim.substrate.entities.get(a).unwrap().seldom.rearm_timer;
     for source in [a, b, c, a] {
         f.hit(source, f.coil);
     }
@@ -222,9 +261,14 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
     // The complete detonation still runs its existing animation tail. Only
     // ElectricAssault's list refresh itself must leave RNG untouched.
     let rng = f.sim.scenario_rng.logical_state();
-    f.sim.substrate.electric_assault_detonation(a, Some(f.coil));
+    f.sim
+        .substrate
+        .electric_assault_detonation(a, Some(f.coil), f.rules.ares());
     assert_eq!(f.sim.scenario_rng.logical_state(), rng);
-    assert_eq!(f.sim.substrate.entities.get(a).unwrap().rearm_timer, rearm);
+    assert_eq!(
+        f.sim.substrate.entities.get(a).unwrap().seldom.rearm_timer,
+        rearm
+    );
 
     let tank = f
         .sim
@@ -233,7 +277,13 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
     let tank_health = f.sim.substrate.entities.get(tank).unwrap().health.current();
     f.hit(tank, f.coil); // wrong firer class
     f.hit(a, tank); // wrong target class, still no ordinary area damage
-    assert_eq!(f.charge().chargers(), &[b, c, a]);
+    // Ares BulletClass_Fire_Overpower (1005C650, hook 0x4693B0) admits a
+    // Unit firer too.
+    if f.rules.ares() {
+        assert_eq!(f.charge().chargers(), &[b, c, a, tank]);
+    } else {
+        assert_eq!(f.charge().chargers(), &[b, c, a]);
+    }
     assert_eq!(
         f.sim.substrate.entities.get(tank).unwrap().health.current(),
         tank_health
@@ -250,6 +300,7 @@ fn impact_refreshes_order_without_damage_or_rearm_and_class_refusals_claim_it() 
             .entities
             .get(hostile_plant)
             .unwrap()
+            .building
             .tesla_charge
             .chargers(),
         &[a]
@@ -277,13 +328,21 @@ fn operational_power_and_overpowered_weapon_use_different_thresholds() {
             .entities
             .get_mut(f.coil)
             .unwrap()
+            .building
             .tesla_charge = BuildingCharge::default();
         f.set_power(output, drain);
         for i in 0..count {
             f.hit(f.troopers[i], f.coil);
         }
         assert_eq!(
-            f.sim.building_operational_state(f.coil, &f.rules),
+            building_operational_state(
+                &f.sim.substrate.entities,
+                &f.sim.interner,
+                &f.sim.power_states,
+                f.sim.session.binary_frame(),
+                f.coil,
+                &f.rules
+            ),
             Some(operational)
         );
         crate::sim::world::Simulation::update_tesla_charge(
@@ -325,12 +384,26 @@ fn two_retained_chargers_bypass_the_buildings_offline_latch() {
     );
     f.hit(f.troopers[0], f.coil);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(false)
     );
     f.hit(f.troopers[1], f.coil);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true)
     );
 }
@@ -357,7 +430,7 @@ fn retarget_waits_for_building_turn_and_both_expiry_controls_remove_indexed_char
             f.sim.uninit_with_rules(a, &f.rules);
         } else {
             f.sim
-                .detach_all_pointer_expired(a, &f.rules, None, FrameEffects::default());
+                .detach_all_pointer_expired(a, &f.rules, &mut FrameEffects::default());
         }
         assert!(f.charge().chargers().is_empty());
         assert!(f.charge().is_overpowered(), "expiry does not write +661");
@@ -420,13 +493,20 @@ fn snapshot_preserves_order_intent_and_stale_latch_then_rejects_invalid_referenc
         .entities
         .get_mut(f.troopers[0])
         .unwrap()
+        .seldom
         .tesla_charger
         .active = true;
     let bytes = GameSnapshot::save(&f.sim, 0, 0, "Tesla", 0);
     let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
     loaded.restore_after_snapshot_load().unwrap();
     assert_eq!(
-        loaded.substrate.entities.get(f.coil).unwrap().tesla_charge,
+        loaded
+            .substrate
+            .entities
+            .get(f.coil)
+            .unwrap()
+            .building
+            .tesla_charge,
         *f.charge()
     );
     assert!(
@@ -435,6 +515,7 @@ fn snapshot_preserves_order_intent_and_stale_latch_then_rejects_invalid_referenc
             .entities
             .get(f.troopers[0])
             .unwrap()
+            .seldom
             .tesla_charger
             .is_active()
     );
@@ -451,6 +532,7 @@ fn snapshot_preserves_order_intent_and_stale_latch_then_rejects_invalid_referenc
             .entities
             .get(f.coil)
             .unwrap()
+            .building
             .tesla_charge
             .is_default()
     );
@@ -465,6 +547,7 @@ fn snapshot_preserves_order_intent_and_stale_latch_then_rejects_invalid_referenc
             .entities
             .get_mut(f.coil)
             .unwrap()
+            .building
             .tesla_charge
             .chargers = invalid;
         let bytes = GameSnapshot::save(&f.sim, 0, 0, "Tesla-invalid", 0);
@@ -486,6 +569,7 @@ fn hash_distinguishes_charger_order_weapon_latch_and_foot_intent() {
         .entities
         .get_mut(f.coil)
         .unwrap()
+        .building
         .tesla_charge
         .chargers = f.troopers.to_vec();
     let list = f.sim.state_hash();
@@ -495,6 +579,7 @@ fn hash_distinguishes_charger_order_weapon_latch_and_foot_intent() {
         .entities
         .get_mut(f.coil)
         .unwrap()
+        .building
         .tesla_charge
         .chargers
         .reverse();
@@ -505,6 +590,7 @@ fn hash_distinguishes_charger_order_weapon_latch_and_foot_intent() {
         .entities
         .get_mut(f.coil)
         .unwrap()
+        .building
         .tesla_charge
         .overpowered = true;
     let latch = f.sim.state_hash();
@@ -514,6 +600,7 @@ fn hash_distinguishes_charger_order_weapon_latch_and_foot_intent() {
         .entities
         .get_mut(f.troopers[0])
         .unwrap()
+        .seldom
         .tesla_charger
         .active = true;
     assert_ne!(latch, f.sim.state_hash());
@@ -540,10 +627,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
         .entry("Americans".into())
         .or_default()
         .insert("Russians".into());
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(foot, &f.rules, None, FrameEffects::default())
-    );
+    assert!(f.acquire(foot));
     assert_eq!(
         f.sim
             .substrate
@@ -560,6 +644,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
             .entities
             .get(foot)
             .unwrap()
+            .seldom
             .tesla_charger
             .is_active()
     );
@@ -579,10 +664,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
         )
         .unwrap();
     f.assign(foot, None);
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(foot, &f.rules, None, FrameEffects::default())
-    );
+    assert!(f.acquire(foot));
     assert_eq!(
         f.sim
             .substrate
@@ -599,10 +681,7 @@ fn adjacency_uses_native_direction_order_and_same_owner_not_alliance() {
 fn infantry_same_target_clears_intent_but_deployment_refusal_preserves_it() {
     let Some(mut f) = Fixture::new() else { return };
     let a = f.troopers[0];
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(a, &f.rules, None, FrameEffects::default())
-    );
+    assert!(f.acquire(a));
     f.assign(a, Some(f.coil));
     assert!(
         !f.sim
@@ -610,6 +689,7 @@ fn infantry_same_target_clears_intent_but_deployment_refusal_preserves_it() {
             .entities
             .get(a)
             .unwrap()
+            .seldom
             .tesla_charger
             .is_active()
     );
@@ -618,6 +698,7 @@ fn infantry_same_target_clears_intent_but_deployment_refusal_preserves_it() {
         .entities
         .get_mut(a)
         .unwrap()
+        .seldom
         .tesla_charger
         .active = true;
     f.sim
@@ -635,6 +716,7 @@ fn infantry_same_target_clears_intent_but_deployment_refusal_preserves_it() {
             .entities
             .get(a)
             .unwrap()
+            .seldom
             .tesla_charger
             .is_active()
     );
@@ -652,6 +734,7 @@ fn guard_and_area_guard_queue_charging_before_their_normal_cadence() {
             .entities
             .get_mut(source)
             .unwrap()
+            .seldom
             .rearm_timer
             .start(now as i32, 7);
         let rng = f.sim.scenario_rng.logical_state();
@@ -661,7 +744,7 @@ fn guard_and_area_guard_queue_charging_before_their_normal_cadence() {
             actor.attack_target.target(),
             Some(TargetKind::Entity(f.coil))
         );
-        assert!(actor.tesla_charger.is_active());
+        assert!(actor.seldom.tesla_charger.is_active());
         assert_eq!(
             actor.mission.queued(),
             MissionId::from_known(MissionType::Attack)
@@ -691,10 +774,7 @@ fn guard_and_area_guard_queue_charging_before_their_normal_cadence() {
 fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
     let Some(mut f) = Fixture::new() else { return };
     let source = f.troopers[0];
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(source, &f.rules, None, FrameEffects::default())
-    );
+    assert!(f.acquire(source));
     let passive = f.sim.substrate.entities.get(source).unwrap().passive_scan;
     f.dispatch(source, MissionType::Attack);
     assert_eq!(
@@ -713,6 +793,7 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
             .entities
             .get(source)
             .unwrap()
+            .seldom
             .tesla_charger
             .is_active()
     );
@@ -725,6 +806,8 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
         .sim
         .spawn_object("MTNK", "Russians", 10, 11, 0, &f.rules)
         .unwrap();
+    // The player has seen the enemy: the campaign scan gate needs +0x41B.
+    crate::sim::arena_fixture::discover(&mut f.sim, enemy);
     let owner = f.sim.substrate.entities.get(source).unwrap().owner();
     f.sim.fog.reveal_all_for_owner(owner);
     f.dispatch(source, MissionType::Attack);
@@ -733,7 +816,7 @@ fn charging_attack_keeps_its_coil_until_a_direct_enemy_scan_succeeds() {
         source.attack_target.target(),
         Some(TargetKind::Entity(enemy))
     );
-    assert!(!source.tesla_charger.is_active());
+    assert!(!source.seldom.tesla_charger.is_active());
     assert_eq!(
         source.passive_scan.timer(),
         passive.timer(),
@@ -751,10 +834,7 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
         .unwrap();
     let owner = f.sim.substrate.entities.get(source).unwrap().owner();
     f.sim.fog.reveal_all_for_owner(owner);
-    assert!(
-        f.sim
-            .acquire_adjacent_tesla_coil(source, &f.rules, None, FrameEffects::default(),)
-    );
+    assert!(f.acquire(source));
     f.hit(source, f.coil);
     crate::sim::world::Simulation::update_tesla_charge(
         &f.sim.interner,
@@ -765,17 +845,22 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
     );
     assert!(f.charge().is_overpowered());
     f.assign(cleg, Some(source));
-    f.sim
-        .temporal_initiate_warp(cleg, Some(source), &f.rules, None, FrameEffects::default());
+    f.sim.temporal_initiate_warp(
+        cleg,
+        Some(source),
+        &f.rules,
+        None,
+        &mut FrameEffects::default(),
+    );
     assert!(
         f.sim
-            .temporal_ai_prologue(source, &f.rules, ObjectAiCtx::default(), &mut false,)
+            .temporal_ai_prologue(source, &f.rules, &mut ObjectAiCtx::default(), &mut false,)
     );
     let actor = f.sim.substrate.entities.get(source).unwrap();
     assert!(actor.attack_target.target().is_none());
     // Infantry51BBEF calls its concrete +3C8 setter, whose reached tail
     // clears +68E at51B33F before the frozen object returns from AI.
-    assert!(!actor.tesla_charger.is_active());
+    assert!(!actor.seldom.tesla_charger.is_active());
     crate::sim::world::Simulation::update_tesla_charge(
         &f.sim.interner,
         &mut f.sim.substrate,
@@ -791,6 +876,7 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
         &mut f.sim.houses,
         &mut f.sim.power_states,
         cleg,
+        f.rules.ares_form(),
     );
     assert!(!f.sim.substrate.entities.get(source).unwrap().ai_frozen());
     f.dispatch(source, MissionType::Attack);
@@ -822,7 +908,7 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
             },
             &f.rules,
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
     }
     assert_eq!(
@@ -840,7 +926,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
         "real SHK FireAt routes Inviso into ElectricAssault"
     );
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true)
     );
     crate::sim::world::Simulation::update_tesla_charge(
@@ -856,7 +949,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
     );
     f.assign(f.troopers[0], None);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true),
         "retained list is sampled before its later prune"
     );
@@ -868,7 +968,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
         &f.rules,
     );
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(false)
     );
 }

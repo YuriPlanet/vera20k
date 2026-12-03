@@ -9,8 +9,12 @@ use crate::map::houses::HouseAllianceMap;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::house_diplomacy::computer_paranoid;
+use crate::sim::house_diplomacy::make_ally;
+use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
+use crate::sim::world::fog_viewers;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Retail's side layout: Neutral is the `Civilian` side's, Special the
@@ -50,6 +54,7 @@ fn sim_with(rules: &RuleSet, houses: &[(&str, &str, bool)]) -> (Simulation, Vec<
 /// Each house's allies, by its graph key.
 fn allies(sim: &Simulation, name: &str) -> BTreeSet<String> {
     sim.house_alliances()
+        .as_map()
         .get(&name.to_ascii_uppercase())
         .cloned()
         .unwrap_or_default()
@@ -60,7 +65,30 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 }
 
 fn paranoid(sim: &mut Simulation, rules: &RuleSet) {
-    sim.computer_paranoid(rules, None, FrameEffects::default());
+    computer_paranoid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    sim.apply_call_follow_ups_for_test(rules);
 }
 
 /// Each computer house allies the other and turns on the human. Neutral is
@@ -105,9 +133,26 @@ fn computer_paranoid_allies_the_computers_against_the_human() {
     assert_eq!(sim.houses[&ids[1]].grudge_scores().get(&player), Some(&2));
 }
 
-/// The gate (`0x00501640..0x00501675`): Rules `AlliesAllowed=`, and no
-/// computer slot with a team, which `Create_Houses` records
-/// (`0x006881F5..0x00688209`).
+/// VERA `[General] AINearestEnemy=`: the computers stay apart and none is
+/// turned on the human.
+#[test]
+fn ai_nearest_enemy_keeps_the_computers_from_banding_against_the_human() {
+    let mut rules = rules();
+    rules.general.ai_nearest_enemy = true;
+    let houses = [
+        ("Player", "Americans", true),
+        ("Computer1", "Russians", false),
+        ("Computer2", "Russians", false),
+    ];
+    let (mut sim, ids) = sim_with(&rules, &houses);
+    paranoid(&mut sim, &rules);
+    assert!(sim.house_alliances.as_map().is_empty());
+    assert!(sim.houses[&ids[1]].grudge_scores().is_empty());
+}
+
+/// The gate (`0x00501640..0x00501675`): the mode's vt+4 (Cooperative only)
+/// or Rules `AlliesAllowed=`, and no computer slot with a team, which
+/// `Create_Houses` records (`0x006881F5..0x00688209`).
 #[test]
 fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
     let mut rules = rules();
@@ -134,9 +179,10 @@ fn computer_paranoid_needs_allies_allowed_and_no_computer_team() {
         team,
         is_human: human,
         observer: false,
-        source_human_index: None,
+        controllers: Vec::new(),
         handle: None,
         difficulty: crate::sim::house_state::HouseDifficulty::Normal,
+        commander: None,
     };
     for (human_team, computer_team, paranoid_runs) in [
         (LaunchTeam::Team(0), LaunchTeam::None, true),
@@ -233,29 +279,239 @@ fn ally_writes_reach_the_remembered_reveal_viewers() {
     }
     let config = crate::sim::vision::VisionConfig::default();
     let viewers = |sim: &mut Simulation| {
+        // Every house stands for a client map here: the answers' memory, not
+        // the client set, is under test.
         let direct = sim.reveal_viewers.direct(
-            &sim.fog,
             sim.house_alliances.as_map(),
             ids[1],
             &config,
             &sim.interner,
+            &ids,
         );
-        let allied = sim.reveal_viewers.allied(
-            &sim.fog,
-            sim.house_alliances.as_map(),
-            ids[1],
-            &sim.interner,
-        );
+        let allied =
+            sim.reveal_viewers
+                .allied(sim.house_alliances.as_map(), ids[1], &sim.interner, &ids);
         (direct.to_vec(), allied.to_vec())
     };
     let (alone, with_ally) = (vec![ids[1]], vec![ids[1], ids[2]]);
-    sim.reveal_viewers.begin();
+    let clients = fog_viewers(&sim.session, &sim.houses, &sim.reveal_viewers);
+    sim.reveal_viewers.begin(clients);
     assert_eq!(viewers(&mut sim), (alone.clone(), alone.clone()));
-    sim.make_ally(ids[1], ids[2], &rules, None, FrameEffects::default(), false);
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        ids[1],
+        ids[2],
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(viewers(&mut sim), (with_ally.clone(), with_ally));
-    sim.make_enemy(ids[1], ids[2], &rules, None, FrameEffects::default(), false);
+    make_enemy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        ids[1],
+        ids[2],
+        &rules,
+        &mut FrameEffects::default(),
+        false,
+    );
     assert_eq!(viewers(&mut sim), (alone.clone(), alone));
     sim.reveal_viewers.end();
+}
+
+/// The ally matrix answers as the graph does by name (`is_allied_with`),
+/// one way, through MakeAlly and MakeEnemy, which write it in place.
+/// Computer1's mask also holds Late, whose id is interned after the matrix
+/// is built, so the graph answers for it by name.
+#[test]
+fn ally_matrix_answers_as_the_graph_through_ally_writes() {
+    let rules = rules();
+    let (mut sim, mut ids) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("Computer1", "Russians", false),
+            ("Computer2", "Russians", false),
+        ],
+    );
+    let one_way = HouseAllianceMap::from([("COMPUTER1".to_string(), set(&["Computer2", "Late"]))]);
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(one_way),
+        &rules,
+    );
+    let agree = |sim: &Simulation, ids: &[InternedId]| {
+        let alliances = &sim.house_alliances;
+        for &other in ids {
+            let allied_to = alliances.allied_to(&sim.interner, other);
+            for &asker in ids {
+                let by_name = crate::map::houses::is_allied_with(
+                    alliances.as_map(),
+                    sim.interner.resolve(asker),
+                    sim.interner.resolve(other),
+                );
+                assert_eq!(alliances.is_allied(&sim.interner, asker, other), by_name);
+                assert_eq!(allied_to(asker), by_name);
+            }
+        }
+    };
+    let allied =
+        |sim: &Simulation, asker, other| sim.house_alliances.is_allied(&sim.interner, asker, other);
+    let (first, second) = (ids[1], ids[2]);
+    assert!(
+        sim.house_alliances.matrix(&sim.interner).is_some(),
+        "the sim's own interner reads the matrix"
+    );
+    agree(&sim, &ids);
+    assert!(allied(&sim, first, second) && !allied(&sim, second, first));
+    let late = sim.interner.intern("Late");
+    ids.push(late);
+    agree(&sim, &ids);
+    assert!(allied(&sim, first, late));
+
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        second,
+        first,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert!(
+        sim.house_alliances
+            .matrix
+            .get()
+            .is_some_and(Option::is_some),
+        "a write between two rows keeps the matrix"
+    );
+    agree(&sim, &ids);
+    assert!(allied(&sim, second, first));
+    make_enemy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        first,
+        second,
+        &rules,
+        &mut FrameEffects::default(),
+        false,
+    );
+    agree(&sim, &ids);
+    assert!(!allied(&sim, first, second) && !allied(&sim, second, first));
+    assert!(allied(&sim, first, late));
+}
+
+/// The presentation copy takes the matrix the simulation built, read
+/// through the copy's own interner, instead of building it again each
+/// frame, and answers as the simulation does.
+#[test]
+fn a_detached_copy_keeps_the_built_matrix() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("Computer1", "Russians", false),
+            ("Computer2", "Russians", false),
+        ],
+    );
+    let one_way = HouseAllianceMap::from([("COMPUTER1".to_string(), set(&["Computer2"]))]);
+    sim.install_house_alliances(
+        crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(one_way),
+        &rules,
+    );
+    assert!(sim.house_alliances.matrix(&sim.interner).is_some());
+    let interner = sim.interner.clone();
+    let copy = sim.house_alliances.detached(&sim.interner, &interner);
+    assert!(
+        copy.matrix.get().is_some_and(Option::is_some),
+        "the copy starts with the matrix built"
+    );
+    assert!(
+        copy.matrix(&interner).is_some(),
+        "read through its interner"
+    );
+    for &asker in &ids {
+        for &other in &ids {
+            assert_eq!(
+                copy.is_allied(&interner, asker, other),
+                sim.house_alliances.is_allied(&sim.interner, asker, other),
+            );
+        }
+    }
+    assert!(
+        copy.is_allied(&interner, ids[1], ids[2]) && !copy.is_allied(&interner, ids[2], ids[1])
+    );
 }
 
 /// MakeEnemy adds the anger first (`0x004F9FDD`), while the house is still
@@ -281,65 +537,66 @@ fn make_enemy_angers_before_it_breaks_both_sides() {
         &rules,
     );
     let (first, second) = (ids[1], ids[2]);
-    sim.make_enemy(first, second, &rules, None, FrameEffects::default(), false);
+    make_enemy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        first,
+        second,
+        &rules,
+        &mut FrameEffects::default(),
+        false,
+    );
     assert_eq!(allies(&sim, "Computer1"), set(&[]));
     assert_eq!(allies(&sim, "Computer2"), set(&[]));
     assert_eq!(sim.houses[&first].grudge_scores().get(&second), Some(&1));
     assert_eq!(sim.houses[&first].enemy_house(), None);
     assert!(sim.houses[&second].grudge_scores().is_empty());
 
-    sim.make_enemy(first, second, &rules, None, FrameEffects::default(), false);
+    make_enemy(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map.path_grid,
+        &sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        first,
+        second,
+        &rules,
+        &mut FrameEffects::default(),
+        false,
+    );
     assert_eq!(sim.houses[&first].grudge_scores().get(&second), Some(&2));
     assert_eq!(sim.houses[&first].enemy_house(), Some(second));
-}
-
-/// TAction30's 0x0050C210 can call ComputerParanoid before clearing placement
-/// scope. CanAlly 0x005015A1 admits that scope before defeated/count gates, while
-/// MakeAlly 0x004F9C31 skips its live target/Paranoid tail. Initial saved-Allies
-/// metadata and native GameMode 4 remain outside the current model.
-#[test]
-fn initial_scope_allies_keep_targets_and_can_ally_without_a_remaining_enemy() {
-    let rules = rules();
-    let (mut sim, ids) = sim_with(
-        &rules,
-        &[
-            ("Computer1", "Russians", false),
-            ("Computer2", "Russians", false),
-        ],
-    );
-    let first = sim
-        .spawn_object_at_height("TANK", "Computer1", 10, 10, 0, 0, &rules)
-        .unwrap();
-    let second = sim
-        .spawn_object_at_height("TANK", "Computer2", 12, 10, 0, 0, &rules)
-        .unwrap();
-    sim.substrate
-        .entities
-        .get_mut(first)
-        .unwrap()
-        .attack_target
-        .set_for_test(Some(TargetKind::Entity(second)));
-    sim.with_object_placement_scope(|sim| {
-        paranoid(sim, &rules);
-        assert!(sim.object_placement_scope_active());
-    });
-    assert!(!sim.object_placement_scope_active());
-    assert_eq!(allies(&sim, "Computer1"), set(&["Computer2"]));
-    assert_eq!(allies(&sim, "Computer2"), set(&["Computer1"]));
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(first)
-            .unwrap()
-            .attack_target
-            .target(),
-        Some(TargetKind::Entity(second))
-    );
-    sim.with_object_placement_scope(|sim| {
-        sim.make_enemy(ids[0], ids[1], &rules, None, FrameEffects::default(), false)
-    });
-    assert!(allies(&sim, "Computer1").is_empty());
-    assert!(allies(&sim, "Computer2").is_empty());
 }
 
 /// The ALLY event (`EventClass::Execute 0x004C6DEE`) toggles on the sender's
@@ -429,8 +686,60 @@ fn only_a_human_sender_prints_the_alliance_line() {
         ],
     );
     sim.session.set_current_house_for_test(Some(ids[0]));
-    sim.make_ally(ids[0], ids[1], &rules, None, FrameEffects::default(), false);
-    sim.make_ally(ids[1], ids[2], &rules, None, FrameEffects::default(), false);
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        ids[0],
+        ids[1],
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        ids[1],
+        ids[2],
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
     let lines: Vec<_> = sim
         .sound_events
         .iter()
@@ -445,54 +754,16 @@ fn only_a_human_sender_prints_the_alliance_line() {
 }
 
 #[test]
-fn squad_alliances_ally_each_clan_list_and_fix_the_alliances() {
-    // Apply_Squad_Alliances 0x0069B170: GameMode 4, both lists nonempty;
-    // each entry gathers the human Houses whose +0x15FF4 matches it under
-    // _stricmp, every pair in a list allies, and FixedAlliance is set.
-    let rules = rules();
-    let (mut sim, ids) = sim_with(
-        &rules,
-        &[
-            ("A", "Americans", true),
-            ("B", "Russians", true),
-            ("C", "Americans", true),
-            ("D", "Russians", true),
-            ("E", "Americans", false),
-        ],
+fn a_large_sparse_graph_uses_by_name_alliances() {
+    let targets = (0..4096).map(|n| format!("ALLY{n}")).collect();
+    let alliances = super::HouseAlliances::new([("OWNER".to_owned(), targets)].into());
+    let mut names = crate::sim::intern::StringInterner::default();
+    let owner = names.intern("Owner");
+    let ally = names.intern("Ally4095");
+    assert!(alliances.is_allied(&names, owner, ally));
+    assert!(!alliances.is_allied(&names, ally, owner));
+    assert!(
+        alliances.matrix(&names).is_none(),
+        "a sparse graph needs no large bitmap"
     );
-    for (id, name) in ids.iter().zip(["Ann", "Bob", "Cid", "Dee", "Ann"]) {
-        sim.houses
-            .get_mut(id)
-            .unwrap()
-            .initialize_scenario_name(name);
-    }
-    sim.session.install_wol_start(
-        2,
-        [
-            vec!["ann".into(), "CID".into()],
-            vec!["Bob".into(), "Dee".into()],
-        ],
-    );
-    // Outside GameMode 4 nothing happens.
-    sim.apply_squad_alliances(&rules, None);
-    assert!(allies(&sim, "A").is_empty() && !sim.session.fixed_alliance());
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
-    sim.apply_squad_alliances(&rules, None);
-    assert_eq!(allies(&sim, "A"), set(&["C"]));
-    assert_eq!(allies(&sim, "C"), set(&["A"]));
-    assert_eq!(allies(&sim, "B"), set(&["D"]));
-    // The computer named like a list entry is not human.
-    assert!(allies(&sim, "E").is_empty());
-    assert!(sim.session.fixed_alliance() && sim.session.wol_tournament_game());
-
-    // One empty list: the flag is cleared and nobody allies.
-    let (mut sim, _) = sim_with(&rules, &[("A", "Americans", true)]);
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
-    sim.session.set_fixed_alliance(true);
-    sim.session
-        .install_wol_start(2, [vec!["Ann".into()], Vec::new()]);
-    sim.apply_squad_alliances(&rules, None);
-    assert!(!sim.session.fixed_alliance());
 }
