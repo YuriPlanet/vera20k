@@ -60,4 +60,5 @@ pub use state::{
 };
 
 pub mod game_options;
+pub mod superweapons;
 pub(crate) use state::saved_seed_browser;

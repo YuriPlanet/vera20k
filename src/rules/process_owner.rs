@@ -794,6 +794,19 @@ impl NativeRulesProcessOwner {
         self.sources.personal_rules.set_superweapon_limit(limit);
     }
 
+    /// The Game Options' Superweapons page, read by the next scenario.
+    pub fn set_superweapon_limits(
+        &mut self,
+        limits: &std::collections::BTreeMap<String, u8>,
+    ) {
+        self.sources.personal_rules.clear_superweapon_limits();
+        for (name, limit) in limits {
+            self.sources
+                .personal_rules
+                .set_superweapon_limit_for(name, i32::from(*limit));
+        }
+    }
+
     /// The Options page's Building Production Queue, read by the next scenario.
     pub fn set_building_production_queue(&mut self, on: bool) {
         self.sources
