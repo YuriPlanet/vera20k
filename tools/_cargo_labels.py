@@ -95,7 +95,7 @@ def _finish_receipt(path: Path | None, volume: Path | None, receipt: dict):
         receipt['errors'].append(f'Cannot persist final retirement receipt: {error}')
 
 def _inventory(store: Path, label: str):
-    from tools.cargo_run import _label_path, preserved_artifact, preserved_manifest
+    from tools.cargo_run import TERRAIN_SIDECAR, _label_path, preserved_artifact, preserved_manifest
     manifest = _label_path(store.parent.resolve(), f'{store.name}/artifacts/{label}/manifest.json')
     verified = {manifest: _identity(manifest)}
     directory, _, artifacts = preserved_manifest(store, label)
@@ -112,6 +112,15 @@ def _inventory(store: Path, label: str):
             raise ValueError(f'Duplicate/overlapping saved artifact: {path}')
         expected.add(path)
         paths.append(path)
+        # The terrain data the runner copies beside each executable; it is
+        # hashed by identity like the executable but has no manifest record.
+        sidecar = path.parent / 'Terrain'
+        for name in TERRAIN_SIDECAR:
+            if (sidecar / name).is_file():
+                extra = _label_path(directory, (sidecar / name).relative_to(directory).as_posix())
+                verified[extra] = _identity(extra)
+                expected.add(extra)
+                paths.append(extra)
     allowed_dirs = {directory}
     for path in expected:
         allowed_dirs.update(parent for parent in path.parents if parent.is_relative_to(directory))

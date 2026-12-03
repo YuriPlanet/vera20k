@@ -69,6 +69,31 @@ class LabelRetirementTests(unittest.TestCase):
         self.assertGreater(receipt['removed_allocated_bytes'], 0)
         self.assertEqual({path: path.read_bytes() for path in protected}, protected)
 
+    def test_terrain_data_the_runner_copies_beside_the_executable_is_retired_with_it(self):
+        binary, manifest = self.label('terrain')
+        loose = binary.parent / 'Terrain'
+        loose.mkdir()
+        sidecar = [loose / name for name in cargo_run.TERRAIN_SIDECAR]
+        for path in sidecar:
+            path.write_bytes(b'terrain ' + path.name.encode())
+        result = self.retire(['terrain'], dry_run=True)
+        self.assertEqual(result['state'], 'planned', result)
+        result = self.retire(['terrain'])
+        self.assertEqual(result['state'], 'retired', result)
+        self.assertEqual(set(json.loads(Path(result['receipt_path']).read_text())['removed_files']),
+                         {str(binary), str(manifest), *map(str, sidecar)})
+        self.assertFalse(manifest.parent.exists())
+
+    def test_other_files_in_the_terrain_directory_still_block(self):
+        binary, manifest = self.label('terrain-extra')
+        loose = binary.parent / 'Terrain'
+        loose.mkdir()
+        (loose / cargo_run.TERRAIN_SIDECAR[0]).write_bytes(b'terrain')
+        (loose / 'notes.txt').write_bytes(b'evidence')
+        result = self.retire(['terrain-extra'])
+        self.assertEqual(result['state'], 'blocked', result)
+        self.assertTrue(binary.exists())
+
     def test_dry_run_does_not_write_receipt_or_change_labels(self):
         binary, manifest = self.label('old')
         original = {path: path.read_bytes() for path in (binary, manifest)}
