@@ -1,0 +1,71 @@
+"""Regression tests for the split Docs Atlas payload."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class BuildDocsAtlasTest(unittest.TestCase):
+    def test_index_and_bodies_are_split_and_stable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "zh-CN").mkdir()
+            (docs / "en" / "aarch64-linux.md").write_text(
+                "# Building on arm64\n\nBuild with cargo.\n\n## Build\n\nRun cargo.\n",
+                encoding="utf-8",
+            )
+            (docs / "zh-CN" / "aarch64-linux.md").write_text(
+                "# 在 arm64 上构建\n\n用 cargo 构建。\n\n## 构建\n\n运行 cargo。\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+
+            def build():
+                subprocess.run(
+                    [sys.executable, "-m", "tools.build_docs_atlas"],
+                    cwd=ROOT,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                data = json.loads((docs / "atlas-data.json").read_text(encoding="utf-8"))
+                return data, (docs / "atlas-data.json").read_bytes()
+
+            data, first_index = build()
+            canonical = next(d for d in data["docs"] if d["path"] == "en/aarch64-linux.md")
+            translation = next(d for d in data["docs"] if d["path"] == "zh-CN/aarch64-linux.md")
+            self.assertNotIn("content", canonical)
+            self.assertNotIn("langContent", data)
+            self.assertEqual(translation["contentId"], canonical["id"])
+            self.assertIn("zh-CN/aarch64-linux.md", data["langMeta"])
+
+            pack = json.loads(
+                (docs / "atlas-content" / f"{canonical['contentId']}.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertIn("en/aarch64-linux.md", pack["contents"])
+            self.assertIn("zh-CN/aarch64-linux.md", pack["contents"])
+            self.assertIn("Build with cargo.", pack["contents"]["en/aarch64-linux.md"])
+            self.assertIn("用 cargo 构建。", pack["contents"]["zh-CN/aarch64-linux.md"])
+
+            search = json.loads((docs / "atlas-search.json").read_text(encoding="utf-8"))
+            self.assertEqual([doc_id for doc_id, _ in search["docs"]], [canonical["id"]])
+            self.assertIn("Build with cargo.", search["docs"][0][1])
+
+            data, second_index = build()
+            self.assertEqual(first_index, second_index)
+            self.assertEqual(data["version"], json.loads(first_index)["version"])
+
+
+if __name__ == "__main__":
+    unittest.main()
