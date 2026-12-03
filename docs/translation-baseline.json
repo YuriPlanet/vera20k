@@ -749,8 +749,8 @@
     },
     "de/wasm.md": {
       "source": "wasm.md",
-      "sourceHash": "8ef618f6a75a27d8d35870196e006fff17d74d0e8126023b0ad08d3394f23e1f",
-      "translationHash": "4ce72a5d05829dfd9873e59c7cf8dade8ef6744b1862d528dbe9fa2b9fec27d6"
+      "sourceHash": "92374878378c737a509b56959e1db4b3a1f31fc3592714b44c4bda7844d1481a",
+      "translationHash": "e74e6e0f99d218d527b367b1666d1934f7af8aa556a352bbb840c585ffcffdd7"
     },
     "rfcs/0001-wasm-extension-modules-api.zh-CN.md": {
       "source": "rfcs/0001-wasm-extension-modules-api.md",

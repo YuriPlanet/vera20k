@@ -32,6 +32,7 @@
 - `de/android.md` 同按 711 行新版整篇重译（旧版 141 行）：与中文版同补九个大节，`importing-the-game-files`、`touch-controls`、`lan-play-on-android` 三个锚点齐备；结构核对为标题 34、条目 34、代码围栏 8、行内代码令牌零缺失，德语 >60 词长句 0。
 - `de/Networking.md` 按上游 2026-12-02 之后的增量补译（译自 `26b55c65` 之后的差异，约 14 处）：在线地图分类、`[SpecialFlags]` 战役默认值、Quick Match 的 1.001/零售档案诊断、运行中比赛与排队加入、图片/模型美术包与规则摘要、Esc 菜单的 `GAMESPEED`、连续节拍与掉队点名、暂停请求排序、回放演员定位、WASM 模块与 `ui.wasm`、房间行数与选位、访客 `R` 字、Build 检查的 `ui-fonts`、`WasmBudget`、ARTMD 绘制键、原件提示、No Harvester Auto-Attack、NPatch、记录 0x34；德语 >60 词长句 0，链接与锚点 0 错。
 - `zh-CN/Networking.md` 同步同一批上游增量（与德文版同源，14 处）：在线地图分类、`[SpecialFlags]`、Quick Match 的 1.001/零售压缩包诊断、运行中与排队加入、图片/模型美术包、Esc 菜单游戏速度、连续节拍与掉队点名、暂停请求排序、`VERA20K_REPLAY_ACTOR`、WASM 模块与 `ui.wasm`、房间行数、访客 `R` 字、构建检查 `ui-fonts`、`WasmBudget`、ARTMD 绘制键、原件提示、No Harvester、NPatch、记录 0x34；链接与锚点 0 错。
+- `de/wasm.md` 按上游 2026-11-24 之后的增量补译：新增「Spiel-Dateien」（OPFS 挂载、`mount_retail`、Worker 读取、MIX 按需读取）与「Touch-HUD (Experiment)」（四个 API、触控语义）两整节，并更新预览/文件系统/WebGL/随机地图/检查/生命周期/`start_spawn`/分段导入等段落；结构核对为标题 10、条目 22、代码围栏 14，行内代码令牌零缺失，链接与锚点 0 错。
 - 同步后校验：`bad links 0 / bad anchors 0 / duplicate ids 0`。
 
 ## 修复进展（2026-12-02）
