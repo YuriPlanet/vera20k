@@ -206,6 +206,19 @@ impl SimRuntime {
         self.simulation.dirty_cells.take_radar()
     }
 
+    pub fn has_radar_visibility_marks(&self) -> bool {
+        self.simulation.dirty_cells.has_radar_visibility()
+            || self.simulation.fog().has_radar_refreshes()
+    }
+
+    pub fn take_radar_visibility_marks(&mut self) -> crate::sim::dirty_cells::RadarVisibilityMarks {
+        let mut marks = self.simulation.dirty_cells.take_radar_visibility();
+        if self.simulation.fog.has_radar_refreshes() {
+            marks.add_refreshes(self.simulation.fog.take_radar_refreshes());
+        }
+        marks
+    }
+
     /// One Ordinary-lane frame for side binaries (parity-digest, sim-bench):
     /// the same bound-resource transaction as `advance_frame`, with the
     /// crate-private frame output discarded so no internal type goes public.
