@@ -3373,6 +3373,7 @@ fn answer_resolution(
 
 /// Android: BACK on a lobby popup, which is its Cancel: the Create Game box
 /// returns to the lobby and a password prompt abandons the join.
+#[cfg(target_os = "android")]
 pub(crate) fn cancel_popup(state: &mut AppState) -> bool {
     let Some((covered, joining)) = lobby(state.frontend.wol.as_ref())
         .map(|lobby| (lobby.covered, lobby.joining.is_some()))

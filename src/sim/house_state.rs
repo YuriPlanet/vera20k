@@ -3020,6 +3020,7 @@ impl HouseState {
     }
 
     /// Read the sole House+298 countdown in the native signed frame domain.
+    #[cfg(test)]
     pub(crate) const fn outcome_timer(&self) -> CdTimer {
         self.allow_win_timer
     }
