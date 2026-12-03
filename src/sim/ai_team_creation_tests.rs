@@ -601,3 +601,36 @@ fn a_vera_ai_house_restarts_on_its_own_team_delays() {
         assert_eq!(timer.duration(), delay, "{profile:?}");
     }
 }
+
+/// game.exe's conditions 5 and 6 (`0x0041D330`, `0x0041D3E0`) weigh the
+/// charge left against the type's `RechargeTime=`; gamemd asks the Super's
+/// own charge time first (`GetRechargeTime @ 0x006CC260`).
+#[test]
+fn ra2_super_readiness_reads_the_type_recharge_time() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nAIMinorSuperReadyPercent=0.5\n\
+         [SuperWeaponTypes]\n0=SW\n[SW]\nRechargeTime=1\n",
+    ))
+    .unwrap();
+    assert_eq!(rules.super_weapon("SW").unwrap().recharge_time_frames, 900);
+    let mut interner = crate::sim::intern::StringInterner::new();
+    let owner = interner.intern("House");
+    let sw = interner.intern("SW");
+    let mut instance = crate::sim::superweapon::SuperWeaponInstance::new(sw, owner, 0);
+    instance.set_is_active_for_test(true);
+    instance.set_charge_duration_for_test(900);
+    instance.set_recharge_time(100);
+    let mut supers = crate::sim::superweapon::SuperWeapons::default();
+    supers
+        .map_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(sw, instance);
+    let ready = |rules: &RuleSet| {
+        crate::sim::superweapon::super_nearly_ready(&interner, &supers, 800, rules, owner, "SW")
+    };
+    // 100 frames left: of the Super's 100 not ready, of the type's 900 ready.
+    assert!(!ready(&rules));
+    rules.set_ra2_for_test(true);
+    assert!(ready(&rules));
+}
