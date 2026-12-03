@@ -35,6 +35,7 @@
 - 术语表统一：德语 399 处（`Staffel`→`Relay-Server`、`Bewegungsapparat`→`Locomotor`、`Häkchen`→`Tick`、`Veranstaltung`→`Ereignis`、`Unterschrift`→`Signatur`、`Repräsentantenhaus`→`Haus` 等），中文 742 处（零售／库存／股票→原版、客串／浮雕→图标、接力→中继、刻度→tick、播放器／球员→玩家、计算机房→电脑阵营 等）；代码跨度内不动。
 - 德文分号大小写：119 篇 652 处句中小写。
 - 第三轮术语与分号：德语 9 篇（`Staaten`→`Zustände`、`pro Rahmen`→`pro Frame`、5 处分号后非名词小写），中文 9 篇（`技术类型`→`TechnoType`）。
+- 第一百六十七轮：抽查轮收敛，两处真缺陷。用结构比对标出的 86 页逐条裁定：绝大多数是本地化示例（Title.de=、Serie 占位符）、代码跨度含整句与反引号频次差异造成的误报；`de/ares-bugfixes.md` 的 ReadHouseTypesList 行末只剩「spielt」，补回 `object_type` 房源列表、Phobos 的 `SuperWeaponSidebar.*Houses` 与 `phobos` 构建残差；`de/modding.md` 在早前断句处断开「(z. B.」并丢掉 `snowmd.ini`、地格与 mod 目录三例，按英文源复原。新增表格末列截断扫描（英文 ≥90 字符而译文 ≤40 字符），德语全库仅命中上述一处。
 - 第一百六十六轮：阿拉伯文两篇，五语收尾。`ar/index.md` 补入「وثائق الميزات」32 条（ملفات بيان الحملات 到 أشباك Tiberian Sun），置于 RTL-div 内、`</div>` 之前；术语沿用本语既有译文（مرحلة、دور、فصيل、غرفة），31 个特性链接补 `../`；补回 `net/` 条目里的 Networking 一句，并把 `SimRuntime` 一句改为「绑定比赛资源、走确定性帧相位」，删去英文版没有的孤立 بيان الحملات 行。`ar/campaign-manifest-keys.md` 的 `RoleId.HouseId` 行补回 `Support.Russians=UnitsOnly` 示例，并把「عند البدء يمنح `FullControl`」的主语改为「دورًا معلنًا」。至此 ar／ru／sv／th／tr 五语 15 篇的 index 均与英文版同构。
 - 第一百六十五轮：泰文两篇。`th/index.md` 补入缺失的「เอกสารคุณลักษณะ」32 条（ไฟล์รายการแคมเปญ 到 ใย Tiberian Sun），术语沿用本语既有译文（ด่าน、บทบาท、ฝ่าย、ห้อง、แถบด้านข้าง），31 个特性链接补 `../`；补回 `net/` 条目里指向 Networking 的第二句，并把 `SimRuntime` 一句从「顺序运行一帧」改为「绑定比赛资源、走确定性帧相位」，删去英文版没有的孤立 ไฟล์รายการแคมเปญ 行。`th/campaign-manifest-keys.md` 的 `RoleId.HouseId` 行补回 `Support.Russians=UnitsOnly` 示例，并把「ตอนเริ่ม `FullControl` อนุญาต…」的主语改为「บทบาทที่ประกาศไว้」。
 - 第一百六十四轮：土耳其文三篇。`tr/index.md` 补入缺失的整节「Özellik belgeleri」32 条（Harekât bildirimleri 到 Tiberian Sun ağları），31 个特性链接补 `../`；补回漏译的 `net/` 条目第二句与 `SimRuntime` 绑定资源、推进确定性帧相位的句子，删去英文版没有的孤立 Harekât 行。`tr/campaign-manifest.md` 修「alt çizgi ve tireyi kullanır」的宾格错误为「alt çizgi ve tire kullanır」。`tr/campaign-manifest-keys.md` 的 `RoleId.HouseId` 行补回 `Support.Russians=UnitsOnly` 示例，并把「Başlangıçta `FullControl` …」的主语还原为「bildirilmiş bir rol」。
@@ -397,7 +398,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 源文：`docs/ares-bugfixes.md`
 - 需复核：
   - 结构差异 · 行内代码 · L3
-  - 译文缺少行内代码：`SuperWeaponSidebar.*Houses`、`object_type`、`phobos`
   - 1 段疑似残留英文正文：| `0x56BC54` | `1005D4A0` | Bedrohungsindex `(130*Y)/4 + X/4 + 131` mit einer 512-Grenzen-Prüfung | 
 - 说明：
   - 机器译；语义未逐句人工确认
@@ -4506,7 +4506,6 @@ SuperweaponBuildingTimers=` `` 断在 `[VERA]` 之后。渲染时换行会被折
 - 标题：Modding VERA20k
 - 源文：`docs/modding.md`
 - 需复核：
-  - 译文缺少行内代码：`snowmd.ini`
   - 译文缺少源文链接目标：../LEGAL.md、../README.md#build-and-run、../src/i18n/README.md
   - 正文段落数量差异：源文 87，译文 56
 - 说明：

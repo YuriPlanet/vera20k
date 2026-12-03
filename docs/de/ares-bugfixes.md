@@ -116,7 +116,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType AnimList, DebrisMaximums, DebrisTypes über ParseList bei `0x75D660`; die späteren Trümmer lauten übersprungen | ported: `process_warhead_family`, `WarheadType::debris_maximums` |
 | `0x772462` | `1005C0F0` | WeaponType `Anim=` durch ParseList | portiert: `process_weapon_family` |
 | `0x511D16` | `1005BE70` | Länderveteranenlisten über ParseList | früher portiert (`process_house_family`) |
-| `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner, RequiredHouses, ForbiddenHouses, SecretHouses) liest in den 0x800-Puffer | spielt |
+| `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner, RequiredHouses, ForbiddenHouses, SecretHouses) liest in den 0x800-Puffer | portiert: `object_type`-Hauslisten; Rest: Phobos' `SuperWeaponSidebar.*Houses` (derselbe Leser) behalten 0x80 in einem `phobos`-Build, wenn das Spiel Ares spielt |
 | `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield-Puffer | früher portiert (`read_houses_list`) |
 | `0x7274AF`, `0x7274C8`, `0x727529`, `0x727544` | `1005BED0`, `1005BEF0`, `1005C070` | `[Events]`/`[Actions]` Zeilen auslösen, die in den 0x800-Puffer gelesen werden | n/a: Der INI-Loader (`0x00525A60`) behält 511 Bytes einer Zeile, daher füllt ein Wert niemals den ursprünglichen 512-Byte-Puffer |
 | `0x6A9348` | `1005BF00` | Cameo-Tooltip formatiert mit `_TRUNCATE` | n/a: Pufferschutz; VERA erstellt den Tooltip als String |
