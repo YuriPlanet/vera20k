@@ -1417,6 +1417,9 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        if rules.ra2() {
+            return self.ra2_capture_unit(controller_id, target_id, rules, registry, frame_effects);
+        }
         if !can_capture(
             &self.substrate.entities,
             &self.interner,
@@ -2244,8 +2247,123 @@ pub(crate) fn update_disguise_ring_visibility(
 }
 
 impl Simulation {
+    /// game.exe's `CaptureManagerClass::Capture @ 0x00467FF0` (RA2 Mode):
+    /// the slot's victim goes back first, whatever follows. A Techno of
+    /// another house, not `ImmuneToPsionics=`, not controlled and not
+    /// Iron-Curtained (`vt+0x32C`) changes to the controller's house
+    /// (announce 1); a Foot leaves its team (`0x006B8FB0`) and takes
+    /// [`Self::queue_guard_orders`]; a Temporal it holds lets go. No
+    /// DecideUnitFate (no draw, no AICapture), no ring, none of gamemd's
+    /// Selling, Construction or bunker gates.
+    fn ra2_capture_unit(
+        &mut self,
+        controller_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let released: Vec<u64> = self
+            .substrate
+            .entities
+            .get(controller_id)
+            .and_then(|controller| controller.capture_manager())
+            .map(|manager| manager.victims().rev().collect())
+            .unwrap_or_default();
+        for victim in released {
+            self.free_unit(controller_id, victim, rules, registry, frame_effects);
+        }
+        let Some(controller_owner) = self
+            .substrate
+            .entities
+            .get(controller_id)
+            .map(GameEntity::owner)
+        else {
+            return false;
+        };
+        let Some(target) = self.substrate.entities.get(target_id) else {
+            return false;
+        };
+        let Some(target_obj) = self.object_type(target.type_ref(), rules) else {
+            return false;
+        };
+        let original_owner = target.owner();
+        if original_owner == controller_owner
+            || target.module_immune(MindControl, target_obj.immune_to_psionics)
+            || target.seldom.mind_control.is_mind_controlled()
+            || crate::sim::superweapon::invulnerability::is_invulnerable(
+                target.invulnerability.as_ref(),
+                self.session.binary_frame(),
+            )
+        {
+            return false;
+        }
+        let foot = target.category() != EntityCategory::Structure;
+        announce_controlled_building(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            target_id,
+            controller_owner,
+            rules,
+        );
+        self.change_owner_by_mind_control(
+            target_id,
+            controller_owner,
+            rules,
+            registry,
+            frame_effects,
+        );
+        if let Some(controller) = self.substrate.entities.get_mut(controller_id) {
+            // A node's victim is a name the pointer-expiry index reads.
+            let _ = controller.note_names();
+        }
+        let node = ControlNode {
+            victim: target_id,
+            original_owner,
+            line_timer: crate::sim::timer::CdTimer::started(
+                self.session.binary_frame() as i32,
+                rules.mind_control.attack_line_frames,
+            ),
+        };
+        self.substrate
+            .update_capture_manager(controller_id, |manager| manager.nodes.push(node));
+        if let Some(target) = self.substrate.entities.get_mut(target_id) {
+            target.seldom.mind_control.controller = Some(controller_id);
+        }
+        if foot {
+            leave_team(
+                self.object_placement_scope.depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.session,
+                &mut self.team_script_vm,
+                &self.houses,
+                &mut self.trigger_runtime,
+                target_id,
+                false,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
+        }
+        self.queue_guard_orders(target_id, rules);
+        self.apply_call_follow_ups(rules, frame_effects);
+        Self::temporal_release_if_warping(
+            &mut self.substrate,
+            &mut self.houses,
+            &mut self.power_states,
+            target_id,
+            rules.ares_form(),
+        );
+        true
+    }
+
     /// `CaptureManagerClass::FreeUnit @ 0x00471FF0`: every node of `victim`,
     /// newest first. Returns false for a missing controller or manager.
+    /// game.exe's release (`0x004681E0`, RA2 Mode) only clears the victim's
+    /// controller and gives it back to its house (announce 1): no ring, no
+    /// MindClearedSound, no DecideUnitFate.
     pub(crate) fn free_unit(
         &mut self,
         controller_id: u64,
@@ -2276,6 +2394,35 @@ impl Simulation {
             .get(controller_id)
             .map(|controller| controller.owner());
         for (index, original_owner) in matches {
+            if rules.ra2() {
+                if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
+                    victim.seldom.mind_control.controller = None;
+                }
+                announce_controlled_building(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    victim_id,
+                    original_owner,
+                    rules,
+                );
+                self.change_owner_by_mind_control(
+                    victim_id,
+                    original_owner,
+                    rules,
+                    registry,
+                    frame_effects,
+                );
+                self.substrate
+                    .update_capture_manager(controller_id, |manager| {
+                        if index < manager.nodes.len() {
+                            manager.nodes.remove(index);
+                        }
+                    });
+                continue;
+            }
             // The ring goes (`vt+0xF8` UnInit), then MindClearedSound: the
             // type's own, else the global.
             if let Some(ring) = self

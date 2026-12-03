@@ -217,6 +217,91 @@ pub(crate) fn reset_orders_to_guard(
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
+    guard_orders(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        object_placement_scope,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        map,
+        ares_firestorm,
+        ares_tunnels,
+        triggers,
+        id,
+        rules,
+        false,
+    );
+}
+
+impl Simulation {
+    /// game.exe's capture (`CaptureManagerClass::Capture @ 0x00467FF0`,
+    /// RA2 Mode) orders its victim as [`reset_orders_to_guard`] does
+    /// (`vt+0x410(0, 1)`, `vt+0x370(0)`, ArchiveTarget cleared at
+    /// `0x006D6E50`) but queues Guard and commences it (`vt+0x1D0(5, 1)`,
+    /// Queue_Mission) in place of Assign_Mission.
+    pub(crate) fn queue_guard_orders(&mut self, id: u64, rules: &crate::rules::ruleset::RuleSet) {
+        guard_orders(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &self.ares_tunnels,
+            &self.trigger_runtime,
+            id,
+            rules,
+            true,
+        );
+    }
+}
+
+/// [`reset_orders_to_guard`], or with `queue` [`Simulation::queue_guard_orders`].
+fn guard_orders(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    ares_tunnels: &AresTunnels,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+    queue: bool,
+) {
     let now = session.binary_frame();
     assign_null_destination(
         playfield_bounds,
@@ -268,6 +353,22 @@ pub(crate) fn reset_orders_to_guard(
     );
     if let Some(entity) = substrate.entities.get_mut(id) {
         entity.set_archive_target(None);
+    }
+    if queue {
+        let _ = mission_queue_exact(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            map.resolved_terrain.as_ref(),
+            now,
+            id,
+            MissionId::from_known(MissionType::Guard),
+            1,
+            now,
+            &LiveReadyInputProvider { rules },
+        );
+        return;
     }
     let _ = substrate.mission_assign_exact(id, MissionId::from_known(MissionType::Guard), now);
 }
