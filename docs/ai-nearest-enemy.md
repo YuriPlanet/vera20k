@@ -55,6 +55,12 @@ same number are equally near. A house without a base centre stands at the
 map's origin point; a searching house without one does not search, and
 finds every house equally near when anger is equal.
 
+In RA2 mode the original's search (game.exe `0x004E8990`) already takes
+the nearest house, allies included; the option then measures the distances
+that search measures: each house's base centre cell at its centre point at
+height 0, with no alternate centre. It still leaves allies out, breaks equal
+anger by that distance and keeps the computers from banding together.
+
 Higher anger still wins: a computer player turns on whoever hurts it most,
 and returns to its nearest enemy as that anger fades. No random draw is
 spent.

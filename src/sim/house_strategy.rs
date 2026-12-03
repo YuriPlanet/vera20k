@@ -689,7 +689,7 @@ pub(crate) fn update_anger_nodes(
         return;
     };
     let origin = nearest_enemy
-        .filter(|_| house.base_origin() != (0, 0))
+        .filter(|nearest| nearest.has_centre(house))
         .map(|nearest| (nearest, nearest.centre(house)));
     let mut best_score = 0;
     let mut best_distance = i32::MAX;
@@ -727,25 +727,46 @@ pub(crate) fn update_anger_nodes(
 
 /// VERA `[General] AINearestEnemy=`, when set: the distances its search
 /// and its equal-anger rule compare, what gamemd's search
-/// (`0x004FD538..0x004FD71E`) means to measure.
+/// (`0x004FD538..0x004FD71E`) means to measure. In RA2 mode they are
+/// game.exe's own ([`ra2_center_coord`], [`ra2_center_distance`]).
 #[derive(Clone, Copy)]
 pub(crate) struct NearestEnemy<'t> {
     /// The map's cells, for their ground height; a map-less fixture reads
     /// each centre at height 0.
     terrain: Option<&'t ResolvedTerrainGrid>,
+    /// RA2 mode: game.exe's centre coordinates.
+    ra2: bool,
 }
 
 impl<'t> NearestEnemy<'t> {
     /// The option as `rules` sets it, on the map of `terrain`.
     pub(crate) fn of(rules: &RuleSet, terrain: Option<&'t ResolvedTerrainGrid>) -> Option<Self> {
-        rules.general.ai_nearest_enemy.then_some(Self { terrain })
+        rules.general.ai_nearest_enemy.then_some(Self {
+            terrain,
+            ra2: rules.ra2(),
+        })
+    }
+
+    /// Whether `house` has a centre to measure from: in RA2 mode its base
+    /// centre (`0x004E89F1..0x004E8A25`), else its base cell
+    /// ([`HouseState::base_origin`]).
+    fn has_centre(self, house: &HouseState) -> bool {
+        if self.ra2 {
+            house.base_center().is_some()
+        } else {
+            house.base_origin() != (0, 0)
+        }
     }
 
     /// A house's centre: its base cell ([`HouseState::base_origin`], the
     /// alternate unless empty, `0x0050E470`) through CellClass `vt+0x48`,
     /// ground height included (`0x004FD680..0x004FD6A2`); the empty
-    /// coordinate (`0x00A8EFF8`, zero) without one (`0x004FD66D`).
+    /// coordinate (`0x00A8EFF8`, zero) without one (`0x004FD66D`). In RA2
+    /// mode, game.exe's centre coordinate ([`ra2_center_coord`]).
     fn centre(self, house: &HouseState) -> [i32; 3] {
+        if self.ra2 {
+            return ra2_center_coord(house);
+        }
         let (x, y) = house.base_origin();
         if (x, y) == (0, 0) {
             return [0; 3];
