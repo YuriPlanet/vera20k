@@ -29,6 +29,7 @@ use crate::app::frontend::shell_transition::ShellFrameWave;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::state::MatchInputState;
+use crate::app::loading::pump::LoadingScreen;
 use crate::app::maps::Maps;
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_diagnostics::MatchDiagnosticsState;
@@ -2847,6 +2848,7 @@ impl ShellCaptureSession {
         frontend: &FrontendState,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
+        loading: &LoadingScreen,
         maps: &Maps,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
@@ -2864,6 +2866,7 @@ impl ShellCaptureSession {
                 renderer,
                 shell_art,
                 frontend,
+                loading,
                 movie_player,
                 movies,
                 shell_layout,
@@ -2889,6 +2892,7 @@ impl ShellCaptureSession {
                 shell_art,
                 frontend,
                 dialogs,
+                loading,
                 maps,
                 match_state,
                 rules,
@@ -2950,6 +2954,7 @@ impl ShellCaptureSession {
         frontend: &FrontendState,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
+        loading: &LoadingScreen,
         maps: &Maps,
         movie_player: &MoviePlayer<MovieReturn>,
         movies: &MoviesPage,
@@ -2991,6 +2996,7 @@ impl ShellCaptureSession {
             frontend,
             dialogs,
             shell_layout,
+            loading,
             maps,
             movie_player,
             movies,
@@ -3184,6 +3190,7 @@ impl ShellCaptureSession {
         frontend: &FrontendState,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
+        loading: &LoadingScreen,
         maps: &Maps,
         movies: &MoviesPage,
         movie_player: &MoviePlayer<MovieReturn>,
@@ -3295,6 +3302,7 @@ impl ShellCaptureSession {
                 frontend,
                 dialogs,
                 shell_layout,
+                loading,
                 maps,
                 movie_player,
                 movies,
@@ -3331,6 +3339,7 @@ impl ShellCaptureSession {
                 renderer,
                 shell_art,
                 frontend,
+                loading,
                 movie_player,
                 dialogs,
                 match_state,

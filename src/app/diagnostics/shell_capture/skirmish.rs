@@ -2433,6 +2433,7 @@ impl SkirmishCapture {
         shell_art: &ShellArt,
         frontend: &FrontendState,
         dialogs: &crate::ui::shell::controller::DialogController,
+        loading: &LoadingScreen,
         maps: &Maps,
         match_state: &MatchState,
         rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -2640,7 +2641,7 @@ impl SkirmishCapture {
             };
             return Ok(self.phase == Phase::Starting
                 && frontend.screen == GameScreen::Loading
-                && crate::app::loading::pump::next_native_loading_frame(frontend) == Some(next));
+                && crate::app::loading::pump::next_native_loading_frame(loading) == Some(next));
         }
         if let Some(target) = self.slide_out_tick {
             return Ok(self.phase == Phase::SlideOut

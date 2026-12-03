@@ -29,6 +29,7 @@ use crate::app::strings::Strings;
 
 use crate::app::types::SIM_TICK_MS;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::assets::asset_manager::AssetManager;
 use crate::map::terrain;
 use crate::sim::production;
 use crate::sim::replay::ReplayLog;
@@ -1056,6 +1057,7 @@ pub(crate) fn pump_audio_service<R>(
     movie_player: &MoviePlayer<R>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    loading_assets: Option<&AssetManager>,
     audio: &mut AppAudioRuntime,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     random: &crate::app::process_random::ProcessRandom,
@@ -1083,10 +1085,8 @@ pub(crate) fn pump_audio_service<R>(
     //Full-screen5BED40 acquires its own shared movie hold synchronously.
     //It does not also call the scenario/menu pause path684140.
     let paused = match_state.presentation_paused(&frontend.screen);
-    let assets = crate::app::loading::pump::audio_service_asset_manager(
-        process_assets,
-        frontend.loading_session.as_ref(),
-    );
+    let assets =
+        crate::app::loading::pump::audio_service_asset_manager(process_assets, loading_assets);
     let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
@@ -1572,6 +1572,7 @@ fn advance_in_game_runtime_mode(
                 &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
+                state.loading.leased_assets(),
                 &mut state.audio,
                 &state.settings,
                 &state.random,
@@ -1837,6 +1838,7 @@ fn advance_in_game_runtime_mode(
         rules_source,
         &state.shell_rules,
         &state.process_assets,
+        state.loading.leased_assets(),
         &state.strings,
         &mut state.audio,
         &state.settings,
@@ -1975,6 +1977,7 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
             &state.movie_player,
             &state.match_state,
             &state.process_assets,
+            state.loading.leased_assets(),
             &mut state.audio,
             &state.settings,
             &state.random,
@@ -1999,6 +2002,7 @@ pub(crate) fn service_beside_tick<R>(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    loading_assets: Option<&AssetManager>,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
@@ -2069,6 +2073,7 @@ pub(crate) fn service_beside_tick<R>(
         rules_source,
         shell_rules,
         process_assets,
+        loading_assets,
         strings,
         audio,
         settings,
@@ -2103,6 +2108,7 @@ fn after_simulation_pass<R>(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    loading_assets: Option<&AssetManager>,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
@@ -2228,6 +2234,7 @@ fn after_simulation_pass<R>(
             movie_player,
             match_state,
             process_assets,
+            loading_assets,
             audio,
             settings,
             random,

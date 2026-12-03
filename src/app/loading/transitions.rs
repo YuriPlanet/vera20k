@@ -617,7 +617,7 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
         }
         crate::app::loading::pump::clear_loading_state(
             &mut state.renderer,
-            &mut state.frontend,
+            &mut state.loading,
             &mut state.process_assets,
         );
         crate::app::App::start_fullscreen_movie(
@@ -684,7 +684,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     crate::app::telemetry_capture::reset_observation(&mut state.diag, &mut state.match_state);
     crate::app::loading::pump::clear_loading_state(
         &mut state.renderer,
-        &mut state.frontend,
+        &mut state.loading,
         &mut state.process_assets,
     );
 
