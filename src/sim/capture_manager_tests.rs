@@ -1863,3 +1863,117 @@ fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
     assert!(building.seldom.mind_control.house_controller().is_none());
     assert_eq!(sim.capture_effective_count(yuri, &rules), Some(0));
 }
+
+/// `tools/ra2_ai_oracle/mind_control.json`: game.exe's capture
+/// (`0x00467FF0`) and release (`0x004681E0`) run natively, replayed in RA2
+/// Mode with YuriCountry's Yuri as `H_ctl`, the Russians as `H_victim` and
+/// the Americans as `H_prev`: no Scenario draw either way (no
+/// DecideUnitFate, though the AICapture tables are set); the previous
+/// victim goes home before the target is judged; a captive leaves its team
+/// (`Enter_Idle_Mode`) and Guard is queued and commenced; the release only
+/// gives the house back.
+#[test]
+fn ra2_capture_and_release_match_game_exe() {
+    let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/ra2_ai_oracle/mind_control.json",
+    ))
+    .unwrap();
+    let house = |name: &serde_json::Value| match name.as_str().unwrap() {
+        "H_ctl" => "YuriCountry",
+        "H_victim" => "Russians",
+        "H_prev" => "Americans",
+        other => panic!("{other}"),
+    };
+    for row in oracle.as_array().unwrap() {
+        let case = row["case"].as_str().unwrap();
+        let mut rules = rules();
+        rules.set_ra2_for_test(true);
+        let mut sim = sim(53);
+        let effects = &mut crate::sim::world::FrameEffects::default();
+        let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+        let (kind, victim_owner) = match case {
+            "capture_fails_immune_but_previous_released" => ("DOG", "Russians"),
+            "capture_fails_same_house" => ("HTNK", "YuriCountry"),
+            _ => ("HTNK", "Russians"),
+        };
+        let victim = spawn(&mut sim, &rules, kind, victim_owner, 12, 10);
+        if case == "capture_team_member" {
+            let russians = sim.interner.intern("Russians");
+            let script = sim.interner.intern("RUSSIAN_SCRIPT");
+            sim.team_script_vm
+                .create_team(russians, script, vec![victim], 0);
+        }
+        if case == "capture_fails_already_controlled" {
+            sim.substrate
+                .entities
+                .get_mut(victim)
+                .unwrap()
+                .seldom
+                .mind_control
+                .controller = Some(yuri);
+        }
+        let prev = (row["previous"] == true).then(|| {
+            let prev = spawn(&mut sim, &rules, "E1", "Americans", 10, 12);
+            assert!(sim.capture_unit(yuri, prev, &rules, None, effects));
+            prev
+        });
+        let before = sim.rng_state();
+        let captured = sim.capture_unit(yuri, victim, &rules, None, effects);
+        assert_eq!(
+            u8::from(captured),
+            row["ret"].as_u64().unwrap() as u8,
+            "{case}"
+        );
+        assert_eq!(row["draws"], 0);
+        assert_eq!(sim.rng_state(), before, "{case}: no draw");
+        if let Some(prev) = prev {
+            assert_eq!(owner(&sim, prev), house(&row["previous_owner"]), "{case}");
+        }
+        assert_eq!(owner(&sim, victim), house(&row["victim_owner"]), "{case}");
+        let held = row["held"].as_bool().unwrap();
+        assert_eq!(
+            victims(&sim, yuri),
+            if held { vec![victim] } else { vec![] },
+            "{case}"
+        );
+        let entity = sim.substrate.entities.get(victim).unwrap();
+        assert_eq!(
+            entity.seldom.mind_control.controller == Some(yuri),
+            row["controlled"].as_bool().unwrap(),
+            "{case}"
+        );
+        assert_eq!(
+            sim.team_script_vm.team_of(victim).is_some(),
+            row["in_team_after"] == true,
+            "{case}"
+        );
+        if !row["queued_mission"].is_null() {
+            // Mission 5 is Guard.
+            assert_eq!(row["queued_mission"], 5);
+            assert_eq!(
+                entity.mission.current().known(),
+                Some(MissionType::Guard),
+                "{case}"
+            );
+        }
+        let mission = entity.mission.current().known();
+
+        let release = &row["release"];
+        let before = sim.rng_state();
+        sim.free_all_captures(yuri, &rules, None, effects);
+        assert_eq!(release["draws"], 0);
+        assert_eq!(sim.rng_state(), before, "{case}: release draws none");
+        assert_eq!(
+            owner(&sim, victim),
+            house(&release["victim_owner"]),
+            "{case}"
+        );
+        let entity = sim.substrate.entities.get(victim).unwrap();
+        assert_eq!(
+            entity.seldom.mind_control.controller.is_some(),
+            release["controlled"].as_bool().unwrap(),
+            "{case}"
+        );
+        assert_eq!(entity.mission.current().known(), mission, "{case}");
+    }
+}
