@@ -2263,13 +2263,10 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let released: Vec<u64> = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .and_then(|controller| controller.capture_manager())
-            .map(|manager| manager.victims().rev().collect())
-            .unwrap_or_default();
+        let Some(manager) = self.substrate.capture_manager(controller_id) else {
+            return false;
+        };
+        let released: Vec<_> = manager.victims().rev().collect();
         for victim in released {
             self.free_unit(controller_id, victim, rules, registry, frame_effects);
         }
