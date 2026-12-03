@@ -239,6 +239,12 @@ tools/vendor-eval/
 # Benchmark receipts and per-case logs (machine-local, hundreds of MB)
 /autoplay-runs/
 
+# Local same-seed retest scaffolding: custom seed manifests and a wall-clock
+# variant of the runner. Kept on disk for reproducibility, not part of the engine.
+/autoplay/benchmarks/r5-failed-seeds.json
+/autoplay/benchmarks/r5-failed-seeds-wall1800.json
+/tools/autoplay_benchmark_wall1800.py
+
 # Patch-installer rollback backups (local only, never committed)
 /.vera-*-original-source.zip
 
