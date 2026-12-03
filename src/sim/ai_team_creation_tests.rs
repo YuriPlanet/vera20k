@@ -387,6 +387,61 @@ fn ra2_base_defense_needs_every_team_type() {
     }
 }
 
+/// AI trigger condition 7 counts the trigger's type that a `Civilian`
+/// house holds: gamemd's (`0x0041EC90`) the first such house's, original
+/// RA2's (`0x0041CF13..0x0041CF3A`) the last's.
+#[test]
+fn ra2_condition_seven_asks_the_last_civilian_house() {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Country0\n1=Country1\n[Country0]\n[Country1]\n\
+         [Sides]\nGDI=Country0\nCivilian=Country1\n",
+    ))
+    .unwrap();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    let mut houses = Houses::default();
+    let cleg = interner.intern("CLEG");
+    let ids: Vec<InternedId> = ["H0", "H1", "CIV0", "CIV1"]
+        .into_iter()
+        .zip([0, 0, 1, 1])
+        .map(|(name, side)| {
+            let id = interner.intern(name);
+            let country = interner.intern(&format!("Country{side}"));
+            houses.register(HouseState::new(id, side, Some(country), false, 0, 10));
+            id
+        })
+        .collect();
+    houses.reorder_for_test(&ids);
+    houses
+        .get_mut(&ids[2])
+        .unwrap()
+        .tracking_mut_for_test()
+        .set_active_for_test(EntityCategory::Infantry, cleg, 1);
+    let mut trigger = ai_trigger(ids[0], cleg, None, NativeF64Bits::from_bits(0));
+    trigger.condition = 7;
+    trigger.object_type = Some(TeamMemberTypeIdentity {
+        category: crate::rules::object_type::ObjectCategory::Infantry,
+        id: cleg,
+    });
+    // "Holds at least one."
+    trigger.comparison_mask[..4].copy_from_slice(&1i32.to_le_bytes());
+    trigger.comparison_mask[4..8].copy_from_slice(&3i32.to_le_bytes());
+    for (ra2, holds) in [(false, true), (true, false)] {
+        rules.set_ra2_for_test(ra2);
+        let asked = condition_holds(
+            &interner,
+            &houses,
+            &PowerStates::default(),
+            &crate::sim::superweapon::SuperWeapons::default(),
+            0,
+            &rules,
+            &trigger,
+            ids[0],
+            Some(ids[1]),
+        );
+        assert_eq!(asked, holds, "ra2 {ra2}");
+    }
+}
+
 #[test]
 fn the_super_weapon_readiness_matches_the_original() {
     for (number, row) in rows("charge").iter().enumerate() {
