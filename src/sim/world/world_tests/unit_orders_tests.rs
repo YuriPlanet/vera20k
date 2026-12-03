@@ -10,6 +10,8 @@ use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::world_commands::try_select_object;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 
 /// One ordinary type plus one carrying `Selectable=no` — the flag stock puts on
 /// the scripted aircraft (`PDPLANE`, `SPYP`, `BPLN`), walls, and civilian props.
@@ -82,9 +84,24 @@ fn test_select_command_rejects_limbo_object() {
     let rules = selection_gate_test_rules();
     // Never revealed onto the map — the state a paradrop passenger sits in while
     // it rides inside the plane.
-    let cargo = sim
-        .spawn_object_limbo_at_height("MTNK", "Americans", 20, 22, 0, 0, &rules)
-        .expect("spawn limbo MTNK");
+    let cargo = spawn_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        "MTNK",
+        "Americans",
+        20,
+        22,
+        0,
+        0,
+        &rules,
+    )
+    .expect("spawn limbo MTNK");
 
     let select = cmd_envelope(
         &sim,

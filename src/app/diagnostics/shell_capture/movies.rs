@@ -2887,7 +2887,6 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             InGameMenuState::Closed,
         );
     }

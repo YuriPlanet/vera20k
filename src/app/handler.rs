@@ -1573,7 +1573,6 @@ impl App {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
             );
         }
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
@@ -1984,7 +1983,6 @@ impl App {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                     );
                 }
                 return;
@@ -2025,7 +2023,6 @@ impl App {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         crate::ui::shell::abort::AbortButton::Resume,
                     );
                 }
@@ -2079,7 +2076,6 @@ impl App {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
             );
         }
         let unmodified = event.key_without_modifiers();

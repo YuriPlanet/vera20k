@@ -8,6 +8,8 @@ use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::sim::components::BuildingUp;
 use crate::sim::world::PlacementEvidence;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 use serde_json::Value;
 
 fn corpus() -> &'static Value {
@@ -35,9 +37,24 @@ fn constructed(control: [i32; 3], origin: i32) -> (Simulation, RuleSet, u64) {
         test_flat_ground_grid(16),
     );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    let id = sim
-        .spawn_object_limbo_at_height("B", "Americans", 5, 5, 0, 0, &rules)
-        .unwrap();
+    let id = spawn_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        "B",
+        "Americans",
+        5,
+        5,
+        0,
+        0,
+        &rules,
+    )
+    .unwrap();
     assert!(
         sim.reveal_constructed_object_at_height(
             id,

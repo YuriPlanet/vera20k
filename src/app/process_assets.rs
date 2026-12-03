@@ -447,6 +447,7 @@ impl ProcessAssets {
 
     /// VERA: the original game's files that change a theater INI or tiles,
     /// e.g. `clear01.sno` or `expandmd06.mix`; found at startup.
+    #[cfg(test)]
     pub(crate) fn terrain_files(&self) -> &[String] {
         &self.terrain_files
     }

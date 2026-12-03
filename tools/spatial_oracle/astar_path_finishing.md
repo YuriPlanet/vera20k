@@ -159,9 +159,9 @@ A regression boards a real passenger, verifies Limbo removes its contribution,
 then dispatches the ordinary vehicle Unload handler at an unchanged frame.
 Before correction, admitted departure retained coefficient1.0, cached contribution0
 and nine zero House slots instead of the original reader/kernel witnesses for
-coefficient0.5, contribution7 and `[1,3,1,3,7,3,1,3,1]`. The existing
-`reveal_unloaded_passenger` caller now supplies its rules to the shared Reveal
-owner; vehicle and landed-aircraft ejection inherit the correction. The redundant
+coefficient0.5, contribution7 and `[1,3,1,3,7,3,1,3,1]`. Each unload path's
+Reveal after `release_unloading_passenger` supplies its rules to the shared
+Reveal owner; vehicle and landed-aircraft ejection inherit the correction. The redundant
 barrel write is removed because the same admitted lifecycle already owns it.
 This proves the Rust producer defect against saved native leaf witnesses;
 it does not compare a complete native transport mission or placement admission.

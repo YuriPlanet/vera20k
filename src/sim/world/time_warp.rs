@@ -25,6 +25,7 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::shroud_refresh::next_allocated_map_cell;
 use crate::sim::world::shroud_refresh::reset_allocated_map_cell_cursor;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 
 impl Simulation {
     /// Execute1186E2C20 -> Map588AC0. Clear footprint identities in the
@@ -232,7 +233,15 @@ impl Simulation {
             // For Buildings, Type+8C=45E880 constructs43B740.
             // Allocation/cast failure is unsafe natively at50D40F. Rust reports
             // unavailable construction rather than inventing a successful no-op.
-            let Some(created) = self.construct_object_limbo_at_height(
+            let Some(created) = construct_object_limbo_at_height(
+                &mut self.substrate,
+                &mut self.interner,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.houses,
+                &mut self.planning,
                 type_id,
                 owner,
                 0,
@@ -328,18 +337,25 @@ mod tests {
             (11, "British"),
             (12, "Confederation"),
         ] {
-            let id = sim
-                .construct_object_limbo_at_height(
-                    "NANRCT",
-                    name,
-                    0,
-                    0,
-                    0,
-                    0,
-                    &rules,
-                    &mut FrameEffects::default(),
-                )
-                .unwrap();
+            let id = crate::sim::world::world_spawn::construct_object_limbo_at_height(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.houses,
+                &mut sim.planning,
+                "NANRCT",
+                name,
+                0,
+                0,
+                0,
+                0,
+                &rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
             sim.substrate
                 .entities
                 .get_mut(id)

@@ -237,10 +237,9 @@ fn ares_tech_type_exists(
     };
     if object.insignificant || object.dont_score {
         let found = entities
-            .values()
+            .values_of_category(category)
             .filter(|entity| {
-                entity.category() == category
-                    && entity.type_ref() == type_id
+                entity.type_ref() == type_id
                     && house.is_none_or(|house| entity.owner() == house)
             })
             .take(count as usize)

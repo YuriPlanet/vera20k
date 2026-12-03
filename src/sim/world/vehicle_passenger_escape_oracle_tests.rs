@@ -33,6 +33,7 @@ use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 use crate::sim::world::{FrameEffects, Simulation};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -187,18 +188,25 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
         let mut sim = world(&rules);
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-        let transport = sim
-            .construct_object_limbo_at_height(
-                "APC",
-                "Americans",
-                x,
-                y,
-                0,
-                128,
-                &rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
+        let transport = construct_object_limbo_at_height(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.houses,
+            &mut sim.planning,
+            "APC",
+            "Americans",
+            x,
+            y,
+            0,
+            128,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
         sim.substrate
             .entities
             .get_mut(transport)
@@ -211,18 +219,25 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 spec["mega_mission"], -1,
                 "{name}: constructor saved-mission input"
             );
-            let id = sim
-                .construct_object_limbo_at_height(
-                    "MTNK",
-                    "Americans",
-                    x,
-                    y,
-                    0,
-                    0,
-                    &rules,
-                    &mut FrameEffects::default(),
-                )
-                .unwrap();
+            let id = construct_object_limbo_at_height(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.houses,
+                &mut sim.planning,
+                "MTNK",
+                "Americans",
+                x,
+                y,
+                0,
+                0,
+                &rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             assert_eq!(
                 entity.seldom.mega_mission,

@@ -114,7 +114,6 @@ impl Action {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     InGameMenuState::Closed,
                 )
             }
@@ -139,7 +138,6 @@ impl Action {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     InGameMenuState::AbortConfirm,
                 )
             }
@@ -165,7 +163,6 @@ impl Action {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     ModalOutcome::LeaveMatch { destruct: false },
                 )
             }

@@ -1429,9 +1429,31 @@ fn unit_receive(
         RadioMessage::PrepareToDock => {
             unit_prepare_to_dock(sim, unit, sender, payload, rules, effects)
         }
-        // 0x00737A98: a harvester mid-unload leaves it, then the Foot arm.
+        // 0x00737A98..0x00737AF6: a harvester mid-unload leaves it (its latch drop
+        // `run_away_unlatch`, the Scatter, then `run_away_queue_harvest`), then the Foot arm.
         RadioMessage::RunAway => {
-            unit_run_away(sim, unit, rules, effects);
+            if run_away_unlatch(&mut sim.substrate, &sim.interner, unit, rules) {
+                if let Err(cause) = sim.scatter(
+                    unit,
+                    None,
+                    ScatterFlags::new(true, false),
+                    rules,
+                    Some(rules.overlay_registry()),
+                    effects,
+                ) {
+                    log::debug!("RUN_AWAY unit {unit} did not scatter: {cause}");
+                }
+                run_away_queue_harvest(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.session,
+                    unit,
+                    rules,
+                );
+            }
             foot_receive(sim, unit, sender, msg, payload, rules, effects)
         }
         RadioMessage::CanDock => match sender {
@@ -2054,39 +2076,51 @@ fn unit_prepare_to_dock(
     RadioResponse::Roger
 }
 
-/// RUN_AWAY, `UnitClass::Receive_Radio` case 0x17 (`0x00737A98..0x00737AF6`):
-/// a `Harvester=`/`Weeder=` unit with its unload latch up drops it, scatters
-/// (forced, not no-kidding — the Unit Scatter refuses while Unload is still
-/// current), queues Harvest and commences it when ready.
-fn unit_run_away(sim: &mut Simulation, unit: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
-    let latched_harvester = sim.substrate.entities.get(unit).is_some_and(|entity| {
+/// RUN_AWAY's latch drop, `UnitClass::Receive_Radio` case 0x17
+/// (`0x00737A98..0x00737AF6`): a `Harvester=`/`Weeder=` unit with its unload
+/// latch up drops it. Answers whether it did; [`unit_receive`] then makes the
+/// unit's Scatter (forced, not no-kidding — the Unit Scatter refuses while
+/// Unload is still current) and runs [`run_away_queue_harvest`].
+#[must_use = "a dropped latch owes the unit's Scatter, then run_away_queue_harvest"]
+fn run_away_unlatch(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    unit: u64,
+    rules: &RuleSet,
+) -> bool {
+    let latched_harvester = substrate.entities.get(unit).is_some_and(|entity| {
         entity.miner().is_some_and(|miner| miner.unload_active())
-            && sim
+            && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.harvester || object.weeder)
     });
-    if !latched_harvester {
-        return;
+    if latched_harvester {
+        crate::sim::miner::clear_unload_latch(substrate, unit);
     }
-    crate::sim::miner::clear_unload_latch(&mut sim.substrate, unit);
-    if let Err(cause) = sim.scatter(
-        unit,
-        None,
-        ScatterFlags::new(true, false),
-        rules,
-        Some(rules.overlay_registry()),
-        effects,
-    ) {
-        log::debug!("RUN_AWAY unit {unit} did not scatter: {cause}");
-    }
-    let now = sim.session.binary_frame();
+    latched_harvester
+}
+
+/// RUN_AWAY's end, `UnitClass::Receive_Radio` case 0x17
+/// (`0x00737A98..0x00737AF6`), after the Scatter [`unit_receive`] makes for
+/// [`run_away_unlatch`]: the unit queues Harvest and commences it when ready.
+fn run_away_queue_harvest(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    session: &ScenarioSession,
+    unit: u64,
+    rules: &RuleSet,
+) {
+    let now = session.binary_frame();
     let _ = mission_queue_exact(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        occupancy,
+        &mut *entities,
+        interner,
+        houses,
+        resolved_terrain,
+        session.binary_frame(),
         unit,
         MissionId::from_known(MissionType::Harvest),
         0,
@@ -2094,12 +2128,12 @@ fn unit_run_away(sim: &mut Simulation, unit: u64, rules: &RuleSet, effects: &mut
         &LiveReadyInputProvider { rules },
     );
     mission_host_promote(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
+        occupancy,
+        entities,
+        interner,
+        houses,
+        resolved_terrain,
+        session.binary_frame(),
         unit,
         now,
         rules,

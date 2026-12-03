@@ -616,7 +616,6 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             path,
             result,
         );

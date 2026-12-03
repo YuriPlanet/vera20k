@@ -8,6 +8,8 @@ use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 
 struct TerrorScene {
     rules: RuleSet,
@@ -64,9 +66,24 @@ fn retail_scene() -> Option<TerrorScene> {
     let target = sim
         .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
         .unwrap();
-    let held_source = sim
-        .spawn_object_limbo_at_height("TERROR", "Confederation", 9, 10, 0, 0, &rules)
-        .unwrap();
+    let held_source = spawn_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        "TERROR",
+        "Confederation",
+        9,
+        10,
+        0,
+        0,
+        &rules,
+    )
+    .unwrap();
     // Match the original Unlimbo request, rather than asking the grid API
     // for its different cell-center input and randomly selected subcell.
     let source = sim

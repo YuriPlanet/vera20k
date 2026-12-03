@@ -274,7 +274,7 @@ impl Simulation {
         true
     }
 
-    pub(super) fn apply_live_trigger_action(
+    pub(crate) fn apply_live_trigger_action(
         &mut self,
         action: &RuntimeAction,
         context: TriggerActionContext,
