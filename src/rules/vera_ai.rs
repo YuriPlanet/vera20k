@@ -152,12 +152,14 @@ impl<'a> AiRules<'a> {
         )
     }
 
-    /// `[General] AISuperDefenseProbability=`.
+    /// `[General] AISuperDefenseProbability=`. Original RA2's game.exe
+    /// reads no such key, so in RA2 Mode VERA AI keeps the match's.
     pub fn ai_super_defense_probability(&self) -> &'a [i32] {
-        self.list(
-            |v| &v.ai_super_defense_probability,
-            &self.rules.general.ai_super_defense_probability,
-        )
+        let own = &self.rules.general.ai_super_defense_probability;
+        if self.rules.ra2() {
+            return own;
+        }
+        self.list(|v| &v.ai_super_defense_probability, own)
     }
 
     /// `[General] DisabledDisguiseDetectionPercent=`.
@@ -228,5 +230,23 @@ mod tests {
             assert_eq!(list.as_ref().map(Vec::len), Some(3), "{list:?}");
         }
         assert_eq!(rules.repair_delay.as_ref().map(Vec::len), Some(3));
+    }
+
+    /// game.exe reads no `AISuperDefenseProbability=`: in RA2 Mode VERA AI
+    /// keeps the match's list.
+    #[test]
+    fn ra2_vera_ai_keeps_the_matchs_super_defense_probability() {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nAISuperDefenseProbability=1,2,3\n",
+        ))
+        .unwrap();
+        let vera = |rules: &RuleSet| {
+            AiRules::new(rules, AiProfile::Vera)
+                .ai_super_defense_probability()
+                .to_vec()
+        };
+        assert_ne!(vera(&rules), vec![1, 2, 3]);
+        rules.set_ra2_for_test(true);
+        assert_eq!(vera(&rules), vec![1, 2, 3]);
     }
 }
