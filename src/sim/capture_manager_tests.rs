@@ -1977,3 +1977,31 @@ fn ra2_capture_and_release_match_game_exe() {
         assert_eq!(entity.mission.current().known(), mission, "{case}");
     }
 }
+
+#[test]
+fn ra2_capture_requires_a_live_capture_manager() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let mut sim = sim(53);
+    let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let victim = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
+    sim.substrate.remove_capture_manager(controller);
+
+    assert!(!sim.capture_unit(
+        controller,
+        victim,
+        &rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    assert_eq!(owner(&sim, victim), "Russians");
+    assert!(
+        sim.entities()
+            .get(victim)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controller
+            .is_none()
+    );
+}
