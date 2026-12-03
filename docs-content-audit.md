@@ -28,6 +28,7 @@
 - `npbug` 已并入 NPatch：上游 `capabilities.md` 写明 NPatch 同时承载 NPExt 的缺陷修复链，故删除 `de/npbug.md`、`zh-CN/npbug.md`，`de`/`zh-CN` 的能力段按新英文重写，`translation-baseline.json` 去掉两条。
 - `de/npatch.md`、`zh-CN/npatch.md` 按上游新版整篇重译（489 行）：补入「缺陷修复链（NPExt 变更日志）」9 节 62 条，并把旧的构建特性说明换成 `NPatch=yes` / `[VERA] NPatch=` 的按数据开关模型；结构核对为标题 12、条目 62、代码围栏 4，行内代码令牌零缺失。
 - `docs/rfcs/0002-vscr-language.md`（中文原文，261 行）随分支提交：英文版开头声明「以中文源为准」，此前权威原文缺失，如今中文根页 + `.en.md` + 德文版构成完整一套。
+- `zh-CN/android.md` 按上游 711 行新版整篇重译（旧版 139 行）：补入「跨检出的构建缓存」「导入游戏文件」「高清地图预览」「Android 上的 Mods 页面」「从快捷方式启动 mod」「触控笔」「返回键」「触摸聊天」（含发送键、挖孔与圆角两小节）「触摸控制」等整节，并把开篇状态、目录表与构建配方更新到当前英文；结构核对为标题 34、条目 34、代码围栏 8，与英文一致，行内代码令牌零缺失；补 `importing-the-game-files`、`touch-controls`、`lan-play-on-android` 三个显式锚点，供页内与 `Networking.md` 引用。
 - 同步后校验：`bad links 0 / bad anchors 0 / duplicate ids 0`。
 
 ## 修复进展（2026-12-02）
