@@ -31,9 +31,14 @@ pub(crate) fn factory_exit_track_coordinate(
 /// locomotor is neither Drive, Teleport nor Tunnel there (`0x0044DF1C`), and
 /// Unit Assign_Destination's WeaponsFactory arm lets only that destination
 /// through (`0x00742D98..0x00742DFD`).
-pub(crate) fn war_factory_exit_cell(location: DriveCoord) -> (u16, u16) {
+///
+/// Original RA2 adds (5, 1), the Cell past the 5x3 foundation's right edge:
+/// game.exe's Mission_Unload (`0x00449530`) and WeaponsFactory arm
+/// (`0x00706683`) hard-code it.
+pub(crate) fn war_factory_exit_cell(location: DriveCoord, ra2: bool) -> (u16, u16) {
+    let dx = if ra2 { 5 } else { 4 };
     (
-        ((location.x / 256) as i16).wrapping_add(4) as u16,
+        ((location.x / 256) as i16).wrapping_add(dx) as u16,
         ((location.y / 256) as i16).wrapping_add(1) as u16,
     )
 }

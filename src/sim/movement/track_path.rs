@@ -2873,7 +2873,8 @@ pub(crate) fn set_unit_null_destination(
 /// - the setter returns (`0x00742E37`, `0x0074317A`).
 ///
 /// A Unit a Magnetron holds (`+0x2B0`) sends its contact OVER_OUT instead
-/// (vt+0x274(3), `0x00742E3A..0x00742E41`) and the setter goes on.
+/// (vt+0x274(3), `0x00742E3A..0x00742E41`) and the setter goes on; original
+/// RA2 has no Magnetron and no such test.
 ///
 /// An order given while the factory door opens, with the product inside on
 /// Guard, gets the same treatment. Readiness then commences its queued Move
@@ -2914,7 +2915,8 @@ fn unit_factory_exit_arm(
     if actor.mission.current().raw() == 7 {
         return FactoryExitArm::Passes;
     }
-    if actor.lift.source().is_some() {
+    // game.exe's arm (`0x00706601..0x007066E4`) has no Magnetron test.
+    if !rules.ra2() && actor.lift.source().is_some() {
         crate::sim::radio::transmit_object_message_to_contact(
             &mut *substrate,
             interner,
@@ -2931,8 +2933,10 @@ fn unit_factory_exit_arm(
         );
         return FactoryExitArm::Passes;
     }
-    let (rx, ry) =
-        super::war_factory_exit_cell(ground_pose::position_world_coord(&factory.position));
+    let (rx, ry) = super::war_factory_exit_cell(
+        ground_pose::position_world_coord(&factory.position),
+        rules.ra2(),
+    );
     if destination == Some(NavTargetRef::Cell { rx, ry }) {
         return FactoryExitArm::Passes;
     }

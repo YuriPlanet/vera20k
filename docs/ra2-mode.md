@@ -42,6 +42,8 @@ A new profile starts in Yuri's Revenge.
   2's lobbies have no teams: in RA2 Mode they are a VERA extension, and
   computers start on none in every lobby. A remembered skirmish setup may
   put a computer back on a team, and then the teams hold.
+- **War factories.** A Kirov or Nighthawk leaves a war factory for the cell
+  past its right side, as in Red Alert 2.
 
 ## Online
 
