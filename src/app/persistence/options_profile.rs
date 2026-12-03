@@ -425,8 +425,8 @@ pub(crate) struct RetailOptionsProfile {
     /// `[VERA] OriginalAI=`: computer houses play the original game's AI in
     /// place of VERA AI (docs/vera-ai.md). A rule switch
     /// (`rules::personal_rules`): offline scenarios read it as `[General]
-    /// VeraAI=no`; network rooms and launcher matches play VERA AI. Off by
-    /// default, so computers play VERA AI.
+    /// VeraAI=no`; network rooms and a launcher's network matches play VERA
+    /// AI. Off by default, so computers play VERA AI.
     original_ai: bool,
     /// `[VERA] CompactSuperTimers=`: the battlefield's super weapon timer
     /// list shows at most six lines, the player's own first, with an arrow

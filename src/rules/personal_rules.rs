@@ -390,19 +390,19 @@ mod tests {
         assert_eq!(scenario(true, true), (false, true));
     }
 
-    /// A selected mod's computers play Original AI unless its root sets
-    /// `[General] VeraAI=` (`vera_ai::mod_scenario_root`); the
-    /// installation's play VERA AI.
+    /// A rules root the selected mod supplies plays Original AI unless it
+    /// sets `[General] VeraAI=` (`vera_ai::mod_scenario_root`); the
+    /// installation's root plays VERA AI, with or without a mod.
     #[test]
-    fn a_mod_plays_original_ai_unless_its_root_asks_for_vera_ai() {
-        let vera_ai = |mod_root: Option<&[u8]>| {
+    fn a_mods_own_rules_play_original_ai_unless_they_ask_for_vera_ai() {
+        let vera_ai = |mod_file: Option<(&str, &[u8])>| {
             let game = TestDirectory::new("vera-ai-game");
             game.write("rulesmd.ini", b"[General]\nMaximumQueuedObjects=5\n");
             game.write("artmd.ini", b"[TEST]\nImage=TEST\n");
             let folder = TestDirectory::new("vera-ai-mod");
-            let assets = match mod_root {
-                Some(root) => {
-                    folder.write("rulesmd.ini", root);
+            let assets = match mod_file {
+                Some((name, bytes)) => {
+                    folder.write(name, bytes);
                     AssetManager::from_loose_roots_with_mod_for_test(game.path(), folder.path())
                 }
                 None => AssetManager::from_loose_root_for_test(game.path()),
@@ -421,8 +421,11 @@ mod tests {
             rules.general.vera_ai
         };
         assert!(vera_ai(None));
-        assert!(!vera_ai(Some(b"[General]\nMaximumQueuedObjects=5\n")));
-        assert!(vera_ai(Some(b"[General]\nVeraAI=yes\n")));
+        let mod_rules = |root: &'static [u8]| Some(("rulesmd.ini", root));
+        assert!(!vera_ai(mod_rules(b"[General]\nMaximumQueuedObjects=5\n")));
+        assert!(vera_ai(mod_rules(b"[General]\nVeraAI=yes\n")));
+        // An art-only mod plays the installation's rules.
+        assert!(vera_ai(Some(("artmd.ini", b"[TEST]\nImage=TEST\n"))));
     }
 
     #[test]

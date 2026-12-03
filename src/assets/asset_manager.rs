@@ -740,6 +740,23 @@ impl AssetManager {
         self.mod_loose_asset(file).is_some()
     }
 
+    /// VERA: whether the copy of `name` the game reads ([`Self::resolve_ref`])
+    /// is the selected mod's: a loose file in its folder, or a file inside an
+    /// archive read from there.
+    pub fn mod_supplies(&self, name: &str) -> bool {
+        let Some(folder) = self.mod_dir() else {
+            return false;
+        };
+        match self.resolve_file(name) {
+            Some(ResolvedAssetFile::Loose { path, .. }) => path.starts_with(folder),
+            Some(ResolvedAssetFile::Mix(_)) => self
+                .lookup_asset_entry(name)
+                .and_then(|(named, _)| named.archive.container_path())
+                .is_some_and(|path| path.starts_with(folder)),
+            None => false,
+        }
+    }
+
     /// Read a loose file from the selected mod using the asset catalogue's
     /// case-insensitive lookup. Ambiguous spellings, unreadable files and
     /// oversized files are errors.

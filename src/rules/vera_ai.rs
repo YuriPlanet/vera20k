@@ -79,11 +79,12 @@ impl VeraAiRules {
     }
 }
 
-/// The scenario root of a game that overlays a selected mod: its computers
-/// play Original AI (`[General] VeraAI=no`) unless the root sets `VeraAI=`.
-/// VERA AI's values are tuned for the original game, and a mod's AI keys
-/// are its own balance; a mod that wants VERA AI writes `VeraAI=yes`. The
-/// Original AI switch, composed before this, already sets the key.
+/// The scenario root a selected mod supplies: its computers play Original AI
+/// (`[General] VeraAI=no`) unless the root sets `VeraAI=`. VERA AI's values
+/// are tuned for the original game's rules, and a mod's own rules set its own
+/// AI keys; a mod that wants VERA AI writes `VeraAI=yes`. A mod that ships no
+/// rules plays the original game's, and VERA AI with them. The Original AI
+/// switch, composed before this, already sets the key.
 pub(crate) fn mod_scenario_root(root: Cow<'_, IniFile>) -> Cow<'_, IniFile> {
     if root
         .section("General")

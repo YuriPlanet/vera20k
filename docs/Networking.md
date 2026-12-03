@@ -1103,8 +1103,8 @@ are (`MatchSession::network_personal_rules`). A launcher's network game
 `ExpectedRulesDigest` compares, and the start barrier compares again; it plays
 without the Building Production Queue, which its probe leaves out too, so a player's
 Options page cannot keep a launch from starting. The Options page's Original AI is
-no room rule: `HostRules` has none, so every network room and launcher match plays
-[VERA AI](vera-ai.md), and nothing new travels between games, lobby and relay. The
+no room rule: `HostRules` has none, so every network room and launcher network match
+plays [VERA AI](vera-ai.md), and nothing new travels between games, lobby and relay. The
 probe also reports the digest in
 [parts](spawn.md#rules-parts), which only explain a difference; a launch the digest
 refuses names this game's parts in its result. The parts include the effective VERA.INI

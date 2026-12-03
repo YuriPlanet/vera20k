@@ -384,8 +384,8 @@ pub struct GeneralRules {
     pub ai_mass_team_phase: bool,
     /// VERA: `[General] VeraAI=` (default yes). A skirmish or network
     /// match's computer players play VERA AI unless it is off; the Options
-    /// page's Original AI and a selected mod turn it off in the scenario root
-    /// ([docs/vera-ai.md]).
+    /// page's Original AI and a mod's own rules turn it off in the scenario
+    /// root ([docs/vera-ai.md]).
     pub vera_ai: bool,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).

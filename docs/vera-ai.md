@@ -14,16 +14,20 @@ switch away.
 - Every computer seat of a skirmish or network match, at every difficulty.
 - Not human players, campaign missions or a map's own houses: they play the
   original game's AI.
-- Not the computers in a game that overlays a mod. A mod balances its own AI
-  keys, so its computers play the original game's AI unless its `rulesmd.ini`
-  sets `[General] VeraAI=yes`.
+- Not the computers in a game whose mod ships its own rules (`rulesmd.ini`).
+  Those rules set the mod's own AI keys, so its computers play the original
+  game's AI unless they set `[General] VeraAI=yes`. A mod that ships no rules,
+  such as a map pack or new art, plays the original game's rules and VERA AI.
 
 ## Turning it off
 
 - **Options, Game Options, Original AI** (`[VERA] OriginalAI=yes` in VERA.INI):
-  the next offline match's computers play the original game's AI. Online rooms
-  and launcher matches ignore the box, so every player there meets VERA AI and
-  a room has nothing new to agree on.
+  the computers of the next offline match, a launcher's one-human match among
+  them, play the original game's AI. Online rooms and a launcher's network matches
+  ignore the box, so every player there meets VERA AI and a room has nothing
+  new to agree on. The launcher probe's rules digest leaves the box out, as it
+  leaves out the Building Production Queue, so a one-human launch that checks
+  it (`ExpectedRulesDigest`) is refused while either is on, with the reason.
 - **`[General] VeraAI=no`** in a mod's `rulesmd.ini` or a map turns VERA AI off
   for every computer in that game, online too. The Original AI box writes this
   key into the rules each offline scenario starts from.
@@ -72,7 +76,9 @@ and Yuri ones, VERA AI was ahead in 24.
 
 A save keeps the AI each computer plays. A save from before VERA AI loads its
 computers as Original AI, the AI they were playing. A replay keeps the player's
-rules, the Original AI box among them, so it plays back the AI it recorded.
+rules, the Original AI box among them, so it plays back the AI it recorded. A
+skirmish or online replay from before VERA AI that has computers in it is
+refused when it starts, since its computers played Original AI.
 
 VERA AI changes no message between game, lobby and relay. Every player in an
 online room runs the same build (a different build is refused when it joins),
@@ -109,4 +115,5 @@ start position can decide a match on its own.
   disguise detection (`combat/greatest_threat.rs`) and infantry auto-deploy
   (`techno_ai/mission_handlers.rs`).
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
-  box and a mod's default, both composed into the scenario's rules root.
+  box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
+  composed into the scenario's rules root.
