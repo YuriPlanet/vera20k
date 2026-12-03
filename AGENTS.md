@@ -26,6 +26,11 @@ contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
 Before opening a PR, run only focused tests that cover the change.
 Use `--profile fast` for builds by default to keep compile times down.
 
+Preview Cargo cache cleanup before a large build with
+`python -m tools.cargo_run --trim-cache --dry-run`. Keep `CARGO_TARGET_DIR` unset
+or shared and rely on the runner's
+[free-space retention](tools/README.md#cargo-ownership-and-labeled-builds).
+
 ## Critic review
 
 Run one independent, read-only critic after validation and before merging each PR.
