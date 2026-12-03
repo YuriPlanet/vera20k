@@ -77,6 +77,10 @@
 //!   alone (`0x004F5960`), while VERA's shared `RuleSet::cost_of` also takes
 //!   the FactoryPlant factor; retail RA2 rules have no FactoryPlant, so the
 //!   two agree there.
+//! - RA2: the coverage reads each building's type values, while game.exe's
+//!   building getters (`0x00451710`, `0x00451760`, `0x004517B0`) take the
+//!   first upgrade's positive value when the type's is 0; retail RA2 rules
+//!   have no `PowersUpBuilding=` upgrade, so the two agree there.
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::{ObjectCategory, ObjectType};

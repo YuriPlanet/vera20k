@@ -101,13 +101,22 @@ impl RuleSet {
     /// `Verses[3]`, an `AG=` one (`+0x275`) armor from `Verses[4]` and
     /// infantry from `Verses[0]`, each the product stored as a double, capped
     /// at `[AI] MaximumBaseDefenseValue=` (`FCOM`, the cap when below the
-    /// product) and passed through `ftol`.
+    /// product) and passed through `ftol`. The arithmetic runs in the mode
+    /// game.exe's `_ftol @ 0x0077F110` leaves set (53-bit, chop), as the
+    /// `Verses=` percentages were read; a negative product stays negative.
+    /// Without a Primary weapon nothing is written.
     ///
-    /// RESIDUALS: a missing weapon, projectile or warhead faults natively
-    /// (null reads at `0x0045EAE3`/`0x0045EAF9`); VERA derives nothing from
-    /// it. Native writes only the arms it reaches, so a later Rules pass that
-    /// takes a defense's weapon away keeps the earlier values; VERA derives
-    /// every pass from 0.
+    /// VERA reads gamemd's `Anti*Value=` keys for every BuildingType, so RA2
+    /// Mode first sets every BuildingType back to the constructor's 0.
+    ///
+    /// RESIDUALS: a Primary weapon without a projectile or warhead faults
+    /// natively (null reads at `0x0045EAE3`/`0x0045EAF9`); VERA derives
+    /// nothing from it. game.exe derives after each Process pass (rules.ini,
+    /// the mode file, the map) and writes only the arms it reaches, so a
+    /// later file that turns `IsBaseDefense=`, `AA=` or `AG=` off or takes
+    /// the Primary away keeps the earlier pass's values; VERA projects the
+    /// merged files once, so such a type reads 0 there (and the AI stops
+    /// choosing it). No retail RA2 mode file sets these keys.
     fn derive_ra2_base_defense_values(&mut self) {
         use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
         // [0x0079D2E8], the binary64 0.025 the ROF is scaled by.
@@ -2478,6 +2487,93 @@ mod tests {
                 values,
                 "{id}"
             );
+        }
+    }
+
+    /// game.exe's `0x0045EAA0` executed under its own x87 mode (53-bit chop,
+    /// which `_ftol @ 0x0077F110` leaves set): `ftol(50 / (40 * 0.025))` is
+    /// 49, so 60% gives 29 where nearest rounding gives 30; a negative
+    /// damage stays negative; an `IsBaseDefense=no` type keeps 0 and its
+    /// `AntiAirValue=`, a key game.exe never reads.
+    #[test]
+    fn ra2_base_defense_values_match_native_execution() {
+        let types = [
+            ("ODD", 7, 33, "yes", "yes", "0.35,0.1,0.2,0.33,0.67"),
+            ("FAST", 100, 1, "yes", "yes", "1,1,1,1,1"),
+            ("NOAAAG", 13, 7, "no", "no", "1,1,1,1,1"),
+            ("CHOP", 50, 40, "yes", "no", "60%,60%,60%,60%,60%"),
+            ("NEG", -30, 20, "yes", "yes", "1,1,1,1,1"),
+            ("TINY", 3, 60, "yes", "yes", "0.9,0.9,0.9,0.9,0.9"),
+            ("NOTBD", 50, 26, "no", "yes", "100%,80%,70%,50%,25%"),
+        ];
+        // [cap, then each type's native [air, armor, infantry]].
+        let native: [(i32, [[i32; 3]; 7]); 3] = [
+            (
+                60,
+                [
+                    [2, 5, 2],
+                    [60, 60, 60],
+                    [0, 0, 0],
+                    [29, 0, 0],
+                    [-60, -60, -60],
+                    [1, 1, 1],
+                    [0, 0, 0],
+                ],
+            ),
+            (
+                25,
+                [
+                    [2, 5, 2],
+                    [25, 25, 25],
+                    [0, 0, 0],
+                    [25, 0, 0],
+                    [-60, -60, -60],
+                    [1, 1, 1],
+                    [0, 0, 0],
+                ],
+            ),
+            (
+                1000,
+                [
+                    [2, 5, 2],
+                    [1000, 1000, 1000],
+                    [0, 0, 0],
+                    [29, 0, 0],
+                    [-60, -60, -60],
+                    [1, 1, 1],
+                    [0, 0, 0],
+                ],
+            ),
+        ];
+        for (cap, values) in native {
+            let mut text = format!("[AI]\nMaximumBaseDefenseValue={cap}\n[BuildingTypes]\n");
+            for (index, (id, ..)) in types.iter().enumerate() {
+                text += &format!("{index}={id}\n");
+            }
+            for (id, damage, rof, aa, ag, verses) in types {
+                let base_defense = if id == "NOTBD" { "no" } else { "yes" };
+                text += &format!(
+                    "[{id}]\nIsBaseDefense={base_defense}\nAntiAirValue=40\nPrimary={id}W\n\
+                     [{id}W]\nDamage={damage}\nROF={rof}\nProjectile={id}P\nWarhead={id}H\n\
+                     [{id}P]\nAA={aa}\nAG={ag}\n[{id}H]\nVerses={verses},1,1,1,1,1,1\n"
+                );
+            }
+            crate::util::ra2_launch::set_override(true);
+            let rules = RuleSet::from_ini(&IniFile::from_str(&text));
+            crate::util::ra2_launch::clear_override();
+            let rules = rules.expect("the rules read");
+            for ((id, ..), values) in types.iter().zip(values) {
+                let ty = rules.object(id).unwrap_or_else(|| panic!("{id} reads"));
+                assert_eq!(
+                    [
+                        ty.anti_air_value,
+                        ty.anti_armor_value,
+                        ty.anti_infantry_value
+                    ],
+                    values,
+                    "{id} at cap {cap}"
+                );
+            }
         }
     }
 
