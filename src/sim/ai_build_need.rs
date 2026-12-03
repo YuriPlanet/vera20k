@@ -24,6 +24,13 @@
 //! (`production::abandon_house_factories`) and a sold wall's cell (the sweep
 //! after `begin_wall_sale`).
 //!
+//! Original RA2 (game.exe, [`rules.ra2()`](RuleSet::ra2)) asks its own
+//! bodies ([`ra2_can_make_money`], [`ra2_check_build_need`]): they read
+//! `[AI] BuildRefinery=`'s, `BuildWeapons=`'s and `[General]
+//! HarvesterUnit=`'s first two entries by index ([`Ra2Economy`]) and count
+//! them on the map, where gamemd counts resource destinations, gatherers and
+//! war factories.
+//!
 //! Evidence: instruction reading of the three bodies and the callees named
 //! on each function.
 //!
@@ -47,6 +54,10 @@
 //!   house with a war factory and no buildable refinery, and its war factory
 //!   rebuild with the later nodes' dedupe (`0x004FDE51`,
 //!   `0x004FE136..0x004FE2BD`).
+//! - RA2 dereferences a missing second list entry, a missing ownable
+//!   harvester (`0x004E2862`) and an empty `BuildWeapons=`
+//!   (`0x004E2977`); VERA counts no missing entry and finds no price for it.
+//!   Every retail RA2 list has two entries and each country a harvester.
 //! - Manage_Build_Queue's exit for a plan vector of capacity (`+0x570C`)
 //!   below 2 (`0x004FE14D`, `0x004FE2D5`) is not ported, as VERA keeps no
 //!   capacity: nodes join through the vector's Add, which grows it by 10
@@ -122,6 +133,105 @@ impl<'r> EconomyTypes<'r> {
             harvester: first_owner_compatible_harvester(rules, rules.country_owner_mask(country)),
         }
     }
+}
+
+/// Original RA2's economy types: `[AI] BuildRefinery=`'s (`Rules+0x800`),
+/// `BuildWeapons=`'s (`Rules+0x854`) and `[General] HarvesterUnit=`'s
+/// (`Rules+0x9EC`) first two entries, which game.exe reads by index.
+struct Ra2Economy<'r> {
+    refineries: [Option<&'r ObjectType>; 2],
+    war_factories: [Option<&'r ObjectType>; 2],
+    harvesters: [Option<&'r ObjectType>; 2],
+}
+
+impl<'r> Ra2Economy<'r> {
+    fn of(rules: &'r RuleSet) -> Self {
+        let pair = |ids: &[String], category| {
+            [0, 1].map(|index| {
+                ids.get(index)
+                    .and_then(|id| rules.object_in_category(category, id))
+            })
+        };
+        Self {
+            refineries: pair(&rules.build_refinery_types, ObjectCategory::Building),
+            war_factories: pair(&rules.build_weapons_types, ObjectCategory::Building),
+            harvesters: pair(&rules.harvester_unit_types, ObjectCategory::Vehicle),
+        }
+    }
+
+    /// Whether `house` has one of `types` on the map (`CounterClass::
+    /// GetItemCount @ 0x00491D10` of the building counts `+0x5460` or the
+    /// unit counts `+0x5470`, signed above zero).
+    fn any_on_map(
+        interner: &StringInterner,
+        house: &HouseState,
+        category: EntityCategory,
+        types: &[Option<&ObjectType>],
+    ) -> bool {
+        types
+            .iter()
+            .flatten()
+            .filter_map(|object| interner.get(&object.id))
+            .any(|id| house.tracking().active_count(category, id) > 0)
+    }
+
+    fn has_refinery(&self, interner: &StringInterner, house: &HouseState) -> bool {
+        Self::any_on_map(interner, house, EntityCategory::Structure, &self.refineries)
+    }
+}
+
+/// `AI_Can_Make_Money @ 0x004E27E0` of original RA2 (game.exe): whether house
+/// `owner` still earns, or can buy its way back, by its money
+/// (`Available_Money`, IHouse vt+0x18) against the prices (`Cost_Of`) of its
+/// first buildable `BuildRefinery=` type (`0x004EF600`), its first
+/// ownable harvester, and `BuildWeapons=`'s first type:
+/// - with neither of [`Ra2Economy`]'s refineries on the map: more than the
+///   refinery's price (`0x004E29B0`);
+/// - else with one of its harvesters: always;
+/// - else the harvester's price with any `BuildWeapons=` type on the map,
+///   the war factory's and the harvester's (a dword ADD, `0x004E2996`), or
+///   the refinery's.
+fn ra2_can_make_money(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    let economy = Ra2Economy::of(rules);
+    let money = available_money(houses, owner);
+    let price = |object: &ObjectType| cost_of(interner, houses, owner, object, rules);
+    let country = interner.resolve(house.house_type_id());
+    let refinery = first_buildable_from_array(
+        rules,
+        &rules.build_refinery_types,
+        country,
+        house.side_index(),
+        session.game_options().super_weapons,
+    )
+    .map(price);
+    if !economy.has_refinery(interner, house) {
+        return refinery.is_some_and(|refinery| money > refinery);
+    }
+    if Ra2Economy::any_on_map(interner, house, EntityCategory::Unit, &economy.harvesters) {
+        return true;
+    }
+    let harvester =
+        first_owner_compatible_harvester(rules, rules.country_owner_mask(country)).map(price);
+    let war_factory_on_map = rules
+        .build_weapons_types
+        .iter()
+        .filter_map(|id| interner.get(id))
+        .any(|id| house.tracking().active_count(EntityCategory::Structure, id) > 0);
+    let war_factory = economy.war_factories[0].map(price);
+    (war_factory_on_map && harvester.is_some_and(|harvester| money >= harvester))
+        || war_factory
+            .zip(harvester)
+            .is_some_and(|(war_factory, harvester)| money >= war_factory.wrapping_add(harvester))
+        || refinery.is_some_and(|refinery| money >= refinery)
 }
 
 /// `HouseClass::AI_Can_Make_Money @ 0x004F6540`: whether house `owner`
@@ -217,6 +327,11 @@ pub(crate) fn check_build_need(
     let Some(house) = houses.get(&owner) else {
         return false;
     };
+    if rules.ra2() {
+        return ra2_check_build_need(
+            entities, interner, production, session, houses, rules, owner,
+        );
+    }
     if house.is_controlled_by_human(session.rule_policy())
         || can_make_money(interner, session, houses, rules, owner)
     {
@@ -251,6 +366,87 @@ pub(crate) fn check_build_need(
         .is_none_or(|owed| money < owed);
     }
     money < cost_of(interner, houses, owner, building, rules)
+}
+
+/// `AI_Check_Build_Need @ 0x004E8D80` of original RA2 (game.exe): whether
+/// house `owner`, no human's and unable to make money
+/// ([`ra2_can_make_money`]), must rebuild. Its money (`Available_Money`)
+/// decides, against [`Ra2Economy`]'s pairs:
+/// - With one of its refineries on the map: not while one of the house's
+///   buildings of either refinery type is on Construction (the whole
+///   BuildingClass::Array, `0x004E8E15..0x004E8E5F`); while the Unit choice
+///   (`+0x5540`) is neither harvester, when both harvesters' prices exceed
+///   it; otherwise when the Balance (`Factory+0x5C`) still owed by the
+///   house's first factory holding either harvester does, or without one.
+/// - Without one: the same for the refineries, the building choice
+///   (`+0x553C`) and the factory holding either refinery.
+fn ra2_check_build_need(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    if house.is_controlled_by_human(session.rule_policy())
+        || ra2_can_make_money(interner, session, houses, rules, owner)
+    {
+        return false;
+    }
+    let money = available_money(houses, owner);
+    let economy = Ra2Economy::of(rules);
+    let ids = |types: &[Option<&ObjectType>; 2]| {
+        types.map(|object| object.and_then(|object| interner.get(&object.id)))
+    };
+    // Neither price met (`0x004E8E87..0x004E8EC5`, `0x004E8FB9..0x004E8FF7`).
+    let short_of_both = |types: &[Option<&ObjectType>; 2]| {
+        types.iter().all(|object| {
+            object.is_none_or(|object| money < cost_of(interner, houses, owner, object, rules))
+        })
+    };
+    let refineries = ids(&economy.refineries);
+    if economy.has_refinery(interner, house) {
+        let construction = MissionId::from_known(MissionType::Construction);
+        if entities.values().any(|building| {
+            building.category() == EntityCategory::Structure
+                && building.owner() == owner
+                && building.mission.current() == construction
+                && refineries.contains(&Some(building.type_ref()))
+        }) {
+            return false;
+        }
+        let choice = house.ai_unit_choices().get(UnitChoiceKind::Unit);
+        let chosen = economy.harvesters.iter().flatten().any(|harvester| {
+            rules.type_array_index(ObjectCategory::Vehicle, &harvester.id) == Some(choice)
+        });
+        if !chosen {
+            return short_of_both(&economy.harvesters);
+        }
+        let harvesters = ids(&economy.harvesters);
+        return balance_owed(interner, production, rules, owner, |object| {
+            object.category == ObjectCategory::Vehicle
+                && harvesters.contains(&interner.get(&object.id))
+        })
+        .is_none_or(|owed| money < owed);
+    }
+    let choice = house.ai_production().building_choice();
+    let chosen = economy
+        .refineries
+        .iter()
+        .flatten()
+        .any(|refinery| refinery.base_plan_type_index == choice);
+    if !chosen {
+        return short_of_both(&economy.refineries);
+    }
+    balance_owed(interner, production, rules, owner, |object| {
+        object.category == ObjectCategory::Building
+            && refineries.contains(&interner.get(&object.id))
+    })
+    .is_none_or(|owed| money < owed)
 }
 
 /// `0x004FDA56..0x004FDAA7`: among the first buildings of BuildingClass::Array
