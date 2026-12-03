@@ -112,15 +112,17 @@ def _inventory(store: Path, label: str):
             raise ValueError(f'Duplicate/overlapping saved artifact: {path}')
         expected.add(path)
         paths.append(path)
-        # The terrain data the runner copies beside each executable; it is
-        # hashed by identity like the executable but has no manifest record.
-        sidecar = path.parent / 'Terrain'
+    # The runner copies these files beside each executable without a manifest
+    # entry. Include each Terrain directory once, even if executables share it.
+    for sidecar in sorted({path.parent / 'Terrain' for path in paths}):
         for name in TERRAIN_SIDECAR:
-            if (sidecar / name).is_file():
-                extra = _label_path(directory, (sidecar / name).relative_to(directory).as_posix())
-                verified[extra] = _identity(extra)
-                expected.add(extra)
-                paths.append(extra)
+            candidate = sidecar / name
+            if candidate in expected or not candidate.is_file():
+                continue
+            extra = _label_path(directory, candidate.relative_to(directory).as_posix())
+            verified[extra] = _identity(extra)
+            expected.add(extra)
+            paths.append(extra)
     allowed_dirs = {directory}
     for path in expected:
         allowed_dirs.update(parent for parent in path.parents if parent.is_relative_to(directory))

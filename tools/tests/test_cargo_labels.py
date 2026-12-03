@@ -94,6 +94,25 @@ class LabelRetirementTests(unittest.TestCase):
         self.assertEqual(result['state'], 'blocked', result)
         self.assertTrue(binary.exists())
 
+    def test_artifacts_sharing_a_folder_retire_the_terrain_sidecar_once(self):
+        binary, manifest = self.label('shared-terrain')
+        other = binary.with_name('other-game')
+        other.write_bytes(b'other executable')
+        record = json.loads(manifest.read_text())
+        record['artifacts'].append({
+            'file': other.relative_to(manifest.parent).as_posix(),
+            'source': str(self.root / 'target/release' / other.name),
+            'sha256': hashlib.sha256(other.read_bytes()).hexdigest(),
+        })
+        manifest.write_text(json.dumps(record))
+        loose = binary.parent / 'Terrain'
+        loose.mkdir()
+        (loose / cargo_run.TERRAIN_SIDECAR[0]).write_bytes(b'terrain')
+
+        result = self.retire(['shared-terrain'])
+        self.assertEqual(result['state'], 'retired', result)
+        self.assertFalse(manifest.parent.exists())
+
     def test_dry_run_does_not_write_receipt_or_change_labels(self):
         binary, manifest = self.label('old')
         original = {path: path.read_bytes() for path in (binary, manifest)}
