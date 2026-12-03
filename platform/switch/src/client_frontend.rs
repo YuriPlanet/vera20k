@@ -153,7 +153,7 @@ fn import_legacy_saves() -> Result<()> {
         return Ok(());
     }
     let mut imported = false;
-    let entries = match std::fs::read_dir(legacy) {
+    let entries = match std::fs::read_dir(&legacy) {
         Ok(entries) => entries,
         Err(error) => {
             log::warn!("legacy save import: cannot read {legacy:?}: {error}");
