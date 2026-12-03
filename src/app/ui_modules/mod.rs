@@ -566,21 +566,31 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         return;
     }
     // Read from the mod's own rulesmd.ini each time, so a restored save
-    // keeps the policy too: the simulation does not hold it. A budget there
-    // below the minimum already refused the match when it loaded.
+    // keeps the policy too: the simulation does not hold it. The budgets are
+    // read with the room's `WasmBudget=`, as the match's start read them and
+    // refused a bad one. A restored save is not refused, and its file or room
+    // may have changed since, so an error there is shown and the defaults
+    // apply.
     let (map_ui, policy) = state.process_assets.native_rules().map_or_else(
-        || (MapUi::default(), WasmPolicy::default()),
+        || (MapUi::default(), Ok(WasmPolicy::default())),
         |rules| {
             let mod_rules = rules.selected_rules_root();
             (
                 MapUi::read(mod_rules),
-                WasmPolicy::read(mod_rules, 0).unwrap_or_default(),
+                WasmPolicy::read(mod_rules, rules.personal_rules().wasm_budget()),
             )
         },
     );
     if sources.is_empty() && lines.is_empty() {
         return;
     }
+    let policy = policy.unwrap_or_else(|error| {
+        lines.push((
+            format!("{error}; client modules use the default budgets"),
+            true,
+        ));
+        WasmPolicy::default()
+    });
     let storage_root = storage_root(state);
     let mod_key = state
         .frontend
