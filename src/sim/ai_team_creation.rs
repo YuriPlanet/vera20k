@@ -456,7 +456,8 @@ fn draw_ai_trigger(
 /// - with no enemy, or with `UseMinDefenseRule=` and fewer defense teams
 ///   than `MinimumAIDefensiveTeams=`, only a trigger with a base-defense
 ///   TeamType passes, and only while the defense teams are not full;
-///   otherwise a base-defense trigger fails while they are full;
+///   otherwise a base-defense trigger fails while they are full (original
+///   RA2 needs both TeamTypes base defense, [`trigger_is_base_defense`]);
 /// - a global (`AIMD.INI`) trigger fails in a map with
 ///   `IgnoreGlobalAITriggers=` (`Scenario+0x34B4`);
 /// - a disabled trigger fails;
@@ -542,7 +543,11 @@ fn is_eligible(
     let Some(primary) = primary else {
         return false;
     };
-    let base_defense = primary.is_base_defense || secondary.is_some_and(|tt| tt.is_base_defense);
+    let base_defense = trigger_is_base_defense(
+        primary.is_base_defense,
+        secondary.map(|tt| tt.is_base_defense),
+        rules.ra2(),
+    );
     let (_, defense_teams) = count_teams(teams, owner);
     let defense_admits = defense_gate(
         enemy.is_some(),
@@ -624,6 +629,18 @@ fn is_eligible(
         && team_types
             .clone()
             .all(|tt| !vm.at_max_teams(tt.id, owner, TeamLimitScope::PerHouse))
+}
+
+/// Whether the eligibility test counts a trigger as base defense from its
+/// TeamTypes' `IsBaseDefense=`: either one in gamemd (`0x0041E720`); in
+/// original RA2 the first, and the second when it has one (game.exe
+/// `Is_Eligible @ 0x0041C990..0x0041C9C4`).
+pub(crate) fn trigger_is_base_defense(primary: bool, secondary: Option<bool>, ra2: bool) -> bool {
+    if ra2 {
+        primary && secondary.unwrap_or(true)
+    } else {
+        primary || secondary == Some(true)
+    }
 }
 
 /// The eligibility test's defense gate (`0x0041E740..0x0041E7AD`): with no
