@@ -1295,7 +1295,9 @@ fn native_network_row_defaults(
         color_index: 0,
         color_random: true,
         start_position: crate::skirmish_launch::LaunchStartPosition::Auto,
-        team: if ai && mode.allies_allowed {
+        // RA2 Mode's computers start on no team, as in its skirmish shell
+        // (`inactive_ai_team_default`): game.exe's lobbies have no teams.
+        team: if ai && mode.allies_allowed && !crate::util::ra2_launch::enabled() {
             crate::skirmish_launch::LaunchTeam::Team(3)
         } else if !ai && mode.must_ally {
             crate::skirmish_launch::LaunchTeam::Team(0)

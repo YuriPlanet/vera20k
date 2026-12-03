@@ -636,7 +636,8 @@ impl MultiplayerShellRuntime {
                     },
                     color_random: !self.lobby_colors.is_lobby_priority(persisted.colour),
                     start_position: LaunchStartPosition::Auto,
-                    team: if mode.allies_allowed {
+                    // RA2 Mode: no team, as `native_network_row_defaults` gives.
+                    team: if mode.allies_allowed && !crate::util::ra2_launch::enabled() {
                         LaunchTeam::Team(3)
                     } else {
                         LaunchTeam::None
@@ -2517,6 +2518,63 @@ mod tests {
             .unwrap();
         assert!(observer.local_player().is_observer());
         assert!(observer.opponents.is_empty());
+    }
+
+    /// RA2 Mode's network rooms seat their computers on no team, as its
+    /// skirmish shell does (game.exe's lobbies have no Team lists), where
+    /// Yuri's Revenge's Battle puts them on Team D (`0x005D5DD0`): a
+    /// computer the LAN profile restores and one the host adds.
+    #[test]
+    fn ra2_mode_network_computers_start_on_no_team() {
+        use crate::app::match_runtime::session::{
+            MatchSession, NetworkReturnContext, NetworkRowKind,
+        };
+        use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSource};
+        let catalog = crate::app::scenario_catalog::ScenarioCatalog::from_records(vec![
+            SkirmishScenarioRecord::concrete_from_ini(
+                0,
+                SkirmishScenarioSource::Synthetic,
+                "test.mmx",
+                &IniFile::from_str("[Basic]\nGameMode=standard\n"),
+            ),
+        ]);
+        for (ra2, team) in [(false, LaunchTeam::Team(3)), (true, LaunchTeam::None)] {
+            crate::util::ra2_launch::set_override(ra2);
+            let mut owner = runtime(
+                MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish),
+                1,
+            );
+            owner.lan_snapshot =
+                read_setup_snapshot(b"[LAN]\nSlot01=4,-2,1\n", defaults(), SetupProfile::Lan)
+                    .unwrap();
+            let (launch, _) = owner
+                .new_network_setup(
+                    SetupProfile::Lan,
+                    false,
+                    &catalog,
+                    &[mode()],
+                    SkirmishLaunchOptions::default(),
+                    crate::ui::skirmish_shell::SkirmishTrackbarBounds::default(),
+                    false,
+                    Default::default(),
+                )
+                .unwrap();
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::LanLobby);
+            session
+                .accept_network_setup(launch, true, None, false)
+                .unwrap();
+            session
+                .set_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Easy))
+                .unwrap();
+            let opponents = session.network_setup().unwrap().opponents.clone();
+            crate::util::ra2_launch::clear_override();
+            let rows: Vec<_> = opponents
+                .iter()
+                .map(|ai| (ai.raw_slot_index, ai.team))
+                .collect();
+            assert_eq!(rows, [(1, team), (2, team)], "RA2 Mode {ra2}");
+        }
     }
 
     #[test]
