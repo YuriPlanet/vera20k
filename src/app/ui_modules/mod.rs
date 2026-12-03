@@ -24,7 +24,8 @@
 //! ([`UiModuleSources::read`], beside `rules.wasm`); [`install`] builds the
 //! match's [`UiModules`] once the world and its presentation are in place,
 //! loading the mod's module, then the map's (unless the mod says
-//! `[VeraWasm] MapUI=no`), and runs `client_init`. They live in
+//! `[VeraWasm] MapUI=no`), each with its render-frame budget
+//! (`UIBudget=`, `MapUIBudget=`), and runs `client_init`. They live in
 //! `MatchState::ui_modules`, an `Option` that stays `None` for a match
 //! without client modules or map `[VeraUI]` parts, so such a match pays
 //! nothing. A new scenario or a restored save drops them and their nodes
@@ -85,7 +86,7 @@ pub(crate) use vera20k_wasm_ext::client::Source;
 use crate::app::AppState;
 use crate::app::match_runtime::state::MatchState;
 use crate::rules::ini_parser::IniFile;
-use crate::sim::ext_modules::{ClientOutbox, MapUi};
+use crate::sim::ext_modules::{ClientOutbox, MapUi, WasmPolicy};
 use crate::util::time::Instant;
 use host::FrameHost;
 use local::{LocalEffects, LocalInputs, LocalState};
@@ -565,13 +566,18 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         return;
     }
     // Read from the mod's own rulesmd.ini each time, so a restored save
-    // keeps the policy too: the simulation does not hold it.
-    let map_ui = state
-        .process_assets
-        .native_rules()
-        .map_or(MapUi::default(), |rules| {
-            MapUi::read(rules.selected_rules_root())
-        });
+    // keeps the policy too: the simulation does not hold it. A budget there
+    // below the minimum already refused the match when it loaded.
+    let (map_ui, policy) = state.process_assets.native_rules().map_or_else(
+        || (MapUi::default(), WasmPolicy::default()),
+        |rules| {
+            let mod_rules = rules.selected_rules_root();
+            (
+                MapUi::read(mod_rules),
+                WasmPolicy::read(mod_rules, 0).unwrap_or_default(),
+            )
+        },
+    );
     if sources.is_empty() && lines.is_empty() {
         return;
     }
@@ -586,7 +592,9 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
     let mut ui = UiModules::new(map_ui);
     let mut load =
         |source: Source, bytes: &[u8], limits: Limits, key: &str| match ClientModule::load(
-            bytes, limits,
+            bytes,
+            limits,
+            policy.ui_budget_of(source),
         ) {
             Ok(module) => ui.slots.push(Slot {
                 source,
