@@ -15,6 +15,8 @@ use crate::sim::world::PlacementEvidence;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::world_spawn::spawn_object_limbo_at_height;
 use serde_json::{Value, json};
 
 fn corpus() -> &'static Value {
@@ -30,9 +32,24 @@ fn rng_digest(hex: String) -> String {
 }
 
 fn prior_building(sim: &mut Simulation, rules: &RuleSet, name: &str, x: u16, y: u16) -> u64 {
-    let id = sim
-        .spawn_object_limbo_at_height(name, "Americans", x, y, 0, 0, rules)
-        .unwrap();
+    let id = spawn_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        name,
+        "Americans",
+        x,
+        y,
+        0,
+        0,
+        rules,
+    )
+    .unwrap();
     // The original joined corpus supplies admitted actors with6E4=0 and
     // excludes Unlimbo/discovery. The Unlimbo queues Construction, so its
     // discovery cannot run Grand_Opening; restore the supplied constructor

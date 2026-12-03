@@ -170,6 +170,16 @@ impl DepartureFailure {
                 | Self::ParachuteReveal(RevealOutcome::AlreadyRevealed)
         )
     }
+
+    /// A ground departure's answer from the Reveal its caller made with
+    /// [`release_unloading_passenger`]'s request: `Ok` once the passenger is
+    /// revealed, else [`Self::GroundReveal`] with the outcome.
+    pub(crate) fn from_ground_reveal(outcome: RevealOutcome) -> Result<(), Self> {
+        match outcome {
+            RevealOutcome::Revealed { .. } => Ok(()),
+            other => Err(Self::GroundReveal(other)),
+        }
+    }
 }
 
 /// A refused departure's passenger before the retry's Limbo and AddPassenger,
@@ -324,17 +334,48 @@ pub fn depart_cargo_head_at_for_test(
     )
 }
 
-/// Reveal a cargo passenger at `position` under the caller's Unlimbo
-/// evidence. A caller that raises A8E7AC around the Unlimbo (Mission_Unload
-/// `0x0073DA48..0x0073DB79`, the absorber `0x0044DA40..0x0044DB9D`) skips
-/// Object's class +1AC query (`0x005F4F1B..0x005F4F22`) and passes
-/// `MarkSucceeded`. The landed aircraft raises none and passes the class
-/// admission ([`Simulation::unlimbo_class_entry`]). The passenger's role is
-/// cleared here. The shared admitted Unlimbo owns barrel elevation,
-/// Techno6F6ED2 spatial threat publication and Foot4D72F4's type coefficient
-/// copy before departure queues its Move. Original reader/kernel and
-/// coefficient-copy execution: tools/spatial_oracle/astar_threat_inputs.json
-/// and astar_mtnk_inputs.json.
+/// A cargo passenger's release for its Reveal at `position` under the
+/// caller's Unlimbo evidence: the passenger's role is cleared here, and the
+/// answer is the request the caller then makes that Reveal with
+/// ([`Simulation::try_reveal_entity_with_context`], whose outcome
+/// [`DepartureFailure::from_ground_reveal`] reads). A caller that raises
+/// A8E7AC around the Unlimbo (Mission_Unload `0x0073DA48..0x0073DB79`, the
+/// absorber `0x0044DA40..0x0044DB9D`) skips Object's class +1AC query
+/// (`0x005F4F1B..0x005F4F22`) and passes `MarkSucceeded`. The landed aircraft
+/// raises none and passes the class admission
+/// ([`crate::sim::world::unlimbo_class_entry`]). The shared admitted Unlimbo
+/// owns barrel elevation, Techno6F6ED2 spatial threat publication and
+/// Foot4D72F4's type coefficient copy before departure queues its Move.
+/// Original reader/kernel and coefficient-copy execution:
+/// tools/spatial_oracle/astar_threat_inputs.json and astar_mtnk_inputs.json.
+#[must_use = "try_reveal_entity_with_context the passenger with it, then from_ground_reveal"]
+pub(crate) fn release_unloading_passenger(
+    entities: &mut EntityStore,
+    transport_id: u64,
+    passenger_id: u64,
+    position: RevealPosition,
+    placement: PlacementEvidence,
+) -> RevealRequest {
+    if let Some(passenger) = entities.get_mut(passenger_id) {
+        debug_assert_eq!(
+            passenger.passenger_role().inside_transport_id(),
+            Some(transport_id)
+        );
+        passenger.passenger_role_mut().clear_carrier_relation();
+    }
+    RevealRequest {
+        position,
+        placement,
+        logic_eligible: true,
+    }
+}
+
+/// For tests: [`release_unloading_passenger`], its Reveal and
+/// [`DepartureFailure::from_ground_reveal`], as the production unloads make
+/// them in their departure attempts: `transport_unload`'s
+/// `eject_head_passenger`, `building_mission_unload_absorber` and
+/// `eject_from_aircraft`, and [`Simulation::carryall_unload`].
+#[cfg(any(test, feature = "test-support"))]
 pub fn reveal_unloaded_passenger(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -345,26 +386,19 @@ pub fn reveal_unloaded_passenger(
     unlimbo_facing: Option<u8>,
     effects: &mut FrameEffects<'_>,
 ) -> Result<(), DepartureFailure> {
-    if let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
-        debug_assert_eq!(
-            passenger.passenger_role().inside_transport_id(),
-            Some(transport_id)
-        );
-        passenger.passenger_role_mut().clear_carrier_relation();
-    }
+    let request = release_unloading_passenger(
+        &mut sim.substrate.entities,
+        transport_id,
+        passenger_id,
+        position,
+        placement,
+    );
     let outcome = sim.try_reveal_entity_with_context(
         passenger_id,
-        RevealRequest {
-            position,
-            placement,
-            logic_eligible: true,
-        },
+        request,
         UninitContext::new(rules)
             .with_effects(effects)
             .with_unlimbo_facing(unlimbo_facing),
     );
-    match outcome {
-        RevealOutcome::Revealed { .. } => Ok(()),
-        other => Err(DepartureFailure::GroundReveal(other)),
-    }
+    DepartureFailure::from_ground_reveal(outcome)
 }

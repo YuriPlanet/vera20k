@@ -20,6 +20,7 @@ use crate::sim::world::load_object_lifecycle::LoadOverlayHandle;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::substrate::DeferredDeleteTicket;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 use serde_json::Value;
 
 fn int(value: &Value) -> i32 {
@@ -141,18 +142,25 @@ impl Scene {
     }
 
     fn construct(&mut self, coord: (u16, u16)) -> u64 {
-        self.sim
-            .construct_object_limbo_at_height(
-                "GAWALL",
-                "Americans",
-                coord.0,
-                coord.1,
-                0,
-                0,
-                &self.rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap()
+        construct_object_limbo_at_height(
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.session,
+            &self.sim.object_placement_scope,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.houses,
+            &mut self.sim.planning,
+            "GAWALL",
+            "Americans",
+            coord.0,
+            coord.1,
+            0,
+            0,
+            &self.rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap()
     }
 
     fn reveal(&mut self, id: u64, coord: (u16, u16)) -> Option<u64> {

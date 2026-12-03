@@ -9,6 +9,7 @@ use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::global_variables;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 
 fn campaign_fixture(triggers: &str) -> Option<(Simulation, RuleSet, InternedId)> {
     let (_, assets) = crate::rules::retail_ini_fixture::retail_assets()?;
@@ -388,18 +389,25 @@ fn a_left_grand_opening_skips_a_building_in_limbo() {
     let Some((mut sim, rules, _)) = campaign_fixture("") else {
         return;
     };
-    let id = sim
-        .construct_object_limbo_at_height(
-            "GAPOWR",
-            "Remote",
-            8,
-            8,
-            0,
-            0,
-            &rules,
-            &mut FrameEffects::default(),
-        )
-        .unwrap();
+    let id = construct_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        "GAPOWR",
+        "Remote",
+        8,
+        8,
+        0,
+        0,
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
     let apply_left = |sim: &mut Simulation| {
         sim.substrate
             .discovery_follow_ups
@@ -446,18 +454,25 @@ fn building_destroyed_by_its_unlimbo_discovery_stays_out_of_display_and_logic() 
         return;
     };
     let player = sim.session.current_house().unwrap();
-    let id = sim
-        .construct_object_limbo_at_height(
-            "GAPOWR",
-            "Remote",
-            8,
-            8,
-            0,
-            0,
-            &rules,
-            &mut FrameEffects::default(),
-        )
-        .unwrap();
+    let id = construct_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        "GAPOWR",
+        "Remote",
+        8,
+        8,
+        0,
+        0,
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
     attach_object_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,
