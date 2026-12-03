@@ -836,6 +836,43 @@ fn ra2_enemy_search_passes_allies_with_lobby_teams() {
     }
 }
 
+#[test]
+fn ra2_nearest_enemy_falls_back_to_the_modes_search_when_all_are_allies() {
+    for teams in [false, true] {
+        let (mut sim, names) = houses(true, 3);
+        let [owner, far, near] = names[..] else {
+            panic!("three houses")
+        };
+        for (&id, centre) in names.iter().zip([(10, 10), (40, 40), (10, 12)]) {
+            sim.houses
+                .get_mut(&id)
+                .unwrap()
+                .set_base_center_for_test(Some(centre));
+        }
+        let owner_name = sim.interner.resolve(owner).to_owned();
+        let allies = [far, near].map(|id| sim.interner.resolve(id).to_owned());
+        sim.house_alliances_mut_for_test()
+            .insert(owner_name, BTreeSet::from(allies));
+        if teams {
+            sim.session.set_computer_slot_has_team();
+        }
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            Some(RA2_NEAREST),
+            true,
+        );
+        let house = &sim.houses[&owner];
+        assert_eq!(house.enemy_house(), None);
+        assert_eq!(house.grudge_scores().get(&far), None);
+        assert_eq!(house.grudge_scores().get(&near), (!teams).then_some(&1));
+    }
+}
+
 fn nearest_oracle() -> &'static Value {
     crate::test_fixture::json("tools/ai_nearest_enemy_oracle.json")
 }
