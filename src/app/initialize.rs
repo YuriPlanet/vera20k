@@ -1119,6 +1119,13 @@ impl App {
                 // arrow and hides the OS cursor, matching the original which hides the
                 // OS cursor for the whole process and blits the cursor SHP every frame.
                 let startup_software_cursor = startup_asset_manager.as_ref().and_then(|assets| {
+                    if crate::util::ra2_launch::enabled() {
+                        return crate::render::cursor_atlas::build_ra2_shell_cursor(
+                            &gpu,
+                            &batch_renderer,
+                            assets,
+                        );
+                    }
                     // Before a match, `mouse.png`'s `PictureSize=` comes
                     // from the process's fixed art INI.
                     let sizes = process_assets.native_rules().map_or(
