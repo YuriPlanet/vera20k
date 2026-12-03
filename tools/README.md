@@ -589,12 +589,12 @@ Requires Python 3.12+ (including Windows junction detection). The runner finds
 `test_*.py` recursively under `tools/` and authoritative `.agents/skills/`, including
 folders without `__init__.py`; it excludes generated `.claude` mirrors and the
 machine-local `ghidra-up` skill. It prints every module and its test count, fails
-on import errors or empty test modules, and propagates test failures. Focus a
-module with ordinary `python -m unittest <module> -v` when investigating a failure.
-Agents run it once on the final candidate for Python tool or skill-script
-changes (AGENTS.md). Markdown-only skills need content, link and example checks
-plus relevant tooling such as skill sync; they do not need the full suite. The
-`python-tools` workflow runs the same suite and the skill-mirror check on Linux,
+on import errors or empty test modules, and propagates test failures.
+
+Before opening a PR for a Python tool or skill script, run the relevant test
+modules with `python -m unittest <module> -v`. For Markdown-only skills, check
+content, links, examples and skill sync as applicable. The `python-tools` workflow
+runs the full suite and the skill-mirror check on Linux,
 macOS and Windows when a maintainer dispatches it. No Cargo, game executable, GPU
 or retail install is needed; Unicorn exercises synthetic x86 in the runner failure tests.
 This protects native execution contracts; it does not reproduce retail goldens.
