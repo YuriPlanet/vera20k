@@ -1,5 +1,5 @@
 //! The loading screen's owner: the loading attempt between the loader's
-//! steps, and the progress bar of a loading screen without a native session.
+//! steps, and a progress count nothing reads.
 //!
 //! The loader in `pump.rs` takes the attempt out for each synchronous step
 //! and parks it here again; the network services, the frame and the first
@@ -27,7 +27,8 @@ use crate::rules::campaign_loading::CampaignScenarioNames;
 pub(crate) struct LoadingScreen {
     /// The loading attempt, parked here between the loader's steps.
     attempt: Option<LoadingSession>,
-    /// The progress bar of a loading screen without a native session.
+    /// Advanced when a frame is presented with no attempt parked, and reset
+    /// with the loading presentation. Nothing reads it.
     progress: LoadingProgressState,
 }
 

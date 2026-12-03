@@ -1,5 +1,5 @@
 //! LoadingCallback69AE90's borrowed service while the synchronous loader holds
-//! its LoadingSession outside Frontend. Session, UDP and progress rows retain
+//! its LoadingSession out of `LoadingScreen`. Session, UDP and progress rows retain
 //! their original owners; this view owns no transport, inbox or progress copy.
 
 use super::*;
