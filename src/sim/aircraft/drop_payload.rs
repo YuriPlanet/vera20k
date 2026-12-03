@@ -88,6 +88,7 @@ use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::parachute_descent::attach_parachute_anim;
 use crate::sim::movement::parachute_descent::begin_parachute_descent;
 use crate::sim::movement::{ground_pose, walk_head};
+use crate::sim::occupancy::RawCellOccupationGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::passenger::PassengerRole;
 use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
@@ -407,7 +408,17 @@ pub(crate) fn spawn_parachuted(
         passenger,
         [landing.x, landing.y, landing.z],
     ));
-    let request = paradrop(sim, rules, passenger, landing, spot)?;
+    let request = paradrop(
+        sim.playfield_bounds(),
+        &sim.substrate.raw_cell_occupation,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.map,
+        rules,
+        passenger,
+        landing,
+        spot,
+    )?;
     // ObjectClass::Paradrop's Unlimbo (vt+0xD8) facing south, then
     // SetLocation (vt+0x1B4), which keeps the Z the fall gave it.
     let outcome = sim.try_reveal_entity_with_context(
@@ -520,7 +531,11 @@ pub(crate) fn spawn_parachuted(
 /// `0x005F5F40`), and it walks there until it steps off a bridge cell
 /// (`0x0075C180..0x0075C193`) or boards a transport (`0x0051A407`).
 fn paradrop(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    map: &WorldMap,
     rules: &RuleSet,
     passenger: u64,
     landing: DriveCoord,
@@ -528,21 +543,19 @@ fn paradrop(
 ) -> Result<RevealRequest, DepartureFailure> {
     if !cell_is_in_playfield_leptons(
         (landing.x, landing.y, landing.z),
-        sim.playfield_bounds(),
-        sim.map.resolved_terrain.as_ref(),
+        playfield_bounds,
+        map.resolved_terrain.as_ref(),
     ) {
         return Err(DepartureFailure::Placement);
     }
-    let mut position = sim
-        .substrate
-        .entities
+    let mut position = entities
         .get(passenger)
         .map(|rider| rider.position)
         .ok_or(DepartureFailure::MissingPassenger)?;
     position.put_world_xy([landing.x, landing.y]);
     let (rx, ry) = (position.rx(), position.ry());
     // The landing Cell, from `MapClass::operator[]`.
-    let landing_cell = sim.map.resolved_terrain.as_ref().map(|terrain| {
+    let landing_cell = map.resolved_terrain.as_ref().map(|terrain| {
         (
             terrain,
             NativeCellQuery::canonical(terrain).lookup_world(landing.x, landing.y),
@@ -554,7 +567,7 @@ fn paradrop(
     // over a bridge drops later as if onto a deck. Its locomotor layer is the
     // OnBridge projection.
     if flags & BRIDGE_FLAG_STRUCTURAL != 0
-        && let Some(rider) = sim.substrate.entities.get_mut(passenger)
+        && let Some(rider) = entities.get_mut(passenger)
     {
         rider.on_bridge.store(true);
         if let Some(locomotor) = rider.locomotor.as_mut() {
@@ -566,12 +579,10 @@ fn paradrop(
     }
 
     let (speed_type, movement_zone) = {
-        let rider = sim
-            .substrate
-            .entities
+        let rider = entities
             .get(passenger)
             .ok_or(DepartureFailure::MissingPassenger)?;
-        let object_type = sim.object_type(rider.type_ref(), rules);
+        let object_type = interner.object_type(rider.type_ref(), rules);
         (
             rider
                 .locomotor
@@ -600,10 +611,10 @@ fn paradrop(
                 is_bridge: true,
             },
             &cell_passability_map(
-                &sim.substrate.raw_cell_occupation,
-                sim.map.zone_grid.as_ref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
+                raw_occupation,
+                map.zone_grid.as_ref(),
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
             ),
         )
         .admits()
@@ -615,24 +626,19 @@ fn paradrop(
     // Unlimbo places the passenger at the spot PlaceInfantryInCell chose; the
     // falling Z keeps the plane's. OnBridge, from this cell or an earlier
     // refused one, makes GetHeight measure the fall to the deck's height.
-    let on_bridge = sim
-        .substrate
-        .entities
-        .get_mut(passenger)
-        .is_some_and(|rider| {
-            if rider.category() == EntityCategory::Infantry {
-                rider.seldom.sub_cell.hold(spot);
-            } else {
-                rider.seldom.sub_cell.release();
-            }
-            rider.passenger_role_mut().clear_carrier_relation();
-            rider.on_bridge()
-        });
-    if !begin_parachute_descent(&mut sim.substrate.entities, passenger, landing.z) {
+    let on_bridge = entities.get_mut(passenger).is_some_and(|rider| {
+        if rider.category() == EntityCategory::Infantry {
+            rider.seldom.sub_cell.hold(spot);
+        } else {
+            rider.seldom.sub_cell.release();
+        }
+        rider.passenger_role_mut().clear_carrier_relation();
+        rider.on_bridge()
+    });
+    if !begin_parachute_descent(entities, passenger, landing.z) {
         return Err(DepartureFailure::ParachuteAttach);
     }
-    let level = sim
-        .map
+    let level = map
         .resolved_terrain
         .as_ref()
         .and_then(|terrain| terrain.cell(rx, ry))

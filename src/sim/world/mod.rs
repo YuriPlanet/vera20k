@@ -909,6 +909,7 @@ pub(crate) use world_spawn::building_enter_idle_mode;
 pub(crate) use world_spawn::building_upgrade_host_at;
 #[cfg(test)]
 pub(crate) use world_spawn::can_undeploy_building_runtime;
+pub(crate) use world_spawn::construct_resolved_object_limbo_at_height;
 pub(crate) use world_spawn::construction_yard_redeploy_core_gate;
 pub(crate) use world_spawn::entity_object_type;
 pub(crate) use world_spawn::infantry_unlimbo_position;

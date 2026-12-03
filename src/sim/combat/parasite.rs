@@ -70,6 +70,8 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
@@ -101,9 +103,11 @@ use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::WorldMap;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::LifecycleOutput;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::register_projectile;
 use crate::sim::world::release_object_sight_with_context;
 use crate::sim::world::techno_select;
@@ -501,20 +505,39 @@ impl Simulation {
         let mut context = UninitContext::new(rules).with_effects(effects);
         // vt+0xD8: the class half, then the Reveal, which snaps the body to
         // DirType 0 (`0x006F6DAA`).
-        let placed = self
-            .parasite_unlimbo_request(owner, coords, rules)
-            .is_some_and(|request| {
-                matches!(
-                    self.try_reveal_entity_with_context(
-                        owner,
-                        request,
-                        UninitContext::new(rules)
-                            .with_effects(context.effects())
-                            .with_unlimbo_facing(Some(0)),
-                    ),
-                    RevealOutcome::Revealed { .. }
-                )
-            });
+        let placed = parasite_unlimbo_request(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            owner,
+            coords,
+            rules,
+        )
+        .is_some_and(|request| {
+            matches!(
+                self.try_reveal_entity_with_context(
+                    owner,
+                    request,
+                    UninitContext::new(rules)
+                        .with_effects(context.effects())
+                        .with_unlimbo_facing(Some(0)),
+                ),
+                RevealOutcome::Revealed { .. }
+            )
+        });
         if !placed {
             self.uninit_with_context(owner, context);
             return;
@@ -995,20 +1018,39 @@ impl Simulation {
                 owner,
                 victim,
                 rules,
-            ) && self
-                .parasite_unlimbo_request(owner, coords, rules)
-                .is_some_and(|request| {
-                    matches!(
-                        self.try_reveal_entity_with_context(
-                            owner,
-                            request,
-                            UninitContext::new(rules)
-                                .with_effects(effects)
-                                .with_unlimbo_facing(Some(round_facing16_to_8(released))),
-                        ),
-                        RevealOutcome::Revealed { .. }
-                    )
-                })
+            ) && parasite_unlimbo_request(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.ares_firestorm,
+                owner,
+                coords,
+                rules,
+            )
+            .is_some_and(|request| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        owner,
+                        request,
+                        UninitContext::new(rules)
+                            .with_effects(effects)
+                            .with_unlimbo_facing(Some(round_facing16_to_8(released))),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            })
         });
         if placed {
             parasite_reselect(
@@ -1205,20 +1247,39 @@ impl Simulation {
         // to the direction (`0x006F6DAA`).
         let placed = coords.is_some_and(|coords| {
             let bracket = self.object_placement_scope.open();
-            let result = self
-                .parasite_unlimbo_request(owner, coords, rules)
-                .is_some_and(|request| {
-                    matches!(
-                        self.try_reveal_entity_with_context(
-                            owner,
-                            request,
-                            UninitContext::new(rules)
-                                .with_effects(effects)
-                                .with_unlimbo_facing(Some(round_facing16_to_8(victim_raw))),
-                        ),
-                        RevealOutcome::Revealed { .. }
-                    )
-                });
+            let result = parasite_unlimbo_request(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.ares_firestorm,
+                owner,
+                coords,
+                rules,
+            )
+            .is_some_and(|request| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        owner,
+                        request,
+                        UninitContext::new(rules)
+                            .with_effects(effects)
+                            .with_unlimbo_facing(Some(round_facing16_to_8(victim_raw))),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            });
             self.object_placement_scope.close(bracket);
             result
         });
@@ -1526,72 +1587,84 @@ pub(crate) struct LimboLaunch {
     target_id: Option<u64>,
 }
 
-impl Simulation {
-    /// The class half of Unlimbo(coord, dir) (vt+0xD8) for a released or
-    /// returning owner ([`unlimbo_class_entry`]: InfantryClass::Unlimbo
-    /// `0x0051DFF0`'s PlaceInfantryInCell `0x00481180` for an infantryman,
-    /// then Object's class `Can_Enter_Cell` `0x005F4F1B..0x005F4F49` unless
-    /// the caller raised `0x00A8E7AC`). Answers the owner's Reveal request,
-    /// or `None` when the placement finds no spot. The world callers
-    /// (`parasite_return_to_launch_cell`, `parasite_exit_unit`,
-    /// `parasite_pointer_expired`) then make the Reveal
-    /// (`try_reveal_entity_with_context`) with Unlimbo's direction, which
-    /// snaps the body (`0x006F6DAA`).
-    #[must_use = "try_reveal_entity_with_context the owner with it and Unlimbo's direction"]
-    fn parasite_unlimbo_request(
-        &mut self,
-        owner: u64,
-        coord: DriveCoord,
-        rules: &RuleSet,
-    ) -> Option<RevealRequest> {
-        let rx = (coord.x / 256) as u16;
-        let ry = (coord.y / 256) as u16;
-        // The stored level beside the coordinate: a deck release from
-        // GetReleaseCoords (`0x0062AC60..0x0062ACF6`) uses the selected deck
-        // with the owner's OnBridge; a cell's GetCoords is its ground.
-        let ground_level =
-            terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
-        let coord_level =
-            u8::try_from(coord.z.max(0) / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
-                .unwrap_or(u8::MAX);
-        let requested = RevealPosition::new(
-            rx,
-            ry,
-            ground_level.max(coord_level),
-            Some(coord.z),
-            crate::util::fixed_math::SimFixed::from_num(coord.x.rem_euclid(256)),
-            crate::util::fixed_math::SimFixed::from_num(coord.y.rem_euclid(256)),
-        );
-        let (position, placement) = unlimbo_class_entry(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            owner,
-            requested,
-            PlacementEvidence::EvaluateMark,
-            rules,
-        )?;
-        Some(RevealRequest {
-            position,
-            placement,
-            logic_eligible: true,
-        })
-    }
+/// The class half of Unlimbo(coord, dir) (vt+0xD8) for a released or
+/// returning owner ([`unlimbo_class_entry`]: InfantryClass::Unlimbo
+/// `0x0051DFF0`'s PlaceInfantryInCell `0x00481180` for an infantryman,
+/// then Object's class `Can_Enter_Cell` `0x005F4F1B..0x005F4F49` unless
+/// the caller raised `0x00A8E7AC`). Answers the owner's Reveal request,
+/// or `None` when the placement finds no spot. The world callers
+/// (`parasite_return_to_launch_cell`, `parasite_exit_unit`,
+/// `parasite_pointer_expired`) then make the Reveal
+/// (`try_reveal_entity_with_context`) with Unlimbo's direction, which
+/// snaps the body (`0x006F6DAA`).
+#[must_use = "try_reveal_entity_with_context the owner with it and Unlimbo's direction"]
+fn parasite_unlimbo_request(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    owner: u64,
+    coord: DriveCoord,
+    rules: &RuleSet,
+) -> Option<RevealRequest> {
+    let rx = (coord.x / 256) as u16;
+    let ry = (coord.y / 256) as u16;
+    // The stored level beside the coordinate: a deck release from
+    // GetReleaseCoords (`0x0062AC60..0x0062ACF6`) uses the selected deck
+    // with the owner's OnBridge; a cell's GetCoords is its ground.
+    let ground_level = terrain_cell_level(map.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
+    let coord_level =
+        u8::try_from(coord.z.max(0) / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+            .unwrap_or(u8::MAX);
+    let requested = RevealPosition::new(
+        rx,
+        ry,
+        ground_level.max(coord_level),
+        Some(coord.z),
+        crate::util::fixed_math::SimFixed::from_num(coord.x.rem_euclid(256)),
+        crate::util::fixed_math::SimFixed::from_num(coord.y.rem_euclid(256)),
+    );
+    let (position, placement) = unlimbo_class_entry(
+        playfield_bounds,
+        object_placement_scope.depth(),
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        teams,
+        houses,
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        owner,
+        requested,
+        PlacementEvidence::EvaluateMark,
+        rules,
+    )?;
+    Some(RevealRequest {
+        position,
+        placement,
+        logic_eligible: true,
+    })
 }
 
 /// `TechnoClass::Fire @ 0x006FF749..0x006FF7E9`, the LimboLaunch block

@@ -512,7 +512,7 @@ fn cell_distance(dx: i16, dy: i16) -> i32 {
 /// the master's house at the master's cell, body facing and height (each
 /// the TechnoClass constructor's Scenario draw), left in limbo with the
 /// master as their SlaveOwner. The caller
-/// (`Simulation::commit_constructor_owned_techno_children`) makes each
+/// (`commit_constructor_owned_techno_children`) makes each
 /// construction in order (`construct_resolved_object_limbo_at_height`) and
 /// hands its answer to [`Self::add_slave`], then installs the manager
 /// ([`Self::install`]).
@@ -2071,20 +2071,40 @@ impl Simulation {
             };
             let (sub_x, sub_y) = crate::util::lepton::subcell_lepton_offset(Some(spot));
             // Unlimbo at facing 0 (its test composite is `unlimbo_slave`).
-            let revealed = self
-                .unlimbo_slave_request(slave, drop, (sub_x, sub_y), rules)
-                .is_some_and(|reveal| {
-                    matches!(
-                        self.try_reveal_entity_with_context(
-                            slave,
-                            reveal,
-                            UninitContext::new(rules)
-                                .with_effects(frame_effects)
-                                .with_unlimbo_facing(Some(0)),
-                        ),
-                        RevealOutcome::Revealed { .. }
-                    )
-                });
+            let revealed = unlimbo_slave_request(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                &self.map,
+                &self.ares_firestorm,
+                slave,
+                drop,
+                (sub_x, sub_y),
+                rules,
+            )
+            .is_some_and(|reveal| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        slave,
+                        reveal,
+                        UninitContext::new(rules)
+                            .with_effects(frame_effects)
+                            .with_unlimbo_facing(Some(0)),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            });
             if !revealed {
                 continue;
             }
@@ -2117,63 +2137,78 @@ fn slave_owner_centre(entities: &EntityStore, master: u64) -> Option<(i32, i32)>
     Some((x, y))
 }
 
-impl Simulation {
-    /// `InfantryClass::Unlimbo @ 0x0051DFF0` at `(cell, request)` up to its
-    /// Reveal, through the class Unlimbo ([`unlimbo_class_entry`]): its own
-    /// PlaceInfantryInCell for the requested coordinate (a quadrant request
-    /// takes its spot without a draw), then Object's class `+0x1AC` query
-    /// (`0x005F4F1B`), which can refuse the slave. Neither DeploySlaves nor
-    /// its callers (`0x006AFD60`, `0x006AF5F0`) raise `A8E7AC`. Answers the
-    /// slave's Reveal request, or `None` when the placement finds no spot.
-    /// The world caller (`deploy_slaves`) then makes the Reveal
-    /// (`try_reveal_entity_with_context`) with facing 0, through which the
-    /// Foot and Techno Unlimbo follow.
-    #[must_use = "try_reveal_entity_with_context the slave with it, facing 0"]
-    fn unlimbo_slave_request(
-        &mut self,
-        slave: u64,
-        cell: (u16, u16),
-        request: (
-            crate::util::fixed_math::SimFixed,
-            crate::util::fixed_math::SimFixed,
-        ),
-        rules: &RuleSet,
-    ) -> Option<RevealRequest> {
-        let z = terrain_cell_level(self.map.resolved_terrain.as_ref(), cell.0, cell.1).unwrap_or(0);
-        // DeploySlaves6B04C0's Map4ACA10 caller placement remains in
-        // deploy_slaves; Infantry51DFF0 owns this second placement.
-        let (position, placement) = unlimbo_class_entry(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &self.team_script_vm,
-            &self.houses,
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            slave,
-            RevealPosition::new(cell.0, cell.1, z, None, request.0, request.1),
-            PlacementEvidence::EvaluateMark,
-            rules,
-        )?;
-        Some(RevealRequest {
-            position,
-            placement,
-            logic_eligible: true,
-        })
-    }
+/// `InfantryClass::Unlimbo @ 0x0051DFF0` at `(cell, request)` up to its
+/// Reveal, through the class Unlimbo ([`unlimbo_class_entry`]): its own
+/// PlaceInfantryInCell for the requested coordinate (a quadrant request
+/// takes its spot without a draw), then Object's class `+0x1AC` query
+/// (`0x005F4F1B`), which can refuse the slave. Neither DeploySlaves nor
+/// its callers (`0x006AFD60`, `0x006AF5F0`) raise `A8E7AC`. Answers the
+/// slave's Reveal request, or `None` when the placement finds no spot.
+/// The world caller (`deploy_slaves`) then makes the Reveal
+/// (`try_reveal_entity_with_context`) with facing 0, through which the
+/// Foot and Techno Unlimbo follow.
+#[must_use = "try_reveal_entity_with_context the slave with it, facing 0"]
+fn unlimbo_slave_request(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    map: &WorldMap,
+    ares_firestorm: &FirestormHouses,
+    slave: u64,
+    cell: (u16, u16),
+    request: (
+        crate::util::fixed_math::SimFixed,
+        crate::util::fixed_math::SimFixed,
+    ),
+    rules: &RuleSet,
+) -> Option<RevealRequest> {
+    let z = terrain_cell_level(map.resolved_terrain.as_ref(), cell.0, cell.1).unwrap_or(0);
+    // DeploySlaves6B04C0's Map4ACA10 caller placement remains in
+    // deploy_slaves; Infantry51DFF0 owns this second placement.
+    let (position, placement) = unlimbo_class_entry(
+        playfield_bounds,
+        object_placement_scope.depth(),
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        teams,
+        houses,
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        ares_firestorm,
+        slave,
+        RevealPosition::new(cell.0, cell.1, z, None, request.0, request.1),
+        PlacementEvidence::EvaluateMark,
+        rules,
+    )?;
+    Some(RevealRequest {
+        position,
+        placement,
+        logic_eligible: true,
+    })
+}
 
-    /// The slave's Unlimbo whole, for the tests: [`Self::unlimbo_slave_request`],
+impl Simulation {
+    /// The slave's Unlimbo whole, for the tests: [`unlimbo_slave_request`],
     /// then the Reveal at facing 0, as its production world caller
     /// (`deploy_slaves`) runs them for each node. False leaves the slave in
     /// limbo.
@@ -2189,19 +2224,40 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        self.unlimbo_slave_request(slave, cell, request, rules)
-            .is_some_and(|reveal| {
-                matches!(
-                    self.try_reveal_entity_with_context(
-                        slave,
-                        reveal,
-                        UninitContext::new(rules)
-                            .with_effects(frame_effects)
-                            .with_unlimbo_facing(Some(0)),
-                    ),
-                    RevealOutcome::Revealed { .. }
-                )
-            })
+        unlimbo_slave_request(
+            self.playfield_bounds(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            slave,
+            cell,
+            request,
+            rules,
+        )
+        .is_some_and(|reveal| {
+            matches!(
+                self.try_reveal_entity_with_context(
+                    slave,
+                    reveal,
+                    UninitContext::new(rules)
+                        .with_effects(frame_effects)
+                        .with_unlimbo_facing(Some(0)),
+                ),
+                RevealOutcome::Revealed { .. }
+            )
+        })
     }
 }
 

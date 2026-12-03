@@ -79,10 +79,17 @@ use crate::rules::missile_spawn::MissileFamily;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::combat::TargetKind;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::kamikaze::KamikazeTracker;
 use crate::sim::mission::MissionType;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::PlanningState;
+use crate::sim::world::construct_resolved_object_limbo_at_height;
+use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{
     ObjectSubstrate, PlacementEvidence, RevealRequest, Simulation, UninitContext,
@@ -1339,13 +1346,27 @@ pub(crate) fn spawn_manager_ai(
 /// Its host ([`PoolSpawn`]) reaches the parent's manager, its children and
 /// the constructor transaction each child goes through, nothing else.
 pub(crate) fn commit_spawn_manager_pool(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    houses: &mut Houses,
+    planning: &mut PlanningState,
     owner_id: u64,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) {
     let Some(mut host) = PoolSpawn::new(
-        sim,
+        substrate,
+        interner,
+        session,
+        object_placement_scope,
+        rng,
+        native_unique_ids_slot,
+        houses,
+        planning,
         owner_id,
         UninitContext::new(rules).with_effects(frame_effects),
     ) else {
@@ -1381,11 +1402,13 @@ pub(crate) fn commit_spawn_manager_pool(
 #[must_use = "run the tail: kill_all_spawns_with_context for KillAllSpawns, then \
               clear_all_spawn_targets"]
 pub(crate) fn notify_pointer_expired(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    kamikaze: &KamikazeTracker,
+    binary_frame: u32,
     listener_id: u64,
     expired_id: u64,
 ) -> Option<SpawnExpiryTail> {
-    let mut host = ExpirySpawn::new(sim, listener_id)?;
+    let mut host = ExpirySpawn::new(substrate, kamikaze, binary_frame, listener_id)?;
     let tail = pointer_expired_arms(&mut host, expired_id);
     if tail.is_none() {
         host.sync_cache();
@@ -1925,7 +1948,14 @@ impl SpawnHost for WorldSpawn<'_, '_> {
 /// session the child order reads, and the constructor transaction for each
 /// child.
 struct PoolSpawn<'a, 'c> {
-    sim: &'a mut Simulation,
+    substrate: &'a mut ObjectSubstrate,
+    interner: &'a mut crate::sim::intern::StringInterner,
+    session: &'a crate::sim::scenario_session::ScenarioSession,
+    object_placement_scope: &'a ObjectPlacementScope,
+    rng: &'a mut SimRng,
+    native_unique_ids_slot: &'a mut Option<NativeUniqueIdCursor>,
+    houses: &'a mut Houses,
+    planning: &'a mut PlanningState,
     owner_id: u64,
     context: UninitContext<'c>,
 }
@@ -1933,36 +1963,54 @@ struct PoolSpawn<'a, 'c> {
 impl<'a, 'c> PoolSpawn<'a, 'c> {
     /// A host for a constructed parent that carries a manager
     /// ([`ObjectSubstrate::open_spawn_manager`]).
-    fn new(sim: &'a mut Simulation, owner_id: u64, context: UninitContext<'c>) -> Option<Self> {
-        if !sim.substrate.open_spawn_manager(owner_id) {
+    fn new(
+        substrate: &'a mut ObjectSubstrate,
+        interner: &'a mut crate::sim::intern::StringInterner,
+        session: &'a crate::sim::scenario_session::ScenarioSession,
+        object_placement_scope: &'a ObjectPlacementScope,
+        rng: &'a mut SimRng,
+        native_unique_ids_slot: &'a mut Option<NativeUniqueIdCursor>,
+        houses: &'a mut Houses,
+        planning: &'a mut PlanningState,
+        owner_id: u64,
+        context: UninitContext<'c>,
+    ) -> Option<Self> {
+        if !substrate.open_spawn_manager(owner_id) {
             return None;
         }
         Some(Self {
-            sim,
+            substrate,
+            interner,
+            session,
+            object_placement_scope,
+            rng,
+            native_unique_ids_slot,
+            houses,
+            planning,
             owner_id,
             context,
         })
     }
 
     fn sync_cache(&mut self) {
-        self.sim.substrate.sync_spawn_manager_cache(self.owner_id);
+        self.substrate.sync_spawn_manager_cache(self.owner_id);
     }
 }
 
 impl SpawnPool for PoolSpawn<'_, '_> {
     fn manager(&mut self) -> &mut SpawnManagerState {
-        self.sim.substrate.opened_spawn_manager_mut(self.owner_id)
+        self.substrate.opened_spawn_manager_mut(self.owner_id)
     }
 
     fn manager_ref(&self) -> &SpawnManagerState {
-        self.sim.substrate.opened_spawn_manager(self.owner_id)
+        self.substrate.opened_spawn_manager(self.owner_id)
     }
 }
 
 impl SpawnFill for PoolSpawn<'_, '_> {
     fn pool_is_spawn_missile(&self) -> bool {
         spawn_missile_pool(
-            &self.sim.interner,
+            &*self.interner,
             self.context.rules(),
             self.manager_ref().spawn_type,
         )
@@ -1971,13 +2019,21 @@ impl SpawnFill for PoolSpawn<'_, '_> {
     fn create_child(&mut self) -> Option<u64> {
         let rules = self.context.rules();
         let order = ChildOrder::of(
-            &mut self.sim.substrate,
-            &self.sim.interner,
-            &self.sim.session,
+            &mut *self.substrate,
+            &*self.interner,
+            self.session,
             rules,
             self.owner_id,
         )?;
-        self.sim.construct_resolved_object_limbo_at_height(
+        construct_resolved_object_limbo_at_height(
+            &mut *self.substrate,
+            &mut *self.interner,
+            self.session,
+            self.object_placement_scope,
+            &mut *self.rng,
+            &mut *self.native_unique_ids_slot,
+            &mut *self.houses,
+            &mut *self.planning,
             order.object,
             order.house,
             order.rx,
@@ -1999,13 +2055,13 @@ impl SpawnFill for PoolSpawn<'_, '_> {
     /// a child out of limbo is never owed here.
     fn limbo(&mut self, child: u64) {
         debug_assert!(
-            limbo_is_noop(&self.sim.substrate.entities, child),
+            limbo_is_noop(&self.substrate.entities, child),
             "a constructed spawn stays in limbo until its pool's Limbo"
         );
     }
 
     fn adopt(&mut self, child: u64) {
-        adopt_spawn(&mut self.sim.substrate.entities, child, self.owner_id);
+        adopt_spawn(&mut self.substrate.entities, child, self.owner_id);
     }
 }
 
@@ -2013,38 +2069,50 @@ impl SpawnFill for PoolSpawn<'_, '_> {
 /// ([`notify_pointer_expired`], [`SpawnQuery`]): the listener's manager, its
 /// children's Health, the kamikaze tracker and the frame.
 struct ExpirySpawn<'a> {
-    sim: &'a mut Simulation,
+    substrate: &'a mut ObjectSubstrate,
+    kamikaze: &'a KamikazeTracker,
+    binary_frame: u32,
     owner_id: u64,
 }
 
 impl<'a> ExpirySpawn<'a> {
     /// A host for a listener that carries a manager
     /// ([`ObjectSubstrate::open_spawn_manager`]).
-    fn new(sim: &'a mut Simulation, owner_id: u64) -> Option<Self> {
-        if !sim.substrate.open_spawn_manager(owner_id) {
+    fn new(
+        substrate: &'a mut ObjectSubstrate,
+        kamikaze: &'a KamikazeTracker,
+        binary_frame: u32,
+        owner_id: u64,
+    ) -> Option<Self> {
+        if !substrate.open_spawn_manager(owner_id) {
             return None;
         }
-        Some(Self { sim, owner_id })
+        Some(Self {
+            substrate,
+            kamikaze,
+            binary_frame,
+            owner_id,
+        })
     }
 
     fn sync_cache(&mut self) {
-        self.sim.substrate.sync_spawn_manager_cache(self.owner_id);
+        self.substrate.sync_spawn_manager_cache(self.owner_id);
     }
 }
 
 impl SpawnPool for ExpirySpawn<'_> {
     fn manager(&mut self) -> &mut SpawnManagerState {
-        self.sim.substrate.opened_spawn_manager_mut(self.owner_id)
+        self.substrate.opened_spawn_manager_mut(self.owner_id)
     }
 
     fn manager_ref(&self) -> &SpawnManagerState {
-        self.sim.substrate.opened_spawn_manager(self.owner_id)
+        self.substrate.opened_spawn_manager(self.owner_id)
     }
 }
 
 impl SpawnQuery for ExpirySpawn<'_> {
     fn frame(&self) -> i32 {
-        self.sim.session.binary_frame() as i32
+        self.binary_frame as i32
     }
 
     fn is_owner(&self, id: u64) -> bool {
@@ -2052,11 +2120,11 @@ impl SpawnQuery for ExpirySpawn<'_> {
     }
 
     fn child_health(&self, child: u64) -> i32 {
-        object_health(&self.sim.substrate.entities, child)
+        object_health(&self.substrate.entities, child)
     }
 
     fn child_tracked(&self, child: u64) -> bool {
-        self.sim.kamikaze.contains(child)
+        self.kamikaze.contains(child)
     }
 }
 

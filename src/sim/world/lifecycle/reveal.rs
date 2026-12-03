@@ -1221,7 +1221,7 @@ impl Simulation {
 /// `BuildingClass::Unlimbo 0x00440D25..0x00440D6C`: only a campaign
 /// building the player has discovered (`+0x41B`), or whose Unlimbo cell's
 /// ground is not open to the player (`Cell+0x12C & 0x10`), is lit here
-/// ([`Self::light_building`]). Any other takes DiscoveredBy(PlayerPtr)
+/// ([`light_building`]). Any other takes DiscoveredBy(PlayerPtr)
 /// (`0x00440D61`, [`super::discovery::discover_by_player`]) and is lit
 /// when it opens. That call mostly repeats CellPUT's, which tests the
 /// height-projected cell's mapped bit instead; where CellPUT missed the

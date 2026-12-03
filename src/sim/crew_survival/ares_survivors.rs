@@ -11,6 +11,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::DriveCoord;
+use crate::sim::crew_survival::unlimbo_crew_request;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::scatter_cell_objects;
@@ -150,19 +151,31 @@ impl Simulation {
                 }
             };
             // Unlimbo (its test composite is `unlimbo_crew`).
-            self.unlimbo_crew_request(rules, id, unlimbo, Some(facing))
-                .is_some_and(|(request, unlimbo_facing)| {
-                    matches!(
-                        self.try_reveal_entity_with_context(
-                            id,
-                            request,
-                            UninitContext::new(rules)
-                                .with_effects(effects)
-                                .with_unlimbo_facing(unlimbo_facing),
-                        ),
-                        RevealOutcome::Revealed { .. }
-                    )
-                })
+            unlimbo_crew_request(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.object_placement_scope,
+                &mut self.scenario_rng,
+                &self.map,
+                self.session.binary_frame(),
+                rules,
+                id,
+                unlimbo,
+                Some(facing),
+            )
+            .is_some_and(|(request, unlimbo_facing)| {
+                matches!(
+                    self.try_reveal_entity_with_context(
+                        id,
+                        request,
+                        UninitContext::new(rules)
+                            .with_effects(effects)
+                            .with_unlimbo_facing(unlimbo_facing),
+                    ),
+                    RevealOutcome::Revealed { .. }
+                )
+            })
         };
         if !placed {
             if let Some(link) = prior_carrier

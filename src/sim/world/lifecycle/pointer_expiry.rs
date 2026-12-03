@@ -493,9 +493,13 @@ impl Simulation {
             );
             // Techno707B24 forwards this manager independently of control;
             // its PointerExpired arm's tail runs here.
-            if let Some(tail) =
-                crate::sim::spawn_manager::notify_pointer_expired(self, listener_id, hut_id)
-            {
+            if let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(
+                &mut self.substrate,
+                &self.kamikaze,
+                self.session.binary_frame(),
+                listener_id,
+                hut_id,
+            ) {
                 if tail == SpawnExpiryTail::KillAllSpawns {
                     crate::sim::spawn_manager::kill_all_spawns_with_context(
                         self,
@@ -1765,7 +1769,9 @@ impl Simulation {
                     && control == PointerExpiryControl::DetachAll
                     && expired_id == listener_id)
                     && let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(
-                        self,
+                        &mut self.substrate,
+                        &self.kamikaze,
+                        self.session.binary_frame(),
                         listener_id,
                         expired_id,
                     )
