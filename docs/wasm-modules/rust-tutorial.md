@@ -1,6 +1,6 @@
 # Tutorial: a simulation module (`rules.wasm`)
 
-[English](rust-tutorial.md) | [简体中文](rust-tutorial.zh-CN.md)
+[English](rust-tutorial.md) | [简体中文](../zh-CN/wasm-modules/rust-tutorial.md)
 
 This tutorial takes you from nothing to a Wasm module for VERA20K written in Rust, tried
 in a game. At the end you have a "bounty" mod: whoever kills a GI or a conscript gets 200

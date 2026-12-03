@@ -130,4 +130,4 @@ Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链�
 
 该项目的完整贡献者列表位于[Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md)。 VERA的包含和继承遍历也适应了ra2-mono的`IniFile`；参见[INI directives](ini-directives.md#source-mapping)。
 
-简体中文：[扩展支持与原作者](../zh-CN/credits.md)。
+简体中文：[扩展支持与原作者](credits.md)。

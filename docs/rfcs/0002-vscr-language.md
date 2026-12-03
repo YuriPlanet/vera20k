@@ -1,32 +1,34 @@
 ---
 layout: default
-title: "VSCR — VERA Script 语言设计草案（RFC 0002 草案，尚未提交）"
-lang: zh-CN
+title: "VSCR — VERA Script Language Design Draft (RFC 0002 draft, not yet submitted)"
+lang: en
 ---
 
-# VSCR — VERA Script 语言设计草案（RFC 0002 草案，尚未提交）
+# VSCR — VERA Script Language Design Draft (RFC 0002 draft, not yet submitted)
 
-状态：草案（未提交、未推送，尚不是 RFC）。范围：一门纯文本、零编译、由引擎解释执行的 mod 脚本语言，和 wasm 模块共用同一套 host 语义。
+*Machine first translation; terms, code and paths are kept as-is. The Chinese source is authoritative where wording differs.*
 
-## 1. 定位
+Status: Draft (not submitted, not pushed, not yet an RFC). Scope: A mod script language that is plain text, zero-compiled, interpreted and executed by the engine, and shares the same set of host semantics as the wasm module.
 
-VSCR 是给"改一点规则、对事件做反应"的 mod 用的：作者写一个 `.vscr` 文本文件，放进 mod 或地图，游戏加载时解析、静态检查，事件到了由引擎解释执行。它不追求运行任意算法。
+## 1. Positioning
 
-**做**：事件响应、条件判断、决策钩子（伤害/生产许可等）、调用引擎既有动作（核弹、空投、增援、任务指令）、读写每对象/全局脚本状态。
+VSCR is for mods that "change some rules and react to events": the author writes a `.vscr` text file and puts it into the mod or map. It is parsed and statically checked when the game is loaded. When the event arrives, it is interpreted and executed by the engine. It does not seek to run arbitrary algorithms.
 
-**不做**（v1 明确排除）：动态内存分配、数组与列表、闭包、递归、浮点、文件/网络/时钟访问、规则表热改写、每帧全对象遍历、返回列表的查询。
+**Do**: event response, condition judgment, decision-making hooks (damage/production permission, etc.), calling the engine's existing actions (nuclear bombs, airdrops, reinforcements, mission instructions), reading and writing per-object/global script status.
 
-理由：这些要么破坏确定性/存档，要么在 20k 单位下把帧预算吃光（见 §13 与 RFC 0001 的预算测量）。需要重算法的 mod 走 wasm 模块。
+**Don't do** (explicitly excluded in v1): Dynamic memory allocation, arrays and lists, closures, recursion, floating point, file/network/clock access, rule table hot rewriting, full object traversal per frame, queries that return lists.
 
-## 2. 文件与加载
+Reason: These either break determinism/archiving or eat up the frame budget at 20k units (see §13 vs. RFC 0001 for budget measurements). Mods that need to re-algorithm use the wasm module.
 
-- 扩展名 `.vscr`，UTF-8，LF 或 CRLF 均可；`//` 行注释，`/* */` 块注释。
-- 首行声明：`script "First Shot Nuke" version 1`。`version` 是语言版本，不是 mod 版本；不认识的语言版本直接拒绝加载并说明。
-- 单文件上限 256 KB；一局最多 16 个脚本文件。
-- 作用域分层：mod 的脚本先加载，地图的脚本后加载。同名 handler 跨文件允许，全部按加载顺序执行；同一文件内重名是加载错误。
-- 路径解析限制在 mod 根 / 地图目录内，拒绝 `..` 与绝对路径。
+## 2. File and loading
 
-绑定写在 INI（随 processed rules 分层读取，与 Ares/NPatch 键同一条路径）：
+- The extension is `.vscr`, UTF-8, LF or CRLF; `//` is a line comment and `/* */` is a block comment.
+- First line statement: `script "First Shot Nuke" version 1`. `version` is the language version, not the mod version; unfamiliar language versions will be directly refused to load and explained.
+- The upper limit for a single file is 256 KB; a maximum of 16 script files per game.
+- Scope layering: The mod script is loaded first, and the map script is loaded later. Handlers with the same name are allowed across files and are all executed in the loading order; duplicate names in the same file are a loading error.
+- Path resolution is limited to the mod root/map directory, rejecting `..` and absolute paths.
+
+Bindings are written in INI (read hierarchically with processed rules, same path as Ares/NPatch keys):
 
 ```ini
 [VeraScript]
@@ -35,47 +37,47 @@ Stride=15
 Budget=100000
 ```
 
-地图也可写同名段，`File=` 相对地图目录；`Stride=` 覆盖 `OnFrame` 的步长，`Budget=` 覆盖单回调步数预算。
+The map can also write a segment with the same name, `File=` is relative to the map directory; `Stride=` covers the step size of `OnFrame`, and `Budget=` covers the single callback step budget.
 
-## 3. 类型
+## 3. Type
 
-| 类型 | 表示 | 语义 |
+| Type | Representation | Semantics |
 |---|---|---|
-| `int` | i64 | 二进制补码，溢出按回绕（确定、不 panic） |
-| `Fixed` | `SimFixed`（I16F16，见 `util::fixed_math`） | 仿真定点；乘除用该模块的既有封装与舍入，溢出饱和 |
-| `bool` | 1 位 | `true` / `false` |
-| `Unit` `House` `Cell` `Type` `Weapon` | 带代数（generation）的 i64 句柄 | 可为 `null`；比较只用 `==`/`!=` |
-| `string` | 符号表索引 | 只作名字与提示文本，不参与运算、不拼接 |
+| `int` | i64 | Two's complement, wrap around on overflow (OK, no panic) |
+| `Fixed` | `SimFixed` (I16F16, see `util::fixed_math`) | Simulation fixed point; multiplication and division use the existing packaging and rounding of this module, overflow saturation |
+| `bool` | 1 bit | `true` / `false` |
+| `Unit` `House` `Cell` `Type` `Weapon` | i64 handle with generation | Can be `null`; comparison only uses `==`/`!=` |
+| `string` | Symbol table index | Only name and prompt text, not involved in calculation or splicing |
 
-- 字面量：`int` 十进制或 `0x` 十六进制；`Fixed` 必须带 `f` 后缀且是精确十进制（`1.5f` 经 `SimFixed::lit` 解析），**不接受科学计数法**，避免解析差异。
-- 转换只有显式：`Fixed(i)`、`Int(f)`（向零截断）、`Bool(i)`（非零为真）。
-- 没有数组、结构体、字符串拼接；需要"多个槽"就用具名全局/每对象标志（§9），槽数有上限。
-- 句柄读取规则：`Alive(u)` / `Exists(u)` 永远安全；对 `null` 或已消失对象的其他读取是运行时故障（§12），不允许静默返回 0。
+- Literal value: `int` decimal or `0x` hexadecimal; `Fixed` must be suffixed with `f` and be exact decimal (`1.5f` is parsed by `SimFixed::lit`), **scientific notation is not accepted** to avoid parsing differences.
+- The conversions are only explicit: `Fixed(i)`, `Int(f)` (truncate towards zero), `Bool(i)` (non-zero is true).
+- There are no arrays, structures, or string concatenation; if you need "multiple slots", use the named global/per-object flag (§9), and there is an upper limit on the number of slots.
+- Rules for handle reads: `Alive(u)` / `Exists(u)` are always safe; other reads of `null` or vanished objects are runtime faults (§12), silently returning 0 is not allowed.
 
-## 4. 词法
+## 4. Lexicon
 
 ```
 ident      := [A-Za-z_][A-Za-z0-9_]*
 int_lit    := dec | "0x" hex
 fixed_lit  := dec "." dec "f"
-string_lit := '"' (任何非引号字符，允许 \\" 与 \\\\ 转义) '"'
+string_lit := '"' (any non-quote character; \\" and \\\\ escapes allowed) '"'
 keyword    := script | version | void | decide | if | else | for | in | while
             | return | break | continue | true | false | null | int | Fixed
             | bool | Unit | House | Cell | Type | Weapon
 ```
 
-语言标识符区分大小写；引擎名字（类型 ID、INI 键、段名）按 ASCII 大小写不敏感折叠，与 gamemd 的 INI 处理一致。
+Language identifiers are case-sensitive; engine names (type IDs, INI keys, section names) are folded according to ASCII case-insensitivity, consistent with gamemd's INI handling.
 
-## 5. 表达式
+## 5. Expressions
 
-优先级由低到高：`||`、`&&`、`== != < <= > >=`、`+ -`、`* / %`、一元 `! -`、调用/成员。
+Priority from low to high: `||`, `&&`, `== != < <= > >=`, `+ -`, `* / %`, one yuan `! -`, call/member.
 
-- `&&`、`||` 短路；条件必须是 `bool`。
-- 整数除法/取模向零截断；除数为 0 是运行时故障。
-- 无隐式类型转换：`int + Fixed` 是静态类型错误。
-- 只有内建函数调用，没有用户函数（也就没有递归/调用图问题）。多段逻辑用多个 handler 表达。
+- `&&`, `||` short circuit; condition must be `bool`.
+- Integer division/modulo truncation toward zero; dividing by zero is a runtime fault.
+- No implicit type conversion: `int + Fixed` is a static type error.
+- Only built-in function calls, no user functions (so no recursion/call graph issues). Multiple pieces of logic are expressed using multiple handlers.
 
-## 6. 语句
+## 6. Statement
 
 ```
 stmt := decl | assign | call ";" | if | for | while | return | break | continue | block
@@ -87,74 +89,74 @@ while := "while" "(" expr ")" block
 block := "{" stmt* "}"
 ```
 
-- 变量必须在声明处初始化，块作用域。
-- `for` 的上下界各求值一次，`step` 恒为 1；循环体按步数计费。
-- `while` 没有静态上限，靠预算兜底；死循环 → 该脚本停用（§12），比赛继续。
-- `return` 在 `void` handler 里不带值；在 `decide` handler 里必须带值，且所有路径都要有返回值（静态检查）。
+- Variables must be initialized at the point of declaration, block scope.
+- The upper and lower bounds of `for` are evaluated once each, and `step` is always 1; the loop body is charged based on the number of steps.
+- `while` There is no static upper limit, and the budget is used to cover the bottom; infinite loop → the script is deactivated (§12), and the game continues.
+- `return` does not have a value in the `void` handler; it must have a value in the `decide` handler, and all paths must have return values (static check).
 
-## 7. Handler 与事件表（v1 十个点）
+## 7. Handler and event table (v1 ten points)
 
-每个 handler 的名字固定、签名固定；写了未实现的名字 → 加载错误并列出可用名字（不做静默忽略）。所有 handler 在同一脚本内按声明顺序注册，跨脚本按加载顺序。
+The name and signature of each handler are fixed; writing unimplemented names → loads errors and lists available names (does not silently ignore). All handlers are registered in the same script in declaration order and across scripts in loading order.
 
-| Handler | 参数 | 调用点 | 备注 |
+| Handler | Parameters | Call site | Remarks |
 |---|---|---|---|
-| `OnScenarioStart` | — | 场景载入后、第一帧前 | 初始化全局/标志 |
-| `OnFrame` | — | 模块相位末尾，每 `Stride` 帧 | 默认 15（1 秒）；只做与"本帧相关对象"有关的事 |
-| `OnWeaponFire` | `Unit firer, Unit target, Type weapon` | 开火提交后 | 结果已生效 |
-| `OnDamage` | `Unit victim, int amount, Unit attacker` | 伤害提交后 | 只读通报 |
-| `decide int OnTakeDamage` | `Unit victim, int amount, Unit attacker, Type warhead` | 伤害提交前，同步 | 返回最终扣血，夹在 `0..2*amount` |
-| `OnObjectDied` | `Unit victim, Unit killer` | 死亡提交后 | `killer` 可为 `null` |
-| `OnBuilt` | `Unit building, House owner` | 建筑完成提交后 | |
-| `OnUnitComplete` | `Unit unit, House owner` | 单位出厂提交后 | |
-| `decide bool OnProductionAllowed` | `House house, Type type` | 生产许可判定，同步 | `false` 即拒绝，引擎照常回绝并记账 |
-| `OnSuperWeaponReady` | `House house, Type sw` | 超武就绪提交后 | |
+| `OnScenarioStart` | — | After the scene is loaded and before the first frame | Initialize global/flag |
+| `OnFrame` | — | End of module phase, every `Stride` frame | Default 15 (1 second); only do things related to "objects related to this frame" |
+| `OnWeaponFire` | `Unit firer, Unit target, Type weapon` | After firing and submitting | The result has taken effect |
+| `OnDamage` | `Unit victim, int amount, Unit attacker` | After injury submission | Read-only notification |
+| `decide int OnTakeDamage` | `Unit victim, int amount, Unit attacker, Type warhead` | Synchronize before submitting damage | Return to final blood deduction, sandwiched in `0..2*amount` |
+| `OnObjectDied` | `Unit victim, Unit killer` | After death submission | `killer` can be `null` |
+| `OnBuilt` | `Unit building, House owner` | After the construction is completed and submitted | |
+| `OnUnitComplete` | `Unit unit, House owner` | After the unit is delivered from the factory | |
+| `decide bool OnProductionAllowed` | `House house, Type type` | Production license determination, synchronization | `false` means rejection, the engine will reject it as usual and record the account |
+| `OnSuperWeaponReady` | `House house, Type sw` | After the superweapon is ready and submitted | |
 
-时序规则（与 wasm 模块一致，避免以后两套语义打架）：
+Timing rules (consistent with the wasm module to avoid future conflicts between the two sets of semantics):
 
-- `decide` 类 handler 只在引擎提交点同步调用，不排队、不重入，顺序按对象 creation serial。
-- 普通事件在提交点写入脚本队列，下一帧模块相位开头按入队顺序投递；同一帧内不再回调，避免重入顺序依赖。
-- 模块相位位置：`advance_master_frame` 的 Triggers 步末尾（地图触发器轮询之后、shroud/teams/object turns/factories/houses 之前），与 RFC 0001 §5 相同槽位。
+- `decide` Class handler is only called synchronously at the engine submission point, without queuing or re-entry, and the order is object creation serial.
+- Ordinary events are written into the script queue at the submission point, and are delivered in the order of entry into the queue at the beginning of the module phase of the next frame; there are no callbacks in the same frame to avoid re-entry order dependence.
+- Module phase position: end of Triggers step of `advance_master_frame` (after map trigger polling, before shroud/teams/object turns/factories/houses), same slot as RFC 0001 §5.
 
-后续版本再加 `TargetChanged`、`FireAllowed`、`Retaliate`、`DeployAllowed`、`Promoted`、`Cloaked` 等；每加一个点必须在表里写清调用点与可做的动作。
+Subsequent versions will add `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked`, etc.; each time a point is added, the clearing call point and possible actions must be written in the table.
 
-## 8. Host 函数（v1 清单）
+## 8. Host function (v1 manifest)
 
-命名空间用 `Owner.Verb` 形式，全部为内建函数，不接受用户定义同名。
+The namespace uses the form `Owner.Verb`, all are built-in functions, and user-defined names with the same name are not accepted.
 
-**Unit**：`Alive(u)`, `Health(u)`, `MaxHealth(u)`, `SetHealth(u, n)`, `TypeOf(u)`, `HouseOf(u)`, `CellOf(u)`, `Mission(u)`, `SetMission(u, mission)`, `IsOnMap(u)`, `Veterancy(u)`
+**Unit**: `Alive(u)`, `Health(u)`, `MaxHealth(u)`, `SetHealth(u, n)`, `TypeOf(u)`, `HouseOf(u)`, `CellOf(u)`, `Mission(u)`, `SetMission(u, mission)`, `IsOnMap(u)`, `Veterancy(u)`
 
-**House**：`Owner(h)`, `IsPlayer(h)`, `Credits(h)`, `SetCredits(h, n)`（有上下限钳制）, `CountUnits(h, Type)`, `Defeat(h)`, `IsDefeated(h)`
+**House**: `Owner(h)`, `IsPlayer(h)`, `Credits(h)`, `SetCredits(h, n)` (with upper and lower limit clamps), `CountUnits(h, Type)`, `Defeat(h)`, `IsDefeated(h)`
 
-**Type**：`Type("E1")`（不存在返回 `null`）, `Cost(Type)`, `TechLevel(Type)`, `IsBuilding(Type)`, `IsInfantry(Type)`
+**Type**: `Type("E1")` (returns `null` if it does not exist), `Cost(Type)`, `TechLevel(Type)`, `IsBuilding(Type)`, `IsInfantry(Type)`
 
-**Cell**：`Cell(x, y)`, `X(c)`, `Y(c)`, `Distance(a, b)`（返回 `Fixed`）, `CellOf(u)`
+**Cell**: `Cell(x, y)`, `X(c)`, `Y(c)`, `Distance(a, b)` (return `Fixed`), `CellOf(u)`
 
-**World**：`NearestUnit(c, Type, range)`（同距按 creation serial 取小，唯一结果）, `NearestEnemy(h, c, range)`, `Frame()`（当前帧号，`int`）
+**World**: `NearestUnit(c, Type, range)` (the same distance is based on creation serial, whichever is smaller, the only result), `NearestEnemy(h, c, range)`, `Frame()` (current frame number, `int`)
 
-**Random**：`Random(lo, hi)`（`int`，闭区间）
+**Random**: `Random(lo, hi)` (`int`, closed interval)
 
-**Action**：`Nuke(h, c)`, `Spawn(Type, h, c)`, `Reinforce(h, Type, n)`, `Notify(h, "text")`
+**Action**: `Nuke(h, c)`, `Spawn(Type, h, c)`, `Reinforce(h, Type, n)`, `Notify(h, "text")`
 
-**State**：`Global("name")`, `SetGlobal("name", n)`, `Flag(u, "name")`, `SetFlag(u, "name", n)`, `ClearFlag(u, "name")`
+**State**: `Global("name")`, `SetGlobal("name", n)`, `Flag(u, "name")`, `SetFlag(u, "name", n)`, `ClearFlag(u, "name")`
 
-**Rules**（只读，v1 仅这几项）：`RuleInt("General", "SomeKey")` 未实现前不开放；v1 先不给规则读接口，避免半套语义。
+**Rules** (read-only, v1 only has these items): `RuleInt("General", "SomeKey")` It will not be open until it is implemented; v1 does not provide a rule reading interface to avoid half-set semantics.
 
-约束：
+constraint:
 
-- 任何返回集合的查询都不提供；要给"全部单位"做统计就用 `CountUnits` 这类引擎侧聚合。
-- 未列出的 host 名字在加载期即报错，不做运行时兜底。
-- 每个 host 调用除步数外另计"工作量"（扫描对象按个数计），与 wasm 的计费口径一致，防止用一次调用绕过预算。
+- Any query that returns a collection is not provided; if you want to do statistics for "all units", use engine-side aggregation such as `CountUnits`.
+- Host names that are not listed will report an error during the loading period and will not be covered at runtime.
+- In addition to the number of steps, each host call counts an additional "workload" (scanned objects are calculated according to the number of objects), which is consistent with the billing caliber of wasm to prevent one call from bypassing the budget.
 
-## 9. 状态模型
+## 9. State model
 
-- 脚本全局：`Global`/`SetGlobal`，键为符号名，值为 `int`。每脚本上限 64 个键，值 64 位。
-- 每对象标志：`Flag`/`SetFlag`，键符号名 + `int` 值；只允许挂在 `Unit`/`House` 上，每个脚本每对象上限 16 个键。
-- 定时器/队列：只有引擎侧的待投递队列与 `Stride` 计数，脚本不能自建时钟。
-- 所有状态进入存档、state hash 与联机校验（§10）。
+- Script global: `Global`/`SetGlobal`, the key is the symbol name, and the value is `int`. Limit per script 64 keys, 64 bit values.
+- Per-object flag: `Flag`/`SetFlag`, key symbol name + `int` value; only allowed to be hung on `Unit`/`House`, each script has an upper limit of 16 keys per object.
+- Timer/Queue: Only the queue to be delivered on the engine side counts with `Stride`, and the script cannot build its own clock.
+- All states enter archiving, state hashing and online verification (§10).
 
-## 10. 存档与联机
+## 10. Archive and online
 
-存档新增一段脚本状态：
+A new script status is added to the archive:
 
 ```
 ScriptState {
@@ -162,48 +164,48 @@ ScriptState {
 }
 ```
 
-- 存档只存 `bytes_hash`，不存脚本文本；载入时重新读取 mod/地图里的文件并比对哈希。不一致 → 拒绝载入并指名（"脚本 scripts/x.vscr 已变更：期望 A，实际 B"），不做"部分加载"。
-- 新增 wire 字段，旧布局一律补空脚本状态迁移（开关为"无脚本"），与 NPatch 那次 `npatch_inputs` 的做法一致。
-- 多人大厅：脚本槽的 `(name, version, bytes_hash)` 进 `multiplayer_rules_digest`，并在 `app::rules_parts` 里给出玩家可读的条目名（"脚本不一致：nuke.vscr 版本 2 ≠ 3"）；`src/lib/rulesDiff.ts` 加对应文案。不一致就拒绝开局，不卡住。
+- The archive only saves `bytes_hash`, not the script text; re-read the files in the mod/map and compare the hashes when loading. Inconsistency → Refuse to load and specify ("script scripts/x.vscr changed: expected A, actual B"), do not do "partial loading".
+- A new wire field is added, and the old layout is always filled with blanks and the script state is transferred (the switch is "no script"), which is consistent with the `npatch_inputs` approach of NPatch.
+- Multiplayer lobby: `(name, version, bytes_hash)` of the script slot enters `multiplayer_rules_digest`, and gives a player-readable entry name in `app::rules_parts` ("Script inconsistency: nuke.vscr version 2 ≠ 3"); `src/lib/rulesDiff.ts` adds corresponding copywriting. If there is any inconsistency, refuse to start the game and don’t get stuck.
 
-## 11. 预算与执行
+## 11. Budget and Execution
 
-- 单回调步数预算默认 `100000` 步（可配），每帧总预算 `1000000` 步；两个数都在测量后冻结，写进文档而不是散落在代码里。
-- 计费：语句 1 步、表达式节点 1 步、host 调用按工作量附加（属性读 1、单对象扫描每对象 1、聚合按返回规模）。
-- 超预算处理：本次回调**推迟一次**到下一帧；若下一帧仍超 → 丢弃该回调并记日志，脚本不停用。`decide` 类超预算 → 返回"不改变"的默认值（`OnTakeDamage` 返回原值，`OnProductionAllowed` 返回 `true`），保证引擎继续。
-- 每帧最多投递 `4096` 条记录；队列满则丢弃最旧并由 `Notify` 告知房主（仅单机/主机）。
+- The single callback step budget defaults to `100000` steps (configurable), and the total budget per frame is `1000000` steps; both numbers are frozen after measurement and written into the document instead of scattered in the code.
+- Billing: 1 step for statements, 1 step for expression nodes, host calls appended based on workload (attribute read 1, single object scan 1 per object, aggregation based on return size).
+- Over budget processing: This callback is **postponed once** to the next frame; if the next frame is still over budget → discard the callback and record the log, and the script will not be deactivated. `decide` Class over budget → Return the "unchanged" default value (`OnTakeDamage` returns the original value, `OnProductionAllowed` returns `true`) to ensure that the engine continues.
+- A maximum of `4096` records are delivered per frame; when the queue is full, the oldest is discarded and `Notify` is notified to the host (single machine/host only).
 
-## 12. 错误处理
+## 12. Error handling
 
-- 载入期：文件名、行、列、错误码、可读信息；一次报出全部错误（不因第一个错误停下），最多 32 条。加载失败的脚本不参与本局，游戏内提示"脚本 X 加载失败，已跳过"。
-- 运行期：类型错误不可能出现（静态检查过）；`null` 解引用、除零、越界句柄、超预算 → 该脚本停用，已产生的效果不回滚，游戏内提示一次并写日志。永不 panic、不中断比赛。
-- 所有外部数据（INI 值、地图段、文件）在出口钳制：`Budget` 夹在 `[1000, 1000000]`，`Stride` 夹在 `[1, 450]`，超大/负数一律退回默认并记日志。
+- Loading period: file name, row, column, error code, readable information; all errors are reported at one time (does not stop with the first error), up to 32 errors. Scripts that fail to load will not participate in this game, and the game will prompt "Script X failed to load and has been skipped."
+- Runtime: Type errors cannot occur (statically checked); `null` Dereference, division by zero, out-of-bounds handle, over-budget → The script is deactivated, the effects that have been generated are not rolled back, the game prompts once and writes a log. Never panic, never interrupt the game.
+- All external data (INI values, map segments, files) are clamped at the exit: `Budget` is clamped in `[1000, 1000000]`, `Stride` is clamped in `[1, 450]`, oversized/negative numbers will be returned to the default and logged.
 
-## 13. 确定性
+## 13. Certainty
 
-- 整数回绕、`Fixed` 饱和与 `util::fixed_math` 的舍入规则在本文档冻结；跨平台只依赖这些规则，不使用任何 `f32/f64`。
-- 顺序：脚本加载顺序 → 同文件声明顺序 → 队列 FIFO；跨对象事件按 creation serial；查询按 `(距离, creation serial)` 破平。
-- 随机：`Random` 从 `(scenario seed, script slot, frame, handler, 调用序号)` 派生的独立子流取值，域标签与原生、wasm 流分离；不调用 `Random` 的脚本对原生随机序列零影响。
-- 不读墙钟、不读环境变量、不依赖 `HashMap` 迭代顺序；宿主扫描走索引而非哈希遍历。
+- The rounding rules for integer wrapping, `Fixed` saturation, and `util::fixed_math` are frozen in this document; cross-platform relies only on these rules and does not use any `f32/f64`.
+- Sequence: script loading order → same as file declaration order → queue FIFO; cross-object events are created by creation serial; queries are broken by `(distance, creation serial)`.
+- Random: `Random` takes the value from an independent substream derived from `(scenario seed, script slot, frame, handler, call sequence number)`, and the domain label is separated from the native and wasm streams; scripts that do not call `Random` have zero impact on the native random sequence.
+- Does not read wall clocks, does not read environment variables, does not rely on `HashMap` iteration order; the host scans through indexes instead of hash traversal.
 
-## 14. 与 wasm 的关系
+## 14. Relationship with wasm
 
-- 共用：事件点、host 语义（属性/动作/修饰器/预算口径）、存档位、联机 digest 条目。
-- 不共用：执行方式（解释 vs 沙箱字节码）、作者工具链、性能上限。
-- 产品层面可以只发 vscr；wasm 若以后接入，是给同一张 host 表加第二个执行后端，而不是第二套规则。这样"能不能代替 wasm"就退化成"要不要保留重算法模块"，不会变成两套语义互相漂移。
+- Common: event points, host semantics (properties/actions/decorators/budget calibers), archive bits, online digest entries.
+- Not shared: execution method (interpretation vs sandbox bytecode), author tool chain, performance ceiling.
+- At the product level, only vscr can be sent; if wasm is connected in the future, a second execution backend will be added to the same host table instead of a second set of rules. In this way, "can it replace wasm" will degenerate into "should we retain the heavy algorithm module", and will not become two sets of semantics that drift with each other.
 
-## 15. 工具
+## 15. Tools
 
-- `vscrc`（`src/bin/` 下的检查器）：`--check <file>` 解析+静态检查并打印诊断；`--hooks` 列出本版本可用 handler 与 host 函数；`--hash` 打印脚本哈希。CI 不需要新工作流，检查器跑在现有 Rust 测试里。
-- TextMate 语法文件（`.vscr` 高亮），随 docs 发布。
-- 示例脚本 3 个：首发核弹、伤害减半护盾、定时检查残兵判负。
+- `vscrc` (checker under `src/bin/`): `--check <file>` Parse + static check and print diagnosis; `--hooks` List the handler and host functions available in this version; `--hash` Print script hash. CI requires no new workflow, the checker runs within existing Rust tests.
+- TextMate syntax file (`.vscr` highlighted), distributed with docs.
+- There are 3 sample scripts: first nuclear bomb, damage halved shield, and regular check of remaining soldiers to determine defeat.
 
-## 16. 版本
+## 16. Version
 
-- `version 1` 为本文档冻结的接口。语言小版本只加 handler/host 名字，不改语义；大版本可改语义，旧版本文件继续按旧语义执行（引擎保留两套解释器规则，或拒绝加载并说明）。
-- 脚本哈希覆盖文件字节；语言版本与 host 版本进 digest，避免"同名脚本不同语义"。
+- `version 1` The interface is frozen for this document. The small language version only adds the handler/host name and does not change the semantics; the large version can change the semantics, and the old version files continue to execute according to the old semantics (the engine retains two sets of interpreter rules, or refuses to load and explain).
+- The script hash covers the file bytes; the language version and the host version are digested to avoid "different semantics for scripts with the same name".
 
-## 17. 示例
+## 17. Example
 
 ```c
 script "First Shot Nuke" version 1
@@ -234,28 +236,28 @@ void OnFrame() {
 }
 ```
 
-## 18. 实现落点
+## 18. Realize the landing point
 
-- 语言核心放 core crate：`src/script/{lexer,parser,ast,check,ir,eval,state}.rs`，无外部依赖、可在 wasm32 下编译。
-- 采样/接线放 `src/sim/script_host.rs`：由 sim 的 owner 提供读写与动作，脚本侧只持有句柄，不复制状态。
-- 调用点：`trigger_runtime` 的事件提交点、`production`/`factory` 的许可点、伤害提交点、死亡提交点；模块相位统一在 `advance_master_frame` 里加一步。
-- 存档：`sim/snapshot` 增加 `ScriptState`，迁移链按 `npatch_inputs` 的先例处理。
-- 测试：解析器（畸形输入不 panic）、静态检查、预算（超限推迟/丢弃）、确定性（同脚本两次跑同哈希）、存档往返、联机 digest 不一致拒绝、加载失败隔离。
+- The language core is placed in the core crate: `src/script/{lexer,parser,ast,check,ir,eval,state}.rs`. It has no external dependencies and can be compiled under wasm32.
+- Sampling/wiring amplifier `src/sim/script_host.rs`: The owner of the sim provides reading, writing and actions. The script side only holds the handle and does not copy the state.
+- Call points: `trigger_runtime`’s event submission point, `production`/`factory`’s permission point, damage submission point, death submission point; module phase unification is added in `advance_master_frame`.
+- Archive: `sim/snapshot` Added `ScriptState`, and the migration chain will be processed according to the precedent of `npatch_inputs`.
+- Tests: parser (no panic for malformed input), static checking, budget (delay/discard when exceeded), determinism (same script is run twice with the same hash), archive round trip, online digest inconsistency rejection, loading failure isolation.
 
-## 19. 里程碑
+## 19. Milestones
 
-| 阶段 | 内容 | 规模估计 |
+| Stage | Content | Size Estimate |
 |---|---|---|
-| M1 | lexer + parser + 全部静态检查 + `vscrc --check` | ~900 行 + 测试 |
-| M2 | 解释器 + 预算 + 3 个 handler（`OnScenarioStart`/`OnWeaponFire`/`decide OnTakeDamage`） | ~800 行 |
-| M3 | 剩余 handler + host 函数补齐 + 状态模型 | ~700 行 |
-| M4 | 存档/hash/联机 digest + 迁移 + 冻结 fixture | ~400 行 |
-| M5 | 文档、示例、TextMate 语法 | 文档 |
+| M1 | lexer + parser + all static checks + `vscrc --check` | ~900 lines + tests |
+| M2 | Interpreter + budget + 3 handlers (`OnScenarioStart`/`OnWeaponFire`/`decide OnTakeDamage`) | ~800 lines |
+| M3 | Remaining handler + host function completion + state model | ~700 lines |
+| M4 | archive/hash/online digest + migrate + freeze fixture | ~400 lines |
+| M5 | Documentation, examples, TextMate syntax | Documentation |
 
-## 20. 待定问题
+## 20. Pending issues
 
-1. `Fixed` 乘除最终按 `fixed` crate 默认还是 `util::fixed_math` 的既有路径——必须在 M1 前定，否则跨平台哈希不稳。
-2. `OnFrame` 是否默认开放（默认 1 秒一次），以及 20k 单位下 `CountUnits` 的实际成本，需要 M2 后测一次再冻结预算数字。
-3. 地图内嵌脚本的 INI 写法（多行字符串在 gamemd 的 INI 解析里能否原样保留）需要先验证再决定，否则只支持 `File=`。
-4. 每对象标志的键上限（16 是否够）与是否需要"按类型"标志。
-5. 与 RFC 0001 host 表的合并方式：两套表还是 vscr 直接读 wasm 的接口定义；倾向后者，但要在 RFC 落地前定。
+1. `Fixed` Multiplication and division are finally done by `fixed` The default path of the crate is still the existing path of `util::fixed_math` - it must be determined before M1, otherwise the cross-platform hashing will be unstable.
+2. `OnFrame` Whether to open by default (default is once every second), and the actual cost of `CountUnits` under 20k units, M2 needs to post-test before freezing the budget number.
+3. The INI writing method of the map embedded script (whether the multi-line string can be retained intact in gamemd's INI parsing) needs to be verified before making a decision, otherwise only `File=` is supported.
+4. Key limit per object flag (is 16 enough) and whether "by type" flag is required.
+5. The method of merging with the RFC 0001 host table: whether the two sets of tables or vscr directly reads the interface definition of wasm; the latter is preferred, but it must be decided before the RFC is implemented.

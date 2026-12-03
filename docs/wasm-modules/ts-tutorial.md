@@ -1,6 +1,6 @@
 # Tutorial: a simulation module in TypeScript (`rules.wasm`)
 
-[English](ts-tutorial.md) | [简体中文](ts-tutorial.zh-CN.md)
+[English](ts-tutorial.md) | [简体中文](../zh-CN/wasm-modules/ts-tutorial.md)
 
 This tutorial takes you from nothing to a Wasm module for VERA20K written in TypeScript,
 tried in a game. At the end you have a "bounty" mod: whoever kills a GI or a conscript

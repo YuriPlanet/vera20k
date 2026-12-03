@@ -1,6 +1,6 @@
 # RFC 0001: Wasm extension modules
 
-[简体中文](0001-wasm-extension-modules.zh-CN.md)
+[简体中文](../zh-CN/rfcs/0001-wasm-extension-modules.md)
 
 | | |
 | --- | --- |

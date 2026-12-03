@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-Windows、macOS 与 Linux 构建通过常规游戏菜单提供局域网与在线多人游戏；Android 构建可玩局域网（[Android](android.md#lan-play-on-android)）；浏览器联网包可在线上玩，用 `--lan` 构建时只能与其他浏览器玩局域网（[浏览器联网](../wasm-net.en.md#lan-wasm-lan)）。两条路径都沿用既有的所有者：会话建立、命令同步、可靠 UDP 投递、帧节奏、校验和、断线、结算与再赛。
+Windows、macOS 与 Linux 构建通过常规游戏菜单提供局域网与在线多人游戏；Android 构建可玩局域网（[Android](android.md#lan-play-on-android)）；浏览器联网包可在线上玩，用 `--lan` 构建时只能与其他浏览器玩局域网（[浏览器联网](../wasm-net.md#lan-wasm-lan)）。两条路径都沿用既有的所有者：会话建立、命令同步、可靠 UDP 投递、帧节奏、校验和、断线、结算与再赛。
 
 旧版 IPX 套接字与 IPX 协议已被排除；以 IPX 命名的类里那些共享行为仍然适用。原版的 Network 菜单构造 IPX 接口（`52E3D2`）；VERA 在这个局域网入口改用 IPv4 UDP，包括端口 1234 上的受限广播，这是明确的传输层适配。在线游戏使用 Cloudflare HTTPS 大厅与经认证的 UDP 对局中继；大厅为每场比赛分配靠近玩家的中继，玩家相距较远时则分散到多处中继。中继准入会处理客户端源地址变化；在线命令由中继排序，模拟权威仍在客户端。对局只发生在 VERA20k 客户端之间，不支持旧版 IPX 与 gamemd 的线格式兼容。
 

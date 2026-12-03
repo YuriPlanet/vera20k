@@ -1,6 +1,6 @@
 # RFC 0001 Appendix: Functions and Tables
 
-[简体中文](0001-wasm-extension-modules-api.zh-CN.md)
+[简体中文](../zh-CN/rfcs/0001-wasm-extension-modules-api.md)
 
 Reference appendix to [RFC 0001](0001-wasm-extension-modules.md), version 0.3.0, revised in the same commit as the main text, which takes precedence. Rules are stated only in the main text. Version 1 contents are in [section 9](#9-version-1-inventory) and the tier columns.
 

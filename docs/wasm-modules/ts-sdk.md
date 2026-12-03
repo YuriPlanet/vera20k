@@ -1,6 +1,6 @@
 # TypeScript SDK reference
 
-[English](ts-sdk.md) | [简体中文](ts-sdk.zh-CN.md)
+[English](ts-sdk.md) | [简体中文](../zh-CN/wasm-modules/ts-sdk.md)
 
 Every namespace, class and function of the TypeScript SDK for Wasm modules,
 `@vera20k/sdk` (`sdk/typescript` in the VERA20K source), and its `vera20k` command. The

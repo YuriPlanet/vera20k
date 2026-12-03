@@ -1,8 +1,14 @@
+---
+layout: default
+title: "RFC 0001 附录：函数与表"
+lang: zh-CN
+---
+
 # RFC 0001 附录：函数与表
 
-[English](0001-wasm-extension-modules-api.md)
+[English](../../rfcs/0001-wasm-extension-modules-api.md)
 
-[RFC 0001](0001-wasm-extension-modules.zh-CN.md) 的参考附录，版本 0.3.0，与正文在同一次提交中修改，不一致时以正文为准；规则只在正文中陈述，版本 1 的清单见[第 9 节](#9-版本-1-清单)和各表的层级列。
+[RFC 0001](0001-wasm-extension-modules.md) 的参考附录，版本 0.3.0，与正文在同一次提交中修改，不一致时以正文为准；规则只在正文中陈述，版本 1 的清单见[第 9 节](#9-版本-1-清单)和各表的层级列。
 
 ## 目录
 
@@ -39,7 +45,7 @@ TypeScript 引用为 `i64` 别名，Rust 为 newtype；`NO_HANDLE = 0`。
 
 `lookup(kind, name)` 返回稳定的 `i32` ID。无匹配时返回 `(−1, NotFound)`；传入 −1（`NO_ID`）返回 `NotFound`，其他越界 ID 为非法参数。名字种类见 [8.1](#81-名字种类lookup)。
 
-**变量 ID**（[RFC 6e](0001-wasm-extension-modules.zh-CN.md#6e-变量)）：
+**变量 ID**（[RFC 6e](0001-wasm-extension-modules.md#6e-变量)）：
 
 | ID | 变量 |
 | --- | --- |
@@ -69,7 +75,7 @@ TypeScript 引用为 `i64` 别名，Rust 为 newtype；`NO_HANDLE = 0`。
 
 ### 字符串与缓冲区
 
-- 字符串和字节缓冲区均传模块内存指针和长度。字符串按 UTF-8 编码，字节缓冲区按接口布局解释；名字比较按 ASCII 不区分大小写（[RFC 4](0001-wasm-extension-modules.zh-CN.md#4-确定性)）。
+- 字符串和字节缓冲区均传模块内存指针和长度。字符串按 UTF-8 编码，字节缓冲区按接口布局解释；名字比较按 ASCII 不区分大小写（[RFC 4](0001-wasm-extension-modules.md#4-确定性)）。
 - 返回数量的函数写入模块的缓冲区（`out`、`cap`），写入数量经末尾的输出指针写回。
 - `len` 一律是字节数；`cap` 对字符串和字节是字节数，对引用缓冲区（`find`、`client_find` 的 `out`）是 `i64` 条目数；写回的数量单位同 `cap`。`get_many`、`client_get_many` 的 `out` 至少容纳 `n × m` 个 `i64`。
 - `name_of`、`rules_get`、`client_storage_read` 把完整长度写入 `len_out`；大于 `cap` 时 `out` 中什么也不写。
@@ -88,13 +94,13 @@ enum Status {
 ```
 
 - ABI：宿主导入最多返回一个值，因为稳定版 Rust 和 AssemblyScript 都无法导入多返回值的函数（Rust 把返回的值对降为隐藏的结果指针参数）。取值或创建句柄的导入返回 `status: i32`，值经末尾的输出指针以小端序写入模块内存：按签名为 `i32` 或 `i64`，分页调用为 `FindResult`。纯写操作返回状态。`frame` 和 `client_frame` 不会失败，直接返回帧号。成功为 `Ok`，失败值依各接口的空值约定；状态不为 `Ok` 时宿主仍把该空值写入输出指针。输出指针超出模块内存为非法参数。本附录中的 `(value, Status)` 指经输出指针写入的值和返回的状态。
-- 模块内部仍可使用多返回值（[RFC 3](0001-wasm-extension-modules.zh-CN.md#3-加载与校验)），只有宿主导入不用。
+- 模块内部仍可使用多返回值（[RFC 3](0001-wasm-extension-modules.md#3-加载与校验)），只有宿主导入不用。
 - SDK：可只取值，也可一次取值和状态。无句柄动作直接给出状态；热路径使用标量或调用方的缓冲区。
 - 停用模块：ID 或下标越界、负数量或容量、表外枚举（探测函数对未知表项返回 0）、变量作用域错误、非法动作参数或筛选子句、在 `on_decide` 中写入。
 
 ### 随机数
 
-表中“随机数”列（[RFC 4](0001-wasm-extension-modules.zh-CN.md#4-确定性)）：
+表中“随机数”列（[RFC 4](0001-wasm-extension-modules.md#4-确定性)）：
 
 | 取值 | 含义 |
 | --- | --- |
@@ -104,7 +110,7 @@ enum Status {
 
 ### 条目标注
 
-**层级**：`v1`（版本 1 的冻结候选，须通过 [RFC 流程](0001-wasm-extension-modules.zh-CN.md#流程)第 5 步）、`preview`（预览中提供，不受兼容性保证）、`later`（不在版本 1）。不在版本 1 的表项由 `has_kind` 报告为 0，使用时返回 `Unsupported`。表中名字是 API 名，编号才是标识。
+**层级**：`v1`（版本 1 的冻结候选，须通过 [RFC 流程](0001-wasm-extension-modules.md#流程)第 5 步）、`preview`（预览中提供，不受兼容性保证）、`later`（不在版本 1）。不在版本 1 的表项由 `has_kind` 报告为 0，使用时返回 `Unsupported`。表中名字是 API 名，编号才是标识。
 
 ### 固定布局
 
@@ -139,7 +145,7 @@ struct EventRecord {      // 120 字节
 
 每条都填 `key`、`kind`、`trigger`、`holder`、`frame`；第 4 节未列出的引用字段为 0（`house` 除外，见上），整型载荷字段为 −1；`args`、`target` 只在表中列出时不为 0；`reserved` 始终为 0。
 
-**决定记录**，在 `on_decide` 中原地读写（[RFC 6f](0001-wasm-extension-modules.zh-CN.md#6f-可决定事件)）：
+**决定记录**，在 `on_decide` 中原地读写（[RFC 6f](0001-wasm-extension-modules.md#6f-可决定事件)）：
 
 ```rust
 struct DecideRecord {     // 160 字节
@@ -154,7 +160,7 @@ struct DecideRecord {     // 160 字节
 }
 ```
 
-**筛选子句**，用于事件定义和查询（[RFC 6a](0001-wasm-extension-modules.zh-CN.md#6a-触发器事件筛选子句和动作)）：
+**筛选子句**，用于事件定义和查询（[RFC 6a](0001-wasm-extension-modules.md#6a-触发器事件筛选子句和动作)）：
 
 ```rust
 struct Clause {           // 16 字节
@@ -316,7 +322,7 @@ struct PathCell {         // 8 字节：PathFound 结果区中的一个格子（
 
 ### 自定义段
 
-SDK 构建时写入；小端序，紧密排列（不对齐）；每段以格式版本字节开头；名字为 `u16` 字节长度加 ASCII 字节，按 ASCII 规则统一大小写（[RFC 12](0001-wasm-extension-modules.zh-CN.md#12-版本与-abi)）。格式版本不认识、内容截断、末尾有多余字节、名字不是 ASCII 或在段内重复时，加载拒绝该模块。
+SDK 构建时写入；小端序，紧密排列（不对齐）；每段以格式版本字节开头；名字为 `u16` 字节长度加 ASCII 字节，按 ASCII 规则统一大小写（[RFC 12](0001-wasm-extension-modules.md#12-版本与-abi)）。格式版本不认识、内容截断、末尾有多余字节、名字不是 ASCII 或在段内重复时，加载拒绝该模块。
 
 ```rust
 // vera.actions
@@ -344,7 +350,7 @@ bytes: u32,               // 投递区的字节数
 
 ### INI 键
 
-规则见 [RFC 6a](0001-wasm-extension-modules.zh-CN.md#6a-触发器事件筛选子句和动作)，取值见 [RFC 15.4](0001-wasm-extension-modules.zh-CN.md#154-预览期取值)。
+规则见 [RFC 6a](0001-wasm-extension-modules.md#6a-触发器事件筛选子句和动作)，取值见 [RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)。
 
 | 文件和节 | 键 | 值 | 默认 |
 | --- | --- | --- | --- |
@@ -354,9 +360,9 @@ bytes: u32,               // 投递区的字节数
 | 地图 `[VeraWasm]` | `StorageId` | ASCII 名字 | 地图的文件名 |
 | 地图 `[VeraWasmRulesPack]`、`[VeraWasmUIPack]` | `1`、`2`…… | 标准 base64，每个值 70 个字符（读取最多接受 127 字节）；键为从 1 连续编号、无前导零的十进制数；按编号而不是按文件中的顺序拼接，重复、缺号、非数字键或超长的值拒绝开局；解码后按 `IsoMapPack5` 的分块 LZO 格式解压 | — |
 | mod `rulesmd.ini` `[VeraWasm]` | `Api` | `主.次`，与该 mod 模块的导入版本一致；0.1.0 读取但不检查 | 有模块时必需 |
-| mod `rulesmd.ini` `[VeraWasm]` | `Budget`、`MapBudget` | mod 模块、地图模块每帧的额度（[RFC 15.4](0001-wasm-extension-modules.zh-CN.md#154-预览期取值)） | 500,000、100,000；上限 500,000，低于 20,000 拒绝开局 |
+| mod `rulesmd.ini` `[VeraWasm]` | `Budget`、`MapBudget` | mod 模块、地图模块每帧的额度（[RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)） | 500,000、100,000；上限 500,000，低于 20,000 拒绝开局 |
 | mod `rulesmd.ini` `[VeraWasm]` | `SeatBudget` | 每个认领席位增加的额度 | 500,000；上限 500,000 |
-| mod `rulesmd.ini` `[VeraWasm]` | `Controller` | `yes` 时大厅为电脑席位提供“mod AI”选项（[RFC 6i](0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)）；引擎按开局设置安排这些席位，0.1.0 的大厅还不提供该选项 | `no` |
+| mod `rulesmd.ini` `[VeraWasm]` | `Controller` | `yes` 时大厅为电脑席位提供“mod AI”选项（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)）；引擎按开局设置安排这些席位，0.1.0 的大厅还不提供该选项 | `no` |
 | `VERA.INI` `[VERA]` | `WasmBudget` | 覆盖 mod 的 `Budget`；联机时由房主的值成为房间设置 | 没有 |
 | mod `rulesmd.ini` `[VeraWasm]` | `MapWasm` | `yes`、`no` | `yes` |
 | mod `rulesmd.ini` `[VeraWasm]` | `MapUI` | `overlay`、`full`、`no` | `overlay` |
@@ -366,17 +372,17 @@ bytes: u32,               // 投递区的字节数
 | 地图 `[Actions]` | 动作种类 1036 | `1036,4,名字,0,0,0,0,A`；名字可带 `mod.`、`map.`；0.1.0 未实现 | — |
 | 标签节 | `Trigger` | 逗号分隔的触发器节名 | — |
 | 触发器节 | `Event`、`Event<n>` | `名字` 或 `名字(op,interval,id,value)`（`EventDef` 字段，可省略末尾的）；`Wasm:名字` 为已注册的模块事件（`ModuleEvent`）；多个事件全部成立 | 至少一个 |
-| 触发器节 | `Where<n>`、`Event<k>.Where<n>` | 筛选子句（[RFC 6a](0001-wasm-extension-modules.zh-CN.md#6a-触发器事件筛选子句和动作)）；`Where<n>` 属于第一个事件 | 没有 |
+| 触发器节 | `Where<n>`、`Event<k>.Where<n>` | 筛选子句（[RFC 6a](0001-wasm-extension-modules.md#6a-触发器事件筛选子句和动作)）；`Where<n>` 属于第一个事件 | 没有 |
 | 触发器节 | `Action`、`Action<n>` | `Wasm:名字` 或 `Wasm:名字(目标,文本)` 为模块动作（文本原样成为记录的 `args`，可含逗号）；`RaiseEvent` 的事件写名字；其他写作 `名字(目标,参数……)`，目标为 `ActionTarget` 名，参数按第 5 节“参数”列的顺序 | 没有 |
 | 触发器节 | `Decide` | `Wasm:名字`，决定处理函数 | 没有 |
 | 触发器节 | `House` | 国家名 | 0（主体当时的所属方；无主体时为 Neutral） |
 | 触发器节 | `Difficulty` | `Easy`、`Normal`、`Hard` 的逗号列表 | 全部 |
 | 触发器节 | `Repeat` | `TagRepeat` 名：`OneTimeOr`、`OneTimeAnd`、`Repeating` | `OneTimeOr` |
-| `veraui.ini` | `[Layouts]`、布局节的 `Version`、`<布局>.<部件>` 节 | 见 [界面布局](../interface-layout.md)；部件键见 7.10 | — |
+| `veraui.ini` | `[Layouts]`、布局节的 `Version`、`<布局>.<部件>` 节 | 见 [界面布局](../../interface-layout.md)；部件键见 7.10 | — |
 
 ## 1. 模拟 ABI
 
-接口 `vera:sim@1`。导入的模块名为 `vera:sim@<主>.<次>`（模块需要的最低版本；一个模块的所有导入相同，并与 `Api=` 一致），导入名和导出名就是下表中的函数名。签名为 core Wasm 类型，`ptr`、`len` 为 `i32`，费用见接口定义（[RFC 4](0001-wasm-extension-modules.zh-CN.md#4-确定性)）。
+接口 `vera:sim@1`。导入的模块名为 `vera:sim@<主>.<次>`（模块需要的最低版本；一个模块的所有导入相同，并与 `Api=` 一致），导入名和导出名就是下表中的函数名。签名为 core Wasm 类型，`ptr`、`len` 为 `i32`，费用见接口定义（[RFC 4](0001-wasm-extension-modules.md#4-确定性)）。
 
 ### 1.1 导入
 
@@ -385,7 +391,7 @@ bytes: u32,               // 投递区的字节数
 | # | 函数 | 签名 | 语义 | 可用于 |
 | --- | --- | --- | --- | --- |
 | 1 | `frame` | `() -> i32` | 当前帧号；不会失败，直接返回值，没有状态 | all、decide |
-| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | 写入 `[lo, hi]` 的 `i32` 整数，取自模块随机流；在 `on_decide` 中取自按当前这条请求派生的子流（键见 [RFC 4](0001-wasm-extension-modules.zh-CN.md#4-确定性)），不改变主随机流；`lo > hi` 为非法参数；0.1.0 在 `vera_init` 和 `on_rules` 中写入 0 并返回 `Ok` | all、decide |
+| 2 | `random` | `(lo: i32, hi: i32, out: ptr) -> i32` | 写入 `[lo, hi]` 的 `i32` 整数，取自模块随机流；在 `on_decide` 中取自按当前这条请求派生的子流（键见 [RFC 4](0001-wasm-extension-modules.md#4-确定性)），不改变主随机流；`lo > hi` 为非法参数；0.1.0 在 `vera_init` 和 `on_rules` 中写入 0 并返回 `Ok` | all、decide |
 | 3 | `log` | `(ptr, len)` | 写一行游戏内日志 | init、rules、all、decide |
 | 4 | `has_kind` | `(table: i32, id: i32) -> i32` | 表 `table`（`Table`）中的 `id` 可用为 1，未知或本局关闭为 0 | init、rules、all、decide |
 | 5 | `lookup` | `(kind: i32, ptr, len, out: ptr) -> i32` | 名字解析为 `i32` ID（8.1）写入 `out`；没有时为 −1 和 `NotFound` | init、rules、all、decide |
@@ -396,7 +402,7 @@ bytes: u32,               // 投递区的字节数
 | 10 | `modify` | `(ref: i64, prop: i32, op: i32, value: i64, frames: i32, source: i64, group: i32, out: ptr) -> i32` | 加修饰器（`ModifierOp`），写入其句柄（`i64`）；`frames` 为负表示无限，`group` 为 0 表示不分组 | all |
 | 11 | `unmodify` | `(modifier: i64) -> i32` | 移除修饰器；已到期为 `Gone` | all |
 | 12 | `rules_get` | `(sec: ptr, sec_len, key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 键的原始字符串，长度（`i32`）写进 `len_out`；不存在为 −1 和 `NotFound` | all、decide、rules |
-| 13 | `rules_set` | `(sec: ptr, sec_len, key: ptr, key_len, val: ptr, val_len) -> i32` | 在 `on_rules` 中写一个键（AI 文档除外，[RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)）；版本 1 中对局中总是 `Refused`（[RFC 8](0001-wasm-extension-modules.zh-CN.md#8-修改规则)） | all、rules |
+| 13 | `rules_set` | `(sec: ptr, sec_len, key: ptr, key_len, val: ptr, val_len) -> i32` | 在 `on_rules` 中写一个键（AI 文档除外，[RFC 6d](0001-wasm-extension-modules.md#6d-ai)）；版本 1 中对局中总是 `Refused`（[RFC 8](0001-wasm-extension-modules.md#8-修改规则)） | all、rules |
 | 14 | `var_get` | `(scope: i64, var: i32, out: ptr) -> i32` | 读变量（`i64`）；`scope` 0 为全局，否则为所属方或对象引用 | all、decide |
 | 15 | `var_set` | `(scope: i64, var: i32, value: i64) -> i32` | 写变量，重置等待它的触发器的计时器 | all |
 | 16 | `find` | `(query: ptr, len, out: ptr, cap: i32, res: ptr) -> i32` | 搜索（`Query`），引用写入 `out`，`FindResult`（count、next）写入 `res`，返回状态，见“字符串与缓冲区” | all、decide |
@@ -406,15 +412,15 @@ bytes: u32,               // 投递区的字节数
 | 20 | `trigger_unbind` | `(t: i64, ref: i64) -> i32` | 解除一个绑定 | all |
 | 21 | `action` | `(kind: i32, target: i64, params: ptr, len, out: ptr) -> i32` | 执行动作（第 5 节，`ActionParams`）；写入创建的对象（`i64`），否则为 0 | all |
 | 22 | `send_notify` | `(to: i64, id: i32, ptr, len) -> i32` | 通知所属方 `to` 的玩家；`to` 为 0 时发给观战者；超出大小或每帧条数为 `Refused` | all |
-| 23 | `order` | `(house: i64, ptr, len) -> i32` | 为电脑所属方 `house` 排入一条标准玩家指令（`Order`），下一帧执行，像该所属方的玩家输入一样校验（[RFC 6g](0001-wasm-extension-modules.zh-CN.md#6g-所属方指令)） | all |
-| 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | 注册一个 INI 名字（`IniKind`，[RFC 6h](0001-wasm-extension-modules.zh-CN.md#6h-ini-注册)）；`section` 对 `Key` 为 `IniSection`，对 `Event` 为 0 对象事件、1 全局事件，对 `Registry` 为 0；`key` 为处理函数的分派键（`Event` 忽略）；`out` 写入 `i32`：`Event` 为事件 ID，其他为 0。名字已被注册或以 `Vera.` 开头为 `Refused`；名字不合法、超过数量上限或不在初始化函数中调用为非法参数 | init |
+| 23 | `order` | `(house: i64, ptr, len) -> i32` | 为电脑所属方 `house` 排入一条标准玩家指令（`Order`），下一帧执行，像该所属方的玩家输入一样校验（[RFC 6g](0001-wasm-extension-modules.md#6g-所属方指令)） | all |
+| 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | 注册一个 INI 名字（`IniKind`，[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；`section` 对 `Key` 为 `IniSection`，对 `Event` 为 0 对象事件、1 全局事件，对 `Registry` 为 0；`key` 为处理函数的分派键（`Event` 忽略）；`out` 写入 `i32`：`Event` 为事件 ID，其他为 0。名字已被注册或以 `Vera.` 开头为 `Refused`；名字不合法、超过数量上限或不在初始化函数中调用为非法参数 | init |
 
 - `on_rules` 中对类型引用和全局规则引用的 `set` 等于以值的 INI 文本调用 `rules_set`（0.1.0 未实现：返回 `Unsupported`）；`get` 读到本层之前处理过的值。触发器、动作、变量、修饰器、`find` 和其他引用的读写返回 `Unsupported`。
 - 写入函数：`set`、`modify`、`unmodify`、`rules_set`、`var_set`、`trigger_create`、`trigger_remove`、`trigger_bind`、`trigger_unbind`、`action`、`send_notify`、`order`、`ini_register`。
 
 ### 1.2 导出
 
-函数按需导出；时机见 [RFC 5](0001-wasm-extension-modules.zh-CN.md#5-执行模型)。定义内存的模块必须把它导出为 `memory`（[RFC 3](0001-wasm-extension-modules.zh-CN.md#3-加载与校验)）。
+函数按需导出；时机见 [RFC 5](0001-wasm-extension-modules.md#5-执行模型)。定义内存的模块必须把它导出为 `memory`（[RFC 3](0001-wasm-extension-modules.md#3-加载与校验)）。
 
 | 导出 | 签名 | 时机 | 层级 |
 | --- | --- | --- | --- |
@@ -430,7 +436,7 @@ bytes: u32,               // 投递区的字节数
 
 ## 2. 客户端 ABI
 
-接口 `vera:client@1`，导入的模块名为 `vera:client@<主>.<次>`，规则同第 1 节；函数都以 `client_` 开头，可用浮点；导入限制和额度见 [RFC 1](0001-wasm-extension-modules.zh-CN.md#1-两个世界)、[RFC 3](0001-wasm-extension-modules.zh-CN.md#3-加载与校验)。
+接口 `vera:client@1`，导入的模块名为 `vera:client@<主>.<次>`，规则同第 1 节；函数都以 `client_` 开头，可用浮点；导入限制和额度见 [RFC 1](0001-wasm-extension-modules.md#1-两个世界)、[RFC 3](0001-wasm-extension-modules.md#3-加载与校验)。
 
 ### 2.1 导入
 
@@ -447,18 +453,18 @@ bytes: u32,               // 投递区的字节数
 | 7 | `client_get` | `(ref: i64, prop: i32, out: ptr) -> i32` | 读属性（`i64`）；看不到的对象为 `Gone`，不可见的属性为空值和 `Refused` |
 | 8 | `client_get_many` | `(refs: ptr, n: i32, props: ptr, m: i32, out: ptr, count_out: ptr) -> i32` | 布局和批次状态同 `get_many`；逐项沿用 `client_get` 的可见度检查 |
 | 9 | `client_find` | `(query: ptr, len, out: ptr, cap: i32, res: ptr) -> i32` | 同 `find`，只返回本玩家能看到的 |
-| 10 | `client_var_get` | `(scope: i64, var: i32, out: ptr) -> i32` | 读变量（`i64`），受可见度限制（[RFC 6e](0001-wasm-extension-modules.zh-CN.md#6e-变量)） |
-| 11 | `client_set` | `(ref: i64, prop: i32, value: i64) -> i32` | 写客户端拥有的引用的属性：节点、镜头、光标、本地设置；无权写的节点为 `Refused`（[RFC 10](0001-wasm-extension-modules.zh-CN.md#10-客户端模块)） |
+| 10 | `client_var_get` | `(scope: i64, var: i32, out: ptr) -> i32` | 读变量（`i64`），受可见度限制（[RFC 6e](0001-wasm-extension-modules.md#6e-变量)） |
+| 11 | `client_set` | `(ref: i64, prop: i32, value: i64) -> i32` | 写客户端拥有的引用的属性：节点、镜头、光标、本地设置；无权写的节点为 `Refused`（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） |
 | 12 | `client_set_bytes` | `(ref: i64, prop: i32, ptr, len) -> i32` | 写字符串或字节属性（`Label`、`Art`、`Items`、`ItemProgress`……）；无权写的节点为 `Refused` |
 | 13 | `client_node_create` | `(kind: i32, parent: i64, props: ptr, len, out: ptr) -> i32` | 新建节点（`NodeKind`）并写入其句柄（`i64`），初始属性为 `PropValue` 数组；`parent` 0 为顶层 |
 | 14 | `client_node_remove` | `(node: i64) -> i32` | 删除节点及子节点；无权删除的节点为 `Refused` |
 | 15 | `client_node_find` | `(ptr, len, out: ptr) -> i32` | 按 `Name` 找节点并写入其句柄（`i64`）（7.10：INI 节点为当前布局中的部件名）；先找模块自己来源的，同组同名时为先创建的；没有为 (0, NotFound) |
 | 16 | `client_action` | `(kind: i32, target: i64, params: ptr, len) -> i32` | 执行本地动作（5.4，`ActionParams`） |
 | 17 | `client_send_order` | `(ptr, len) -> i32` | 发出标准玩家指令（`Order`），像玩家输入一样校验 |
-| 18 | `client_send_message` | `(ptr, len) -> i32` | 消息进入命令流，到达同一来源模拟模块的 `on_message`；观战者为 `Refused`；限大小和频率（[RFC 11](0001-wasm-extension-modules.zh-CN.md#11-联机)） |
-| 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 读模块来源的存储，长度（`i32`）写进 `len_out`；没有为 −1 和 `NotFound`（[RFC 10](0001-wasm-extension-modules.zh-CN.md#10-客户端模块)） |
+| 18 | `client_send_message` | `(ptr, len) -> i32` | 消息进入命令流，到达同一来源模拟模块的 `on_message`；观战者为 `Refused`；限大小和频率（[RFC 11](0001-wasm-extension-modules.md#11-联机)） |
+| 19 | `client_storage_read` | `(key: ptr, key_len, out: ptr, cap: i32, len_out: ptr) -> i32` | 读模块来源的存储，长度（`i32`）写进 `len_out`；没有为 −1 和 `NotFound`（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） |
 | 20 | `client_storage_write` | `(key: ptr, key_len, data: ptr, data_len) -> i32` | 写存储；`data_len` 为 0 时删除该键；键 1..64 字节 ASCII，值 ≤ 16 KiB，每个来源 ≤ 256 个键、键和值合计 ≤ 256 KiB；超出为 `Refused`，存储不变 |
-| 21 | `client_status` | `(ptr, len) -> i32` | 注册、替换或移除本来源的一个战场状态模板，内容是它的 INI 段的键，`Name=` 在最前（[状态模板](../wasm-modules/status-templates.md)）。同名模板替换旧的；没有 `ElementN=` 的移除它。键无法解析、名字找不到或超出限制时返回 `Refused` 并记录原因；不是 UTF-8 的文本是无效参数。0.2.0 之前没有 |
+| 21 | `client_status` | `(ptr, len) -> i32` | 注册、替换或移除本来源的一个战场状态模板，内容是它的 INI 段的键，`Name=` 在最前（[状态模板](../../wasm-modules/status-templates.md)）。同名模板替换旧的；没有 `ElementN=` 的移除它。键无法解析、名字找不到或超出限制时返回 `Refused` 并记录原因；不是 UTF-8 的文本是无效参数。0.2.0 之前没有 |
 
 `client_init` 中只可用 `client_lookup`、`client_name_of`、`client_has_kind`、`client_log`。
 
@@ -475,7 +481,7 @@ bytes: u32,               // 投递区的字节数
 
 ## 3. SDK 对应
 
-下表用 TypeScript 示意 SDK 操作与宿主调用的对应关系。实际名称与签名见 [TypeScript SDK 参考](../wasm-modules/ts-sdk.zh-CN.md)。Rust 使用 newtype 和蛇形命名（`where_prop`）。0.1.0 的 Rust SDK 以 Rust 的名字发起同样的调用：排队回调使用 `named_actions!` 给出的分派键（`.enqueue(KEY)`），导出由宏生成（`init!`、`on_rules!`、`on_scenario_start!`、`on_frame!`、`on_events!`、`on_decide!`、`on_message!`），变量由 `vars!` 声明，它的 `where_var` 只能测全局变量。
+下表用 TypeScript 示意 SDK 操作与宿主调用的对应关系。实际名称与签名见 [TypeScript SDK 参考](../wasm-modules/ts-sdk.md)。Rust 使用 newtype 和蛇形命名（`where_prop`）。0.1.0 的 Rust SDK 以 Rust 的名字发起同样的调用：排队回调使用 `named_actions!` 给出的分派键（`.enqueue(KEY)`），导出由宏生成（`init!`、`on_rules!`、`on_scenario_start!`、`on_frame!`、`on_events!`、`on_decide!`、`on_message!`），变量由 `vars!` 声明，它的 `where_var` 只能测全局变量。
 
 | 用途 | TypeScript | 宿主调用 |
 | --- | --- | --- |
@@ -514,9 +520,9 @@ bytes: u32,               // 投递区的字节数
 
 ## 4. 事件种类
 
-规则见 [RFC 5](0001-wasm-extension-modules.zh-CN.md#5-执行模型)、[RFC 6a](0001-wasm-extension-modules.zh-CN.md#6a-触发器事件筛选子句和动作)、[RFC 6f](0001-wasm-extension-modules.zh-CN.md#6f-可决定事件)、[RFC 7](0001-wasm-extension-modules.zh-CN.md#7-运行时的触发器和标签)。
+规则见 [RFC 5](0001-wasm-extension-modules.md#5-执行模型)、[RFC 6a](0001-wasm-extension-modules.md#6a-触发器事件筛选子句和动作)、[RFC 6f](0001-wasm-extension-modules.md#6f-可决定事件)、[RFC 7](0001-wasm-extension-modules.md#7-运行时的触发器和标签)。
 
-图例：**字段**为填入的 `EventRecord` 字段；**绑定** `对象` 为只对绑定了触发器的对象（对象绑定、类型绑定或标签）引发，`类型` 为只对绑定了触发器的类型引发，`格子` 为只对绑定了触发器的格子（CellTag 或格子绑定）引发，`全局` 为无需绑定；**结果槽**为 `result` 的含义（`native` 同义）；结果区的字节数按事件种类固定（[RFC 15.4](0001-wasm-extension-modules.zh-CN.md#154-预览期取值)）。INI 触发器节可以用名字写事件 0..88 和 1000..1055；0.1.0 中 1060..1065 没有 INI 名字。对引擎不引发的事件种类（`later` 各行），`trigger_create` 返回 `Unsupported`，`has_kind` 返回 0。House 标签事件每 8 帧轮询，Logic 标签事件每帧轮询。
+图例：**字段**为填入的 `EventRecord` 字段；**绑定** `对象` 为只对绑定了触发器的对象（对象绑定、类型绑定或标签）引发，`类型` 为只对绑定了触发器的类型引发，`格子` 为只对绑定了触发器的格子（CellTag 或格子绑定）引发，`全局` 为无需绑定；**结果槽**为 `result` 的含义（`native` 同义）；结果区的字节数按事件种类固定（[RFC 15.4](0001-wasm-extension-modules.md#154-预览期取值)）。INI 触发器节可以用名字写事件 0..88 和 1000..1055；0.1.0 中 1060..1065 没有 INI 名字。对引擎不引发的事件种类（`later` 各行），`trigger_create` 返回 `Unsupported`，`has_kind` 返回 0。House 标签事件每 8 帧轮询，Logic 标签事件每帧轮询。
 
 ### 4.1 原版事件 0..61
 
@@ -625,7 +631,7 @@ bytes: u32,               // 投递区的字节数
 
 修饰器事件按目标绑定：对象绑定该对象；所属方为全局事件，填 `house`。
 
-在安全点引发；`对象+武器` 也可绑定到武器、弹头或抛射体类型（[RFC 6a](0001-wasm-extension-modules.zh-CN.md#6a-触发器事件筛选子句和动作)）。层级属于投递形式；决定形式只有 `TakeDamage` 为 `v1`，`Fire`、`FatalDamage` 的为 `preview`，`TargetChanged` 的为 `later`。1037、1038 保留（`OnBehavior`、`OnBehaviorExpire`）。1044 起与 4.5 共用一套编号。
+在安全点引发；`对象+武器` 也可绑定到武器、弹头或抛射体类型（[RFC 6a](0001-wasm-extension-modules.md#6a-触发器事件筛选子句和动作)）。层级属于投递形式；决定形式只有 `TakeDamage` 为 `v1`，`Fire`、`FatalDamage` 的为 `preview`，`TargetChanged` 的为 `later`。1037、1038 保留（`OnBehavior`、`OnBehaviorExpire`）。1044 起与 4.5 共用一套编号。
 
 | # | 事件 | 字段 | 引发时机 | 绑定 | 决定时机 → 结果（— 为不可决定） | 层级 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -634,7 +640,7 @@ bytes: u32,               // 投递区的字节数
 | 1002 | `AttackedBy` | `other` 攻击者，`value` 武器槽位（−1 无），`projectile`（可为 0） | 开火步骤后，在目标上 | 对象 | — | v1 |
 | 1003 | `FatalDamage` | `other` 攻击者（可为 0），`value` 伤害，`id` 弹头，`x`、`y`、`z` 主体位置（lepton） | 致命伤害提交后、死亡流程前；死亡流程重新检查。没有伤害提交的死亡（碾压、超时空抹除、坠毁、乘客和奴隶在内部死亡、摔落）在记录击杀前引发，`value` 为剩余生命值，`id` 为 −1；出售不算死亡 | 对象 | 受伤流程的死亡分支入口，其中任何效果之前 → 死亡方案（下表的位）；不经受伤流程的死亡不询问 | v1 |
 | 1004 | `Killed` | `other` 击杀者（可为 0），`id` 致死弹头（无为 −1），`x`、`y`、`z` 死亡位置（lepton） | 击杀记录后 | 对象 | — | v1 |
-| 1005 | `Fire` | `other` 目标（可为 0），`cell` 目标格子（总会填入），`value` 武器槽位，`id` 武器，`projectile`（可为 0） | 射击完成后 | 对象+武器 | 射出前：发射有解、弹体负载已建好之后 → 射击方案条数（0..16）；方案是结果区中的 `ProjectileSpec` 数组，首环收到原生射击的一条（[RFC 9](0001-wasm-extension-modules.zh-CN.md#9-示例抛射体弹道)） | v1 |
+| 1005 | `Fire` | `other` 目标（可为 0），`cell` 目标格子（总会填入），`value` 武器槽位，`id` 武器，`projectile`（可为 0） | 射击完成后 | 对象+武器 | 射出前：发射有解、弹体负载已建好之后 → 射击方案条数（0..16）；方案是结果区中的 `ProjectileSpec` 数组，首环收到原生射击的一条（[RFC 9](0001-wasm-extension-modules.md#9-示例抛射体弹道)） | v1 |
 | 1006 | `SpawnFire` | `other` 子机，`value` 武器槽位，`projectile`；目标在 `cell` 或子机的 `Target` 属性 | 子机射击后 | 对象 | — | later |
 | 1007 | `HitTarget` | `other` 目标，`value` 伤害，`id` 武器，`projectile` | 伤害提交后，在开火者上 | 对象+武器 | — | later |
 | 1008 | `TargetChanged` | `other` 新目标对象（清除或格子目标为 0），`cell` 其格子（清除时为 0） | 目标设定函数改变了目标后，或引擎直接写目标后（新对象的初始目标除外） | 对象 | 在对象的回合里设定目标前；并行的索敌预答不引发 → 选中的目标引用（0 不选）；不能攻击的目标用原生结果；候选用 `find` 读 | v1 |
@@ -655,14 +661,14 @@ bytes: u32,               // 投递区的字节数
 | 1023 | `Timer` | `value` 上次触发的帧 | 每 `interval` 帧 | 全局 | — | v1 |
 | 1024 | `SuperWeaponLaunched` | `id` 超级武器类型，`house`，`cell` 目标 | 超级武器发射后 | 全局 | — | v1 |
 | 1025 | `ProductionCancelled` | `house`，`id` 类型，`value` 退还的金钱 | 玩家或 AI 取消生产队列中的条目后 | 类型 | — | later |
-| 1040 | `ModuleEvent` | `id` 事件 ID（`EventDef.id` 同此），`subject`（全局事件为 0），`other`、`value`、`value2`、`house` 取自 `RaiseEvent` 的参数（[RFC 6h](0001-wasm-extension-modules.zh-CN.md#6h-ini-注册)） | `RaiseEvent` 执行时 | 注册为对象事件时为对象，否则为全局 | — | v1 |
+| 1040 | `ModuleEvent` | `id` 事件 ID（`EventDef.id` 同此），`subject`（全局事件为 0），`other`、`value`、`value2`、`house` 取自 `RaiseEvent` 的参数（[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)） | `RaiseEvent` 执行时 | 注册为对象事件时为对象，否则为全局 | — | v1 |
 | 1048 | `MissionChanged` | `value` 新任务（`Mission`） | 当前任务改变后。暂缓：引擎在许多地方改写任务，且手边没有本帧的效果，目前没有统一的引发点 | 对象 | — | later |
 | 1051 | `Deployed` | `value` 1 部署、0 收起，`other` 变成的对象（仍是自己为 0） | 部署或收起完成后（单位变建筑、简单部署单位、步兵） | 对象 | — | v1 |
 | 1052 | `Promoted` | `value` 新等级（1 老兵，2 精英） | 等级采样记下晋升后 | 对象 | — | v1 |
 | 1053 | `ExperienceGained` | `other` 被击杀者，`value` 获得的经验（百分之一等级，即 `Experience` 的单位） | 击杀经验发放后，每个获得者一次 | 对象 | — | v1 |
 | 1054 | `Cloaked` | — | 隐形完成后 | 对象 | — | v1 |
 | 1055 | `Decloaked` | — | 显形完成后 | 对象 | — | v1 |
-| 1043 | `OrderRefused` | `subject` 被拒绝的单位（所属方级指令为 0），`house` 发出指令的所属方，`value` 指令（`Command`），`value2` 原因（`RefuseReason`），`other`、`cell` 指令的目标，`id` 所属方级指令的类型（其他为 −1）（[RFC 6i](0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)） | 指令在执行步骤中被拒绝后，每个单位一次，所属方级指令一次 | 全局 | — | v1 |
+| 1043 | `OrderRefused` | `subject` 被拒绝的单位（所属方级指令为 0），`house` 发出指令的所属方，`value` 指令（`Command`），`value2` 原因（`RefuseReason`），`other`、`cell` 指令的目标，`id` 所属方级指令的类型（其他为 −1）（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） | 指令在执行步骤中被拒绝后，每个单位一次，所属方级指令一次 | 全局 | — | v1 |
 
 `FatalDamage` 的死亡方案（决定形式的结果，`native` 为引擎自己的方案）：
 
@@ -682,7 +688,7 @@ bytes: u32,               // 投递区的字节数
 
 ### 4.4 新的轮询型事件
 
-全部为 `v1`，不可决定。采样间隔、错帧和触发边沿见 [RFC 6a](0001-wasm-extension-modules.zh-CN.md#6a-触发器事件筛选子句和动作)。默认以 `op` 比较读数与阈值 `EventDef.value`；记录中的 `value` 为实际读数。所属方事件填 `house`，为全局事件；对象事件填 `subject`。
+全部为 `v1`，不可决定。采样间隔、错帧和触发边沿见 [RFC 6a](0001-wasm-extension-modules.md#6a-触发器事件筛选子句和动作)。默认以 `op` 比较读数与阈值 `EventDef.value`；记录中的 `value` 为实际读数。所属方事件填 `house`，为全局事件；对象事件填 `subject`。
 
 | # | 事件 | 读数 |
 | --- | --- | --- |
@@ -729,13 +735,13 @@ bytes: u32,               // 投递区的字节数
 | 3 | `Dismiss` | `ref` 节点 | 在节点外按下鼠标或按 Esc | 节点 `Dismissable` 为 1 且可见 |
 | 4 | `MapClick` | `ref` 格子，`value` 0 左键 / 1 右键 | 在地图上点击；已产生 `Click` 或 `Dismiss` 的点击除外 | 总是；光标 `CaptureMapClick` 为 1 时点击不再传给游戏 |
 | 5 | `SelectionChanged` | — | 本地选择变化；用带 `Selected=1` 子句的 `client_find` 读取 | 总是 |
-| 6 | `Notify` | `source`，`id` 通知 ID，`data`、`data_len` | 发给本机的通知到达（[RFC 10](0001-wasm-extension-modules.zh-CN.md#10-客户端模块)） | 总是 |
-| 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件；本玩家看不到的 `other` 填 0；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.zh-CN.md#10-客户端模块)） | 总是 |
+| 6 | `Notify` | `source`，`id` 通知 ID，`data`、`data_len` | 发给本机的通知到达（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
+| 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件；本玩家看不到的 `other` 填 0；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
 | 8 | `PlacementEnded` | `id` 建筑的 TechnoType ID，`value` 已点击格子（指令已交给模拟）为 1，取消为 0 | 本地的建筑放置结束，无论由谁开始（0.3.0）；重试会再次进入、再次结束 | 总是 |
 
 ### 4.7 开局投递记录
 
-只在场景开始时投递给注册了它们的模块，位于该模块的 `on_scenario_start` 之前（[RFC 6h](0001-wasm-extension-modules.zh-CN.md#6h-ini-注册)）；不能用于触发器，在 `EventDef` 中使用为非法参数。`key` 为注册时的分派键，`trigger`、`holder`、`target` 为 0，`id` 为 −1。全部 `v1`。
+只在场景开始时投递给注册了它们的模块，位于该模块的 `on_scenario_start` 之前（[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；不能用于触发器，在 `EventDef` 中使用为非法参数。`key` 为注册时的分派键，`trigger`、`holder`、`target` 为 0，`id` 为 −1。全部 `v1`。
 
 | # | 记录 | 字段 |
 | --- | --- | --- |
@@ -746,7 +752,7 @@ bytes: u32,               // 投递区的字节数
 
 ### 5.1 动作的用法
 
-规则见 [RFC 5](0001-wasm-extension-modules.zh-CN.md#5-执行模型)、[RFC 6b](0001-wasm-extension-modules.zh-CN.md#6b-动作)、[RFC 2](0001-wasm-extension-modules.zh-CN.md#2-来源mod-和地图)。
+规则见 [RFC 5](0001-wasm-extension-modules.md#5-执行模型)、[RFC 6b](0001-wasm-extension-modules.md#6b-动作)、[RFC 2](0001-wasm-extension-modules.md#2-来源mod-和地图)。
 
 ```rust
 enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House = 4, Cell = 5 }   // 用于触发器；默认为 Subject
@@ -968,7 +974,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 1038 | `DisbandTeam` | — | `other` 小队 | 销毁小队，记录 AI 触发器结果，释放成员 | none | later |
 | 1039 | `AddTeamMember` | 对象 | `other` 小队 | 加入小队，执行准入检查 | none | later |
 | 1040 | `RemoveTeamMember` | 对象 | — | 离开所在小队 | none | later |
-| 1042 | `RaiseEvent` | 对象（对象事件）或不限（全局事件） | `id` 事件 ID；`other`、`value`、`value2`、`house` 写入记录 | 引发模块事件 `ModuleEvent`（[RFC 6h](0001-wasm-extension-modules.zh-CN.md#6h-ini-注册)）；对象事件的目标不是存在的对象为 `Gone`；事件 ID 未注册为非法参数；INI 写作 `RaiseEvent(目标,事件名,value,value2)` | none | v1 |
+| 1042 | `RaiseEvent` | 对象（对象事件）或不限（全局事件） | `id` 事件 ID；`other`、`value`、`value2`、`house` 写入记录 | 引发模块事件 `ModuleEvent`（[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；对象事件的目标不是存在的对象为 `Gone`；事件 ID 未注册为非法参数；INI 写作 `RaiseEvent(目标,事件名,value,value2)` | none | v1 |
 | 1046 | `DetachAnim` | 对象 | `id` 动画，−1 表示全部（只限代码；INI 写一个动画名） | 移除本模块来源的 `AttachAnim` 在该对象上保持的动画 | none | preview |
 | 1045 | `SetFacing` | 对象 | `value` 车体朝向 0..255 | 通过当前移动方式转动车体（移动方式按转速转动的就转动，直接设定的就设定）；没有移动方式时为 `Refused` | none | preview |
 
@@ -991,11 +997,11 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 
 ## 6. AI 小队
 
-见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)；小队动作为 5.2 的 4、5、7、80、107 和 5.3 的小队动作，状态为属性（7.9）。
+见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)；小队动作为 5.2 的 4、5、7、80、107 和 5.3 的小队动作，状态为属性（7.9）。
 
 ### 6.1 定义
 
-AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)。运行时用 `lookup(TeamType, name)`、`lookup(ScriptType, name)`、`lookup(AiTrigger, name)` 返回的 ID 和对应的类型引用。
+AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运行时用 `lookup(TeamType, name)`、`lookup(ScriptType, name)`、`lookup(AiTrigger, name)` 返回的 ID 和对应的类型引用。
 
 | 节 | 内容 | 说明 |
 | --- | --- | --- |
@@ -1114,9 +1120,9 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)
 列：
 
 - **值**：[值类型](#值)。
-- **读写**：`R` 只读；`W` 经 owner 写入；`W(rules)` 仅在 `on_rules` 写入（类型或全局规则上的 `set` 等同 `rules_set`）。版本 1 中类型和全局规则在对局中不可写（[RFC 8](0001-wasm-extension-modules.zh-CN.md#8-修改规则)）。不可写时返回 `Refused`。
-- **客户端**（[RFC 10](0001-wasm-extension-modules.zh-CN.md#10-客户端模块)）：`all` 同模拟；`own` 只对本玩家所属方及其对象，其他为空值和 `Refused`；`seen` 自己的全部，其他所属方中当前能看到的对象按 RFC 10 的限制，其他对象不存在；`sim` 仅模拟，客户端为空值和 `Unsupported`。
-- **视点**属性取决于视点所属方（筛选子句：触发器所属方；搜索：`viewpoint`；客户端：本玩家），直接 `get` 为 `Unsupported`（[RFC 6c](0001-wasm-extension-modules.zh-CN.md#6c-对象属性与修饰器)）；**派生**属性由引擎算出，只读；标为“派生，高”的需要搜索或射程判定，在筛选子句中求值时按费用计入所属模块的额度（[RFC 15](0001-wasm-extension-modules.zh-CN.md#15-性能)），其他派生属性的费用与读一个字段相同。
+- **读写**：`R` 只读；`W` 经 owner 写入；`W(rules)` 仅在 `on_rules` 写入（类型或全局规则上的 `set` 等同 `rules_set`）。版本 1 中类型和全局规则在对局中不可写（[RFC 8](0001-wasm-extension-modules.md#8-修改规则)）。不可写时返回 `Refused`。
+- **客户端**（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)）：`all` 同模拟；`own` 只对本玩家所属方及其对象，其他为空值和 `Refused`；`seen` 自己的全部，其他所属方中当前能看到的对象按 RFC 10 的限制，其他对象不存在；`sim` 仅模拟，客户端为空值和 `Unsupported`。
+- **视点**属性取决于视点所属方（筛选子句：触发器所属方；搜索：`viewpoint`；客户端：本玩家），直接 `get` 为 `Unsupported`（[RFC 6c](0001-wasm-extension-modules.md#6c-对象属性与修饰器)）；**派生**属性由引擎算出，只读；标为“派生，高”的需要搜索或射程判定，在筛选子句中求值时按费用计入所属模块的额度（[RFC 15](0001-wasm-extension-modules.md#15-性能)），其他派生属性的费用与读一个字段相同。
 
 ### 7.1 对象
 
@@ -1144,7 +1150,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)
 | `PassengerCount` | int | R | own | v1 |  |
 | `TransportSpaceLeft` | int | R（派生） | own | v1 |  |
 | `Team` | ref（小队） | R | sim | later | 加入和离开用小队动作 |
-| `Tag` | ref（标签） | W | sim | later | 写入已有标签，替换原标签（[RFC 7](0001-wasm-extension-modules.zh-CN.md#7-运行时的触发器和标签)） |
+| `Tag` | ref（标签） | W | sim | later | 写入已有标签，替换原标签（[RFC 7](0001-wasm-extension-modules.md#7-运行时的触发器和标签)） |
 | `DisguiseType`、`DisguiseOwner` | ref | R | own | v1 | 模拟读真实状态；无伪装为 0 |
 | `Cloaked` | bool | R | own | v1 | 完全隐形（隐形中、显形中读 0） |
 | `Moving` | bool | R | own | v1 |  |
@@ -1158,7 +1164,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)
 | `UnderConstruction` | bool | R | seen | v1 | 建筑正在建造动画中 |
 | `Parasite` | ref | R | own | v1 | 附着在它身上的寄生单位，没有为 0 |
 | `ControlGroup` | int | R | 客户端专用 | v1（阶段 2） | 本地编队号，没有为 −1；模拟中为 `Unsupported` |
-| `Visible` | bool | R（视点） | own | v1 | 视点所属方此刻能看到它：迷雾、隐形和侦测与该玩家的客户端一致（[RFC 6i](0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)） |
+| `Visible` | bool | R（视点） | own | v1 | 视点所属方此刻能看到它：迷雾、隐形和侦测与该玩家的客户端一致（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） |
 | `Engage` | enum `EngageResult` | R（视点为对象，派生·高） | own | v1 | 视点对象作为射手能否打击它；视点须是对象，否则为 `Unsupported`；复用引擎的开火许可和伤害判定 |
 | `Selected` | bool | R | 客户端专用 | v1（阶段 2） | 本地选择；模拟中为 `Unsupported` |
 | `Relation` | enum `Relation` | R（视点） | own | v1 | 与视点所属方的关系 |
@@ -1172,7 +1178,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)
 
 ### 7.2 可修饰属性
 
-基础值来自类型或默认值，有效值由修饰器算出（[RFC 6c](0001-wasm-extension-modules.zh-CN.md#6c-对象属性与修饰器)），Phobos 键不为 `—` 的属性按 Phobos 的算法合成；只能用 `modify` 写（`set` 为 `Refused`），客户端为 `own`，另注除外。
+基础值来自类型或默认值，有效值由修饰器算出（[RFC 6c](0001-wasm-extension-modules.md#6c-对象属性与修饰器)），Phobos 键不为 `—` 的属性按 Phobos 的算法合成；只能用 `modify` 写（`set` 为 `Refused`），客户端为 `own`，另注除外。
 
 | 属性 | 值 | 基础值 | 允许的运算 | 含义 | Phobos 键 | 层级 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1225,7 +1231,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)
 | `PenetratesIronCurtain`、`Powered`、`DiscardOn`、`DiscardOn.*` | 实例的准入、生效和丢弃 |
 | `ExpireWeapon*`、`Animation*`、`CumulativeAnimations*` | 实例的到期武器和动画 |
 
-Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extension-modules.zh-CN.md#14-项目契约)）。
+Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extension-modules.md#14-项目契约)）。
 
 ### 7.3 修饰器
 
@@ -1274,7 +1280,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `IgnorePrerequisites` | bool | W | own | preview | 0.3.0：CanBuild 为该所属方跳过科技等级、国家和前提条件检查，和开发者训练器的科技全开一样；房间禁用、模块拒绝和建造上限仍然有效。变化时请求该所属方的科技树重查。每个所属方一个值，以最后写入的来源为准；存档、计入哈希 |
 | `InstantProduction` | mask（`Factory.<Kind>` 顺序：位 0 `Building` … 位 5 `Aircraft`） | W | own | preview | 0.3.0：该所属方这些种类正在进行的生产在工厂扫描中立即完成，每一步照常付钱；钱不够时像正常一步那样暂停，暂停或挂起的生产照常等待。存档、计入哈希 |
 | `BuildTimeMultiplier` | fixed | R | own | preview | 0.3.0：合成后的所属方修饰器（7.2），没有时为 1.0 |
-| `ControlDomains` | mask（`Domain`） | W | sim | v1 | 认领的领域（[RFC 6i](0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)）；对人类所属方、已战败所属方或被另一模块认领的位为 `Refused`；存档、计入哈希 |
+| `ControlDomains` | mask（`Domain`） | W | sim | v1 | 认领的领域（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)）；对人类所属方、已战败所属方或被另一模块认领的位为 `Refused`；存档、计入哈希 |
 | `Factory.<Kind>.Type` | ref | R | own | v1 | `<Kind>` 为 `Building`、`Defense`、`Infantry`、`Vehicle`、`Naval`、`Aircraft`；正在生产的类型，没有为 0 |
 | `Factory.<Kind>.Progress` | int 0..100 | R | own | v1 |  |
 | `Factory.<Kind>.Ready` | bool | R | own | v1 | 已完成，待放置或待出厂 |
@@ -1300,7 +1306,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 
 ### 7.7 类型与规则
 
-常用 INI 键的带类型形式（解析后的值），其他键用 `rules_get`（[RFC 8](0001-wasm-extension-modules.zh-CN.md#8-修改规则)）；客户端全部 `all`。版本 1 中对局中全部只读；层级见[第 9 节](#9-版本-1-清单)。
+常用 INI 键的带类型形式（解析后的值），其他键用 `rules_get`（[RFC 8](0001-wasm-extension-modules.md#8-修改规则)）；客户端全部 `all`。版本 1 中对局中全部只读；层级见[第 9 节](#9-版本-1-清单)。
 
 | 属性 | 值 | 类型 | 读写 |
 | --- | --- | --- | --- |
@@ -1312,7 +1318,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 
 下面两表中标了值类型的键也是同名属性，对局中都为 `R`；列表和字符串键没有属性，只用 `rules_get`、`rules_set`。
 
-**以后的白名单候选**（版本 1 中只读；进入白名单前须逐键满足 [RFC 8](0001-wasm-extension-modules.zh-CN.md#8-修改规则) 的条件）：
+**以后的白名单候选**（版本 1 中只读；进入白名单前须逐键满足 [RFC 8](0001-wasm-extension-modules.md#8-修改规则) 的条件）：
 
 | 类型 | 属性（键） | 已有对象 | 说明 |
 | --- | --- | --- | --- |
@@ -1320,7 +1326,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | Weapon | `Range` lepton | 同上 | 仅当抛射体 `ROT>0`；`ROT=0` 时仅限 `on_rules` |
 | Warhead | `Verses` | 同上 | 列表，只用 `rules_set` |
 | Warhead | `CellSpread` lepton、`PercentAtMax` fixed、`Wall`、`Wood`、`Sparky`、`Fire`、`Conventional`、`Rocker` bool、`InfDeath` int | 同上 | |
-| TechnoType | `BuildTime` 类倍率 fixed | 按需计算 | 0.3.0 开放 `BuildTimeMultiplier=` 和 `[General] BuildSpeed=`（[RFC 8](0001-wasm-extension-modules.zh-CN.md#8-修改规则)） |
+| TechnoType | `BuildTime` 类倍率 fixed | 按需计算 | 0.3.0 开放 `BuildTimeMultiplier=` 和 `[General] BuildSpeed=`（[RFC 8](0001-wasm-extension-modules.md#8-修改规则)） |
 | TechnoType | `Speed` int（INI 值） | 按需换算 | 检查各移动方式自己的状态 |
 | TechnoType | `Soylent` int、`Selfhealing`、`Explodes` bool、`VeteranAbilities`、`EliteAbilities` | 同上 | 能力列表只用 `rules_set` |
 | TechnoType | `Power` int | 重新计算每个拥有它的所属方的电力 | |
@@ -1359,7 +1365,7 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `[Colors]`、国家的 `Color`、`Side`、`ParentCountry` | |
 | 声音和 EVA 键 | |
 | `TechLevel` | `SetTechLevel`（动作 106） |
-| `[TaskForces]`、`[ScriptTypes]`、`[TeamTypes]`、`[AITriggerTypes]` | 版本 1 中在 `on_rules` 也为 `Refused`（[RFC 6d](0001-wasm-extension-modules.zh-CN.md#6d-ai)） |
+| `[TaskForces]`、`[ScriptTypes]`、`[TeamTypes]`、`[AITriggerTypes]` | 版本 1 中在 `on_rules` 也为 `Refused`（[RFC 6d](0001-wasm-extension-modules.md#6d-ai)） |
 
 Ares 和 Phobos 的键尚未分类。
 
@@ -1472,7 +1478,7 @@ Ares 和 Phobos 的键尚未分类。
 | 镜头 | `X`、`Y` | lepton | W：镜头中心，写入即跳转，钳制在地图内 | later |
 | 本地设置 | `Viewer` | ref（所属方） | R：本机所属方，观战者为 0 | v1 |
 | 本地设置 | `IsSpectator` | bool | R | v1 |
-| 本地设置 | 其他本地设置 | — | 不开放（[RFC 10](0001-wasm-extension-modules.zh-CN.md#10-客户端模块)） | later |
+| 本地设置 | 其他本地设置 | — | 不开放（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | later |
 | 光标 | `X`、`Y` | int | R：屏幕像素，与节点 `X`、`Y` 同一坐标系 | v1（阶段 2） |
 | 光标 | `Cell` | ref（格子） | R：光标下的格子；不在地图上时为 0 | v1（阶段 2） |
 | 光标 | `CaptureMapClick` | bool | W：为 1 时地图点击只作为 `MapClick` 交给模块，不传给游戏；为 0（默认）时照常传给游戏，`MapClick` 仍会到达 | v1（阶段 2） |
@@ -1507,7 +1513,7 @@ Ares 和 Phobos 的键尚未分类。
 | 21 | `ActionKind` | 动作种类名 |
 | 22 | `Hotkey` | 本模块注册的热键（客户端） |
 | 23 | `VeraEffect` | 保留 |
-| 24 | `ModuleEvent` | 已注册的模块事件（任何来源，[RFC 6h](0001-wasm-extension-modules.zh-CN.md#6h-ini-注册)）；返回事件 ID |
+| 24 | `ModuleEvent` | 已注册的模块事件（任何来源，[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；返回事件 ID |
 
 ### 8.2 搜索范围（`find`）
 
@@ -1554,7 +1560,7 @@ Ares 和 Phobos 的键尚未分类。
 | 22 | `PathKind` | 0 `Bezier`、1 `Parabola`、2 `Spiral`、3 `Waypoints` |
 | 23 | `IniKind` | 0 `Key`、1 `Registry`、2 `Event` |
 | 24 | `IniSection` | 0 `TechnoType`、1 `Weapon`、2 `Warhead`、3 `Projectile`、4 `SuperWeapon`、5 `Country`、6 `General`（只有 `[General]` 节） |
-| 25 | `Domain` | 位：0 `Production`、1 `Forces`、2 `Abilities`、3 `SuperWeapons`（[RFC 6i](0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)） |
+| 25 | `Domain` | 位：0 `Production`、1 `Forces`、2 `Abilities`、3 `SuperWeapons`（[RFC 6i](0001-wasm-extension-modules.md#6i-驱动所属方)） |
 | 26 | `RefuseReason` | 0 `Other`、1 `Gone`、2 `IgnoresOrders`、3 `IllegalTarget`、4 `Prerequisite`、5 `CannotAfford`、6 `QueueFull`、7 `CannotPlace`、8 `NotReady`、9 `Vetoed`（`CommandAllowed` 或 `ProductionQueued` 否决）、10 `RateLimited` |
 | 27 | `EngageResult` | 0 `Ok`、1 `Illegal`、2 `OutOfRange`、3 `NoDamage` |
 
@@ -1595,7 +1601,7 @@ Ares 和 Phobos 的键尚未分类。
 
 ## 9. 版本 1 清单
 
-有层级列的表以该列为准；本节列出没有层级列的部分。每一项冻结前须通过 [RFC 流程](0001-wasm-extension-modules.zh-CN.md#流程)第 5 步。`v1` 一列即 0.1.0 已实现的内容，除非该行或正文另有说明。
+有层级列的表以该列为准；本节列出没有层级列的部分。每一项冻结前须通过 [RFC 流程](0001-wasm-extension-modules.md#流程)第 5 步。`v1` 一列即 0.1.0 已实现的内容，除非该行或正文另有说明。
 
 | 表 | `v1` | `later` 或随阶段 2 |
 | --- | --- | --- |

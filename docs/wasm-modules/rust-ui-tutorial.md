@@ -1,6 +1,6 @@
 # Tutorial: a client module (`ui.wasm`)
 
-[English](rust-ui-tutorial.md) | [简体中文](rust-ui-tutorial.zh-CN.md)
+[English](rust-ui-tutorial.md) | [简体中文](../zh-CN/wasm-modules/rust-ui-tutorial.md)
 
 This tutorial builds a button on the match screen: "Reinforcements: Rhino tank, $2000".
 A click buys one Rhino tank, once per player; the button then disappears and EVA says

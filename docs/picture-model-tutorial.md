@@ -1,6 +1,6 @@
 # Tutorial: 3D models and HD pictures for units
 
-[English](picture-model-tutorial.md) | [简体中文](picture-model-tutorial.zh-CN.md)
+[English](picture-model-tutorial.md) | [简体中文](zh-CN/picture-model-tutorial.md)
 
 Besides the original SHP and VXL files, VERA20k draws two ordinary formats:
 

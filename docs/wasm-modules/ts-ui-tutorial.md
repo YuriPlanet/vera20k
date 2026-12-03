@@ -1,6 +1,6 @@
 # Tutorial: a client module in TypeScript (`ui.wasm`)
 
-[English](ts-ui-tutorial.md) | [简体中文](ts-ui-tutorial.zh-CN.md)
+[English](ts-ui-tutorial.md) | [简体中文](../zh-CN/wasm-modules/ts-ui-tutorial.md)
 
 This tutorial builds a button on the match screen: "Reinforcements: Rhino tank, $2000".
 A click buys one Rhino tank, once per player; the button then disappears and EVA says

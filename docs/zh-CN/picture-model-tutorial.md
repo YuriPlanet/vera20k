@@ -1,6 +1,12 @@
+---
+layout: default
+title: "教程：给单位换上 3D 模型和高清图片"
+lang: zh-CN
+---
+
 # 教程：给单位换上 3D 模型和高清图片
 
-[English](picture-model-tutorial.md) | [简体中文](picture-model-tutorial.zh-CN.md)
+[English](../picture-model-tutorial.md) | [简体中文](picture-model-tutorial.md)
 
 VERA20k 除了读原版的 SHP 和 VXL，还能直接画两种普通格式的美术：
 
@@ -11,7 +17,7 @@ VERA20k 除了读原版的 SHP 和 VXL，还能直接画两种普通格式的美
 两者都可以比游戏原分辨率更清晰（2 倍、4 倍），鼠标滚轮放大时画面依然锐利。
 
 本教程用两个最小例子走一遍流程。完整规则（每个键、每种文件、边界情况）见
-[picture-model-art.md](picture-model-art.md)。
+[picture-model-art.md](../picture-model-art.md)。
 
 ## 1. 开关只有一个：美术段里写不写
 
@@ -23,7 +29,7 @@ VERA20k 除了读原版的 SHP 和 VXL，还能直接画两种普通格式的美
 
 没有玩家选项。联机时它和规则一样参与一致性校验：**所有玩家必须有同样的文件**，
 否则进不了同一局。（只想自己看得清楚、别人不用装的，是另一个功能：
-[HD art](hd-art.md)。）
+[HD art](../hd-art.md)。）
 
 ## 2. 准备一个 Mod
 
@@ -158,4 +164,4 @@ AltCameoPicture=gtnkuico.png   ; 升级后的图标，可选
 同样的 `Picture=` / `Model=` 还能用于：动画和特效、SHP 载具、抛射体（Voxel 抛射体用
 `Model=`）、建筑上的 Voxel 炮塔、残骸、围墙、矿石、树、弹坑、粒子、光照贴图，以及地形
 tile（`PictureFileName=`）。鼠标指针、血条等界面图片只要把 `名字.png` 放在同名 SHP
-旁边即可。每一项的细节见 [picture-model-art.md](picture-model-art.md#keys)。
+旁边即可。每一项的细节见 [picture-model-art.md](../picture-model-art.md#keys)。

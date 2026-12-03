@@ -1,6 +1,6 @@
 # Rust SDK reference
 
-[English](rust-sdk.md) | [简体中文](rust-sdk.zh-CN.md)
+[English](rust-sdk.md) | [简体中文](../zh-CN/wasm-modules/rust-sdk.md)
 
 Every type, function and macro of the Rust SDK for Wasm modules, `vera20k-sdk`
 (`sdk/rust/vera20k-sdk` in the VERA20K source). The first part covers simulation

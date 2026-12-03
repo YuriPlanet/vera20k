@@ -1,6 +1,6 @@
 # Browser WebAssembly preview
 
-[English](wasm.md) | [简体中文](wasm.zh-CN.md)
+[English](wasm.md) | [简体中文](zh-CN/wasm.md)
 
 Wasm is an opt-in fourth build target alongside macOS, Windows and Linux. It
 uses the existing client, rules, simulation, menu and loading owners. The default
@@ -66,7 +66,7 @@ The online package requires a separately running
 [WS/UDP gateway](../tools/wasm/gateway/README.md). Its default domain is a build
 setting, not a deployment guarantee. The gateway forwards each binary WS message
 as one unchanged UDP datagram, and proxies existing HTTPS lobby requests. Original
-game protocols and servers stay unchanged. See [network implementation](wasm-net.en.md)
+game protocols and servers stay unchanged. See [network implementation](wasm-net.md)
 for ownership, compile boundaries and runtime acceptance requirements.
 
 The equivalent compilation command (without JS packaging) is:

@@ -1,6 +1,6 @@
 # Wasm modules for mods and maps
 
-[English](guide.md) | [简体中文](guide.zh-CN.md)
+[English](guide.md) | [简体中文](../zh-CN/wasm-modules/guide.md)
 
 A mod or a map can carry small programs, WebAssembly modules, that add what INI keys
 cannot express: a unit that panics when hurt, a reward for the first kill, a wave every
@@ -11,9 +11,9 @@ limits are.
 | Document | For |
 | --- | --- |
 | This guide | What modules are, where they go, INI triggers, limits, debugging |
-| [Tutorial: a simulation module](rust-tutorial.md) ([中文](rust-tutorial.zh-CN.md)) | A first `rules.wasm` step by step, from installing Rust to a bounty mod in a skirmish |
-| [Tutorial: a client module](rust-ui-tutorial.md) ([中文](rust-ui-tutorial.zh-CN.md)) | A first `ui.wasm`: a button that buys reinforcements |
-| [Rust SDK reference](rust-sdk.md) ([中文](rust-sdk.zh-CN.md)) | Every function, event, action and limit of the Rust SDK |
+| [Tutorial: a simulation module](rust-tutorial.md) ([中文](../zh-CN/wasm-modules/rust-tutorial.md)) | A first `rules.wasm` step by step, from installing Rust to a bounty mod in a skirmish |
+| [Tutorial: a client module](rust-ui-tutorial.md) ([中文](../zh-CN/wasm-modules/rust-ui-tutorial.md)) | A first `ui.wasm`: a button that buys reinforcements |
+| [Rust SDK reference](rust-sdk.md) ([中文](../zh-CN/wasm-modules/rust-sdk.md)) | Every function, event, action and limit of the Rust SDK |
 | [RFC 0001](../rfcs/0001-wasm-extension-modules.md) and its [appendix](../rfcs/0001-wasm-extension-modules-api.md) | The design, and every import, event, action, property and enum with its number |
 | [Development status](status.md) | What this build implements, for contributors |
 

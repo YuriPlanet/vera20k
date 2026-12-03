@@ -1,6 +1,12 @@
+---
+layout: default
+title: "RFC 0001：Wasm 扩展模块"
+lang: zh-CN
+---
+
 # RFC 0001：Wasm 扩展模块
 
-[English](0001-wasm-extension-modules.md)
+[English](../../rfcs/0001-wasm-extension-modules.md)
 
 | | |
 | --- | --- |
@@ -9,11 +15,11 @@
 | 创建日期 | 2026-11-16 |
 | 涉及的 API | `vera:sim@1.0`、`vera:client@1.0`（预览） |
 
-**实现状态。** 0.1.0 版描述引擎已实现的样子：第 1 阶段（`rules.wasm`，含控制点）和第 2 阶段（`ui.wasm` 客户端模块）都已进入引擎，随附 Rust SDK 和 [TypeScript SDK](../wasm-modules/ts-sdk.zh-CN.md)。引擎与早先草案不一致之处，本文以引擎为准。尚未实现的设计保留在文中，标为“0.1.0 未实现”，或在附录中标为 `later`。API 处于 `0.x` 预览期（流程第 4 步）：版本 1 冻结之前，编号、上限和布局仍可能变化。
+**实现状态。** 0.1.0 版描述引擎已实现的样子：第 1 阶段（`rules.wasm`，含控制点）和第 2 阶段（`ui.wasm` 客户端模块）都已进入引擎，随附 Rust SDK 和 [TypeScript SDK](../wasm-modules/ts-sdk.md)。引擎与早先草案不一致之处，本文以引擎为准。尚未实现的设计保留在文中，标为“0.1.0 未实现”，或在附录中标为 `later`。API 处于 `0.x` 预览期（流程第 4 步）：版本 1 冻结之前，编号、上限和布局仍可能变化。
 
 ## 概要
 
-mod 和地图可携带模拟模块 `rules.wasm` 和界面模块 `ui.wasm`。引擎在沙箱中加载编译好的模块。模拟模块通过属性、变量、事件和动作修改玩法，客户端模块通过节点构建界面。官方 SDK 为 TypeScript 和 Rust：Rust SDK 随 0.1.0 提供，TypeScript SDK 正在实现中。其他语言按[模块 ABI](#5a-语言与-sdk)接入。函数签名、固定布局和编号见 [API 附录](0001-wasm-extension-modules-api.zh-CN.md)。模块可以把自己的机制注册为 INI 名字，供不写代码的 modder 使用（第 6h 节），也可以替电脑所属方或本玩家操作（第 6i 节）。
+mod 和地图可携带模拟模块 `rules.wasm` 和界面模块 `ui.wasm`。引擎在沙箱中加载编译好的模块。模拟模块通过属性、变量、事件和动作修改玩法，客户端模块通过节点构建界面。官方 SDK 为 TypeScript 和 Rust：Rust SDK 随 0.1.0 提供，TypeScript SDK 正在实现中。其他语言按[模块 ABI](#5a-语言与-sdk)接入。函数签名、固定布局和编号见 [API 附录](0001-wasm-extension-modules-api.md)。模块可以把自己的机制注册为 INI 名字，供不写代码的 modder 使用（第 6h 节），也可以替电脑所属方或本玩家操作（第 6i 节）。
 
 ## 目标
 
@@ -56,7 +62,7 @@ Mods/MyMod/
   ui.wasm        ; 界面模块
 ```
 
-地图在 `[VeraWasm]` 声明 API 和模块大小，在 `[VeraWasmRulesPack]`、`[VeraWasmUIPack]` 中嵌入压缩后按编号分行的 base64 数据。`asset` 负责嵌入、提取和加载校验。键、默认值与编码见[附录 INI 键](0001-wasm-extension-modules-api.zh-CN.md#ini-键)。
+地图在 `[VeraWasm]` 声明 API 和模块大小，在 `[VeraWasmRulesPack]`、`[VeraWasmUIPack]` 中嵌入压缩后按编号分行的 base64 数据。`asset` 负责嵌入、提取和加载校验。键、默认值与编码见[附录 INI 键](0001-wasm-extension-modules-api.md#ini-键)。
 
 嵌入节不依赖注释、空节、节顺序或键顺序：地图编辑器保存时会丢掉或重排它们。`asset` 可以对编辑器保存过的地图重新嵌入和校验。
 
@@ -83,7 +89,7 @@ Repeat=Repeating         ; TagRepeat 的取值
 
 ### 模块代码
 
-引擎只看到编译好的模块，源码和编译器都在作者自己的工具里。下面分别用两套官方 SDK 表达同一行为：Rust 示例用的是 0.1.0 的 SDK，TypeScript 示例用于说明设计。可构建的例子见 [TypeScript 模拟模块教程](../wasm-modules/ts-tutorial.zh-CN.md)和[客户端模块教程](../wasm-modules/ts-ui-tutorial.zh-CN.md)。类型绑定在 INI 和代码中任选一处；若用上一节的 INI，只注册具名回调，省略代码中的触发器创建。
+引擎只看到编译好的模块，源码和编译器都在作者自己的工具里。下面分别用两套官方 SDK 表达同一行为：Rust 示例用的是 0.1.0 的 SDK，TypeScript 示例用于说明设计。可构建的例子见 [TypeScript 模拟模块教程](../wasm-modules/ts-tutorial.md)和[客户端模块教程](../wasm-modules/ts-ui-tutorial.md)。类型绑定在 INI 和代码中任选一处；若用上一节的 INI，只注册具名回调，省略代码中的触发器创建。
 
 ```ts
 // TypeScript 设计示例
@@ -151,7 +157,7 @@ vera20k_sdk::on_frame!(every = 15, check_waves);   // 每个模块只有一个 o
 vera20k_sdk::on_events!(GI_PANIC => gi_panic);     // 按分派键分发 on_events 的记录
 ```
 
-每套 SDK 都用一条命令构建出 `rules.wasm` 或 `ui.wasm`（Rust SDK：以白名单特性为 wasm32 目标执行 `cargo build --release`）。SDK 的函数（`Techno.setMission`、`Trigger.on`）设计上由附录的表生成；0.1.0 的 Rust SDK 是手写的，由引擎测试把它的属性常量与引擎的属性表核对（第 12 节）。每个包装函数只发起[附录第 3 节](0001-wasm-extension-modules-api.zh-CN.md#3-sdk-对应)列出的宿主调用，大多数恰好一次（第 5a 节）。Rust SDK 的 crate 名为 `vera20k-sdk`；TypeScript 包名为 `@vera20k/sdk`，位于源码树的 `sdk/typescript`。
+每套 SDK 都用一条命令构建出 `rules.wasm` 或 `ui.wasm`（Rust SDK：以白名单特性为 wasm32 目标执行 `cargo build --release`）。SDK 的函数（`Techno.setMission`、`Trigger.on`）设计上由附录的表生成；0.1.0 的 Rust SDK 是手写的，由引擎测试把它的属性常量与引擎的属性表核对（第 12 节）。每个包装函数只发起[附录第 3 节](0001-wasm-extension-modules-api.md#3-sdk-对应)列出的宿主调用，大多数恰好一次（第 5a 节）。Rust SDK 的 crate 名为 `vera20k-sdk`；TypeScript 包名为 `@vera20k/sdk`，位于源码树的 `sdk/typescript`。
 
 ### 示例：第一个单位开火时扔核弹
 
@@ -227,7 +233,7 @@ MapUI=overlay        ; overlay、full 或 no
 - 这些键放在 `rulesmd.ini` 里，因为 mod 摘要包含这个文件而不包含 `mod.ini`，所以房间里的每个玩家都会比对它们（第 11 节）。
 - 每个 `[VeraWasm]` 节都从各自的文件读取，从不层叠：mod 的在任何其他层之前从 mod 的 `rulesmd.ini` 读取，地图的从地图读取。地图无法改变 mod 的键。地图自己的 `[VeraWasm]` 只放它的嵌入键、它的 `Api=` 和它的 `StorageId=`。
 - 没有选择 mod 时，允许地图模块，地图界面只能是覆盖层，地图模块使用引擎的默认额度。
-- 取值是预览期默认值（第 15.4 节），全部键见附录的 [INI 键](0001-wasm-extension-modules-api.zh-CN.md#ini-键)。
+- 取值是预览期默认值（第 15.4 节），全部键见附录的 [INI 键](0001-wasm-extension-modules-api.md#ini-键)。
 - **随地图分发的文件只有地图的权限。** 平台与地图一起分发的文件（例如作为隐藏 mod 安装的地图附带文件）属于地图来源：其中的 `rules.wasm`、`ui.wasm`、`[VeraWasm]` 和类型绑定不能取得 mod 的额度、权限或顺序。分发方须把这个来源告诉引擎；做不到时，分发方拒绝带有模块的附带文件。地图模块只通过嵌入节分发。
 
 **规则层**按以下顺序运行：`RULESMD.INI`、`LANGRULE.INI`、模式层、mod 模块的 `on_rules`、地图层、地图模块的 `on_rules`。每个 `on_rules` 读到的是它之前各层处理后的规则，引擎在它写入之后再处理一次规则，和处理 INI 文本一样。类型 ID 一经分配就不再改变：后面的层可以新增类型并得到新的 ID，但从不让已有的 ID 失效。在 mod 的 `on_rules` 中解析得到的 ID 在整个场景中都有效，存档和读档之后也一样。
@@ -247,7 +253,7 @@ MapUI=overlay        ; overlay、full 或 no
 加载时，引擎依次：
 
 1. 解码嵌入的模块，校验声明的大小；
-2. 解析模块，只接受来自 `vera:*` 接口的导入，且本版本支持其主版本并达到模块需要的次版本（第 12 节）；模拟模块只能导入 `vera:sim` 的函数，客户端模块只能导入以 `client_` 开头的 `vera:client` 函数，跨世界的导入一律拒绝；检查这些导入与模块所在 `[VeraWasm]` 节的 `Api=` 一致（大厅已经读过它；导入的模块名带版本，见[附录第 1 节](0001-wasm-extension-modules-api.zh-CN.md#1-模拟-abi)）；在编译之前拒绝超出加载时形状上限（模块大小、函数数量、单个函数体大小、局部变量、导入、导出、类型、全局变量、表项、段和自定义段的项数，第 15.4 节）的模块，这样地图无法在编译时拖住大厅；检查每个 `vera.*` 自定义段符合[附录中的布局](0001-wasm-extension-modules-api.zh-CN.md#自定义段)：以格式版本开头，名字是 ASCII，没有截断或多余的字节。0.1.0 中导入模块只有 `vera:sim@1.0` 和 `vera:client@1.0`，按原样精确匹配，每个导入都必须是该接口的函数；地图的 `Api=` 必须是主版本 1、次版本不高于 0；mod 的 `Api=` 会读取，但尚未与其模块的导入核对。形状上限中，0.1.0 检查模块大小、函数数量、函数体大小，以及 `vera.vars` 和 `vera.notify` 的项数，其余 0.1.0 未实现；
+2. 解析模块，只接受来自 `vera:*` 接口的导入，且本版本支持其主版本并达到模块需要的次版本（第 12 节）；模拟模块只能导入 `vera:sim` 的函数，客户端模块只能导入以 `client_` 开头的 `vera:client` 函数，跨世界的导入一律拒绝；检查这些导入与模块所在 `[VeraWasm]` 节的 `Api=` 一致（大厅已经读过它；导入的模块名带版本，见[附录第 1 节](0001-wasm-extension-modules-api.md#1-模拟-abi)）；在编译之前拒绝超出加载时形状上限（模块大小、函数数量、单个函数体大小、局部变量、导入、导出、类型、全局变量、表项、段和自定义段的项数，第 15.4 节）的模块，这样地图无法在编译时拖住大厅；检查每个 `vera.*` 自定义段符合[附录中的布局](0001-wasm-extension-modules-api.md#自定义段)：以格式版本开头，名字是 ASCII，没有截断或多余的字节。0.1.0 中导入模块只有 `vera:sim@1.0` 和 `vera:client@1.0`，按原样精确匹配，每个导入都必须是该接口的函数；地图的 `Api=` 必须是主版本 1、次版本不高于 0；mod 的 `Api=` 会读取，但尚未与其模块的导入核对。形状上限中，0.1.0 检查模块大小、函数数量、函数体大小，以及 `vera.vars` 和 `vera.notify` 的项数，其余 0.1.0 未实现；
 3. 只接受白名单中的 Wasm 特性：MVP 核心，加上可变全局变量、符号扩展、不 trap 的浮点转整数、多返回值，以及批量内存操作中的 `memory.copy` 和 `memory.fill`。其他一切都被拒绝，包括 SIMD、引用类型、垃圾回收、多内存、线程、64 位内存、异常、尾调用，以及被动段和声明段、`memory.init`、`data.drop`、`table.init`、`table.copy`、`elem.drop`。这样段没有运行时状态，函数表在实例化之后不可变，实例中会变化的状态只有内存（含大小）和可变全局变量。定义内存的模块必须把它导出为 `memory`。以后放宽这个子集时，须先规定新增状态如何存档和计入哈希。批量内存的限制 0.1.0 未实现：校验器接受整个批量内存提案（被动段、`memory.init`、`data.drop`、`table.init`、`table.copy`、`elem.drop`），和 `memory.copy` 一样按长度计费，但段和表的状态既不存档也不计入哈希。在检查收紧之前，模块应只用 `memory.copy` 和 `memory.fill`。带 `start` 段的模块被拒绝，所以实例化时不运行任何模块代码。每个可能产生 NaN 的浮点算术和精度转换之后，通过改写字节码（而不是引擎开关）把 NaN 换成正的规范 NaN；`neg`、`abs`、`copysign`、读写和 `reinterpret` 按位进行。只在出口规范化是不够的：`copysign(1, NaN)` 会把 NaN 不确定的符号变成普通数值；
 4. 在同一次插桩中加入运算计量和调用栈计量。改写是所有平台共用的纯函数。每个基本块在执行前预扣整块费用（每条原始指令一次运算），批量内存操作按长度追加费用（每 8 字节一次运算）。调用栈限制加权栈槽，远低于每个受支持引擎的真实栈上限，所以深度递归在每台机器上都停在同一次调用；0.1.0 中每次调用计 4 个槽加上它的参数和声明的局部变量（不计操作数栈），一个调用栈最多 8,192 个槽，这也限定了深度（最多 2,048 次调用）；先触发引擎栈上限属于对局错误。模块从不被重入（第 5 节），所以模块调用之间的引擎栈帧保持有界。同一次改写把模块未导出的可变全局变量（如编译器生成的栈指针）也导出，引擎据此读写它们以存档、读档和计算哈希（第 4 节）。改写把内存声明的最大值降到模块的内存上限（第 15.2 节），所以超出上限的 `memory.grow` 在每个引擎上都在同一大小失败；初始大小超出上限的内存被拒绝。在实例化时分配最大内存、让无法提供的宿主在加载时让对局失败，0.1.0 未实现；
 5. 检查生命周期需要的导出函数存在且签名正确，并检查 INI 中提到的每个模块动作和处理函数名（`Action=Wasm:name`）都在它所解析到的模块的 `vera.actions` 表中；
@@ -309,7 +315,7 @@ MapUI=overlay        ; overlay、full 或 no
 
 ### 5. 执行模型
 
-模拟模块按需导出[生命周期函数](0001-wasm-extension-modules-api.zh-CN.md#12-导出)。SDK 用记录的分派键调用模块动作，周期回调在 `frame % N == 0` 时按注册顺序执行。
+模拟模块按需导出[生命周期函数](0001-wasm-extension-modules-api.md#12-导出)。SDK 用记录的分派键调用模块动作，周期回调在 `frame % N == 0` 时按注册顺序执行。
 
 模拟模块只在模拟阶段运行。界面、渲染和音频读取已提交的结果。
 
@@ -372,7 +378,7 @@ MapUI=overlay        ; overlay、full 或 no
 引擎和模块之间的约定只有 Wasm 接口：附录列出的函数，加上附录的表。任何语言，只要它的编译器产出的模块能通过加载检查，就能使用，引擎对所有模块一视同仁。
 
 - **官方 SDK：TypeScript 和 Rust。** 两者都由同一份接口定义和同一组机器可读的表（第 12 节）生成，提供相同的功能（名称按各自语言的命名习惯），并随 API 一起发布版本。每套都附带模板、构建命令、监视模式和示例。0.1.0 的 Rust SDK 是手写的（由测试与引擎的表核对），附带示例模块和 mod；Rust 的模板和监视模式尚未实现。TypeScript SDK 从 Rust SDK 生成编号表与事件视图，其 `vera20k` 命令提供 `init`、`build`、`watch` 和 `generate`。
-- SDK 按事件种类生成具名字段，原地读取投递记录。触发器用 `.immediate()` 指定立即动作、`.enqueue()` 排队、`.decideSync()` 同步决定（Rust 为 `decide_sync`）。包装函数与宿主调用逐项对应，见[附录 SDK 表](0001-wasm-extension-modules-api.zh-CN.md#3-sdk-对应)。
+- SDK 按事件种类生成具名字段，原地读取投递记录。触发器用 `.immediate()` 指定立即动作、`.enqueue()` 排队、`.decideSync()` 同步决定（Rust 为 `decide_sync`）。包装函数与宿主调用逐项对应，见[附录 SDK 表](0001-wasm-extension-modules-api.md#3-sdk-对应)。
 
 - **TypeScript SDK。** 预先把 TypeScript 编译成 Wasm，模块足够小，可以嵌入地图。当前 SDK 使用 AssemblyScript 0.28.20；版本 1 的编译器选择仍须满足待定问题 2 的验收条件。它不是完整的 TypeScript：`tsc` 只用于编辑器和类型检查，数值语义以 AssemblyScript 为准；同步决定处理函数不得分配内存。它的 API 限定在 TypeScript 与 AssemblyScript 的共同子集内：
   - 不用 `any`，除 `T | null` 外不用联合类型，回调不捕获外部变量，不用 `try`/`catch`；
@@ -407,11 +413,11 @@ MapUI=overlay        ; overlay、full 或 no
 
 | 概念 | 函数 | 表（附录） |
 | --- | --- | --- |
-| 对象和属性 | `get`、`get_many`、`set`、`modify`、`unmodify`、`find`、`rules_get`、`rules_set` | [属性](0001-wasm-extension-modules-api.zh-CN.md#7-属性) |
-| 变量 | `var_get`、`var_set`；声明在 `vera.vars` 中 | [自定义段](0001-wasm-extension-modules-api.zh-CN.md#自定义段) |
-| 事件（含可决定事件） | `trigger_create`、`trigger_remove`、`trigger_bind`、`trigger_unbind`；导出 `on_events`、`on_decide` | [事件种类](0001-wasm-extension-modules-api.zh-CN.md#4-事件种类) |
-| 动作 | `action`、`send_notify`、`order` | [动作种类](0001-wasm-extension-modules-api.zh-CN.md#5-动作种类) |
-| 界面节点（客户端） | `client_node_create`、`client_node_remove`、`client_node_find`、`client_set`、`client_set_bytes` | [客户端节点](0001-wasm-extension-modules-api.zh-CN.md#710-客户端节点) |
+| 对象和属性 | `get`、`get_many`、`set`、`modify`、`unmodify`、`find`、`rules_get`、`rules_set` | [属性](0001-wasm-extension-modules-api.md#7-属性) |
+| 变量 | `var_get`、`var_set`；声明在 `vera.vars` 中 | [自定义段](0001-wasm-extension-modules-api.md#自定义段) |
+| 事件（含可决定事件） | `trigger_create`、`trigger_remove`、`trigger_bind`、`trigger_unbind`；导出 `on_events`、`on_decide` | [事件种类](0001-wasm-extension-modules-api.md#4-事件种类) |
+| 动作 | `action`、`send_notify`、`order` | [动作种类](0001-wasm-extension-modules-api.md#5-动作种类) |
+| 界面节点（客户端） | `client_node_create`、`client_node_remove`、`client_node_find`、`client_set`、`client_set_bytes` | [客户端节点](0001-wasm-extension-modules-api.md#710-客户端节点) |
 
 另外几个函数是基础设施：`frame`、`random`、`log`、`has_kind`、`lookup`、`name_of`、`ini_register`（第 6h 节）。
 
@@ -447,7 +453,7 @@ MapUI=overlay        ; overlay、full 或 no
   ```
 
 - 高频事件（伤害、开火、命中、抛射体引爆、碾压、执行指令）没有“所有对象”的订阅。真的需要全部对象时，SDK 的 `bindAllTypes` 把触发器逐个绑定到每个类型上，开销因此在代码里是明的；开销叠加层对这样的绑定给出警告（第 13 节）。
-- 格子绑定（代码中把触发器绑定到格子引用）只用于[附录 4.1](0001-wasm-extension-modules-api.zh-CN.md#41-原版事件-061)中注明“绑定格子”的事件；把其他事件的触发器绑定到格子是非法参数。地图的 CellTag 照原版处理。
+- 格子绑定（代码中把触发器绑定到格子引用）只用于[附录 4.1](0001-wasm-extension-modules-api.md#41-原版事件-061)中注明“绑定格子”的事件；把其他事件的触发器绑定到格子是非法参数。地图的 CellTag 照原版处理。
 - 和对象无关的全局事件（所属方事件、逻辑事件、`Timer`、`SuperWeaponLaunched`）不需要绑定。
 - 绑定到某个类型的触发器在每个绑定对象上以各自的实例运行（第 7 节）。
 
@@ -478,18 +484,18 @@ MapUI=overlay        ; overlay、full 或 no
 - `Event=Wasm:名字` 监听一个已注册的模块事件；`Action=Wasm:名字(目标,文本)` 是带目标和参数文本的模块动作：第一个参数是 `ActionTarget` 名（可空，默认 `Subject`），其后到最后一个右括号为止的内容原样交给模块，可含逗号（第 6h 节）。`Decide=Wasm:名字` 不带参数。
 - 没有模块时，mod 可在 `rulesmd.ini` 的 `[VeraVars]` 中声明变量，例如 `Panicked=Object,Private,0`（作用域、可见度、默认值，语义同 `vera.vars`）。它们与 mod 模块声明的变量共用一张表，先 INI（按文件顺序），后模块；同名时拒绝开局。地图不能用这个节声明变量。`[VeraVars]` 0.1.0 未实现。
 
-触发时执行原版、原子和 AI 动作，模块动作排队投递。见[绑定示例](#把触发器绑定到类型)。事件字段、绑定范围和版本层级见[附录事件表](0001-wasm-extension-modules-api.zh-CN.md#4-事件种类)。历史值由模块保存在变量或模块内存中；INI 不提供记录器、算子或表达式。
+触发时执行原版、原子和 AI 动作，模块动作排队投递。见[绑定示例](#把触发器绑定到类型)。事件字段、绑定范围和版本层级见[附录事件表](0001-wasm-extension-modules-api.md#4-事件种类)。历史值由模块保存在变量或模块内存中；INI 不提供记录器、算子或表达式。
 
 ### 6b. 动作
 
-所有动作都在附录的[动作种类表](0001-wasm-extension-modules-api.zh-CN.md#5-动作种类)中按编号排列：原版动作 0..145（启用 Ares 时加上 146..149）、原子动作、AI 动作和模块动作。同一个种类有两种用法：
+所有动作都在附录的[动作种类表](0001-wasm-extension-modules-api.md#5-动作种类)中按编号排列：原版动作 0..145（启用 Ares 时加上 146..149）、原子动作、AI 动作和模块动作。同一个种类有两种用法：
 
 - 模块代码用 `action(kind, target, params, len)` 直接执行，目标是一个明确的引用（对象、所属方、格子或抛射体；触发器、标签和小队放在参数的 `other` 中）。创建对象的动作返回新对象的句柄，其他动作的值为 0；两者都在同一次调用中返回状态。
-- 触发器的动作列表写的是同一个种类，加一个目标选择和参数（附录的[触发器定义](0001-wasm-extension-modules-api.zh-CN.md#固定布局)）。
+- 触发器的动作列表写的是同一个种类，加一个目标选择和参数（附录的[触发器定义](0001-wasm-extension-modules-api.md#固定布局)）。
 
 直接设定生命值、等级或弹药只定义一次写入语义：模块代码通过 `set` 写对应属性，触发器用 `SetProperty` 编码相同的写入，两者经过同一状态所有者。SDK 可生成带属性名的写入函数。增量、伤害归属和触发时才解析的参数各有游戏语义，保留相应动作。
 
-**原子动作**是瞬时的游戏操作，每个都有一个 owner：发射武器、发射超级武器、造成伤害、摧毁、移除、创建对象、传送、引爆弹头、写变量、修饰属性、让某个所属方结束游戏，等等（[附录 5.3](0001-wasm-extension-modules-api.zh-CN.md#53-原子动作)）。造成伤害走弹头和护甲规则，带来源，用于击杀归属和经验；直接设定生命值不计归属。传送到被占的格子时按规定的规则处理：选附近的格子，或动作失败。
+**原子动作**是瞬时的游戏操作，每个都有一个 owner：发射武器、发射超级武器、造成伤害、摧毁、移除、创建对象、传送、引爆弹头、写变量、修饰属性、让某个所属方结束游戏，等等（[附录 5.3](0001-wasm-extension-modules-api.md#53-原子动作)）。造成伤害走弹头和护甲规则，带来源，用于击杀归属和经验；直接设定生命值不计归属。传送到被占的格子时按规定的规则处理：选附近的格子，或动作失败。
 
 在触发器中，动作的目标是一个选择（`ActionTarget`）：
 
@@ -500,17 +506,17 @@ MapUI=overlay        ; overlay、full 或 no
 - `House`：参数中的所属方，它为 0 时为触发器的所属方；
 - `Cell`：参数中的格子。
 
-- 参数放在一个固定布局里：一个 ID、两个小整数、两个整数值、一个格子、一个所属方、一个引用和一段文字（附录的[动作参数](0001-wasm-extension-modules-api.zh-CN.md#固定布局)）。只在模块代码中可用的动作（例如创建抛射体）另带一段变长数据。
+- 参数放在一个固定布局里：一个 ID、两个小整数、两个整数值、一个格子、一个所属方、一个引用和一段文字（附录的[动作参数](0001-wasm-extension-modules-api.md#固定布局)）。只在模块代码中可用的动作（例如创建抛射体）另带一段变长数据。
 - 不用目标的动作（例如 `SetTechLevel` 或 `Log`）忽略目标。
-- 路径点以路径点引用给出（附录的[引用](0001-wasm-extension-modules-api.zh-CN.md#引用)）。`trigger_create` 把它解析为路径点所在的格子，因为路径点不会移动。地图上没有的路径点是地图数据错误，不是模块错误：`trigger_create` 返回 `(0, NotFound)`，不创建触发器并写入日志，模块保持启用。写在 INI 中时，它在加载时于大厅中报告。
+- 路径点以路径点引用给出（附录的[引用](0001-wasm-extension-modules-api.md#引用)）。`trigger_create` 把它解析为路径点所在的格子，因为路径点不会移动。地图上没有的路径点是地图数据错误，不是模块错误：`trigger_create` 返回 `(0, NotFound)`，不创建触发器并写入日志，模块保持启用。写在 INI 中时，它在加载时于大厅中报告。
 
 参数表达不了的部分由固定规则决定：
 
 - 明确的所属方（`House` 目标、`SetOwner` 的新所属方、所创建对象的所属方）取参数中的所属方。它为 0 时：在触发器中使用触发器的所属方（第 6a 节）；在直接调用中是非法参数（第 3 节）。原版动作中隐含使用触发器所属方的地方（例如 `LightningStormStrike`）同样取这个所属方。
 - 在触发器中，来源（伤害、击杀或引爆的来源：`Kill`、`Damage`、`DetonateWeapon`、`DetonateWarhead`）是事件中的另一方对象，并且是可选的：没有来源时，动作在没有来源的情况下执行，不计击杀归属。直接调用时，来源取参数中的引用。
 - 动作施加作用的第二个对象（乘客）在触发器中是事件中的另一方对象，直接调用时是参数中的引用。没有第二个对象，或者 `FireWeapon` 没有可瞄准的格子、另一方对象或当前目标时，动作得到 `Gone` 并被跳过。
-- 对象目标的格子是对象所在的格子；`Projectile` 目标的格子是抛射体下方的格子。坐标取该格子的中心；`Projectile` 目标例外，其坐标为抛射体的中心。`CreateObject` 的目标为建筑时例外：新对象从这座工厂的原生出口离开，而不是放在格子上（附录 [5.3](0001-wasm-extension-modules-api.zh-CN.md#53-原子动作)）。
-- 每种动作用到的目标和字段，以及各动作自己的规则（例如 `FireWeapon` 的瞄准），见[附录 5.1](0001-wasm-extension-modules-api.zh-CN.md#51-动作的用法)。
+- 对象目标的格子是对象所在的格子；`Projectile` 目标的格子是抛射体下方的格子。坐标取该格子的中心；`Projectile` 目标例外，其坐标为抛射体的中心。`CreateObject` 的目标为建筑时例外：新对象从这座工厂的原生出口离开，而不是放在格子上（附录 [5.3](0001-wasm-extension-modules-api.md#53-原子动作)）。
+- 每种动作用到的目标和字段，以及各动作自己的规则（例如 `FireWeapon` 的瞄准），见[附录 5.1](0001-wasm-extension-modules-api.md#51-动作的用法)。
 
 检查：
 
@@ -521,7 +527,7 @@ MapUI=overlay        ; overlay、full 或 no
 
 ### 6c. 对象、属性与修饰器
 
-**引用。** 每个引用都是一个 `i64`：对象的句柄（单位、建筑、抛射体、所属方、小队、触发器、标签、修饰器、超级武器、客户端节点）、类型引用、格子引用、路径点引用或全局规则引用。编码由 SDK 完成，所有值都小于 2^53，0 表示“没有”（[附录：引用](0001-wasm-extension-modules-api.zh-CN.md#引用)）。
+**引用。** 每个引用都是一个 `i64`：对象的句柄（单位、建筑、抛射体、所属方、小队、触发器、标签、修饰器、超级武器、客户端节点）、类型引用、格子引用、路径点引用或全局规则引用。编码由 SDK 完成，所有值都小于 2^53，0 表示“没有”（[附录：引用](0001-wasm-extension-modules-api.md#引用)）。
 
 **属性。** `get(ref, prop)` 读一个属性，`get_many(refs, n, props, m, out)` 一次读 n 个引用的 m 个属性，`set(ref, prop, value)` 写一个属性。属性表按引用种类分组（对象、所属方、格子、类型和规则、全局、触发器和标签、修饰器、客户端节点），并写明每个属性：
 
@@ -544,8 +550,8 @@ MapUI=overlay        ; overlay、full 或 no
 - **刷新。** `modify` 没有原地刷新：同组替换产生新句柄，值、来源和时长都取新的（即使更短），排到最后，先后引发 `ModifierExpire`、`ModifierStart`。按来源刷新、层数和冷却属于 INI 行为或 Phobos 效果，不是 `modify` 的参数。
 - **时长。** 第 F 帧加入、`frames = N` 时，在第 F + N 帧模块阶段开始时到期，0 按 1 处理，负数为无限。对象离场、在载具内或被冻结时不暂停。改变所属方或原地变形时保留；对象被替换或消失时不转移。
 - **来源。** 组替换和 `RemoveModifiers` 只作用于本来源；`unmodify` 按句柄精确移除，不限来源。
-- 修饰器本身也是对象，有属性（剩余帧数、目标、来源、组）；`ModifierStart`、`ModifierStacks`、`ModifierExpire` 事件报告它们；所属方上的修饰器的这些事件以全局形式引发，记录的 `house` 为该所属方（附录 [4.3](0001-wasm-extension-modules-api.zh-CN.md#43-新的投递型事件)）。
-- 旧版本中的持续效果种类都变成了可修饰属性（倍率、射程、隐形、禁止开火、阻止死亡……），见[附录 7.2](0001-wasm-extension-modules-api.zh-CN.md#72-可修饰属性)。少数无法成为普通属性的变成特殊属性或动作：对攻击类型的免疫是一个位掩码属性 `ImmunityFlags`；替换武器是覆盖 `PrimaryWeapon`、`SecondaryWeapon`；激光拖尾是 `LaserTrailType`；附着动画是动作 `AttachAnim`；限时变成另一类型是带帧数的 `Convert` 动作；运动（被抛起、被推动）是以后的运动动作；传送是动作 `Teleport`。变形、超时空移动和运动互斥，由 owner 保证同一时间只有一个生效。
+- 修饰器本身也是对象，有属性（剩余帧数、目标、来源、组）；`ModifierStart`、`ModifierStacks`、`ModifierExpire` 事件报告它们；所属方上的修饰器的这些事件以全局形式引发，记录的 `house` 为该所属方（附录 [4.3](0001-wasm-extension-modules-api.md#43-新的投递型事件)）。
+- 旧版本中的持续效果种类都变成了可修饰属性（倍率、射程、隐形、禁止开火、阻止死亡……），见[附录 7.2](0001-wasm-extension-modules-api.md#72-可修饰属性)。少数无法成为普通属性的变成特殊属性或动作：对攻击类型的免疫是一个位掩码属性 `ImmunityFlags`；替换武器是覆盖 `PrimaryWeapon`、`SecondaryWeapon`；激光拖尾是 `LaserTrailType`；附着动画是动作 `AttachAnim`；限时变成另一类型是带帧数的 `Convert` 动作；运动（被抛起、被推动）是以后的运动动作；传送是动作 `Teleport`。变形、超时空移动和运动互斥，由 owner 保证同一时间只有一个生效。
 - 显示在对象上方的文字、数值或按钮属于客户端节点，不在版本 1 中（第 10 节）。
 - 只要模块功能开启（第 14 节），修饰器的 owner 就独立于 Phobos 启用。只有 Phobos 开关才启用对它的 AttachEffect INI 键的读取（类型、武器、弹头上的 `AttachEffect.*` 和 `[AttachEffectTypes]`），以保持原版行为。读取后，它们由 Phobos AttachEffect 的 owner 按效果实例持有和计时，并在同一读取阶段先于修饰器合成。它们不是修饰器：不出现在 `find(Modifiers)` 中，不引发修饰器事件。共用的代码存在于每个构建中，由运行时开关开启各自的输入（第 14 节）。
 
@@ -557,7 +563,7 @@ MapUI=overlay        ; overlay、full 或 no
 - 地图和格子的查询都是格子引用的属性：地形类型、高度、覆盖物、矿石、按移动类型是否可通行、是否已揭开、能否放置，以及 CellTag。
 - 原来的探测（对象能否向它当前的目标开火、当前目标是否在主武器射程内、某类型能否放在某格）变成派生属性和视点属性：`TargetInRange`、`CanFireAtTarget`、`Placeable`。对任意武器和任意目标的探测留到以后。“最近的可放置格子”用带 `Placeable=1` 子句的 `find` 加模块代码实现。
 
-完整的属性表见[附录第 7 节](0001-wasm-extension-modules-api.zh-CN.md#7-属性)，搜索范围见[附录 8.2](0001-wasm-extension-modules-api.zh-CN.md#82-搜索范围find)。在客户端模块中，读取只暴露本玩家自己的界面能显示的内容（第 10 节）。
+完整的属性表见[附录第 7 节](0001-wasm-extension-modules-api.md#7-属性)，搜索范围见[附录 8.2](0001-wasm-extension-modules-api.md#82-搜索范围find)。在客户端模块中，读取只暴露本玩家自己的界面能显示的内容（第 10 节）。
 
 ### 6d. AI
 
@@ -566,7 +572,7 @@ MapUI=overlay        ; overlay、full 或 no
 - **定义**是 INI：特遣部队、小队脚本、小队类型和 AI 触发器（`[TaskForces]`、`[ScriptTypes]`、`[TeamTypes]`、`[AITriggerTypes]`）及其列出的节属于 AI 文档（`AIMD.INI` 加地图，层叠规则不变）。`rules_get` 从合并后的 AI 文档读取它们。
 - **操作**是动作种类：启动小队（原版动作 4，以及不受数量上限限制的 `CreateTeamUnlimited`）、解散小队、加入或移出成员，以及 AI 相关的原版动作（74 至 79）。
 - **状态**是属性：小队的类型、脚本、脚本游标、是否成功；AI 触发器的启用状态；所属方的 AI 触发器总开关。写 `Script` 或 `Cursor` 就是修改运行中小队的脚本或跳到某一行。
-- **小队脚本动作**保持为一张编号表（附录 [6.2](0001-wasm-extension-modules-api.zh-CN.md#62-小队脚本动作)），作为 `[ScriptTypes]` 中的数据使用。
+- **小队脚本动作**保持为一张编号表（附录 [6.2](0001-wasm-extension-modules-api.md#62-小队脚本动作)），作为 `[ScriptTypes]` 中的数据使用。
 
 版本 1 的 `on_rules` 不能写 AI 文档：对上述四个列表节及其列出的节调用 `rules_set` 返回 `Refused`，而不是静默无效。AI 定义用 `AIMD.INI` 或地图；模块写入留给以后的次版本。
 
@@ -579,7 +585,7 @@ AI 操作统一经过现有 AI owner。模块也可以用 `order` 像玩家一�
 - **作用域**：全局、所属方或单个对象。`var_get(scope, var)` 和 `var_set(scope, var, value)` 的 `scope` 为 0 表示全局，否则是一个所属方或对象引用。作用域与变量的声明不符属于非法参数。
 - **可见度**决定客户端能否读到它：私有（全局变量没有任何客户端能读；所属方变量只有该所属方的玩家能读；对象变量只有对象所属方的玩家能读）、盟友（再加上盟友）、视野内（单个对象作用域专用：再加上当前能看到该对象的玩家）、公开（所有人）。
 - **声明。** 模块在 Wasm 自定义段 `vera.vars` 中声明它的变量：名字、作用域、可见度和默认值。SDK 构建时按项目配置中的列表写入这个段。同一份声明生成模拟读写和客户端只读访问器：全局变量写作 `Wave.get()`，所属方和对象变量须传相应引用。访问器在初始化时解析并缓存本局 ID，筛选和原子动作也接受生成的变量名；客户端读取仍按可见度检查。动态跨来源引用继续通过名字解析。`lookup` 按名字给出变量 ID；变量名写在模块字节里，所以不算秘密。
-- **红警 2 的局部变量和全局变量**是固定的特例：全局作用域、私有、默认值 0，取值只有 0 和 1（写入非零值即为 1），使用固定的 ID（附录[变量 ID](0001-wasm-extension-modules-api.zh-CN.md#id)）。
+- **红警 2 的局部变量和全局变量**是固定的特例：全局作用域、私有、默认值 0，取值只有 0 和 1（写入非零值即为 1），使用固定的 ID（附录[变量 ID](0001-wasm-extension-modules-api.md#id)）。
 - 设置变量会像地图动作那样重置等待这个变量的触发器的计时器（事件 27、28、36、37，以及 `VariablePoll`）。
 - 对象作用域的变量随对象一起消失。所有变量由引擎持有，按引用索引放在旁路表中，存档并计入哈希（第 15 节）。
 - 变量可以在筛选子句中判断（`Var(Subject,Panicked) = 0`），可以用原子动作 `SetVar` 在触发器中写入，也可以用 `find` 的子句搜索。
@@ -591,10 +597,10 @@ AI 操作统一经过现有 AI owner。模块也可以用 `order` 像玩家一�
 可决定事件取代了旧版本中的覆盖点。事件表有一列“可决定”，并写明结果槽的含义：例如 `TakeDamage` 的结果是护甲和免疫都结算之后的最终伤害，`TargetChanged` 的结果是选中的目标，`FatalDamage` 的结果是死亡方案，`Fire` 的结果是一份射击方案。只可决定的事件（例如 `ProductionAllowed`、`CommandAllowed`）没有投递形式。
 
 - 带决定处理函数的触发器（SDK 中的 `.decideSync(fn)`）让事件在决策点以决定请求的形式引发，而不是在安全点投递。决定请求按附录事件表的绑定范围引发，并经过筛选子句；全局事件（如 `Defeat`）无需对象绑定。
-- 引擎在决策点同步调用 `on_decide(ptr, count)`。每个请求是一条固定大小的决定记录：事件记录，加上原生值、上一环的结果、结果槽和“已处理”标志（附录的[固定布局](0001-wasm-extension-modules-api.zh-CN.md#固定布局)）。需要更多空间的结果（射击方案、路径、抛射体的逐帧结果、任务步的结果）写入请求附带的结果区。
+- 引擎在决策点同步调用 `on_decide(ptr, count)`。每个请求是一条固定大小的决定记录：事件记录，加上原生值、上一环的结果、结果槽和“已处理”标志（附录的[固定布局](0001-wasm-extension-modules-api.md#固定布局)）。需要更多空间的结果（射击方案、路径、抛射体的逐帧结果、任务步的结果）写入请求附带的结果区。
 - 决策点只在引擎提交结果的那一点：对象自己的回合里设定目标、提交一次伤害、射出一次射击的地方。调用是同步的，按引擎提交结果的确定顺序进行。引擎从不为推测性或并行的预计算（索敌预答、寻路批次、追猎评分）发出决定请求，因为这些计算的答案可能被丢弃。
 - 版本 1 中 `count` 总是 1：每个请求、链上每一环各是一次 `on_decide` 调用，下一环的 `previous`、额度检查和 `random` 子流都以上一次调用结束时的状态为准。引擎在一点提交一批结果时（例如 `ProductionAllowed`），请求按主体的创建序号排列，主体相同时按所属方在数组中的下标、再按 `id` 排列，全部决定完成后一起提交。同一模块的多个决定触发器按创建顺序成为先后各环。投递区须容纳一条记录和它的结果区，结果区大小按事件种类固定（第 15.4 节）。成批决定若以后需要，以新的导出增加，不改变 `on_decide` 的含义。
-- 处理函数只可使用[导入表](0001-wasm-extension-modules-api.zh-CN.md#11-导入)标为 `decide` 的函数；调用写入函数会停用模块。
+- 处理函数只可使用[导入表](0001-wasm-extension-modules-api.md#11-导入)标为 `decide` 的函数；调用写入函数会停用模块。
 - 处理函数可以在模块内存中保存自己的状态：调用只发生在提交点，按引擎的确定顺序，所以这份状态在每台机器上相同。处理函数中的 `random` 从派生子流取数（第 4 节），决定调用的次数不改变模块主随机流。
 - mod 和地图的链式规则见第 2 节，不重入和额度见第 5 节。
 - 侧边栏和 AI 这类本地或频繁的读者读取缓存的结果：例如 `ProductionAllowed` 每帧对每个所属方和每个绑定类型决定一次，侧边栏显示这个结果。
@@ -626,7 +632,7 @@ AI 操作统一经过现有 AI owner。模块也可以用 `order` 像玩家一�
 
 ### 6g. 所属方指令
 
-模拟模块用 `order(house, ptr, len)` 指挥一个电脑所属方，方式和玩家指挥自己的所属方一样。它使用客户端模块传给 `client_send_order`（第 10 节）的 `Order` 布局和[指令表](0001-wasm-extension-modules-api.zh-CN.md#83-枚举)，涵盖单位指令、生产、放置建筑、集结点、维修、出售和超级武器。
+模拟模块用 `order(house, ptr, len)` 指挥一个电脑所属方，方式和玩家指挥自己的所属方一样。它使用客户端模块传给 `client_send_order`（第 10 节）的 `Order` 布局和[指令表](0001-wasm-extension-modules-api.md#83-枚举)，涵盖单位指令、生产、放置建筑、集结点、维修、出售和超级武器。
 
 动作直接完成一项操作；指令则是让所属方去做它的玩家能做的事，花玩家要花的钱，过玩家要过的检查。`CreateObject` 直接造出一个单位，不花钱；`QueueProduction` 指令要付钱，还要等工厂造出来。
 
@@ -640,7 +646,7 @@ AI 操作统一经过现有 AI owner。模块也可以用 `order` 像玩家一�
 - **原生 AI。** 该所属方的原生 AI 在模块没有认领的领域照常运行（第 6d 节），可能改派同一批单位或排入别的生产。模块用 `ControlDomains` 按领域认领，让原生 AI 让出相应决策（第 6i 节）；不认领时可以用 `AiTriggersActive`、`AutoBaseBuilding` 和拒绝 `ProductionQueued` 收窄它。
 - **被停用的模块。** 丢弃它排队中的指令（第 3 节）。
 
-SDK 用 `Client.order` 所用的构造器组装指令（附录[第 3 节](0001-wasm-extension-modules-api.zh-CN.md#3-sdk-对应)）。
+SDK 用 `Client.order` 所用的构造器组装指令（附录[第 3 节](0001-wasm-extension-modules-api.md#3-sdk-对应)）。
 
 ### 6h. INI 注册
 
@@ -795,7 +801,7 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 | 对局中，按类型 | 0.3.0 起为白名单中的键：`[General] BuildSpeed=` 和 TechnoType 的 `BuildTimeMultiplier=` | `rules_set` 写 INI 文本，用原生读取器解析；其他键，以及类型引用、全局规则引用上的 `set`，返回 `Refused`；类型节名不是 TechnoType 时返回 `NotFound`；按对象的变化用属性、动作和修饰器 |
 | 对局中，按对象 | 生命值、所属方、任务、等级、弹药、变量；倍率等可修饰属性 | 通过现有的单对象 owner：`set`、`modify`、动作（第 6c 节） |
 
-- `rules_get(section, key, out, cap)` 读出原始字符串，除初始化函数外都可用。常用的键还是类型引用和全局规则引用上的带类型属性（附录 [7.7](0001-wasm-extension-modules-api.zh-CN.md#77-类型与规则)），读到的就是引擎实际使用的解析后的值；引擎从不读取的键，只能通过 `rules_get` 从合并后的文本中读出。在 `on_rules` 中，`get` 读到的是本层之前处理过的值，本次调用写入的值要等这一层处理完才读得到；对类型引用 `set` 等于用值的 INI 文本调用 `rules_set`（0.1.0 未实现：这样的 `set` 返回 `Unsupported`）。
+- `rules_get(section, key, out, cap)` 读出原始字符串，除初始化函数外都可用。常用的键还是类型引用和全局规则引用上的带类型属性（附录 [7.7](0001-wasm-extension-modules-api.md#77-类型与规则)），读到的就是引擎实际使用的解析后的值；引擎从不读取的键，只能通过 `rules_get` 从合并后的文本中读出。在 `on_rules` 中，`get` 读到的是本层之前处理过的值，本次调用写入的值要等这一层处理完才读得到；对类型引用 `set` 等于用值的 INI 文本调用 `rules_set`（0.1.0 未实现：这样的 `set` 返回 `Unsupported`）。
 - 次版本逐键开放对局中的修改。每个键必须先列出全部读者，写明已有对象、在飞抛射体、进行中的生产和计时器如何变化，以及要失效的缓存；值进入由模拟持有、存档、计入哈希和回放的覆盖层。
 - 0.3.0 开放的是 `Time_To_Build` 在每次开始生产和速率重算时读取的生产键。写入在模块阶段立即生效：每个所属方正在进行的生产都换成新速率，和电力变化后一样，正在走的一步保留它的计时器；开始生产前侧边栏的预估时钟也读同一个值。写回规则载入时的值，就从覆盖层中去掉这个键。武器 `Damage` 等战斗键有一百多个读者，仍然只读。
 - 对局中不能新增类型。
@@ -817,7 +823,7 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 - 速度是定点数（16 位小数），与引擎的 binary64 速度互换时精确；一步不设速度时保留原速度的每一位。引擎钳制模块的输出：速度、路径速度和单帧位移每轴至多 2,048 lepton（第 15.4 节）。设了位置时它就是候选位置，否则为当前位置加速度的整数部分。请求引爆等于在候选位置命中，出图优先；离开地图时删除、不引爆，与原生相同。碰撞只检查候选点，不检查中间线段。同一帧 `ProjectileFrame` 回答了时，路径这一帧不前进。
 - 路径：引擎每帧把进度加上速度，按进度占路径长度 L 的比例放置抛射体，全部用整数：`Bezier` 以发射位置和各点为控制点，L 为控制多边形的长度；`Parabola` 沿到唯一一点的直线，抬高 `4h·u(1−u)`；`Spiral` 沿同一直线，在横向和竖直方向偏移半径 `4r·u(1−u)`、角度每 `param[1]` 帧一圈；`Waypoints` 依次直线经过各点。路径终点即命中。每帧把速度设为这一步的位移，抛射体的朝向随路径变化。
 - 每个抛射体有 16 字节的模块数据（`Data0` 为第 0..7 字节，`Data1` 为第 8..15 字节，各为小端序 `i64`），存档并计入哈希，放在按抛射体索引的旁路表里（第 15.1 节第 9 条），可用 `set` 写入。决定处理函数不能调用 `set`，所以 `ProjectileFrame` 通过 `ProjectileStep` 写回模块数据，处理函数仍然只读。`ProjectileFrame` 的已飞行帧数从发射时算起（发射时该类型已绑定决定触发器，或带有路径、方案给的模块数据），否则从第一次询问算起。
-- 在引爆点分裂：`Detonated` 记录带引爆点的坐标（附录 [4.3](0001-wasm-extension-modules-api.zh-CN.md#43-新的投递型事件)），模块动作用 `CreateProjectile` 以 `ProjectileSpec` 的绝对起点坐标在那里生成新的抛射体。记录中的抛射体此时已经不存在。
+- 在引爆点分裂：`Detonated` 记录带引爆点的坐标（附录 [4.3](0001-wasm-extension-modules-api.md#43-新的投递型事件)），模块动作用 `CreateProjectile` 以 `ProjectileSpec` 的绝对起点坐标在那里生成新的抛射体。记录中的抛射体此时已经不存在。
 
 **齐射。** 要一次发出多枚不同弹道的抛射体，就在武器的 `Fire` 事件上挂一个模块动作，用 `CreateProjectile` 动作生成它们，每枚有自己的类型、模块数据和起点偏移。要让它们沿不同的路径飞，用 `Launch`；否则它们都沿原生弹道飞向各自的目标。这个动作从它的事件记录中读出射手、目标和原生抛射体（SDK 字段 `shooter`、`target`、`projectile`）。原生抛射体在单位更新时射出，模块生成的抛射体在模块阶段射出，所以它们比原生抛射体恰好晚一次推进，起点也按那时射手的位置计算。
 
@@ -832,7 +838,7 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 
 ### 10. 客户端模块
 
-引擎建立界面树并读取 INI 布局后调用客户端启动函数。每个渲染帧先投递事件，再调用渲染函数，见[客户端导出表](0001-wasm-extension-modules-api.zh-CN.md#22-导出)。
+引擎建立界面树并读取 INI 布局后调用客户端启动函数。每个渲染帧先投递事件，再调用渲染函数，见[客户端导出表](0001-wasm-extension-modules-api.md#22-导出)。
 
 **界面树。** 引擎持有节点并负责布局与绘制。模块按部件名查找当前生效布局中的节点（节名去掉布局前缀，即 `Parts=` 中的名字），创建或删除节点、修改属性。引擎按渲染帧批量提交修改。
 
@@ -844,12 +850,12 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 
 作者分两部分编写界面：
 
-- **静态布局写在 INI 里**，不需要预编译，没有动态部分的界面不需要模块。mod 使用 [`veraui.ini`](../interface-layout.md)，沿用它现有的位置、阵营选择、玩家覆盖层和比对规则；模块不得依赖某个部件存在。地图在自身文件中写 `[VeraUI]`（`Parts=` 列出顶层部件）和 `[VeraUI.<部件名>]`（键与 `veraui.ini` 的新增部件相同）：对所有阵营相同，只新增属于地图的部件，顶层部件放在覆盖层。`MapUI=no` 时忽略这些节；`MapUI=full` 只扩大地图模块代码的权限，不让地图 INI 替换 mod 的布局。玩家布局不改动地图的部件。
+- **静态布局写在 INI 里**，不需要预编译，没有动态部分的界面不需要模块。mod 使用 [`veraui.ini`](../../interface-layout.md)，沿用它现有的位置、阵营选择、玩家覆盖层和比对规则；模块不得依赖某个部件存在。地图在自身文件中写 `[VeraUI]`（`Parts=` 列出顶层部件）和 `[VeraUI.<部件名>]`（键与 `veraui.ini` 的新增部件相同）：对所有阵营相同，只新增属于地图的部件，顶层部件放在覆盖层。`MapUI=no` 时忽略这些节；`MapUI=full` 只扩大地图模块代码的权限，不让地图 INI 替换 mod 的布局。玩家布局不改动地图的部件。
   - 两者都新增 `Image`、`Bar`、`List` 三种 `Type`。`Button` 可以只有 `Label` 或 `Art` 而没有 `Command`（只产生 `Click`）；`Text` 可以用 `Label` 代替 `Value`。版本 1 中行和列不能嵌套。
   - 按名查找时，先在模块自己来源的节点中找，再按引擎、mod、地图的顺序找；同一组内同名时取先创建的。
 - **动态部分写在模块代码里**：按名字找到节点后修改，或新建节点。
 
-INI 的节点种类、布局键和可写属性见[客户端节点表](0001-wasm-extension-modules-api.zh-CN.md#710-客户端节点)。TypeScript 可在模块内部使用 React 或 JSX 风格的库。
+INI 的节点种类、布局键和可写属性见[客户端节点表](0001-wasm-extension-modules-api.md#710-客户端节点)。TypeScript 可在模块内部使用 React 或 JSX 风格的库。
 
 **其他客户端功能：**
 
@@ -952,13 +958,13 @@ onMessage((sender: House, data: Uint8Array): void => {
 - 存档和回放记录游戏版本、模块哈希和 API 版本。模块与当前安装的 mod 或地图不一致的存档或回放会被拒绝，并提示是哪些模块；旧版本会拒绝新版本生成的存档和回放，并给出提示。
 - 房间要求所有玩家运行同一版本，所以混合版本的房间不会开局。
 - 离线时，支持模块之前的版本会不带模块地运行模块地图：它忽略 `[VeraWasm*]` 节，其触发器中的模块动作什么也不做。已发布的版本无法再修改，所以这是一个明确记录的遗留问题。为了涵盖之后的版本，支持模块之前的那个版本增加一个地图键 `[Basic] VeraMinVersion=`（名字未定），对需要更新版本的地图拒绝运行并给出指明版本的提示。模块地图设置这个键。
-- 这项改动要更新 [Networking](../Networking.md)，说明已发布的游戏、混合版本的房间以及回退版本分别如何处理模块。
+- 这项改动要更新 [Networking](../../Networking.md)，说明已发布的游戏、混合版本的房间以及回退版本分别如何处理模块。
 
 ### 12. 版本与 ABI
 
 - 一份用 WIT 语法编写的接口定义是 API 的唯一来源，附带机器可读的表（事件种类、动作种类、属性、名字种类、节点种类和其他枚举）。项目自己的生成器由它们生成 Rust 和 TypeScript SDK 的包装函数、参考文档和兼容性检查；其他语言的绑定也从同样的表生成。WIT 只是接口描述语言：模块不使用 Component Model 的 canonical ABI。0.1.0 未实现：还没有 WIT 文件和基于 WIT 的生成器；这些表在引擎的沙箱 crate 中（导入列表，属性、事件和动作的名字表），由附录记录，手写的 Rust SDK 由测试与它们核对。
 - 二进制接口是 core module ABI：core Wasm 模块的导入和导出、`i64` 引用和值、`i32` ID、字符串、字节和缓冲区用的指针加长度，以及由宿主写入模块缓冲区的批量结果。宿主导入最多返回一个值：有返回值的调用返回状态，值由宿主经输出指针写入模块内存，因为稳定版 Rust 和 AssemblyScript 都无法导入多返回值的函数；模块内部仍可使用多返回值（第 3 节）。返回值、状态和续页位置见附录签名。
-- 冻结两个接口的导入和导出签名（[附录第 1 节](0001-wasm-extension-modules-api.zh-CN.md#1-模拟-abi)和[第 2 节](0001-wasm-extension-modules-api.zh-CN.md#2-客户端-abi)）。事件种类、动作种类、属性、名字种类、搜索范围、节点种类、客户端事件和动作种类，以及其他枚举，都是只追加的表，在次版本中追加；`has_kind` 让模块在不认识某个表项的旧引擎上降级运行。
+- 冻结两个接口的导入和导出签名（[附录第 1 节](0001-wasm-extension-modules-api.md#1-模拟-abi)和[第 2 节](0001-wasm-extension-modules-api.md#2-客户端-abi)）。事件种类、动作种类、属性、名字种类、搜索范围、节点种类、客户端事件和动作种类，以及其他枚举，都是只追加的表，在次版本中追加；`has_kind` 让模块在不认识某个表项的旧引擎上降级运行。
 - 以后的某个主版本可以在 core ABI 之上增加一个 Component Model 适配层。已有模块继续使用 core ABI，不受影响。
 - 接口是带版本的包：`vera:sim@1`、`vera:client@1`。版本号是“主版本.次版本”。新的主版本不兼容，每个主版本都通过适配层永久保留；新的次版本只做增加。模块通过它的导入说明需要的主版本和最低次版本（导入的模块名为 `vera:sim@<主>.<次>` 或 `vera:client@<主>.<次>`；0.1.0 只实现 `1.0`，只接受 `vera:sim@1.0` 和 `vera:client@1.0`），地图或 mod 在 `[VeraWasm] Api=` 中写明同样的版本。`vera:sim` 和 `vera:client` 共用一个版本号，总是一起发布，所以一个 `Api=` 同时说明两者。大厅用每个玩家的游戏检查 `Api=`；加载时检查模块的导入与 `Api=` 一致（第 3 节）。
 - 不稳定的接口放在 `vera:unstable/*` 下，需要显式开启，可以不经通知就改变。它们和 `0.x` 预览版都不是已发布的版本：不保留适配层，使用它们的模块只能在为之构建的那个版本上运行。
@@ -967,7 +973,7 @@ onMessage((sender: House, data: Uint8Array): void => {
 - 计量单位、每个宿主函数的费用、默认额度和各项上限属于主版本的一部分，随主版本固定（第 4 节）。
 - 函数和表项可以弃用并向模块作者发出警告，但已发布的版本永不删除。
 - 已发布的函数、属性和表项永不改变单位或含义。要改变，就追加新的表项或发布新版本。
-- 自定义段 `vera.actions`、`vera.notify`、`vera.vars` 和 `vera.delivery`（投递区声明）各有[附录中的固定布局](0001-wasm-extension-modules-api.zh-CN.md#自定义段)，以一个格式版本开头。其中的名字是 UTF-8，必须是 ASCII，并且只按 ASCII 规则统一大小写。
+- 自定义段 `vera.actions`、`vera.notify`、`vera.vars` 和 `vera.delivery`（投递区声明）各有[附录中的固定布局](0001-wasm-extension-modules-api.md#自定义段)，以一个格式版本开头。其中的名字是 UTF-8，必须是 ASCII，并且只按 ASCII 规则统一大小写。
 - 模块动作和决定处理函数用模块自选的 32 位分派键标识，写在触发器定义中；事件记录携带这个键，SDK 生成的 `on_events` 和 `on_decide` 据此分派，因此处理函数不必是 Wasm 导出函数。`vera.actions` 把名字对应到分派键，只有被 INI 或地图引用的处理函数才需要名字。分派键只在本模块内有意义，跨来源的名字只在 INI 中解析（第 2 节）。
 - INI 注册（第 6h 节）不用自定义段：键、注册表和模块事件名由初始化函数调用 `ini_register` 注册，开发工具在沙箱中只运行初始化函数即可读出它们。
 
@@ -998,7 +1004,7 @@ onMessage((sender: House, data: Uint8Array): void => {
 
 ### 15. 性能
 
-以 2 万单位、30 个所属方为性能基线（[模拟线程预算](../sim-thread.md)）。热路径用初始化时缓存的 ID 或引用；名字只用于初始化及低频规则修改。批量读取、分页和事件投递使用模块的缓冲区。搜索不分配内存，排序成本随结果数增长；抛射体逐帧数据直接写入模块结果区。SDK 原地读取事件，逐对象和逐事件均不分配包装对象。
+以 2 万单位、30 个所属方为性能基线（[模拟线程预算](../../sim-thread.md)）。热路径用初始化时缓存的 ID 或引用；名字只用于初始化及低频规则修改。批量读取、分页和事件投递使用模块的缓冲区。搜索不分配内存，排序成本随结果数增长；抛射体逐帧数据直接写入模块结果区。SDK 原地读取事件，逐对象和逐事件均不分配包装对象。
 
 #### 15.1 实现要求
 
@@ -1139,7 +1145,7 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 ## 修订记录
 
 - **0.3.0**（2026-11-30）：所属方生产控制。所属方可以加修饰器：`BuildTimeMultiplier`（231）缩放它的建造时间。新所属方属性 `IgnorePrerequisites`（232）为该所属方解除科技等级、国家和前提条件检查，`InstantProduction`（233）是立即完成生产的工厂种类掩码。`ProductionAllowed` 回答 2 为一个类型放行这些检查。TechnoType 新视点属性 `ProductionQueued`（234）。对局中 `rules_set` 可写 `[General] BuildSpeed=` 和 `BuildTimeMultiplier=`。客户端模块每个输入事件可以不经 `AutomationAllowed` 发出一条指令。新本地动作 `BeginPlacement`（9）和客户端事件 `PlacementEnded`（8）。开发者训练器的瞬间建造和科技全开走同一条完成生产和 CanBuild 路径；这部分共用代码在每个构建中都有，训练器本身仍是 `debug-tools` 工具。示例 `sdk/examples/house-control`。
-- **0.2.0**（2026-11-27）：战场视觉。可修饰属性 `TintColor`（覆盖 `0xRRGGBB`）和 `TintIntensity`（相加）成为 preview，和 Phobos 染色一起给对象染色，所有观看者一样。`AttachAnim` 支持帧数（负数：直到新动作 `DetachAnim`，1046）。写 `DoorOpen` 可以让战车工厂或大门的门一直画成开或关，门本身照常运行。新增对象属性 `ImageOverride`（230，preview），把单个对象画成同类别的另一个 TechnoType，建筑除外。客户端节点 `Decoration`（8）和 `MapMarker`（9）成为 preview；标记支持 `Items`（线经过的格子）、`Width`（地面圆）和 `Hold`（战场、雷达或两者）；`Palette` 和 `Anim` 仍为 `later`。新增客户端导入 `client_status`（21），以及 `veraui.ini` 和地图里的 `[VeraStatus]` 段，用来注册战场状态模板（[状态模板](../wasm-modules/status-templates.md)）；其 `HideNative=` 可以为 mod 和 `MapUI=full` 的地图隐藏原版的血条、点、标记和编组数字。
+- **0.2.0**（2026-11-27）：战场视觉。可修饰属性 `TintColor`（覆盖 `0xRRGGBB`）和 `TintIntensity`（相加）成为 preview，和 Phobos 染色一起给对象染色，所有观看者一样。`AttachAnim` 支持帧数（负数：直到新动作 `DetachAnim`，1046）。写 `DoorOpen` 可以让战车工厂或大门的门一直画成开或关，门本身照常运行。新增对象属性 `ImageOverride`（230，preview），把单个对象画成同类别的另一个 TechnoType，建筑除外。客户端节点 `Decoration`（8）和 `MapMarker`（9）成为 preview；标记支持 `Items`（线经过的格子）、`Width`（地面圆）和 `Hold`（战场、雷达或两者）；`Palette` 和 `Anim` 仍为 `later`。新增客户端导入 `client_status`（21），以及 `veraui.ini` 和地图里的 `[VeraStatus]` 段，用来注册战场状态模板（[状态模板](../../wasm-modules/status-templates.md)）；其 `HideNative=` 可以为 mod 和 `MapUI=full` 的地图隐藏原版的血条、点、标记和编组数字。
 - **0.1.0**（2026-11-26）：第 1 阶段、控制点和第 2 阶段都已合入，本文据此与引擎对齐：两者不一致之处改为以代码为准，尚未实现的设计保留并标为“0.1.0 未实现”。新的事件和动作种类从 1000 起编号（草案的 100000 + n 即 1000 + n，地图动作 `Module` 为 1036）；类型绑定键为 `Wasm.Tags`；附录列出属性 ID、客户端事件、动作和节点种类的编号，以及所属方和超级武器引用的实际编码；第 15.4 节给出引擎实际执行的上限（其中每个模块 256 个触发器、每帧 1,024 条记录、每帧 256 次连锁触发、8,192 个加权栈槽、每个模块 8 MiB）。标为未实现的有：`[VeraVars]`、地图动作 1036、批量内存的限制、`TargetArmor`、若干加载时形状上限、修饰器层数上限、拒绝缺少 `VeraMinVersion` 的模块地图、`ui.wasm` 的 `asset` 命令，以及大厅的 `Api=` 检查和第 6i 节的选项。待定问题 1（浏览器自己的 WebAssembly 引擎）和 5（编号）已定。Rust 示例改用实际的 SDK，并注明 TypeScript SDK 正在实现中。
 - **0.0.22**（2026-11-25）：新增单位控制点事件（附录 4.3、4.5）：只可决定的 `FireAllowed`、`Retaliate`、`DestinationSet`、`CrushAllowed`、`HarvestCell`、`DeployAllowed`（preview），投递的 `Deployed`、`Promoted`、`ExperienceGained`、`Cloaked`、`Decloaked`（v1）和 `MissionChanged`（later），从 100044 起编号。`TargetChanged`、`Detonated`、`Crushed`、`SpiedBy`、`ThievedBy` 升为 v1。`Birth` 覆盖部署、幸存者和乘员，进驻的乘客事件覆盖离开，`FatalDamage` 覆盖没有伤害提交的死亡。`SpeedMultiplier` 也作用于飞行、喷气背包和火箭的移动。
 - **0.0.25**（2026-11-25）：客户端节点的外观（附录 7.10）：模块节点和地图部件的图片按钮把 `Label` 画在图片上，禁用、悬停、按下时图片分别变暗、变亮、变暗；新增文字属性 `Backdrop`（属性 229），为 0 时战场上的文字不垫黑底。

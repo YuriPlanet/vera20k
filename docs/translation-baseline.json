@@ -344,13 +344,13 @@
     },
     "de/gui-library-api.md": {
       "source": "gui-library-api.md",
-      "sourceHash": "289ba37f6966d3ac3943cc258ad8f1cd1f1f2d9c9cfd0370d9f3a063716fd940",
-      "translationHash": "94e11be3ee1554c98d54709c4c382ece670a90510b9e06502e3373e8a2d86011"
+      "sourceHash": "145fdc20b41b44099d83cde27ef9deeee2fd6b3ce7006639594056b06837817c",
+      "translationHash": "2040b2bf33d0a9a62a804c0f31dd32e22c9d3250dcea00afb470be43cfd9dd75"
     },
     "de/gui-library-impl.md": {
       "source": "gui-library-impl.md",
-      "sourceHash": "6be09c1420fc6105fce4d070f3f244a21849cf923e3433e8c510a4c67d02e27c",
-      "translationHash": "4a9ffd0fffa2b26205225935b1fc438df6fd20d8d5724e8ea559511fb28b6c4c"
+      "sourceHash": "ec2ef7e1a9635bced1a7e7b622638642433f7af921ef757505b04112dc0ca798",
+      "translationHash": "05884cc6a6b467fd68393b0b89bc7d00902d8cf422a4473c932777fe384294b6"
     },
     "de/health-bars.md": {
       "source": "health-bars.md",
@@ -649,8 +649,8 @@
     },
     "de/rfcs/0002-vscr-language.md": {
       "source": "rfcs/0002-vscr-language.md",
-      "sourceHash": "24bd6a8b3180ab280b6c9d3b62baadfe381bbee73e91eb01598732192907617c",
-      "translationHash": "4c553677cb1770458dae4e93d08dffad91f28679a43ba48c539d1ef5c16d5f8c"
+      "sourceHash": "d71451e0a6429e0dcfebff470a1019bff689ccb4d1567d524360f1eebc917f2c",
+      "translationHash": "9c989317f7cc1c3b7d8c9fa59b9579e523df2a37b73d2a5856b51e0efe1f4b80"
     },
     "de/save-compatibility.md": {
       "source": "save-compatibility.md",
@@ -749,23 +749,13 @@
     },
     "de/wasm-net.md": {
       "source": "wasm-net.md",
-      "sourceHash": "89a3216f78437d2d9ac83133a19eab6357321070f92a57030dec949ba64a789a",
-      "translationHash": "75522e163a10483a118829c7aa421b1f90c524e513a4b020c641334d49bb98e6"
+      "sourceHash": "ab5c31bc1fd1b162ce7f3ab7c603e922fa584c0b93b22522cdf1fcbe5c05a132",
+      "translationHash": "0f3f09ffd05af5b7adc80048235818bd04d7c7556872f03ec0b6a004d4a522b0"
     },
     "de/wasm.md": {
       "source": "wasm.md",
       "sourceHash": "92374878378c737a509b56959e1db4b3a1f31fc3592714b44c4bda7844d1481a",
       "translationHash": "e74e6e0f99d218d527b367b1666d1934f7af8aa556a352bbb840c585ffcffdd7"
-    },
-    "rfcs/0001-wasm-extension-modules-api.zh-CN.md": {
-      "source": "rfcs/0001-wasm-extension-modules-api.md",
-      "sourceHash": "7df14eb31b2d205f3ff7fb574d720ecb0f8dea071fd441146fd835b45f770571",
-      "translationHash": "8c5c7fbaa23e6baf87b4fd5d5b0d538401714a41ca08aa32310757d55917a813"
-    },
-    "rfcs/0001-wasm-extension-modules.zh-CN.md": {
-      "source": "rfcs/0001-wasm-extension-modules.md",
-      "sourceHash": "5dc0cbf659be4c06090ae382d5319f3c3fd81595cbc80fc5322edf1d1bc298f0",
-      "translationHash": "f4cedb78fd213fa46ae9b712349c9163731c8226f64917292a26d14bf86cfce0"
     },
     "ru/campaign-manifest-keys.md": {
       "source": "campaign-manifest-keys.md",
@@ -826,11 +816,6 @@
       "source": "index.md",
       "sourceHash": "c48d20ce10e6d772769876dbab9010a66d328a921e70c4bc751f3fae23ed2614",
       "translationHash": "2fed217299f5d1c902cd09f454c53752c6521ddf881c50bee3a06e128834ff6f"
-    },
-    "wasm.zh-CN.md": {
-      "source": "wasm.md",
-      "sourceHash": "8ef618f6a75a27d8d35870196e006fff17d74d0e8126023b0ad08d3394f23e1f",
-      "translationHash": "c64aa9bdc2eeae6ae943bbd81e4efd8849561c2b544f464484a6f1e20db12a20"
     },
     "zh-CN/Networking.md": {
       "source": "Networking.md",
@@ -1157,6 +1142,16 @@
       "sourceHash": "2cf3b215ca4e47c31ebcc0ba67be7bfb8fb330cf991bda2a67417848959b74cc",
       "translationHash": "10476d40b3745107129b3246a2f0544a4fa80e5d95ecd961a930d94299311b3b"
     },
+    "zh-CN/gui-library-api.md": {
+      "source": "gui-library-api.md",
+      "sourceHash": "145fdc20b41b44099d83cde27ef9deeee2fd6b3ce7006639594056b06837817c",
+      "translationHash": "71aa0a47896c4e04cc531455300ac9a594025598c494d4fbf1b906e1433a50df"
+    },
+    "zh-CN/gui-library-impl.md": {
+      "source": "gui-library-impl.md",
+      "sourceHash": "ec2ef7e1a9635bced1a7e7b622638642433f7af921ef757505b04112dc0ca798",
+      "translationHash": "eb721bb9022dedb1510e65d6c140954b90e5396071e662f2d49e4d62ff113ef6"
+    },
     "zh-CN/health-bars.md": {
       "source": "health-bars.md",
       "sourceHash": "516e0090c168c35e8d26b3f3ad4fb8800fa19cc60b1a6db4156284e8af7cc8b3",
@@ -1422,6 +1417,11 @@
       "sourceHash": "b8c9a58156d87555c6457b157d051e0f478f5c438e3741dc1c9944b930b96ae0",
       "translationHash": "d6f32a8dfa8dfe1ab0c6d7a5b3b8ddde8a27077cf92424bf415e2c9eb8a6ba94"
     },
+    "zh-CN/picture-model-tutorial.md": {
+      "source": "picture-model-tutorial.md",
+      "sourceHash": "ded8b223d92508137842392e170e7583599cad63c385283000e8f1ca06ef6d93",
+      "translationHash": "0b06505e2788007d57547ae719e73cf8f1e0b1402bf292eb7159efc247dfec77"
+    },
     "zh-CN/primary-rotation.md": {
       "source": "primary-rotation.md",
       "sourceHash": "bbfcc05eb870832a233e4b20486698bfffd52b451d1123e8fdd025f3bbd73ebb",
@@ -1441,6 +1441,21 @@
       "source": "relation-colours.md",
       "sourceHash": "1cde0a2247f31812a030507d688b0f727692157dc1e1a7c3ac0e98c5d527889b",
       "translationHash": "7ea929c5aee68551636041cea5a05c26a966c81d0adc1447bb31f4ba8f4beae9"
+    },
+    "zh-CN/rfcs/0001-wasm-extension-modules-api.md": {
+      "source": "rfcs/0001-wasm-extension-modules-api.md",
+      "sourceHash": "63c5c2f5695cba24bff08d13fe4c5cc975db2621e4cb9bd0bd9839c5e1e2244d",
+      "translationHash": "d74e2717e973de56006218957d41d30330810307bf90f0757528f6d057aab478"
+    },
+    "zh-CN/rfcs/0001-wasm-extension-modules.md": {
+      "source": "rfcs/0001-wasm-extension-modules.md",
+      "sourceHash": "04a0ff4f8bc38553660c0b829f70e533e88829d447b0d2f6f916a7e6465b789c",
+      "translationHash": "0292bafa4810556a09b1ce6a84680e7ceca62406d250500660c4469b62fcac40"
+    },
+    "zh-CN/rfcs/0002-vscr-language.md": {
+      "source": "rfcs/0002-vscr-language.md",
+      "sourceHash": "d71451e0a6429e0dcfebff470a1019bff689ccb4d1567d524360f1eebc917f2c",
+      "translationHash": "24cca85507fade3e8d2772c49ab531ce0656a9a34eaf53bf1a80d7ff8d604742"
     },
     "zh-CN/save-compatibility.md": {
       "source": "save-compatibility.md",
@@ -1536,6 +1551,51 @@
       "source": "verax.md",
       "sourceHash": "f86d6d34f3a152283c5b7177aacebabaf848f5adea83658f1a3ae0b5da81f80b",
       "translationHash": "3e65fad42fbd8f54cfa5e8e4ab2ea3fd8333d0a733c2b44dbc5df62e12c9ea01"
+    },
+    "zh-CN/wasm-modules/guide.md": {
+      "source": "wasm-modules/guide.md",
+      "sourceHash": "5647d67118b57d6d096bd02da21c1b7df2bc2a4cdaef19bda7543ce926c5e0e1",
+      "translationHash": "6af04471a41397741a0d1db9bb63f28307b62f8fc5046d89d7067733a49acf06"
+    },
+    "zh-CN/wasm-modules/rust-sdk.md": {
+      "source": "wasm-modules/rust-sdk.md",
+      "sourceHash": "3c0e388e35bf0c3f6985eb1c7dab20e7503dcfa902a61e6232c5822c8a0c0c39",
+      "translationHash": "0a9496e2e1f36cc825c9e50bb0e0b3e5cdf453f3ef4d989fc806c424c873b2ef"
+    },
+    "zh-CN/wasm-modules/rust-tutorial.md": {
+      "source": "wasm-modules/rust-tutorial.md",
+      "sourceHash": "63b4c44fe0227cc119a1dd514e1940382c7dd2b4535f957d95256c99dfbd8fa2",
+      "translationHash": "182b664c0899f2edf4d1a9738f8143d217ac0d065a8670c1a840516d27cd2a53"
+    },
+    "zh-CN/wasm-modules/rust-ui-tutorial.md": {
+      "source": "wasm-modules/rust-ui-tutorial.md",
+      "sourceHash": "65a24a9f4673aafd1ebc2531cdb4050c8860aac7bf5d5d7046a6a88f273e5fc0",
+      "translationHash": "14eb6e75be10d6a0b546d3fa8300a041b9ee15f086c4bb440bbd3fb0ac2f740b"
+    },
+    "zh-CN/wasm-modules/ts-sdk.md": {
+      "source": "wasm-modules/ts-sdk.md",
+      "sourceHash": "e8fd983f26fa996f1dbcd4e83659ac6525cf2185ac0538717d4b9fd142629647",
+      "translationHash": "7f4f4874e91a7bc21ec6b9bf2b713382aae06702dfcdcbbce4def4e06b15467d"
+    },
+    "zh-CN/wasm-modules/ts-tutorial.md": {
+      "source": "wasm-modules/ts-tutorial.md",
+      "sourceHash": "33af8a04993dd5bea467fdb0ecf28579cefcc523cb37913f7f9ab0a6c31a6171",
+      "translationHash": "0e3785607e76f5e88951cf91eb88a6465ac7643b0ed7abe80c732102ec92ce1c"
+    },
+    "zh-CN/wasm-modules/ts-ui-tutorial.md": {
+      "source": "wasm-modules/ts-ui-tutorial.md",
+      "sourceHash": "d696ee53dec5bd103737bdbdcc377d19d46ebd6ba7303ec048b88e8bf4d3dd7a",
+      "translationHash": "2cf22834a2cc4000c91d3ab14ec02391db8cdccc32bf4be9944e1f3753ec60a0"
+    },
+    "zh-CN/wasm-net.md": {
+      "source": "wasm-net.md",
+      "sourceHash": "ab5c31bc1fd1b162ce7f3ab7c603e922fa584c0b93b22522cdf1fcbe5c05a132",
+      "translationHash": "e401d736ac2393908b017acc13a6700a87935616acf02747f4120871f9e85db4"
+    },
+    "zh-CN/wasm.md": {
+      "source": "wasm.md",
+      "sourceHash": "26172e9704e7095623602d077d3ca96836e48ff904d96af947a574362757297e",
+      "translationHash": "a2c93b9f37dff5c97d42eb11bbf3c00fb7ef815a3ee11eb50e862bffbc44cd96"
     }
   }
 }

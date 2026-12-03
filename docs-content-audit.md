@@ -41,6 +41,7 @@
 - 修正 Atlas 的语言族映射：此前只识别 `de/`、`zh-CN/` 目录式译文，遗漏了与英文同目录的 `*.zh-CN.md` 共 11 篇（`wasm.md`、`wasm-modules/*`、RFC 0001 两篇等），并把它们误计为英文根页。重建后按真实文件归类为 495 篇（英文 178、译文 317），这些页的英文行在中文界面下会取对应中文标题与摘要；仍显示英文的行确为尚无中文译文的页面（26 篇，如 `status-templates`、`ai-mass-team-phase`）。
 - Atlas 列表标题改为完全跟随界面语言：切到 EN 时译文行回退到英文标题与摘要（此前会保留中文标题），切到 DE 等语言时优先取该语言译文、无译文再回退原文；同时跳过页首的 `English | 简体中文` 语言行，不再把它当摘要。数据仍 495 篇（英文 178、译文 317）。
 - Atlas 识别中文原文 + `.en.md` 英文版的四组页面（`wasm-net`、`gui-library-api`、`gui-library-impl`、RFC 0002）：这类 `.md` 不再当英文根页，默认语言记为 `zh-CN`，`langs` 同时挂中文原文与 `.en.md`；切 EN 显示英文标题、切中文显示中文标题。文件语言统计仍为英文 178、译文 317。
+- 多语言布局规范化（2026-12-03）：把历史遗留的两类布局并入标准布局——英文默认放 `docs/` 根，其他语言统一放 `docs/<lang>/`。19 个文件完成 `git mv`：11 篇同目录 `*.zh-CN.md` 迁入 `zh-CN/`（含 `rfcs/`、`wasm-modules/` 子目录），4 组「中文原文 + `*.en.md` 英文版」互换为英文根页 + `zh-CN/` 中文页（`wasm-net`、`gui-library-api`、`gui-library-impl`、RFC 0002）。迁移文件补 front matter（`title` 与 `lang: zh-CN`），全量重写相对链接 348 处，并把迁移脚本误删的 56 个目录链接尾斜杠补回；`docs/wasm-modules/README.md` 与 `status.md` 的散文路径同步改写。校验：`bad links 0 / bad anchors 0 / duplicate ids 0`；`translation-baseline.json` 去掉 3 条旧路径键、新增 15 条 `zh-CN` 条目并更新 4 条 `de` 源哈希，共 319 条。Atlas 重建：495 篇（canonical 174、译文 321），`zh-CN` 158 篇、`de` 148 篇，语言族映射把 19 个迁移文件全部归入对应译文。
 - 同步后校验：`bad links 0 / bad anchors 0 / duplicate ids 0`。
 
 ## 修复进展（2026-12-02）
