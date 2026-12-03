@@ -72,6 +72,11 @@ pub struct NormalizedSkirmishSlot {
     /// (native behaviour, no clips) or to `none`, and
     /// [`crate::rules::personality::personality_for_house`] does the rest.
     pub commander: Option<String>,
+    /// VERA AI: a computer slot the launch seats as Original AI
+    /// ([`crate::skirmish_launch::SkirmishLaunchSession::original_ai_slots`]);
+    /// every other computer slot plays the match's choice
+    /// (`[General] VeraAI=`). Always false for a human.
+    pub original_ai: bool,
 }
 
 /// One human controlling a launch House.
@@ -912,6 +917,7 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             handle: Some(human.name.clone()),
             difficulty: HouseDifficulty::Normal,
             commander: None,
+            original_ai: false,
         });
     }
     for (leader, controller) in members {
@@ -936,6 +942,7 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             difficulty: HouseDifficulty::from_native(opponent.difficulty.as_i32())
                 .expect("native AI difficulty"),
             commander: None,
+            original_ai: session.original_ai_slots.contains(&opponent.raw_slot_index),
         });
     }
     slots
@@ -1096,6 +1103,24 @@ pub fn populate_launch_houses(
         // the constructor value zero and stamps generated computer slots with
         // Rules.MaxIQLevels in non-campaign sessions.
         if !slot.is_human {
+            // VERA improvement (docs/vera-ai.md): a computer slot plays VERA
+            // AI unless the match turns it off (`[General] VeraAI=no`), the
+            // launch seats it as Original AI or the slots build a campaign
+            // world. Humans keep Original AI.
+            let profile = if slot.original_ai
+                || !rules.general.vera_ai
+                || sim.session.uses_campaign_world()
+            {
+                crate::rules::vera_ai::AiProfile::Original
+            } else {
+                crate::rules::vera_ai::AiProfile::Vera
+            };
+            house.play_ai_profile(
+                profile,
+                rules,
+                sim.houses.order().len() as i32,
+                sim.session.binary_frame() as i32,
+            );
             house.stamp_computer_iq(rules.general.max_iq_levels);
             // `0x006881F5..0x00688209`: a computer slot's team marks the
             // Scenario, which turns Computer_Paranoid off.
@@ -1134,7 +1159,7 @@ pub fn populate_launch_houses(
                 // same person who talks must also fight differently.
                 house.apply_commander_strategy(
                     definition,
-                    &rules.general,
+                    rules,
                     sim.houses.order().len() as i32,
                     sim.session.binary_frame() as i32,
                 );

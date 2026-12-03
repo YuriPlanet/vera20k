@@ -115,9 +115,10 @@ agree.
   computer reads the retail copy instead ([Networking](Networking.md)), so two games that differ
   only in `ai` would play such a match together, though their digests differ: a launcher that
   compares `rules_digest` keeps them apart as before.
-- `settings`: the Options switches the game plays (`terrain_deformation`, `superweapon_limit`, and
-  `building_production_queue`, which is left out while off and is only ever on in a single-player
-  game: a network launch plays it off, as the probe reports it), the Ares setting as the digest
+- `settings`: the Options switches the game plays (`terrain_deformation`, `superweapon_limit`,
+  `building_production_queue` and `original_ai`, the last two left out while off and only ever on
+  in a single-player game: a network launch plays them off, as the probe reports them, and its
+  computers play [VERA AI](vera-ai.md)), the Ares setting as the digest
   counts it (`on` or `off` where the setting decides which game opens; `auto` for Auto and for a
   setting that opens the game Auto opens, such as Off without a mod), whether
   `ares.mix` is mounted, `kratos: true` when the startup rules enable Kratos (omitted while off), whether the INI roots listed under `resources` and the theater suffix are

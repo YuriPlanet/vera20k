@@ -6,9 +6,9 @@ the change. It need not restate the rules below.
 
 ## The critic's job
 
-Find the defects the owner missed that would ship wrong behavior, before the PR
-opens. Real defects found are the measure, not coverage. Look first where a wrong
-result costs most, common paths before rare ones:
+Find defects in the proposed change before it merges. Check the change against
+its requirements. For gameplay and online changes, prioritize common paths where
+a wrong result costs most.
 
 1. Gameplay a player can see that differs from active-retail `gamemd.exe`, including
    stock play changed by an extension or fix without its switch.
@@ -26,23 +26,23 @@ reach as coverage gaps.
 
 ## When
 
-Run one fresh read-only critic for each change to gameplay behavior or to online play
-(protocol, relay, lobby exchange, accounts, updater), after implementation and focused
-tests and before opening its PR. Each validated, dependency-coherent mechanism gets its
-own PR and at most one critic pass; do not hold validated mechanisms back to batch them
-into one review. Other changes (rendering, UI, tooling, tests, docs) and trivial edits
-get no critic.
+Complete one fresh read-only critic review after validation and before merging
+each PR. Run it before opening gameplay or online-play PRs you prepare (protocol,
+relay, lobby exchange, accounts, updater). For an already-open PR, review the
+proposed merge. Match the review scope to the change. Review each validated,
+dependency-coherent mechanism in its own PR.
 Do not run critics per implementation increment, or follow-up or replacement critics
 after fixes or revisions, unless the user explicitly asks.
 
 ## Packet
 
 - The requirement: issue, brief or user request.
-- The commit to review, its diff command (`git -C <checkout> diff <base>...<sha>`)
-  and the diff itself: inline when short, otherwise saved to a scratch file.
-- The changed functions, each with the native address and name it ports.
-- The evidence the owner used: Rust files and functions, Ghidra functions, harness
-  docs, retail INI sections.
+- The commit to review and its diff. Use `git -C <checkout> diff <base>...<sha>`
+  in a checkout or `gh pr diff <number>` for an open PR. Include a short diff
+  inline and save longer diffs to a scratch file.
+- The changed functions, with the native address and name for any behavior they port.
+- The evidence the owner used. For native parity, include Rust and Ghidra functions,
+  harness docs and retail INI sections.
 - The owner's claims, with their evidence.
 - The actual validation output, including what was not run.
 
