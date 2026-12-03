@@ -32,6 +32,8 @@ pub mod micro;
 pub mod observation;
 pub mod perception;
 pub mod placement;
+mod player_authority;
+pub mod spatial_field;
 
 pub use board::{AutoPlayDomains, ControlBoard};
 pub use brain::{Attachment, Brain, Outbox};
@@ -44,6 +46,9 @@ pub use observation::Observation;
 /// naming L1. A brain asks for a goal; the control layer turns it into a
 /// command.
 pub use crate::sim::behavior::goal::Goal;
+
+// Shared execution judgment, exposed through the existing lower-layer port.
+pub(crate) use crate::sim::behavior::engagement;
 
 /// The managed routine vocabulary, re-exported for the same reason: a brain
 /// asks L2 to attach an object, and L2 holds the table and steps the routine.

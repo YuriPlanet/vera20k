@@ -56,6 +56,19 @@ impl AutoPlayHost {
         self.board.take_back(groups);
     }
 
+    /// Keep a selection in the player's hands until explicitly handed back.
+    pub fn toggle_manual_reservation(&mut self, sim: &Simulation, rules: &RuleSet,
+        selected: &[u64]) -> Option<(bool, usize)> {
+        self.board.toggle_manual_reservation(sim, rules, selected)
+    }
+
+    pub fn respect_pending_input(&mut self, sim: &Simulation) {
+        self.board.respect_pending_input(sim);
+    }
+
+    pub fn manual_counts(&self) -> (usize, usize) { self.board.manual_counts() }
+    pub fn effective_work(&self) -> AutoPlayDomains { self.board.effective_work() }
+
     /// The house every issued command is stamped with. Not necessarily the
     /// local player's: a computer house can be driven the same way.
     pub fn owner(&self) -> InternedId {

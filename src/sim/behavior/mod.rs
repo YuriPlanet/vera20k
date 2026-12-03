@@ -25,6 +25,7 @@
 //! for the equivalent click, so the existing receivers, admission and retask
 //! funnel stay the only path. [`order`] states the mapping and its evidence.
 
+pub(crate) mod engagement;
 pub mod goal;
 pub mod managed;
 pub mod order;

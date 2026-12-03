@@ -122,6 +122,7 @@ fn ready_safe_backup(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
     // Normally the existing safety director decides whether to enter gun
     // envelopes. A fallback only fires *from here*. Permit a supported,
     // currently ready battery contact, never a speculative approach.
+    if !brain.safety.known_control_leg(rules,obs,actor,unit.cell,unit.cell,false){return false;}
     if !safety::safe_attack_leg(rules,obs,unit,unit.cell,visible)
         && !safety::ready_battery_contact(rules,obs,unit,
             brain.census.units.iter(),Goal::Attack{target})

@@ -116,6 +116,28 @@ pub(crate) fn trace_enabled(name: &str) -> bool {
     std::env::var(name).is_ok()
 }
 
+/// Process-wide policy configuration; never consulted by native simulation.
+fn uca_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_UCA").ok().as_deref() != Some("0"))
+}
+
+fn barracks_first_enabled()->bool {
+    static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *ENABLED.get_or_init(||std::env::var("AUTOPLAY_BARRACKS_FIRST").ok().as_deref()==Some("1"))
+}
+
+fn sbe_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("AUTOPLAY_SBE").ok().as_deref() != Some("0"))
+}
+
+/// Keep process settings at the existing assist configuration boundary.
+fn intelligence_settings() -> (bool, Option<std::path::PathBuf>) {
+    let enabled=std::env::var("AUTOPLAY_INTELLIGENCE_SHADOW").ok().as_deref()==Some("1");
+    (enabled, if enabled {std::env::var_os("AUTOPLAY_MOD_KNOWLEDGE").map(std::path::PathBuf::from)} else {None})
+}
+
 
 pub(super) mod advance;
 mod fallback;
@@ -139,6 +161,7 @@ pub(super) mod economy;
 pub(super) mod escort;
 pub(super) mod expand;
 mod frontier;
+mod intelligence;
 pub(super) mod kite;
 pub(super) mod joint_ops;
 pub(super) mod micro;
@@ -162,6 +185,7 @@ pub(super) mod siege_counter;
 pub(super) mod squads;
 pub(super) mod safety;
 pub(super) mod strategy;
+mod strategic_board;
 pub(super) mod tactics;
 pub(super) mod tasks;
 pub(super) mod terrain;
@@ -294,6 +318,11 @@ pub struct AssistBrain {
     /// Queue-time preflight failed: do not buy a structure with no legal cell,
     /// and do not rescan a dense base every frame just to discover that fact.
     pub(super) site_preflight_after: BTreeMap<InternedId, u64>,
+    pub(super) grid_settle: Option<build::GridSettle>,
+    // One bounded saving appointment; no extra wallet. Failed appointments
+    // yield to the normal build/army plan before being considered again.
+    pub(super) research_wait: Option<(InternedId,u64)>,
+    pub(super) research_retry_after: BTreeMap<InternedId,u64>,
     /// The entry of the build list the house has decided on, as its index in
     /// [`plan::STEPS`], and the frame the decision may be re-made: the house
     /// saves for what it chose instead of spending the savings on whichever
@@ -338,6 +367,8 @@ pub struct AssistBrain {
     /// changed. Built on the first frame, because the rules a scenario plays
     /// with are the ones the brain is handed there.
     pub(super) roles: Option<RoleTable>,
+    intelligence_shadow: intelligence::Shadow,
+    board: strategic_board::Board,
     /// The house's own ledger: what it has, what its lines hold, and what the
     /// enemy's field asks for. Rebuilt at the top of every `think`, and the one
     /// place a decision reads "how many of mine" from. Kept inside the module
@@ -689,6 +720,9 @@ impl AssistBrain {
             maker_site_attempts:BTreeMap::new(),
             maker_probe_after:BTreeMap::new(),
             site_preflight_after: BTreeMap::new(),
+            grid_settle:None,
+            research_wait:None,
+            research_retry_after:BTreeMap::new(),
             plan_hold: None,
             wall_type: None,
             wall_build: None,
@@ -707,6 +741,8 @@ impl AssistBrain {
             cover_detail: BTreeMap::new(),
             crate_retry_after: BTreeMap::new(),
             roles: None,
+            intelligence_shadow: intelligence::Shadow::new(),
+            board: strategic_board::Board::default(),
             census: Census::default(),
             super_at: BTreeMap::new(),
             chrono_trip: None,
@@ -942,9 +978,77 @@ impl AssistBrain {
     /// frame, which is the storm this whole change is meant to end. Their own
     /// 300-frame term is the throttle, and `orders_refused` already drops the
     /// ones the click refuses.
+    /// Consume the ledger's terminal feedback in its existing coordination
+    /// owner. A refusal is not a dangerous route and does not order retreat.
+    fn finish_specialist_job(&mut self,now:u64,end:tasks::JobEnd){
+        use tasks::{EndReason,JobKind};
+        let tasks::JobEnd{actor,job,reason}=end;
+        self.tracked.retire_ended_job(actor,job);
+        log::debug!("auto play: ap016_job_end tick={now} actor={actor} kind={:?} target={:?} reason={reason:?}",job.kind,job.target);
+        advance::ordinary::observation_changed(self);
+        if !end.needs_replan(){return;}
+        if let Some(target)=job.target{
+            if self.specialist_waypoints.get(&actor).is_some_and(|(site,_,_,_,_)|*site==target){
+                self.specialist_waypoints.remove(&actor);
+            }
+        }
+        if job.kind==JobKind::Counter {
+            if let Some(target)=job.target {
+                self.specialist_risk_after.entry((actor,target))
+                    .and_modify(|until|*until=(*until).max(now.saturating_add(150)))
+                    .or_insert(now.saturating_add(150));
+            }
+            return;
+        }
+        if !matches!(job.kind,JobKind::Engineer|JobKind::Bridge|JobKind::Disarm
+            |JobKind::Spy|JobKind::Garrison|JobKind::Bunker){return;}
+        if let Some(target)=job.target {
+            self.specialist_risk_after.entry((actor,target))
+                .and_modify(|until|*until=(*until).max(now.saturating_add(450)))
+                .or_insert(now.saturating_add(450));
+            if job.kind==JobKind::Engineer {
+                self.asset_ops.aborted(now,actor,target);
+                if !self.tracked.tasks.reserved(JobKind::Engineer,target,actor)
+                    &&!self.specialist_shuttles.values().any(|t|t.reserves_capture(target)) {
+                    self.tracked.cancel_capture_purchase(now,target);
+                }
+            }
+        }
+        // No-progress retains the previous specialist extraction policy.
+        // Repeated admission failure alone is not evidence of physical danger.
+        if reason==EndReason::NoProgress{
+            self.tracked.cancel_for_safety(actor);
+            self.safety.abandon(actor);
+            self.tracked.hold(actor,now.saturating_add(90));
+        }
+    }
+
+    fn release_actor_to_player(&mut self, actor: u64) {
+        self.specialist_shuttles.retain(|carrier, task|
+            *carrier != actor && !task.has_passenger(actor));
+        self.maritime.tasks.remove(&actor);
+        self.maritime.attack_lease.remove(&actor);
+        advanced::release_asset_guard(self, actor);
+        super_ops::forget_actor(self, actor);
+        if self.chrono_trip.as_ref().is_some_and(|trip| trip.waiting_actor(actor)) {
+            if self.chrono_trip.as_ref().is_some_and(|trip| trip.destination_sent_at.is_none()) {
+                super_ops::cancel_expected_warp(self);
+            }
+            self.chrono_trip = None;
+            super_ops::release_muster(self);
+        }
+        advance::ordinary::forget_actor(self, actor);
+        self.squads.release_actor(actor);
+        self.tracked.reset_actor(actor);
+        self.specialist_waypoints.remove(&actor);
+        self.specialist_waypoint_scan_after.remove(&actor);
+        self.safety.forget(actor);
+    }
+
     fn unsubmitted_job_effects(&mut self,actor:u64,goal:Goal){
         advanced::settle_guard_proposal(self,actor,goal,false);
         let now=self.last_tick;
+        orders::settle_ferry_handoff(self,now,actor,goal,false);
         match goal{
             Goal::Deploy=>{
                 if self.yard_commit.get(&actor)==Some(&now){self.yard_commit.remove(&actor);}
@@ -1026,6 +1130,7 @@ impl Brain for AssistBrain {
         // than walking the entity store again.
         self.income.sample(obs.tick(), obs.earned());
         self.rebuild_census(rules,obs);
+        safety::observe_controllers(self,rules,obs);
         composition::observe_engineer_purchase(self,rules,obs);
         orders::observe_capture_receipts(self,rules,obs);
         safety::observe_specialist_routes(self,rules,obs);
@@ -1069,31 +1174,9 @@ impl Brain for AssistBrain {
                 unit.cell, obs.destination(unit.entity_id));
         }
         self.void_orders_the_world_does_not_show();
-        let (released,abandoned)=self.tracked.tasks.reconcile(obs.tick(),rules,obs,&self.census);
-        for (actor,job) in released.iter().copied(){
-            self.tracked.retire_ended_job(actor,job);
-            log::debug!("auto play: ap006_job_released tick={} actor={actor} kind={:?} target={:?}",
-                obs.tick(),job.kind,job.target);
-        }
-        if !released.is_empty(){advance::ordinary::observation_changed(self);}
-        for (actor,job) in abandoned {
-            if job.kind==tasks::JobKind::Counter {
-                if let Some(target)=job.target.filter(|id|obs.visible_enemy_contains(*id)) {
-                    self.specialist_risk_after.insert((actor,target),obs.tick().saturating_add(150));
-                }
-                log::debug!("auto play: stable_u15_counter_end tick={} actor={actor} target={:?}",obs.tick(),job.target);
-                continue;
-            }
-            self.tracked.cancel_for_safety(actor);
-            if let Some(target)=job.target {
-                self.specialist_risk_after.insert((actor,target),obs.tick().saturating_add(450));
-                if job.kind==tasks::JobKind::Engineer {
-                    self.asset_ops.aborted(obs.tick(),actor,target);
-                    self.tracked.cancel_capture_purchase(obs.tick(),target);
-                }
-            }
-            self.safety.abandon(actor);
-            self.tracked.hold(actor,obs.tick().saturating_add(90));
+        let released=self.tracked.tasks.reconcile(obs.tick(),rules,obs,&self.census);
+        for end in released {
+            self.finish_specialist_job(obs.tick(),end);
         }
         orders::observe_campaign_repairs(self,rules,obs);
         recon::Director::observe(self,rules,obs,&sightings);
@@ -1124,25 +1207,27 @@ impl Brain for AssistBrain {
             log::info!("auto play: ap004_theater tick={} profile={profile:?} hostile_houses={} yards={} available={}",
                 obs.tick(),self.census.enemy_houses,self.census.yards,self.census.available_fighters());
         }
-        let signals = strategy::Signals::read(
+        strategic_board::observe(self,rules,obs,&sightings);
+        let mut signals = strategy::Signals::read(
             rules, obs, &self.census, attack_members,
             &self.expansion_ore, self.income.per_minute(),
         );
-        if let Some((from, to)) = self.director.observe(obs.tick(), signals) {
-            // A new strategic priority invalidates a *purchase promise*, not
-            // already-paid queues or unit missions. Do not keep saving for
-            // a lab or MCV after the refinery was destroyed or a raid began.
-            if matches!(to, strategy::Objective::RecoverYard
-                | strategy::Objective::RecoverIncome
-                | strategy::Objective::HoldBase)
-            {
-                self.plan_hold = None;
-                self.yard_reserve = 0;
-                self.research_bank.interrupt(obs.tick());
-                self.expansion_bank.interrupt(obs.tick());
-                self.quality_bank.interrupt(obs.tick());
-                self.quality_reserve = 0;
-            }
+        signals.core_at_risk=self.board.core_at_risk();
+        let new_core=signals.core_at_risk&&!self.director.core_at_risk();
+        let change=self.director.observe(obs.tick(), signals);
+        // Invalidate promises on a new core alarm even if an ordinary raid
+        // already put the director in HoldBase. Never cancel paid queues.
+        if new_core || change.is_some_and(|(_,to)|matches!(to,
+            strategy::Objective::RecoverYard|strategy::Objective::RecoverIncome|strategy::Objective::HoldBase)) {
+            self.plan_hold=None;
+            self.yard_reserve=0;
+            self.research_bank.interrupt(obs.tick());
+            self.expansion_bank.interrupt(obs.tick());
+            self.quality_bank.interrupt(obs.tick());
+            self.quality_reserve=0;
+        }
+        if new_core {log::info!("auto play: ap017_core_alarm tick={} contacts={:?}",obs.tick(),self.board.core_contacts());}
+        if let Some((from,to))=change {
             log::info!(
                 "auto play: strategy {:?} -> {:?} at {} yard={} ref={} harv={} fighters={} attack={} visible_raid={} far_ore={} income={:?} fighting_points={} power={} blackout={}",
                 from, to, obs.tick(), signals.yards, signals.refineries,
@@ -1481,6 +1566,10 @@ impl Brain for AssistBrain {
             advanced::avoid_invulnerable_assault(self, rules, obs, out);
             advanced::attempt_liberation(self,rules,obs,out);
             advanced::clear_mine_raids(self,rules,obs,out);
+            // Core response borrows only uncommitted local actors before
+            // optional garrison entry consumes them. Existing safety and
+            // final command reconciliation still own the actual admission.
+            advanced::reinforce_core(self,rules,obs,out);
             // Safe local cover is a legitimate defence during a raid.
             // Active shooters and a minimal mobile screen are protected.
             orders::garrison(self, rules, obs, out);
@@ -1639,6 +1728,19 @@ impl Brain for AssistBrain {
         // happens *after* final safety/prize/native-transit filtering and
         // performs stricter independent revalidation before L2 admission.
         fallback::restore(self,rules,obs,out,&before_review);
+        if obs.forces_enabled(){
+            let strikes=obs.observed_superweapon_strikes(rules);
+            if !strikes.is_empty(){
+                // Backup attacks must not resurrect a pursuit after the
+                // original dodge reviewer removed it. Use the same danger
+                // observation and the existing late safety owner.
+                dodge::review_superweapon_moves(self,rules,obs,out);
+                safety::review_strike_escape(self,rules,obs,out,&strikes);
+                factory_handoff::filter(self,obs.tick(),out);
+                fortifications::filter(self,obs,out);
+                super_ops::filter_native_transit(self,obs,out);
+            }
+        }
         // The joint operation must not mistake an Outbox proposal erased by
         // later reviewers for a successfully submitted L2 order.
         self.joint_ops.reconcile_proposals(obs.tick(),out);
@@ -1679,7 +1781,7 @@ impl Brain for AssistBrain {
         // must not survive into a later replay: otherwise command hotspots
         // can be attributed to the wrong branch during acceptance.
         if obs.tick()%600==0 {
-            log::info!("auto play: ap011_revision tick={} revision=AP-011 parent=AP-010 baseline=7ba408948",obs.tick());
+            log::info!("auto play: ap020_revision tick={} revision=AP-020 parent=AP-019 batch=R5b uca={} sbe={} barracks_first={}",obs.tick(),tactics::uca_enabled(),sbe_enabled(),barracks_first_enabled());
         }
         // L2 receipt accounting happens in orders_admitted, below.
         if let Some(nanos)=performance.finish(){
@@ -1694,6 +1796,7 @@ impl Brain for AssistBrain {
                     self.census.factory_handoffs.len(),self.asset_guards.len(),self.joint_ops.prize());
             }
         }
+        self.intelligence_shadow.sample(rules,self.roles.as_ref(),obs,&out.orders,&out.intents);
     }
 
     fn intents_waiting(&mut self,waiting:&[crate::sim::control::intent::Intent]){
@@ -1792,6 +1895,12 @@ impl Brain for AssistBrain {
         log::info!("auto play: u28_retreat_release tick={tick} actor={actor} reason={} retry_at={until}", reason.describe());
     }
 
+    fn actors_handed_to_player(&mut self, actors: &[u64]) {
+        for &actor in actors {
+            self.release_actor_to_player(actor);
+        }
+    }
+
     fn orders_suppressed(&mut self, suppressed: &[(u64, Goal)]) {
         self.fallback_receipts.observe(self.last_tick,suppressed,fallback::ReceiptKind::Suppressed);
         self.joint_ops.observe_receipts(self.last_tick,suppressed,false);
@@ -1799,32 +1908,9 @@ impl Brain for AssistBrain {
             if let Goal::Capture{target}=*goal{
                 self.asset_ops.settle_proposal(self.last_tick,*actor,target,false);
             }
-            // Manual takeover of a carrier/passenger cancels its autonomous
-            // ferry ticket; the fifth control-group key is authoritative.
-            self.specialist_shuttles.retain(|carrier,task|
-                *carrier!=*actor && !task.has_passenger(*actor));
-            self.maritime.tasks.remove(actor);
-            advanced::release_asset_guard(self,*actor);
-            super_ops::forget_actor(self,*actor);
-            if self.chrono_trip.as_ref().is_some_and(|trip|trip.waiting_actor(*actor)) {
-                if self.chrono_trip.as_ref().is_some_and(|trip|trip.destination_sent_at.is_none()){
-                    super_ops::cancel_expected_warp(self);
-                }
-                self.chrono_trip=None;
-                super_ops::release_muster(self);
-            }
-            if let Some(kind) = self.tracked.live_kind(self.last_tick, *actor)
-                .filter(|kind| tracked::kinds_for(*goal).contains(kind))
-            {
-                self.tracked.void(*actor, kind);
-            }
-            // A player scope change is a hand-off, not a native rejection.
-            // Do not resurrect the old strategic mission on a later toggle.
-            self.tracked.reset_actor(*actor);
+            // A real scope transfer retires existing owners, not a native refusal.
+            self.release_actor_to_player(*actor);
             self.unsubmitted_job_effects(*actor,*goal);
-            self.specialist_waypoints.remove(actor);
-            self.specialist_waypoint_scan_after.remove(actor);
-            self.safety.forget(*actor);
         }
     }
 
@@ -1858,6 +1944,8 @@ impl Brain for AssistBrain {
         }
         for &(actor,goal) in queued.iter().chain(standing.iter()){
             self.tracked.admit_proposal(self.last_tick,actor,goal);
+            let now=self.last_tick;
+            orders::settle_ferry_handoff(self,now,actor,goal,true);
             advanced::settle_guard_proposal(self,actor,goal,true);
             if let Goal::Capture{target}=goal{
                 let now=self.last_tick;
@@ -1914,12 +2002,16 @@ impl Brain for AssistBrain {
             if !rolled_back{
                 self.tracked.tasks.discard_unsubmitted(self.last_tick,*actor,*goal);
             }
+            let now=self.last_tick;
+            orders::refuse_ferry_handoff(self,now,*actor,*goal);
             self.unsubmitted_job_effects(*actor,*goal);
             super_ops::attack_not_admitted(self,*actor,*goal);
             // Refusal of a *new* job cannot penalize an unrelated old job.
             // Only a restored existing job matching this exact Goal may
             // accumulate a retry failure.
-            self.tracked.tasks.refused(*actor,*goal);
+            if let Some(end)=self.tracked.tasks.refused(*actor,*goal){
+                self.finish_specialist_job(self.last_tick,end);
+            }
             if let Goal::Enter { target } = *goal {
                 // A transient admission refusal is not a failed voyage.
                 // Bounded retries release only the waiting passenger; real

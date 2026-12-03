@@ -830,6 +830,9 @@ fn dispatch_retail_hotkey(
             persistence,
             super::AutoPlaySwitch::GroupScope,
         ),
+        HotkeyCommand::ToggleAutoPlayManualSelection => super::toggle_auto_play_manual_selection(
+            platform, renderer, diag, frontend, match_state, persistence,
+        ),
         HotkeyCommand::ScatterObject => queue_scatter_for_selected(
             platform,
             renderer,

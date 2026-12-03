@@ -1,4 +1,4 @@
-"""Fail-closed AP-010 native build gate; stdlib only, no retail files required.
+"""Fail-closed native build and architecture gate; stdlib only, no retail files required.
 
 Run from any directory: python -m tools.autoplay_candidate_check [--build-release]
 This is NOT a gameplay acceptance test. Reports live under target/ by default.
@@ -19,9 +19,17 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / "autoplay/docs/ap010-tests.json"
 FOCUSED = ["cargo", "test", "--locked", "-p", "vera20k-core", "--lib",
-           "--features", "test-focus,tests-sim-c-g,tests-sim-p-s", "ap0"]
+           "--features", "test-focus,tests-rules-a-n,tests-sim-a-b,tests-sim-c-g,tests-sim-p-s", "ap0"]
+ARCHITECTURE = ["cargo", "test", "--locked", "-p", "vera20k", "--lib",
+                "--features", "test-focus,tests-root"]
+REQUIRED_ARCHITECTURE = frozenset(['production_dependency_edges_match_frozen_ledger_inventory', 'production_scenario_mode_reads_stay_behind_admission', 'engine_platform_and_process_reads_have_pinned_files', 'engine_per_client_reads_have_pinned_callers', 'sim_names_no_upper_layer_root_even_in_tests', 'sim_ai_layers_depend_one_way'])
+POLICY_ENV = ("VERA20K_BRAIN", "AUTOPLAY_UCA", "AUTOPLAY_SBE", "AUTOPLAY_HONEST",
+              "AUTOPLAY_U13_CACHE", "AUTOPLAY_U13_PROFILE", "AUTOPLAY_INTELLIGENCE_SHADOW",
+              "AUTOPLAY_BARRACKS_FIRST", "RAYON_NUM_THREADS", "VERA20K_IDLE_SLEEP",
+              "RUST_LOG", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
 RELEASE = ["cargo", "build", "--release", "--locked", "--no-default-features",
            "-p", "vera20k", "-p", "vera20k-core", "--bin", "vera20k", "--bin", "autoplay-match"]
+FAST = RELEASE[:2] + ["--profile", "fast"] + RELEASE[3:]
 TEST_LIST = re.compile(r"^([\w:]+): test\s*$", re.MULTILINE)
 TEST_RESULT = re.compile(r"^test ([\w:]+) \.\.\. (ok|FAILED|ignored)(?:\s|$)", re.MULTILINE)
 SKIP = re.compile(r"\bSKIPPED\b|\[SKIP\]", re.I)
@@ -73,6 +81,39 @@ def expected_tests(plan: dict) -> set[str]:
     return set(names)
 
 
+def architecture_tests(plan: dict) -> set[str]:
+    names = plan.get("required_architecture_tests", [])
+    if not isinstance(names, list) or not all(isinstance(n, str) and re.fullmatch(r"[a-z][a-z0-9_]*", n) for n in names):
+        raise ValueError("invalid architecture test plan")
+    if len(names) != len(set(names)):
+        raise ValueError("duplicate architecture tests")
+    candidate = re.fullmatch(r"AP-(\d+)", str(plan.get("candidate", "")))
+    if candidate and int(candidate.group(1)) >= 19 and not REQUIRED_ARCHITECTURE <= set(names):
+        raise ValueError("AP-019 and later require the pinned architecture guard set")
+    return {"architecture_guards::" + n for n in names}
+
+
+def discover_architecture(list_output: str, expected: set[str]) -> set[str]:
+    tests = TEST_LIST.findall(list_output)
+    bad = {n for n in expected if tests.count(n) != 1}
+    if bad:
+        raise RuntimeError(f"missing or duplicate architecture guards: {sorted(bad)}")
+    return expected
+
+
+def policy_environment() -> dict:
+    # Record effective explicit process inputs without exporting arbitrary env
+    # or the developer's file paths. Hints are identified by content if present.
+    result = {k: os.environ.get(k) for k in POLICY_ENV}
+    raw = os.environ.get("AUTOPLAY_MOD_KNOWLEDGE")
+    if raw:
+        path = Path(raw)
+        result["mod_knowledge"] = {"present": True, "sha256": file_sha(path) if path.is_file() else None}
+    else:
+        result["mod_knowledge"] = {"present": False, "sha256": None}
+    return result
+
+
 def discover(list_output: str, expected: set[str]) -> set[str]:
     tests = TEST_LIST.findall(list_output)
     suffix = [name.rsplit("::", 1)[-1] for name in tests]
@@ -118,13 +159,19 @@ def run_step(root: Path, out: Path, receipt: dict, name: str, argv: list[str]) -
 
 
 def validate(root: Path, out: Path, plan: dict, *, release: bool,
-             require_clean: bool) -> int:
+             require_clean: bool, fast: bool = False) -> int:
     out.mkdir(parents=True, exist_ok=False)
     receipt = {"schema": 1, "candidate": plan.get("candidate"),
                "status": "failed", "steps": [], "gameplay_verified": False,
-               "performance_verified": False, "binaries": {}}
+               "performance_verified": False, "architecture_verified": False, "binaries": {}}
     try:
+        if release and fast:
+            raise ValueError("choose one native build profile")
+        profile = "release" if release else "fast" if fast else None
+        receipt["build_profile"] = profile
         expected = expected_tests(plan)
+        arch_expected = architecture_tests(plan)
+        receipt["policy_environment"] = policy_environment()
         before = source_snapshot(root)
         receipt["source_before"] = before
         receipt["expected_tests"] = sorted(expected)
@@ -142,24 +189,40 @@ def validate(root: Path, out: Path, plan: dict, *, release: bool,
         results = run_step(root, out, receipt, "focused-tests", FOCUSED + ["--", "--test-threads=1", "--show-output"])
         check_results(results, discovered)
         receipt["passed_required_tests"] = len(discovered)
-        if release:
-            # Cargo's release output can be redirected by local config.
+        if arch_expected:
+            arch_list = run_step(root, out, receipt, "architecture-list", ARCHITECTURE + ["--", "--list"])
+            arch_discovered = discover_architecture(arch_list, arch_expected)
+            receipt["required_architecture_tests"] = sorted(arch_discovered)
+            # Run exact named guards in the same compiled client test target.
+            # Separate invocations avoid ambiguous substring or multi-filter
+            # behavior across libtest versions. Fail closed at the first error.
+            passed_arch = []
+            for i, name in enumerate(sorted(arch_discovered), 1):
+                result = run_step(root, out, receipt, f"architecture-{i:02d}",
+                                  ARCHITECTURE + [name, "--", "--exact", "--test-threads=1", "--show-output"])
+                check_results(result, {name})
+                passed_arch.append(name)
+                receipt["passed_architecture_tests"] = list(passed_arch)
+            receipt["architecture_verified"] = True
+        if profile:
+            # Cargo's build output can be redirected by local config.
             # Set a known target directory for this explicit native build;
             # do not accidentally hash an older binary from another checkout.
             target = out / "native-target"
-            run_step(root, out, receipt, "release-build", RELEASE + ["--target-dir", str(target.resolve())])
+            run_step(root, out, receipt, profile + "-build",
+                     (FAST if fast else RELEASE) + ["--target-dir", str(target.resolve())])
             suffix = ".exe" if os.name == "nt" else ""
             for name in ("vera20k", "autoplay-match"):
-                binary = target / "release" / (name + suffix)
+                binary = target / profile / (name + suffix)
                 if not binary.is_file():
-                    raise RuntimeError(f"release build did not produce {binary}")
+                    raise RuntimeError(f"{profile} build did not produce {binary}")
                 receipt["binaries"][name] = {"path": binary.relative_to(out).as_posix(),
                                                 "sha256": file_sha(binary), "bytes": binary.stat().st_size}
         after = source_snapshot(root)
         receipt["source_after"] = after
         if before != after:
             raise RuntimeError("source changed during validation; discard this result")
-        receipt["status"] = "passed_build_and_focused_tests" if release else "passed_core_and_focused_tests"
+        receipt["status"] = "passed_build_and_focused_tests" if profile else "passed_core_and_focused_tests"
         return 0
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         receipt["error"] = str(exc)
@@ -172,14 +235,17 @@ def validate(root: Path, out: Path, plan: dict, *, release: bool,
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--build-release", action="store_true", help="also build native GUI and match runner")
+    builds = p.add_mutually_exclusive_group()
+    builds.add_argument("--build-release", action="store_true", help="also build release GUI and match runner")
+    builds.add_argument("--build-fast", action="store_true", help="also build fast-profile GUI and match runner")
     p.add_argument("--require-clean", action="store_true", help="require a committed source snapshot")
     p.add_argument("--out", type=Path, help="new report directory (must not exist)")
     args = p.parse_args()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     out = (args.out or ROOT / "target/autoplay-validation" / stamp).resolve()
     plan = json.loads(PLAN.read_text(encoding="utf-8"))
-    return validate(ROOT, out, plan, release=args.build_release, require_clean=args.require_clean)
+    return validate(ROOT, out, plan, release=args.build_release, fast=args.build_fast,
+                    require_clean=args.require_clean)
 
 
 if __name__ == "__main__":

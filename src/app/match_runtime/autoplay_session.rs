@@ -58,6 +58,14 @@ impl AutoplaySession {
         self.host.take_back(taken);
     }
 
+    pub(crate) fn toggle_manual_reservation(&mut self, sim: &Simulation, rules: &RuleSet,
+        selected: &[u64]) -> Option<(bool, usize)> {
+        self.host.toggle_manual_reservation(sim, rules, selected)
+    }
+
+    pub(crate) fn manual_counts(&self) -> (usize, usize) { self.host.manual_counts() }
+    pub(crate) fn effective_work(&self) -> AutoPlayDomains { self.host.effective_work() }
+
     /// One frame of auto play: what the host asks for, mirrored into the strip.
     ///
     /// Returns the commands the gate admitted, in issue order, for the caller's
@@ -79,6 +87,14 @@ impl AutoplaySession {
             .collect();
         self.host.take_back(player_groups);
 
+        // The first supported product scope is offline campaign/skirmish.
+        // Do not authorize multiplayer or a changed local house implicitly.
+        if !sim.session().game_mode().is_single_player()
+            || sim.session().has_custom_control_grants()
+            || sim.session().current_house() != Some(self.host.owner()) {
+            return Vec::new();
+        }
+        self.host.respect_pending_input(sim);
         let issued = self.host.step(sim, rules);
         let owner = self.host.owner();
         for command in &issued {

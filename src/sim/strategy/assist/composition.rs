@@ -536,6 +536,19 @@ pub(super) fn fill_lines(
                 obs.tick(),ty.id,price);
         }
     }
+    // The first locally needed siege, emergency counter, engineering and
+    // ordinary core floor already had first refusal. A strong repeatable
+    // assault type now has a real surplus slot BEFORE per-enemy mix churn.
+    if !hard_emergency&&!vehicle_claimed&&!miner_due&&counter_line.is_none()
+        &&air_claimed.is_empty()&&brain.yard_reserve==0
+        &&!brain.census.line(ProductionCategory::Vehicle).busy()
+        &&let Some((ty,id,held,goal))=mass_assault(brain,rules,obs,budget.free){
+        if queue_unit(rules,obs,&mut budget,out,Some((ty,id))){
+            vehicle_claimed=true;
+            brain.quality_bank.clear();
+            log::info!("auto play: ap012_mass_assault tick={} type={} held={held} goal={goal}",obs.tick(),ty.id);
+        }
+    }
     // A single strategic capability gap can compete for an optional
     // production cycle, after concrete capture/recovery/local siege work.
     // The ordinary quality reserve and actual committed wallet stay ahead.
@@ -3359,6 +3372,94 @@ fn siege_screen_stock(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>)->(
             && brain.census.available(u) {screen+=1;}
     }
     (screen,guns)
+}
+
+fn assault_mass_goal(hulls:usize,free:i32,price:i32)->usize{
+    if hulls<4||price<=0||free<price.saturating_mul(2){return 0;}
+    if hulls>=12&&free>=price.saturating_mul(6){20}else{10}
+}
+
+fn assault_mass_score(rules:&RuleSet,ty:&ObjectType)->Option<i64>{
+    if ty.gunner||ty.naval||ty.jumpjet||ty.balloon_hover||ty.spawned
+        ||ty.resource_gatherer||ty.speed<=0||ty.category!=ObjectCategory::Vehicle
+        ||ty.movement_zone==crate::rules::locomotor_type::MovementZone::Fly
+        ||super::doctrine::duty(rules,ty)!=super::doctrine::Duty::Line{return None;}
+    let output=|armours:&[&str]|(0..ty.weapon_record_count())
+        .filter_map(|slot|rules.weapon(ty.weapon_at(slot)?))
+        .map(|gun|weapon_output(rules,gun,false,armours)).max().unwrap_or(0);
+    let structure=output(&["steel","concrete","wood"]);
+    let armour=output(&["heavy","medium"]);
+    let soft=output(&["none","flak","plate"]);
+    if structure<20||armour<12||soft<4{return None;}
+    let reach=siege_range(rules,ty);
+    // Strong standoff or unusually durable, broad-purpose direct armour.
+    // Excludes a costly but unarmed/one-target gimmick.
+    if reach<8&&ty.strength<600{return None;}
+    Some(i64::from(structure.min(400))*3+i64::from(armour.min(400))*2
+        +i64::from(soft.min(250))+i64::from(reach.max(0))*24
+        +i64::from(ty.strength.max(0).min(1600))/8)
+}
+
+/// A funded, already fielded ground force can convert surplus into a
+/// coherent powerful group. Continue operating existing units while buying.
+/// No quota at all if tech/cash/screen/AA/recovery makes it inappropriate.
+fn mass_assault<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'_>,free:i32)
+    ->Option<(&'r ObjectType,InternedId,usize,usize)>{
+    if !quality_safe(brain,rules,obs)||brain.director.recovering_under_fire()
+        ||super::composition::local_air_emergency(brain,rules,obs,free){return None;}
+    let (hulls,aa)=boarding_air_stock(brain,rules,obs);
+    let (screen,guns)=siege_screen_stock(brain,rules,obs);
+    let legal:Vec<_>=build::all_class_types(rules,obs,ObjectCategory::Vehicle)
+        .filter(|(ty,id)|!ty.naval&&obs.can_build(rules,ty,true)==CanBuild::Yes
+            &&obs.has_producer(rules,ty)&&super::doctrine::may_produce(brain,rules,obs,ty)
+            &&!obs.intent_on_cooldown(&Intent::QueueProduction{type_id:*id}))
+        .collect();
+    let obstruction=super::siege_counter::local_obstruction(brain,rules,obs);
+    let (ty,id,price,_,held)=legal.iter().filter_map(|&(ty,id)|{
+        let score=assault_mass_score(rules,ty)?;
+        if let Some((enemy,reach))=obstruction{
+            if super::tactics::actor_control_reach(rules,obs,enemy.entity_id).is_some()
+                &&!ty.immune_to_psionics
+                &&obs.object_type(rules,enemy.type_id).is_some_and(|target|
+                    super::siege_counter::valid_ground_reach(rules,ty,target)<=reach.saturating_add(1)){
+                return None;
+            }
+        }
+        let price=obs.cost_of(rules,ty);
+        let held=brain.census.type_count(id);
+        if price<=0||price>free{return None;}
+        Some((ty,id,price,score,held))
+    }).max_by_key(|(_,id,price,score,held)|
+        ((*held).min(4),*score,std::cmp::Reverse(*price),std::cmp::Reverse(*id)))?;
+    let goal=assault_mass_goal(hulls,free,price);
+    if goal==0||held>=goal{return None;}
+    // A minimum mobile screen grows slowly with standoff mass rather than
+    // two ordinary tanks for every single gun (which starved the main guns).
+    if ground_siege_type(rules,ty)&&screen<2+guns/5{return None;}
+    let aa_goal=air_stock_target(hulls);
+    if aa<aa_goal{
+        let candidate=legal.iter().filter_map(|&(aa_ty,aa_id)|{
+            let price=obs.cost_of(rules,aa_ty);
+            let output=fresh_aa(rules,aa_ty);
+            (ground_hull(rules,aa_ty)&&output>=8&&price>0&&price<=free)
+                .then_some((aa_ty,aa_id,i64::from(output)*1000/i64::from(price.max(1))))
+        }).max_by_key(|(_,id,quality)|(*quality,std::cmp::Reverse(*id)));
+        if let Some((aa_ty,aa_id,_))=candidate{return Some((aa_ty,aa_id,aa,aa_goal));}
+        // No legal affordable mobile AA right now: do not impose a
+        // permanent production lock on tech-less campaign forces.
+        if legal.iter().any(|(aa_ty,_)|ground_hull(rules,aa_ty)&&fresh_aa(rules,aa_ty)>=8){return None;}
+    }
+    Some((ty,id,held,goal))
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap012_mass_goal_requires_funds_and_fielded_screen(){
+    assert_eq!(assault_mass_goal(3,100000,1000),0);
+    assert_eq!(assault_mass_goal(12,1999,1000),0);
+    assert_eq!(assault_mass_goal(4,2000,1000),10);
+    assert_eq!(assault_mass_goal(12,6000,1000),20);
+    assert_eq!(assault_mass_goal(50,10000,0),0);
 }
 
 fn quality_due(pool:usize,held:usize,siege:bool)->bool {

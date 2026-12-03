@@ -212,8 +212,12 @@ pub(super) fn shore_support(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'
         (local&&!orders::active_capture_prize(brain,rules,obs,e)).then_some((!control,!clear,e.entity_id,e))
     }).collect();
     rows.sort_unstable_by_key(|(control,clear,id,_)|(*control,*clear,*id));
-    rows.into_iter().take(24).filter_map(|(_,_,_,e)|
-        (!shore_posts(obs,e.cell).is_empty()).then_some(e)).take(8).collect()
+    let mut result:Vec<_>=rows.into_iter().take(24).filter_map(|(_,_,_,e)|
+        (!shore_posts(obs,e.cell).is_empty()).then_some(e)).take(8).collect();
+    if let Some(e)=super::strategic_board::shore_target(brain,rules,obs){
+        if !result.iter().any(|old|old.entity_id==e.entity_id){result.push(e);}
+    }
+    result
 }
 
 /// Do not change the existing short escort/landing ring. Long-range shore
@@ -228,6 +232,73 @@ fn shore_posts(obs:&Observation<'_>,at:Cell)->Vec<Cell>{
         }
     }
     posts.sort_unstable();posts.dedup();posts
+}
+
+/// A positive native water-connection witness from a real hull or a legal
+/// purchase with a real producer. No new speculative shipyard is requested
+/// just by the strategic reader. Exact route/controller review stays in
+/// purchase and naval_operations, not in the strategic map.
+pub(super) fn strategic_shore_possible(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    e:crate::sim::control::observation::EnemyEntity)->bool {
+    let Some(target)=obs.object_type(rules,e.type_id)else{return false;};
+    let posts=shore_posts(obs,e.cell);
+    if posts.is_empty()||!obs.has_zone_grid(){return false;}
+    let guns=brain.safety.control_envelopes();
+    for u in brain.census.units.iter().filter(|u|u.slot==super::census::Slot::Ship).take(8){
+        if !sea_unit(brain,rules,obs,u)||u.health_permille<500{continue;}
+        let Some(ty)=obs.object_type(rules,u.type_id)else{continue;};
+        let fire=live_fire(rules,obs,u.entity_id,target);
+        if fire.output90_milli>0&&fire.reach_cells>=8
+            &&obs.can_hurt(rules,u.entity_id,e.entity_id)&&obs.can_engage(rules,u.entity_id,e.entity_id)
+            &&shore_connection(obs,ty,&[u.cell],&posts,e.cell,fire.reach_cells,-1,
+                &guns,obs.own_control_immune(rules,u.entity_id)){return true;}
+    }
+    if !obs.production_enabled(){return false;}
+    for (ty,_) in build::class_types(rules,obs,ObjectCategory::Vehicle).filter(|(ty,_)|
+        ty.naval&&!ty.spawned&&!ty.harvester&&!super::census::Traits::of(rules,ty).suicide
+        &&orders::ferry_mode(rules,ty).is_none()).take(16){
+        if obs.can_build(rules,ty,true)!=CanBuild::Yes||obs.cost_of(rules,ty)<=0
+            ||obs.cost_of(rules,ty)>obs.credits(){continue;}
+        let fire=maritime_fire(rules,ty,target,false);
+        if fire.output90_milli==0||fire.reach_cells<8{continue;}
+        let Some(producer)=obs.current_producer(rules,ty)else{continue;};
+        let entries=producer_water_entries(obs,producer);
+        if shore_connection(obs,ty,&entries,&posts,e.cell,fire.reach_cells,-1,
+            &guns,ty.immune_to_psionics){return true;}
+    }
+    false
+}
+
+/// Positive connectivity plus the conservative shared control-leg screen.
+/// This is a planning witness, not a native route or a firing permission.
+fn shore_leg_safe(guns:&[super::safety::Envelope],immune:bool,from:Cell,to:Cell)->bool {
+    immune||super::safety::safe_leg(guns,from,to,false)
+}
+
+fn shore_connection(obs:&Observation<'_>,ty:&ObjectType,entries:&[Cell],
+    posts:&[Cell],target:Cell,reach:i32,min_distance:i32,
+    guns:&[super::safety::Envelope],immune:bool)->bool {
+    obs.has_zone_grid()&&reach>1&&posts.iter().any(|&post|
+        cell_distance(post,target)>min_distance
+        &&cell_distance(post,target)<=reach.saturating_sub(1)
+        &&obs.known_water_cell(post.0,post.1)
+        &&entries.iter().any(|&from|
+            shore_leg_safe(guns,immune,from,post)
+            &&obs.can_reach(ty.movement_zone,from,post)))
+}
+
+/// A prospective long-range ship must have a real producer on a connected
+/// known water component, a compatible weapon and a conservative safe leg.
+/// No new producer or imagined route is credited by this query.
+pub(super) fn prospective_shore_range(rules:&RuleSet,obs:&Observation<'_>,
+    ty:&ObjectType,producer:u64,target:&ObjectType,at:Cell,danger:i32,
+    guns:&[super::safety::Envelope])->Option<i32>{
+    let fire=maritime_fire(rules,ty,target,false);
+    if fire.reach_cells<12||fire.output90_milli==0{return None;}
+    let entries=producer_water_entries(obs,producer);
+    let posts=shore_posts(obs,at);
+    shore_connection(obs,ty,&entries,&posts,at,fire.reach_cells,danger,guns,ty.immune_to_psionics)
+        .then_some(fire.reach_cells)
 }
 
 fn long_shore_priority(urgent_sea:bool,already_covered:bool,reach:i32,output:u64)->bool {
@@ -312,6 +383,18 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
         && brain.maritime.unexplained.is_empty(){return None;}
     if obs.tick()<brain.maritime.next_buy{return None;}
     brain.maritime.next_buy=obs.tick().saturating_add(30);
+    if free<=0||!obs.production_enabled(){return None;}
+    let candidates:Vec<_>=build::all_class_types(rules,obs,ObjectCategory::Vehicle)
+        .filter(|(ty,_)|ty.naval&&!ty.spawned&&!ty.harvester
+            &&!super::census::Traits::of(rules,ty).suicide
+            &&orders::ferry_mode(rules,ty).is_none())
+        .filter_map(|(ty,id)|{
+            let price=obs.cost_of(rules,ty);
+            (price>0&&price<=free&&obs.can_build(rules,ty,true)==CanBuild::Yes
+                &&build::house_owns(rules,obs,ty)&&obs.has_producer(rules,ty))
+                .then_some((ty,id,price))
+        }).collect();
+    if candidates.is_empty(){return None;}
     let ships:Vec<_>=brain.census.units.iter().filter(|u|sea_unit(brain,rules,obs,u)).collect();
     // Aggregate by contact type and connected district, not by all-map count.
     // Each hull contributes only its actual selected weapon in that district.
@@ -390,38 +473,40 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
             &&ground.iter().all(|u|obs.object_type(rules,u.type_id).is_none_or(|ty|
                 !orders::building_approachable(obs,ty.movement_zone,u.cell,e.cell)))));
     }
-    let control_guns:Vec<_>=obs.visible_enemy_entities().filter_map(|e|
-        super::tactics::actor_control_reach(rules,obs,e.entity_id).map(|reach|
-            super::safety::Envelope{at:e.cell,reach:reach.saturating_add(1)})).collect();
+    let control_guns=brain.safety.control_envelopes();
     let shore_demands:Vec<_>=shore.iter().filter_map(|e|{
         let target=obs.object_type(rules,e.type_id)?;
         let posts=shore_posts(obs,e.cell);
         if posts.is_empty(){return None;}
         let hp=obs.health(e.entity_id).unwrap_or(1).max(1) as u64;
         let required=hp.saturating_mul(1000).div_ceil(10);
+        // A maritime task or a moving native target is not ready fire.
+        // Do not suppress the first useful shore gun because a destroyer is
+        // trying to sail into a controller's range.
         let supplied=ships.iter().filter(|u|!allocated.contains(&u.entity_id)
-            &&obs.attack_target(u.entity_id).filter(|id|obs.visible_enemy_contains(*id))
-                .or_else(||brain.maritime.tasks.get(&u.entity_id).map(|(id,_)|*id))
-                ==Some(e.entity_id))
+            &&obs.attack_target(u.entity_id)==Some(e.entity_id)
+            &&!obs.out_of_ammo(u.entity_id)
+            &&obs.engage(rules,u.entity_id,e.entity_id)==crate::sim::control::observation::Engage::Ready
+            &&obs.can_contribute_attack(rules,u.entity_id,e.entity_id)
+            &&shore_leg_safe(&control_guns,obs.own_control_immune(rules,u.entity_id),u.cell,u.cell))
             .map(|u|live_fire(rules,obs,u.entity_id,target).output90_milli
                 .saturating_mul(u64::from(u.health_permille))/1000)
             .fold(0u64,u64::saturating_add);
         let long_covered=ships.iter().filter(|u|!allocated.contains(&u.entity_id)&&u.health_permille>=500)
             .any(|u|{
+                let id=u.entity_id;
                 let Some(ty)=obs.object_type(rules,u.type_id)else{return false;};
-                let fire=live_fire(rules,obs,u.entity_id,target);
-                fire.reach_cells>=12&&fire.output90_milli>0&&posts.iter().any(|p|
-                    cell_distance(*p,e.cell)<=fire.reach_cells.saturating_sub(1)
-                    &&connected(obs,ty,u.cell,*p)
-                    &&(ty.immune_to_psionics||super::safety::safe_leg(&control_guns,*p,*p,false)))
+                if obs.out_of_ammo(id)||obs.attack_target(id).is_some_and(|other|
+                    other!=e.entity_id&&obs.engage(rules,id,other)==crate::sim::control::observation::Engage::Ready){
+                    return false;
+                }
+                let fire=live_fire(rules,obs,id,target);
+                fire.reach_cells>=12&&fire.output90_milli>0
+                    &&shore_connection(obs,ty,&[u.cell],&posts,e.cell,fire.reach_cells,-1,
+                        &control_guns,obs.own_control_immune(rules,id))
             });
         Some((target,e.cell,posts,required.saturating_sub(supplied),long_covered))
     }).collect();
-    let candidates:Vec<_>=build::class_types(rules,obs,ObjectCategory::Vehicle).filter(|(ty,_)|ty.naval
-        &&!ty.spawned&&!super::census::Traits::of(rules,ty).suicide&&!ty.harvester
-        &&orders::ferry_mode(rules,ty).is_none()
-        &&obs.can_build(rules,ty,true)==CanBuild::Yes&&obs.has_producer(rules,ty)
-        &&obs.cost_of(rules,ty)>0&&obs.cost_of(rules,ty)<=free).collect();
     // Old search evidence retains its normal procurement score, but must
     // not indefinitely veto the first long-range shore answer.
     let recent=|seen:u64|obs.tick().saturating_sub(seen)<=600;
@@ -432,17 +517,22 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
             *cell==*at&&recent(*seen)));
     let mut best=None;
     let mut entries_by_producer=BTreeMap::<u64,Vec<Cell>>::new();
-    for (ty,id) in candidates{
+    for (ty,id,price) in candidates{
         let producers=super::regional_production::options(brain,rules,obs,ty);
-        let current=producers.first().copied();
+        let Some(current)=producers.first().copied()else{continue;};
+        // Lazy per-review reuse: an unrelated producer with no connection
+        // does not make the sea weapon query run at all. No value survives
+        // this immutable Observation.
+        let mut sea_fire:Vec<_>=(0..demands.len()).map(|_|None::<MaritimeFire>).collect();
+        let mut shore_fire:Vec<_>=(0..shore_demands.len()).map(|_|None::<MaritimeFire>).collect();
         for producer in producers{
             let entries=entries_by_producer.entry(producer)
                 .or_insert_with(||producer_water_entries(obs,producer));
             if entries.is_empty(){continue;}
             let mut gain=0u64;
-            for (target,at,gap,detector,count) in &demands{
+            for ((target,at,gap,detector,count),cached) in demands.iter().zip(&mut sea_fire){
                 if !producer_connected(obs,ty,entries,*at){continue;}
-                let fire=maritime_fire(rules,ty,target,target.underwater);
+                let fire=cached.get_or_insert_with(||maritime_fire(rules,ty,target,target.underwater));
                 let weapon=fire.output90_milli.min(*gap);
                 let sensor=if *detector&&ty.sensors_sight>0{
                     25_000u64.saturating_mul((*count).max(1) as u64)
@@ -455,20 +545,18 @@ pub(super) fn purchase<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,obs:&Observa
             }
             let sea_gain=gain;
             let mut first_long=false;
-            for (target,at,posts,gap,long_covered) in &shore_demands{
-                let fire=maritime_fire(rules,ty,target,false);
-                if fire.output90_milli>0&&posts.iter().any(|post|
-                    cell_distance(*post,*at)<=fire.reach_cells.saturating_sub(1)
-                    &&producer_connected(obs,ty,entries,*post)
-                    &&(ty.immune_to_psionics||super::safety::safe_leg(&control_guns,*post,*post,false))){
+            for ((target,at,posts,gap,long_covered),cached) in shore_demands.iter().zip(&mut shore_fire){
+                let fire=cached.get_or_insert_with(||maritime_fire(rules,ty,target,false));
+                if fire.output90_milli>0&&shore_connection(obs,ty,entries,posts,*at,
+                    fire.reach_cells,-1,&control_guns,ty.immune_to_psionics){
                     let first=long_shore_priority(urgent_sea,*long_covered,fire.reach_cells,fire.output90_milli);
                     first_long|=first;
                     gain=gain.max(if first{fire.output90_milli/2}else{fire.output90_milli.min(*gap)/2});
                 }
             }
             if gain==0{continue;}
-            let score=(urgent_sea&&sea_gain>0,first_long,gain.saturating_mul(1000)/obs.cost_of(rules,ty) as u64,
-                Some(producer)==current,std::cmp::Reverse(brain.census.type_count(id)),
+            let score=(urgent_sea&&sea_gain>0,first_long,gain.saturating_mul(1000)/price as u64,
+                producer==current,std::cmp::Reverse(brain.census.type_count(id)),
                 std::cmp::Reverse(id),std::cmp::Reverse(producer));
             if best.is_none_or(|(old,_,_,_)|score>old){best=Some((score,ty,id,producer));}
         }
@@ -665,6 +753,16 @@ mod rc12_tests {
 }
 
 #[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_r4_shore_route_cannot_cross_a_known_controller(){
+    let guns=[super::safety::Envelope{at:(10,10),reach:3}];
+    assert!(!shore_leg_safe(&guns,false,(1,10),(20,10)));
+    assert!(shore_leg_safe(&guns,false,(1,2),(20,2)));
+    assert!(shore_leg_safe(&guns,true,(1,10),(20,10)));
+    assert!(!shore_leg_safe(&guns,false,(10,10),(10,10)));
+}
+
+#[cfg(all(test, tests_sim_p_s))]
 #[test]
 fn ap011_long_shore_support_preserves_urgent_sea_response(){
     assert!(long_shore_priority(false,false,25,1000));

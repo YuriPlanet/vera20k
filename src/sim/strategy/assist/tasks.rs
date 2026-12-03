@@ -47,6 +47,35 @@ pub(super) enum Phase {
     Interrupted,
 }
 
+/// Terminal *observations*, not a claim that the assigned actor caused the
+/// effect. These reasons are emitted by the existing ledger, not another
+/// task owner. In particular loss of sight or actor disappearance is unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EndReason {
+    EffectObserved,
+    ActorUnavailable,
+    ScopeReleased,
+    TargetChanged,
+    Unconfirmed,
+    NoProgress,
+    RefusalsExhausted,
+    SafetyBlocked,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct JobEnd {
+    pub actor: u64,
+    pub job: Job,
+    pub reason: EndReason,
+}
+
+impl JobEnd {
+    pub(super) fn needs_replan(self) -> bool {
+        matches!(self.reason, EndReason::NoProgress|EndReason::RefusalsExhausted|EndReason::SafetyBlocked)
+            || self.job.kind==JobKind::Counter && self.reason==EndReason::TargetChanged
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Job {
     pub kind: JobKind,
@@ -309,12 +338,17 @@ impl TaskLedger {
         self.settle_request(now,actor,goal,false);
     }
 
-    pub fn refused(&mut self, actor: u64, goal: Goal) {
-        let Some(job) = self.jobs.get_mut(&actor) else { return };
-        if !Self::job_goal(job, goal) { return; }
+    /// Called after proposal rollback, so an unrelated previous job cannot
+    /// acquire a refusal. Return the actual ended assignment for exact retirement.
+    pub fn refused(&mut self, actor: u64, goal: Goal) -> Option<JobEnd> {
+        let job = self.jobs.get_mut(&actor)?;
+        if !Self::job_goal(job, goal) { return None; }
         job.refusals = job.refusals.saturating_add(1);
         job.phase = Phase::Interrupted;
-        if job.refusals >= 3 { self.release(actor); }
+        if job.refusals < 3 { return None; }
+        let end=JobEnd{actor,job:*job,reason:EndReason::RefusalsExhausted};
+        self.release(actor);
+        Some(end)
     }
 
     fn job_goal(job: &Job, goal: Goal) -> bool {
@@ -343,36 +377,35 @@ impl TaskLedger {
     }
 
     pub fn reconcile(&mut self, now: u64, rules: &RuleSet,
-        obs: &Observation<'_>, census: &Census) -> (Vec<(u64,Job)>,Vec<(u64,Job)>) {
+        obs: &Observation<'_>, census: &Census) -> Vec<JobEnd> {
         // Board receipts are synchronous. If an embedding skipped them,
         // do not carry a provisional reservation into a later decision.
         let stale:Vec<_>=self.proposed.iter().filter_map(|(&id,p)|
             (p.at<now).then_some((id,p.at,p.goal))).collect();
         for (id,at,goal) in stale{self.settle_request(at,id,goal,false);}
         let mut ended = Vec::new();
-        let mut abandoned=Vec::new();
         for (&actor,job) in &mut self.jobs {
             if job.kind==JobKind::Disarm {
-                let Some(target)=job.target else{ended.push(actor);continue;};
+                let Some(target)=job.target else{ended.push((actor,EndReason::TargetChanged));continue;};
                 if !obs.own_visible_bomb(target)||!obs.owns_object(target){
                     // Indicator disappearance is not proof of defusal:
                     // detector visibility may change. Never credit destruction.
                     if obs.owns_object(target)&&obs.observed_object_cell(target).is_some(){
                         log::info!("auto play: stable_u16_bomb_no_longer_visible tick={now} actor={actor} target={target}");
                     }
-                    ended.push(actor);continue;
+                    ended.push((actor,EndReason::Unconfirmed));continue;
                 }
                 if let Some(cell)=obs.observed_object_cell(target){job.cell=Some(cell);}
             }
             if job.kind==JobKind::Bridge
                 &&job.target.is_some_and(|id|obs.visible_bridge_needs_repair(rules,id)==Some(false)){
                 log::info!("auto play: stable_u16_bridge_repaired tick={now} actor={actor} hut={:?}",job.target);
-                ended.push(actor);continue;
+                ended.push((actor,EndReason::EffectObserved));continue;
             }
             if job.kind==JobKind::Bunker && obs.own_tank_bunker(actor)==job.target
                 && job.target.is_some() {
                 log::info!("auto play: stable_u11_bunker_installed tick={now} actor={actor} site={:?}",job.target);
-                ended.push(actor);continue;
+                ended.push((actor,EndReason::EffectObserved));continue;
             }
             if job.kind==JobKind::Garrison && obs.owns_object(actor)
                 && job.target.is_some_and(|target|obs.inside_transport(actor)==Some(target)
@@ -383,8 +416,15 @@ impl TaskLedger {
                 if super::trace_enabled("AUTOPLAY_V56_TRACE") {
                     log::info!("auto play: v56_garrison_confirmed tick={now} actor={actor} target={:?}",job.target);
                 }
-                ended.push(actor);
+                ended.push((actor,EndReason::EffectObserved));
                 continue;
+            }
+            // An owned building no longer eligible for entry ends this
+            // appointment, including a friendly repair appointment. Do not
+            // attribute the ownership change or repair to this engineer.
+            if job.kind==JobKind::Engineer && job.target.is_some_and(|id|
+                obs.owns_object(id) && !obs.can_take_building(rules,actor,id)) {
+                ended.push((actor,EndReason::TargetChanged));continue;
             }
             let Some(unit)=census.unit(actor) else {
                 // Do not call an MCV successful merely because it vanished:
@@ -395,25 +435,21 @@ impl TaskLedger {
                             && job.cell.is_some_and(|site|
                                 squared_distance(site, entity.cell) <= 4 * 4)));
                     log::info!("auto play: MCV {actor} ended: yard deployed confirmed={confirmed}");
+                    ended.push((actor,if confirmed {EndReason::EffectObserved}else{EndReason::Unconfirmed}));
+                    continue;
                 }
                 // Spy disappearance is likewise not a success receipt.
-                ended.push(actor);
+                ended.push((actor,EndReason::ActorUnavailable));
                 continue;
             };
             if unit.hand || !unit.orderable {
-                if job.kind != JobKind::Garrison
-                    || obs.inside_transport(actor) != job.target
-                {
-                    ended.push(actor);
-                } else {
-                    ended.push(actor); // verified occupancy
-                }
+                ended.push((actor,if unit.hand {EndReason::ScopeReleased}else{EndReason::ActorUnavailable}));
                 continue;
             }
-            if job.kind == JobKind::Garrison
+            if job.kind == JobKind::Garrison && job.target.is_some()
                 && obs.inside_transport(actor) == job.target
             {
-                ended.push(actor);
+                ended.push((actor,EndReason::TargetChanged));
                 continue;
             }
             if job.kind == JobKind::Recycle {
@@ -423,28 +459,20 @@ impl TaskLedger {
                     site.entity_id == id && site.orderable
                     && obs.entity_type(rules,id).is_some_and(|ty| ty.grinding)));
                 if !obs.controlled_by_own_controller(actor) || !grinder_owned {
-                    ended.push(actor);
+                    ended.push((actor,EndReason::TargetChanged));
                     continue;
                 }
             }
-            if job.kind == JobKind::Engineer
-                && job.target.is_some_and(|id|
-                    obs.owns_object(id)
-                    &&!obs.can_take_building(rules,actor,id))
-            {
-                ended.push(actor);
-                continue;
-            }
             if job.kind==JobKind::Counter {
                 if unit.in_service()||obs.own_repair_service(rules,actor) {
-                    ended.push(actor);continue;
+                    ended.push((actor,EndReason::ActorUnavailable));continue;
                 }
                 let Some(target)=job.target.filter(|id|obs.visible_enemy_contains(*id)) else{
-                    abandoned.push((actor,*job));ended.push(actor);continue;
+                    ended.push((actor,EndReason::Unconfirmed));continue;
                 };
                 if !obs.is_hostile(target)
                     || super::tactics::actor_control_reach(rules,obs,target).is_none() {
-                    abandoned.push((actor,*job));ended.push(actor);continue;
+                    ended.push((actor,EndReason::TargetChanged));continue;
                 }
                 // Match the actor's native Attack rather than crediting
                 // every stationary Counter when one of its partners fires.
@@ -459,7 +487,7 @@ impl TaskLedger {
                     && !obs.visible_crate_at(rules, cell))
             {
                 // Even if another unit took the crate, the claim is over.
-                ended.push(actor);
+                ended.push((actor,EndReason::Unconfirmed));
                 continue;
             }
             if !job.observe_progress(now,unit.cell) && (
@@ -470,22 +498,48 @@ impl TaskLedger {
             }
             if job.stale(now) {
                 log::debug!("auto play: {:?} job for {actor} made no progress; release", job.kind);
-                if matches!(job.kind,JobKind::Engineer|JobKind::Bridge|JobKind::Disarm|JobKind::Spy|JobKind::Garrison|JobKind::Bunker|JobKind::Counter) {
-                    abandoned.push((actor,*job));
-                }
-                ended.push(actor);
+                ended.push((actor,EndReason::NoProgress));
             }
         }
-        let released:Vec<_>=ended.into_iter().filter_map(|actor|
-            self.jobs.get(&actor).copied().map(|job|(actor,job))).collect();
-        for &(actor,_) in &released{self.release(actor);}
-        (released,abandoned)
+        let released:Vec<_>=ended.into_iter().filter_map(|(actor,reason)|
+            self.jobs.get(&actor).copied().map(|job|JobEnd{actor,job,reason})).collect();
+        for end in &released{self.release(end.actor);}
+        released
     }
 }
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ap016_refusal_terminal_feedback_matches_exact_assignment(){
+        let mut l=TaskLedger::new();
+        l.claim(10,7,JobKind::Engineer,Some(80),Some((30,30)),(2,2));
+        let g=Goal::Capture{target:80};
+        assert!(l.refused(7,Goal::Capture{target:81}).is_none());
+        assert!(l.refused(7,g).is_none());
+        assert!(l.refused(7,g).is_none());
+        let end=l.refused(7,g).unwrap();
+        assert_eq!(end.actor,7);
+        assert_eq!(end.job.target,Some(80));
+        assert_eq!(end.reason,EndReason::RefusalsExhausted);
+        assert!(end.needs_replan());
+        assert!(l.get(7).is_none());
+        assert!(l.refused(7,g).is_none());
+    }
+
+    #[test]
+    fn ap016_unconfirmed_end_is_not_a_retry_or_success(){
+        let mut l=TaskLedger::new();
+        l.claim(10,7,JobKind::Spy,Some(80),Some((30,30)),(2,2));
+        let job=l.get(7).unwrap();
+        let end=JobEnd{actor:7,job,reason:EndReason::Unconfirmed};
+        assert!(!end.needs_replan());
+        assert_ne!(end.reason,EndReason::EffectObserved);
+        assert!(!JobEnd{reason:EndReason::ScopeReleased,..end}.needs_replan());
+        assert!(JobEnd{reason:EndReason::NoProgress,..end}.needs_replan());
+    }
 
     #[test]
     fn ap006_counter_progress_belongs_to_each_actual_shooter(){
@@ -642,9 +696,9 @@ mod tests {
     fn rejection_releases_only_after_bounded_real_failures() {
         let mut tasks = TaskLedger::new();
         tasks.claim(0, 9, JobKind::Garrison, Some(80), Some((10, 10)), (2, 2));
-        for _ in 0..2 { tasks.refused(9, Goal::Capture { target: 80 }); }
+        for _ in 0..2 { assert!(tasks.refused(9, Goal::Capture { target: 80 }).is_none()); }
         assert!(tasks.active(9, JobKind::Garrison));
-        tasks.refused(9, Goal::Capture { target: 80 });
+        assert!(tasks.refused(9, Goal::Capture { target: 80 }).is_some());
         assert!(!tasks.active(9, JobKind::Garrison));
     }
 }

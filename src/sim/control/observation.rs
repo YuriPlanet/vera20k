@@ -89,6 +89,7 @@ pub struct Observation<'a> {
     /// Whether the AI may drive *only* the player-control-group members.
     /// False is the original "exclude manually grouped units" behavior.
     grouped_only: bool,
+    manual_actors: &'a BTreeSet<u64>,
     /// The board's independent work gates. A strategy can plan only actions it
     /// is permitted to attempt; in particular, site clearing must not issue
     /// `Scatter` through Forces when the player disabled Production.
@@ -125,6 +126,9 @@ struct DecisionEntities {
     producer: Memo<InternedId,Option<u64>>,
     price: Memo<InternedId,i32>,
     operational: Memo<u64,bool>,
+    naval_site: Memo<InternedId,bool>,
+    // Immutable decision-only public warning snapshot, including empty sets.
+    observed_strikes:RefCell<Option<Vec<ObservedStrike>>>,
     immune: Memo<u64,bool>,
     // Keys are canonical immutable rule record identities, never ordered
     // for strategy or persisted. Different rules bypass the whole memo.
@@ -198,9 +202,9 @@ impl DecisionEntities {
 }
 
 /// Labels and order are shared with the optional aggregate profiler.
-pub(crate) const MEMO_NAMES:[&str;9]=[
+pub(crate) const MEMO_NAMES:[&str;10]=[
     "native_fire","can_hurt","fire_estimate","weapon_ranges","weapon_match",
-    "can_build","producer","cost","operational",
+    "can_build","producer","cost","operational","naval_site",
 ];
 
 pub(crate) const MEMO_COUNT:usize=MEMO_NAMES.len();
@@ -451,6 +455,7 @@ impl<'a> Observation<'a> {
             house,
             player_kept: &NO_PLAYER_GROUPS,
             grouped_only: false,
+            manual_actors: &NO_PLAYER_GROUPS,
             production_enabled: true,
             forces_enabled: true,
             abilities_enabled: true,
@@ -480,6 +485,12 @@ impl<'a> Observation<'a> {
         self
     }
 
+    /// Independent explicit reservations and bounded input leases, not groups.
+    pub(crate) fn with_manual_scope(mut self, actors: &'a BTreeSet<u64>) -> Self {
+        self.manual_actors = actors;
+        self
+    }
+
     /// Let the strategy observe the independent work switches before making
     /// stateful plans. Headless and test observations default to all three enabled.
     pub fn with_work_scope(mut self, production: bool, forces: bool, abilities: bool) -> Self {
@@ -506,7 +517,17 @@ impl<'a> Observation<'a> {
         let Some(c)=&self.decision_entities else{return [MemoStats::default();MEMO_COUNT];};
         [c.native_fire.stats.get(),c.damage_admission.stats.get(),c.fire_estimates.stats.get(),
             c.weapon_ranges.stats.get(),c.weapon_match.stats.get(),c.build_admission.stats.get(),
-            c.producer.stats.get(),c.price.stats.get(),c.operational.stats.get()]
+            c.producer.stats.get(),c.price.stats.get(),c.operational.stats.get(),c.naval_site.stats.get()]
+    }
+
+    /// Only the default Placement context is memoized. The full preflight
+    /// with safety, reserved lanes, and actual native admission still runs.
+    /// Both successful and failed probes are exact for this immutable borrow.
+    pub(crate) fn naval_site_exists(&self,rules:&RuleSet,type_id:InternedId)->bool {
+        let scan=||super::placement::Placement::new(self,rules).probe_cell_for(type_id).is_some();
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules)){
+            cache.naval_site.read(type_id,TYPE_CACHE,cache.profile,scan)
+        }else{scan()}
     }
 
     // Noncanonical caller-supplied types (including test clones with edited
@@ -558,7 +579,7 @@ impl<'a> Observation<'a> {
 
     /// Read the actual session discriminator, not the presence of a yard.
     pub fn is_campaign(&self) -> bool {
-        self.sim.session().game_mode() == crate::sim::scenario_session::ScenarioGameMode::Campaign
+        self.sim.session().is_stock_campaign()
     }
 
     /// Observed stock superweapon danger. Nuclear markers use exactly the
@@ -566,6 +587,15 @@ impl<'a> Observation<'a> {
     /// after the public start, and the announced Dominator only before impact.
     /// Unknown mod handlers must never be interpreted as stock blasts.
     pub(crate) fn observed_superweapon_strikes(&self,rules:&RuleSet)->Vec<ObservedStrike> {
+        if let Some(cache)=self.decision_entities.as_ref().filter(|c|c.new_memos(rules)){
+            if let Some(strikes)=cache.observed_strikes.borrow().as_ref(){return strikes.clone();}
+            let strikes=self.scan_observed_superweapon_strikes(rules);
+            *cache.observed_strikes.borrow_mut()=Some(strikes.clone());
+            strikes
+        }else{self.scan_observed_superweapon_strikes(rules)}
+    }
+
+    fn scan_observed_superweapon_strikes(&self,rules:&RuleSet)->Vec<ObservedStrike>{
         if rules.ares() || rules.ares_form() {return Vec::new();}
         let mut result=Vec::new();
         let spread=|name:&str|rules.warhead(name).map_or(0,|w|
@@ -1979,6 +2009,19 @@ impl<'a> Observation<'a> {
         }
     }
 
+    /// Remaining adjacent native Foot steps, anchored at the actual own
+    /// position, not at the stale acceptance reference. This is a bounded
+    /// observed route prefix, NOT the full path to the destination.
+    pub(crate) fn own_route_prefix(&self,actor:u64)->Vec<(u16,u16)>{
+        let Some(e)=self.sim.entities().get(actor)else{return Vec::new();};
+        if e.owner()!=self.house||e.lifecycle.in_limbo()||e.health.current()<=0
+            ||e.navigation.nav_com().is_none(){return Vec::new();}
+        e.navigation.path_replay().remaining_cells_from(
+            (e.position.rx() as i16,e.position.ry() as i16)).into_iter().take(24)
+            .map_while(|(x,y)|Some((u16::try_from(x).ok()?,u16::try_from(y).ok()?)))
+            .collect()
+    }
+
     /// Object destination of one of our own actors, without following its
     /// pointer into fog. The caller must observe the target independently.
     pub fn own_destination_object(&self, actor: u64) -> Option<u64> {
@@ -3172,7 +3215,8 @@ impl<'a> Observation<'a> {
     /// orders and hold its own place in the push while doing neither. Every
     /// place the policy picks a unit to order asks this first.
     pub fn owned_by_hand(&self, entity_id: u64) -> bool {
-        (self.player_kept.contains(&entity_id) != self.grouped_only)
+        self.manual_actors.contains(&entity_id)
+            || (self.player_kept.contains(&entity_id) != self.grouped_only)
             || self.team_has_member(entity_id)
     }
 
@@ -3267,6 +3311,16 @@ impl<'a> Observation<'a> {
         }
         !e.cloak().is_some_and(|c|c.is_fully_cloaked())
             || self.sim.fog().has_sensor_for_house(self.house,x,y)
+    }
+
+    /// Conservative contact for the shared AI knowledge/field. A disguised
+    /// hostile is omitted rather than revealing its true hostile identity.
+    /// This is a new observer-only seam, not a change to legacy targeting.
+    pub(crate) fn intelligence_contact(&self, rules: &RuleSet, id: u64) -> bool {
+        if !self.super_actor_observable(rules,id) || !self.is_hostile(id) { return false; }
+        self.sim.entities().get(id).is_some_and(|e| !e.is_disguised_to(
+            self.house, Some(self.sim.fog()), Some(&self.sim.house_alliances),
+            self.sim.interner()))
     }
 
     pub(crate) fn super_area_actors(&self,rules:&RuleSet)->Vec<SuperAreaActor> {
@@ -3724,6 +3778,29 @@ mod u6_decision_tests {
             expected.sort_unstable();actual.sort_unstable();
             assert_eq!(actual,expected);
         }
+    }
+
+    #[test]
+    fn ap020_site_probe_memo_matches_native_and_is_borrow_local(){
+        let rules=RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[BuildingTypes]\n0=TESTYARD\n[TESTYARD]\nStrength=500\nFoundation=2x2\nFactory=UnitType\nNaval=yes\n"
+        )).expect("placement fixture rules");
+        let mut sim=crate::sim::arena_fixture::rival_arena_known(&rules,0xA020);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner=sim.intern("Americans");
+        let obs=Observation::new(&sim,owner);
+        let id=obs.type_id("TESTYARD").expect("registered fixture type");
+        let direct=super::super::placement::Placement::new(&obs,&rules).cell_for(id,0).is_some();
+        let mut cached=Observation::new(&sim,owner).with_decision_context(&[]);
+        if let Some(c)=cached.decision_entities.as_mut(){c.profile=true;c.disable_new=false;}
+        assert_eq!(cached.naval_site_exists(&rules,id),direct);
+        assert_eq!(cached.naval_site_exists(&rules,id),direct);
+        let stats=cached.decision_entities.as_ref().unwrap().naval_site.stats.get();
+        assert_eq!(stats.hits,1);
+        assert_eq!(stats.misses,1);
+        let fresh=Observation::new(&sim,owner).with_decision_context(&[]);
+        assert_eq!(fresh.decision_entities.as_ref().unwrap().naval_site.stats.get(),MemoStats::default());
     }
 
     #[test]

@@ -943,7 +943,7 @@ const RETAIL_COMMANDS: [CommandMetadata; 86] = [
 /// to showing the key. The category must stay the one `VERA_CATEGORY_KEY`
 /// names, or these commands open a second category of their own — the macro
 /// takes a literal, so a test pins the two together.
-const AUTOPLAY_COMMANDS: [CommandMetadata; 5] = [
+const AUTOPLAY_COMMANDS: [CommandMetadata; 6] = [
     command!(
         HotkeyCommand::ToggleAutoPlay,
         "AutoPlay",
@@ -991,6 +991,14 @@ const AUTOPLAY_COMMANDS: [CommandMetadata; 5] = [
         "VERA:AutoPlaySquads",
         "VERA:HotkeyCategory",
         "VERA:AutoPlaySquadsDesc",
+        None
+    ),
+    command!(
+        HotkeyCommand::ToggleAutoPlayManualSelection,
+        "AutoPlayManualSelection",
+        "VERA:AutoPlayManualSelection",
+        "VERA:HotkeyCategory",
+        "VERA:AutoPlayManualSelectionDesc",
         None
     ),
 ];

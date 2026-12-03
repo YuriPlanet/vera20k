@@ -511,6 +511,10 @@ fn offensive_allowed(brain:&AssistBrain)->bool {
         && brain.blackout.is_none()
 }
 
+fn remote_depth_allowed(core_at_risk:bool,already_targeting:bool,ready:bool)->bool{
+    !core_at_risk||already_targeting||ready
+}
+
 fn attacking(brain:&AssistBrain,id:u64)->bool {
     // Ordinary eligibility already excludes Scout/Harass and specialist
     // loans. A new mobile combatant need not wait for a squad rebuild.
@@ -1168,8 +1172,19 @@ pub(in crate::sim::strategy::assist) fn run(
             && !super::super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id));
         let assigned=brain.ordinary.fronts.get(&id).and_then(|t|by_id.get(t).copied())
             .filter(|e|(offensive_allowed(brain) || established_remote_front(brain,u))
+                &&remote_depth_allowed(brain.board.core_at_risk(),
+                    obs.attack_target(id)==Some(e.entity_id),ready(rules,obs,u,*e))
                 && allowed(brain,rules,obs,*e));
         let front=assigned.and_then(|e|brain.ordinary.groups.get(&e.entity_id).copied());
+        // Keep the strategic assignment. A pronounced bad weapon/armor match
+        // may yield to a much better ready mobile contact, not a new chase.
+        let weak=if tactics::uca_enabled() && native_ready && u.health_permille>600
+            && u.mission.known()==Some(MissionType::Attack)
+            && !brain.ordinary.returning.contains_key(&id) {
+            native.filter(|e|!brain.tracked.recent_native_attack(now,id,e.entity_id))
+                .and_then(|e|tactics::weak_native_shot(rules,obs,id,e.entity_id)
+                    .filter(|_|!home_threat(brain,rules,obs,e)))
+        } else {None};
         // Local native-ready contacts are independent of the strategic
         // target. A directly threatened unit can respond even during a
         // retreat from an unrelated stalled job.
@@ -1178,30 +1193,38 @@ pub(in crate::sim::strategy::assist) fn run(
             let aims=obs.attack_target(e.entity_id)==Some(id);
             // An ordinary healthy shooter keeps its existing firing cycle;
             // only an immediate threat or a plausible finish may interrupt.
-            if native_ready && !aims && u.health_permille>600 {continue;}
+            if native_ready && !aims && u.health_permille>600 && weak.is_none() {continue;}
             if !ready(rules,obs,u,e)
                 || !*admission.entry(e.entity_id).or_insert_with(||allowed(brain,rules,obs,e))
                 || super::super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id)
             {continue;}
+            let better=weak.is_some_and(|old|!blocked(brain,now,id,e.entity_id)
+                && tactics::better_ready_contact(rules,obs,id,e.entity_id,old));
+            if native_ready && !aims && u.health_permille>600 && !better {continue;}
             let normal=route_ok(brain,rules,obs,u,e);
+            // A voluntary upgrade must pass the normal route/trade gate;
+            // the older emergency/finish exception does not authorize it.
+            let better=better && normal;
             let finish=(u.health_permille<=600 || !normal)
                 && tactics::finish_window(rules,obs,id,e.entity_id,u.cell,&visible);
             if !normal && !finish {continue;}
-            local_shots.push(((!aims,!finish,
+            let (slow,volleys)=tactics::local_fire_rank(rules,obs,id,e.entity_id);
+            local_shots.push(((!aims,!finish,!better,slow,
                 !super::super::convergence::mobile_threat(rules,obs,&e),
-                tactics::shots_to_finish(rules,obs,id,e.entity_id),
-                cell_distance(u.cell,e.cell),e.entity_id),e));
+                volleys,cell_distance(u.cell,e.cell),e.entity_id),e));
         }
         local_shots.sort_unstable_by_key(|(rank,_)|*rank);
         if let Some((rank,e))=local_shots.first().copied() {
             let emergency=!rank.0;
             let finish=!rank.1;
+            let better=!rank.2;
             // Keep a good native gun cycle, unless a credible finish or a
             // direct threat replaces an unrelated target. No new long chase.
             if (!native_ready || emergency && native.is_none_or(|v|
                     obs.attack_target(v.entity_id)!=Some(id))
                     || finish && native.is_none_or(|v|
-                        tactics::shots_to_finish(rules,obs,id,v.entity_id)>1))
+                        tactics::shots_to_finish(rules,obs,id,v.entity_id)>1)
+                    || better)
                 && obs.attack_target(id)!=Some(e.entity_id)
                 && (!brain.ordinary.returning.contains_key(&id)||emergency||finish)
                 && orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
@@ -1209,6 +1232,9 @@ pub(in crate::sim::strategy::assist) fn run(
                     Goal::Attack{target:e.entity_id})
             {
                 if emergency||finish {brain.ordinary.returning.remove(&id);}
+                if better {
+                    log::debug!("auto play: ap015_ready_upgrade tick={now} actor={id} old={:?} new={} owner=ordinary-front",native.map(|v|v.entity_id),e.entity_id);
+                }
                 // Temporary Engage does not overwrite the strategic Job.
                 issued+=1;
                 continue;
@@ -1748,6 +1774,14 @@ mod tests {
 #[cfg(all(test,tests_sim_p_s))]
 mod u7_front_tests {
     use super::*;
+    #[test]
+    fn ap020_r3_remote_depth_preserves_native_work_not_new_chases(){
+        assert!(remote_depth_allowed(false,false,false));
+        assert!(remote_depth_allowed(true,true,false));
+        assert!(remote_depth_allowed(true,false,true));
+        assert!(!remote_depth_allowed(true,false,false));
+    }
+
     #[test]
     fn advancing_member_does_not_turn_back_to_a_rear_rally() {
         let front=Front{cell:(90,40),rally:(20,40),required:2000,

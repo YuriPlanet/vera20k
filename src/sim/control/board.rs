@@ -34,6 +34,7 @@ use crate::sim::control::budget::Budget;
 use crate::sim::control::intent::Intent;
 use crate::sim::control::micro::{ManagedReceipt, MicroTable};
 use crate::sim::control::observation::Observation;
+use crate::sim::control::player_authority::PlayerAuthority;
 use crate::sim::intern::InternedId;
 use crate::sim::production::ProductionCategory;
 use crate::sim::world::{LocalCommandAdmission, Simulation};
@@ -132,7 +133,7 @@ impl AutoPlayDomains {
 /// A superweapon launch is the house's whole hand out of a sidebar button —
 /// the missile, the paradrop, the spy plane — and it is the one kind of order
 /// a player may want to keep for themselves while the army runs.
-fn belongs_to_abilities(command: &Command) -> bool {
+pub(super) fn belongs_to_abilities(command: &Command) -> bool {
     matches!(
         command,
         Command::LaunchSuperWeapon { .. }
@@ -147,7 +148,7 @@ fn belongs_to_abilities(command: &Command) -> bool {
 /// Production, placement and the commands that tidy a build up are the base's;
 /// everything that moves, aims, fires, captures or launches is the forces'.
 /// `DeployMcv` counts as the base's because it is how a base starts.
-fn belongs_to_production(command: &Command) -> bool {
+pub(super) fn belongs_to_production(command: &Command) -> bool {
     matches!(
         command,
         Command::QueueProduction { .. }
@@ -162,6 +163,8 @@ fn belongs_to_production(command: &Command) -> bool {
             | Command::TogglePrimaryFactory { .. }
             | Command::DeployMcv { .. }
             | Command::UndeployBuilding { .. }
+            | Command::SetBuildingOnLine { .. }
+            | Command::SellWallAtCell { .. }
     )
 }
 
@@ -199,6 +202,49 @@ fn filter_group_scope(
     suppressed
 }
 
+/// Filter temporary input priority before the normal group/domain gate.
+/// Keep attack cohort membership intact: a manual supporter must not allow
+/// the remaining guns to bypass the all-or-none admission contract.
+fn filter_manual_scope(out: &mut Outbox, held: &BTreeSet<u64>,
+    requested: AutoPlayDomains, effective: AutoPlayDomains)
+    -> (Vec<(u64, Goal)>, Vec<(u64, Goal)>, Vec<Intent>) {
+    let mut suppressed = Vec::new();
+    let mut deferred = Vec::new();
+    let mut waiting = Vec::new();
+    if held.is_empty() && requested == effective { return (suppressed, deferred, waiting); }
+    let yields = |command: &Command| requested.admits(command) && !effective.admits(command);
+    out.orders.retain(|o| {
+        if held.contains(&o.actor) { suppressed.push((o.actor, o.goal)); false }
+        else if yields(&o.goal.command(o.actor)) { deferred.push((o.actor, o.goal)); false }
+        else { true }
+    });
+    out.attachments.retain(|a| !held.contains(&a.actor) && !(requested.forces && !effective.forces));
+    out.intents.retain(|i| {
+        let command = i.clone().command();
+        let keep = !yields(&command) && actor_of(&command).is_none_or(|id| !held.contains(&id));
+        if !keep { waiting.push(i.clone()); }
+        keep
+    });
+    out.commands.retain_mut(|c| {
+        if yields(c) { return false; }
+        if let Command::SetRally { producer_ids, .. } = c {
+            producer_ids.retain(|id| !held.contains(id));
+            return !producer_ids.is_empty();
+        }
+        actor_of(c).is_none_or(|id| !held.contains(&id))
+    });
+    (suppressed, deferred, waiting)
+}
+
+fn any_held(actors: &[u64], held: &BTreeSet<u64>) -> bool {
+    actors.iter().any(|id| held.contains(id))
+}
+
+fn bot_command_allowed(command: &Command) -> bool {
+    actor_of(command).is_some() || belongs_to_production(command)
+        || belongs_to_abilities(command) || matches!(command, Command::Cheer)
+}
+
 /// Drives one brain and one house.
 pub struct ControlBoard {
     brain: Box<dyn Brain>,
@@ -209,6 +255,7 @@ pub struct ControlBoard {
     /// Current members of the player's 0–9 control groups. The scope key
     /// chooses whether these or their complement are eligible for automation.
     player_groups: BTreeSet<u64>,
+    player_authority: PlayerAuthority,
     /// Commands the gate dropped, and orders the funnel called not-ready.
     /// Diagnostics: the queue is the authority, not these counts.
     rejected: usize,
@@ -315,6 +362,7 @@ impl ControlBoard {
             domains: AutoPlayDomains::ALL,
             budget: Budget::new(max_commands_per_frame),
             player_groups: BTreeSet::new(),
+            player_authority: PlayerAuthority::default(),
             micro: MicroTable::default(),
             rejected: 0,
             not_ready: 0,
@@ -360,10 +408,93 @@ impl ControlBoard {
         self.retain_managed_scope();
     }
 
+    fn effective_domains(&self) -> AutoPlayDomains {
+        self.player_authority.effective(self.domains)
+    }
+
+    fn actor_authorized(&self, actor: u64) -> bool {
+        self.domains.admits_actor(actor, &self.player_groups)
+            && !self.player_authority.active().contains(&actor)
+    }
+
+    fn refresh_player_authority(&mut self, sim: &Simulation) {
+        let owner = self.owner;
+        self.player_authority.refresh(sim.session().tick(), |id| {
+            sim.entities().get(id).is_some_and(|e| e.owner() == owner
+                && e.is_object_alive() && e.health.current() > 0)
+        });
+        if !self.player_authority.active().is_empty() {
+            self.retain_managed_scope();
+            let held = self.player_authority.active();
+            self.recent_orders.retain(|(id, _, _)| !held.contains(id));
+            self.recent_intents.retain(|(intent, _)| {
+                actor_of(&intent.clone().command()).is_none_or(|id| !held.contains(&id))
+            });
+        }
+    }
+
+    fn notify_new_manual_holds(&mut self, before: &BTreeSet<u64>) {
+        let handed: Vec<_> = self.player_authority.active().difference(before).copied().collect();
+        if !handed.is_empty() { self.brain.actors_handed_to_player(&handed); }
+    }
+
+    /// Explicit selection reservation, independent of the existing fifth key.
+    pub fn toggle_manual_reservation(&mut self, sim: &Simulation, rules: &RuleSet,
+        selected: &[u64]) -> Option<(bool, usize)> {
+        self.refresh_player_authority(sim);
+        let eligible: BTreeSet<u64> = selected.iter().copied().filter(|id| {
+            sim.entities().get(*id).is_some_and(|e| e.owner() == self.owner
+                && e.is_object_alive() && e.health.current() > 0 && !e.in_limbo())
+                && player_controllable(sim, rules, *id)
+        }).collect();
+        let before = self.player_authority.active().clone();
+        let result = self.player_authority.toggle(&eligible);
+        self.refresh_player_authority(sim);
+        self.notify_new_manual_holds(&before);
+        if let Some((reserved, count)) = result {
+            log::info!("auto play: ap018_manual_reservation tick={} reserved={reserved} count={count} total={}",
+                sim.session().tick(), self.player_authority.reserved_count());
+        }
+        result
+    }
+
+    /// Called only by the offline GUI host before it adds its own commands.
+    /// Headless autonomous matches do not sample their own queue as input.
+    pub fn respect_pending_input(&mut self, sim: &Simulation) {
+        self.refresh_player_authority(sim);
+        let pending = sim.pending_command_snapshot();
+        if pending.is_empty() { return; }
+        let before = self.player_authority.active().clone();
+        for envelope in pending {
+            if let Command::SynchronizedRecord { record } = &envelope.payload {
+                let sender = sim.session().network_source_house(record.house_id())
+                    .and_then(|index| sim.houses().order().get(index).copied());
+                if sender == Some(self.owner) {
+                    if let Some(decoded) = sim.decode_native_command_record(record, envelope.execute_tick) {
+                        self.player_authority.observe_pending(&decoded.payload);
+                    } else {
+                        self.player_authority.observe_pending(&envelope.payload);
+                    }
+                }
+            } else if envelope.owner == self.owner {
+                self.player_authority.observe_pending(&envelope.payload);
+            }
+        }
+        self.refresh_player_authority(sim);
+        self.notify_new_manual_holds(&before);
+    }
+
+    pub fn manual_counts(&self) -> (usize, usize) {
+        (self.player_authority.reserved_count(), self.player_authority.lease_count())
+    }
+
+    pub fn effective_work(&self) -> AutoPlayDomains { self.effective_domains() }
+
     fn retain_managed_scope(&mut self) {
         let domains = self.domains;
         let groups = &self.player_groups;
-        self.micro.retain_scope(|actor| domains.admits_actor(actor, groups));
+        let held = self.player_authority.active();
+        self.micro.retain_scope(|actor| domains.admits_actor(actor, groups) && !held.contains(&actor));
     }
 
     /// The brain driving the house, for diagnostics.
@@ -392,8 +523,8 @@ impl ControlBoard {
         params: MicroParams,
         post: Option<(u16, u16)>,
     ) -> bool {
-        self.domains.forces
-            && self.domains.admits_actor(entity, &self.player_groups)
+        self.effective_domains().forces
+            && self.actor_authorized(entity)
             && self.micro.attach(entity, kind, params, post)
     }
 
@@ -410,7 +541,9 @@ impl ControlBoard {
     /// (`Select6AB0C9..6AB94D`), so the client mirrors the same presentation
     /// writes for these orders. The queue stays the authority for the frame.
     pub fn step(&mut self, sim: &mut Simulation, rules: &RuleSet) -> Vec<Command> {
-        if sim.session().input_locked() || !self.domains.any() {
+        self.refresh_player_authority(sim);
+        let effective = self.effective_domains();
+        if sim.session().input_locked() || !effective.any() {
             return Vec::new();
         }
         let owner = self.owner;
@@ -427,11 +560,23 @@ impl ControlBoard {
         {
             let obs = Observation::new(sim, owner)
                 .with_control_scope(&self.player_groups, self.domains.grouped_only)
-                .with_work_scope(self.domains.production, self.domains.forces, self.domains.abilities)
+                .with_manual_scope(self.player_authority.active())
+                .with_work_scope(effective.production, effective.forces, effective.abilities)
                 .with_decision_context(&self.recent_intents);
             self.brain.think(rules, &obs, &mut out);
         }
-        let suppressed = filter_group_scope(&mut out, self.domains, &self.player_groups);
+        let (mut suppressed, deferred, waiting) = filter_manual_scope(&mut out,
+            self.player_authority.active(), self.domains, effective);
+        suppressed.extend(filter_group_scope(&mut out, self.domains, &self.player_groups));
+        if !deferred.is_empty() { self.brain.orders_deferred(&deferred); }
+        if !waiting.is_empty() {
+            // Preserve the existing rollback convention for non-power proposals.
+            // The legacy non-power callback is not a native-refusal proof.
+            let (powers, other): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|i|
+                matches!(i, Intent::LaunchSuperWeapon { .. }));
+            if !powers.is_empty() { self.brain.intents_waiting(&powers); }
+            if !other.is_empty() { self.brain.intents_refused(&other); }
+        }
         if !suppressed.is_empty() {
             self.brain.orders_suppressed(&suppressed);
         }
@@ -480,8 +625,8 @@ impl ControlBoard {
         // order the brain also asked for this frame is dropped by the
         // `is_managed` guard rather than issued and then overwritten.
         for request in out.attachments {
-            if !self.domains.forces
-                || !self.domains.admits_actor(request.actor, &self.player_groups)
+            if !effective.forces
+                || !self.actor_authorized(request.actor)
             {
                 log::debug!(
                     "auto play: refused by force/scope switch {} (attach {})",
@@ -592,7 +737,7 @@ impl ControlBoard {
                 }
                 continue;
             }
-            if !self.domains.admits(&order.goal.command(order.actor)){
+            if !effective.admits(&order.goal.command(order.actor)){
                 self.rejected+=1;
                 refused.push((order.actor,order.goal));
                 continue;
@@ -652,7 +797,7 @@ impl ControlBoard {
         // leave held mobile products in their factories instead of retrying
         // a gate-rejected PlaceProducedMobile every tick (and inflating the
         // rejection counter while combat/abilities continue to run).
-        if self.domains.production {
+        if effective.production {
             for category in MOBILE_CATEGORIES {
                 let finished = Observation::new(sim, owner)
                     .finished_product(category)
@@ -670,7 +815,7 @@ impl ControlBoard {
         }
 
         // 3. Managed objects, when the forces half is on.
-        if self.domains.forces {
+        if effective.forces {
             self.step_managed(sim, rules, &owner_name, &mut issued);
         }
 
@@ -698,6 +843,10 @@ impl ControlBoard {
                     self.managed_window[3], self.managed_window[4], self.managed_window[5],
                 );
                 self.managed_window = [0; 6];
+            }
+            let (reserved, leases) = self.manual_counts();
+            if reserved != 0 || leases != 0 || effective != self.domains {
+                log::info!("auto play: ap018_authority tick={execute_tick} reserved={reserved} leases={leases} requested={:?} effective={effective:?}", self.domains);
             }
             log::info!(
                 "auto play: tick={execute_tick} owner={owner_name} production={} forces={} abilities={} grouped_only={} queued={} rejected={} not_ready={} player_group_members={} native_capacity_waits={} budget_waits={}",
@@ -746,7 +895,7 @@ impl ControlBoard {
         {
             let threats = ThreatView::new(sim, owner);
             for &entity in &ids {
-                if !self.domains.admits_actor(entity, &self.player_groups) {
+                if !self.actor_authorized(entity) {
                     continue;
                 }
                 if let Some(step) = self.micro.step_one(entity, sim, rules, &threats) {
@@ -864,6 +1013,9 @@ impl ControlBoard {
                 return Err((Some(actor),OrderAdmission::Deferred));
             }
             let command=goal.command(actor);
+            if !self.actor_authorized(actor) || !self.effective_domains().admits(&command) {
+                return Err((Some(actor),OrderAdmission::Deferred));
+            }
             if !self.command_gate(sim,rules,owner_name,&command){
                 return Err((Some(actor),OrderAdmission::Refused(ApplyOutcome::Rejected)));
             }
@@ -872,7 +1024,8 @@ impl ControlBoard {
             // is not a standing receipt for a supporting tank.
             {
                 let obs=Observation::new(sim,self.owner)
-                    .with_control_scope(&self.player_groups,self.domains.grouped_only);
+                    .with_control_scope(&self.player_groups,self.domains.grouped_only)
+                    .with_manual_scope(self.player_authority.active());
                 if obs.owned_by_hand(actor)||!obs.visible_enemy_contains(target)
                     ||!obs.is_hostile(target)||obs.visible_enemy_invulnerable(target)
                     ||!obs.can_engage(rules,actor,target)
@@ -942,6 +1095,9 @@ impl ControlBoard {
         disengage:bool,
         issued: &mut Vec<Command>,
     ) -> OrderAdmission {
+        if self.unload_conflicts_with_manual_hold(sim, &goal.command(actor)) {
+            return OrderAdmission::Deferred;
+        }
         // Two orders are not sent: the one the object already stands on, and a
         // march that would delete the gun order it is working.
         //
@@ -1001,9 +1157,22 @@ impl ControlBoard {
 
     /// Shared command/actor gate. Group admission must never bypass any
     /// of these checks simply because L3 approved its firepower forecast.
+    fn unload_conflicts_with_manual_hold(&self, sim: &Simulation, command: &Command) -> bool {
+        let Command::UnloadPassengers { transport_id } = command else { return false; };
+        let held = self.player_authority.active();
+        if held.is_empty() { return false; }
+        sim.entities().get(*transport_id).is_some_and(|carrier| {
+            let role = carrier.passenger_role();
+            role.cargo().is_some_and(|cargo| any_held(cargo.passengers(), held))
+                || any_held(role.occupants().ids(), held)
+        })
+    }
+
     fn command_gate(&mut self,sim:&Simulation,rules:&RuleSet,owner_name:&str,
         command:&Command)->bool{
-        if !self.domains.admits(command) || !admits(sim, owner_name, command) {
+        if !bot_command_allowed(command)
+            || self.unload_conflicts_with_manual_hold(sim, command)
+            || !self.effective_domains().admits(command) || !admits(sim, owner_name, command) {
             log::debug!("auto play: refused by the gate {command:?}");
             self.rejected += 1;
             return false;
@@ -1030,14 +1199,18 @@ impl ControlBoard {
         // Production, including multi-producer rally commands. House-wide
         // queues and powers name no actor and pass this filter unchanged.
         let scoped = match command {
+            Command::Cheer => !self.domains.grouped_only && self.player_groups.is_empty()
+                && self.player_authority.active().is_empty(),
             Command::SetRally { producer_ids, .. } => {
                 !producer_ids.is_empty()
                     && producer_ids.iter().all(|id| {
-                        self.domains.admits_actor(*id, &self.player_groups)
+                        self.actor_authorized(*id)
+                            && admits(sim, owner_name, &Command::Stop { entity_id: *id })
+                            && player_controllable(sim, rules, *id)
                     })
             }
             _ => actor_of(command).is_none_or(|actor| {
-                self.domains.admits_actor(actor, &self.player_groups)
+                self.actor_authorized(actor)
             }),
         };
         if !scoped {
@@ -1066,6 +1239,9 @@ impl ControlBoard {
         command: Command,
         issued: &mut Vec<Command>,
     ) -> OrderAdmission {
+        if self.unload_conflicts_with_manual_hold(sim, &command) {
+            return OrderAdmission::Deferred;
+        }
         if !self.command_gate(sim,rules,owner_name,&command){
             return OrderAdmission::Refused(ApplyOutcome::Rejected);
         }
@@ -1212,7 +1388,7 @@ fn order_stands(
 }
 
 /// The object a command acts on, when it names exactly one.
-fn actor_of(command: &Command) -> Option<u64> {
+pub(super) fn actor_of(command: &Command) -> Option<u64> {
     Some(match command {
         Command::Move { entity_id, .. }
         | Command::MoveToObject { entity_id, .. }
@@ -1737,4 +1913,145 @@ fn u27_waits_do_not_manufacture_a_duplicate_attempt(){
     assert!(OrderAdmission::Queued.remembers_attempt());
     assert!(OrderAdmission::Standing.remembers_attempt());
     assert!(OrderAdmission::Refused(ApplyOutcome::Rejected).remembers_attempt());
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod ap018_tests {
+    use super::*;
+    #[test]
+    fn ap018_manual_filter_reaches_orders_intents_attachments_and_multi_actor_commands() {
+        let mut out = Outbox::default();
+        out.order(7, Goal::Attack { target: 20 });
+        out.order(8, Goal::Attack { target: 20 });
+        out.require_attack_cohort(20, BTreeSet::from([7, 8]));
+        out.attach(7, MicroKind::Retreat, MicroParams::default(), None);
+        out.intent(Intent::SellBuilding { entity_id: 7 });
+        out.command(Command::SetRally { rx: 20, ry: 20, producer_ids: vec![7, 8] });
+        out.resolve();
+        let (suppressed, deferred, waiting) = filter_manual_scope(&mut out,
+            &BTreeSet::from([7]), AutoPlayDomains::ALL, AutoPlayDomains::ALL);
+        assert_eq!(suppressed, vec![(7, Goal::Attack { target: 20 })]);
+        assert!(deferred.is_empty());
+        assert_eq!(waiting, vec![Intent::SellBuilding { entity_id: 7 }]);
+        assert!(out.attachments.is_empty());
+        assert_eq!(out.orders.len(), 1);
+        assert_eq!(out.attack_cohorts[&20], BTreeSet::from([7, 8]));
+        assert!(matches!(&out.commands[0], Command::SetRally { producer_ids, .. }
+            if producer_ids == &vec![8]));
+    }
+
+    #[test]
+    fn ap018_manual_domain_yield_defers_without_claiming_native_refusal() {
+        let mut out = Outbox::default();
+        out.order(7, Goal::Guard);
+        out.intent(Intent::LaunchSuperWeapon { sw_type_id: InternedId::from_index(1), cell: (20, 20) });
+        out.intent(Intent::QueueProduction { type_id: InternedId::from_index(2) });
+        out.resolve();
+        let (suppressed, deferred, waiting) = filter_manual_scope(&mut out,
+            &BTreeSet::new(), AutoPlayDomains::ALL,
+            AutoPlayDomains { forces: false, abilities: false, ..AutoPlayDomains::ALL });
+        assert!(suppressed.is_empty());
+        assert_eq!(deferred, vec![(7, Goal::Guard)]);
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(out.intents.len(), 1);
+    }
+
+    #[test]
+    fn ap019_unload_respects_independent_occupant_reservations() {
+        let held = BTreeSet::from([7, 9]);
+        assert!(any_held(&[5, 7], &held));
+        assert!(any_held(&[9], &held));
+        assert!(!any_held(&[5, 8], &held));
+        assert!(!any_held(&[], &held));
+        assert!(!any_held(&[7], &BTreeSet::new()));
+    }
+
+    #[test]
+    fn ap018_bot_cannot_rewrite_selection_groups_or_exit_match() {
+        assert!(!bot_command_allowed(&Command::AssignControlGroup { group: 0, entity_ids: vec![7] }));
+        assert!(!bot_command_allowed(&Command::Select { entity_ids: vec![7], additive: false }));
+        assert!(!bot_command_allowed(&Command::ExitMatch));
+        assert!(!bot_command_allowed(&Command::Destruct));
+        assert!(bot_command_allowed(&Command::Stop { entity_id: 7 }));
+        assert!(bot_command_allowed(&Command::QueueProduction { type_id: InternedId::from_index(1) }));
+    }
+
+    #[test]
+    fn ap018_native_gate_and_observation_share_explicit_reservation() {
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_known};
+        struct Pair { a: u64, b: u64 }
+        impl Brain for Pair {
+            fn name(&self) -> &'static str { "ap018-fixture" }
+            fn think(&mut self, _: &RuleSet, obs: &Observation<'_>, out: &mut Outbox) {
+                // Deliberately propose both, including a raw typed Stop, to
+                // exercise independent final scope instead of trusting the brain.
+                assert!(obs.owned_by_hand(self.a));
+                assert!(!obs.owned_by_hand(self.b));
+                out.command(Command::Stop { entity_id: self.a });
+                out.command(Command::Stop { entity_id: self.b });
+            }
+        }
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nSpeed=5\nArmor=heavy\nPrimary=Gun\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [Gun]\nDamage=30\nROF=20\nRange=6\nWarhead=Hit\nProjectile=Bullet\n\
+             [Bullet]\nAG=yes\nAA=no\nInviso=yes\n\
+             [Hit]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        )).expect("ap018 synthetic rules");
+        let mut sim = rival_arena_known(&rules, 0xA018);
+        sim.intern_rule_type_ids(&rules); sim.resolve_type_handles(&rules);
+        let owner = sim.interner.intern("Americans");
+        let a = sim.spawn_object("TANK", "Americans", 20, 20, 255, &rules).unwrap();
+        let b = sim.spawn_object("TANK", "Americans", 21, 20, 255, &rules).unwrap();
+        let mut board = ControlBoard::new(Box::new(Pair { a, b }), owner, 8);
+        assert_eq!(board.toggle_manual_reservation(&sim, &rules, &[a]), Some((true, 1)));
+        board.take_back(BTreeSet::from([a, b]));
+        board.set_domains(AutoPlayDomains { grouped_only: true, ..AutoPlayDomains::ALL });
+        assert!(!board.attach(a, MicroKind::Retreat, MicroParams::default(), None));
+        assert_eq!(board.step(&mut sim, &rules), vec![Command::Stop { entity_id: b }]);
+        board.set_domains(AutoPlayDomains::NONE);
+        assert!(board.step(&mut sim, &rules).is_empty());
+        assert_eq!(board.manual_counts().0, 1);
+    }
+
+    #[test]
+    fn ap018_pending_input_yields_before_think_even_when_paused() {
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_known};
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct Pair { a: u64, b: u64, notified: Rc<Cell<usize>> }
+        impl Brain for Pair {
+            fn name(&self) -> &'static str { "ap018-priority-fixture" }
+            fn actors_handed_to_player(&mut self, actors: &[u64]) {
+                assert_eq!(actors, &[self.a]);
+                self.notified.set(self.notified.get() + 1);
+            }
+            fn think(&mut self, _: &RuleSet, obs: &Observation<'_>, out: &mut Outbox) {
+                assert!(obs.owned_by_hand(self.a));
+                assert!(!obs.owned_by_hand(self.b));
+                out.command(Command::Stop { entity_id: self.a });
+                out.command(Command::Stop { entity_id: self.b });
+            }
+        }
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nSpeed=5\nArmor=heavy\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n"
+        )).expect("ap018 pending fixture");
+        let mut sim = rival_arena_known(&rules, 0xA019);
+        sim.intern_rule_type_ids(&rules); sim.resolve_type_handles(&rules);
+        let owner = sim.interner.intern("Americans");
+        let a = sim.spawn_object("TANK", "Americans", 20, 20, 255, &rules).unwrap();
+        let b = sim.spawn_object("TANK", "Americans", 20, 21, 255, &rules).unwrap();
+        let notified = Rc::new(Cell::new(0));
+        let mut board = ControlBoard::new(Box::new(Pair { a, b, notified: notified.clone() }), owner, 8);
+        board.set_domains(AutoPlayDomains::NONE);
+        sim.queue_commands([CommandEnvelope::new(owner, sim.session().tick(), Command::Stop { entity_id: a })]);
+        board.respect_pending_input(&sim);
+        assert_eq!(notified.get(), 1);
+        assert!(board.step(&mut sim, &rules).is_empty());
+        board.respect_pending_input(&sim);
+        assert_eq!(notified.get(), 1, "repeat observation must not repeat handoff");
+        board.set_domains(AutoPlayDomains::ALL);
+        assert_eq!(board.step(&mut sim, &rules), vec![Command::Stop { entity_id: b }]);
+    }
 }

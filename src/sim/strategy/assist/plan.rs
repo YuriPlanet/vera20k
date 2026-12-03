@@ -550,6 +550,14 @@ pub(super) fn answer_where<'r>(
     held: Option<usize>,
     admits: impl Fn(Item) -> bool,
 ) -> Option<Chosen<'r>> {
+    answer_where_available(rules,obs,census,budget,held,admits,|_,_|true)
+}
+
+pub(super) fn answer_where_available<'r>(
+    rules:&'r RuleSet,obs:&Observation<'_>,census:&Census,budget:&Budget,
+    held:Option<usize>,admits:impl Fn(Item)->bool,
+    available:impl Fn(&ObjectType,InternedId)->bool,
+)->Option<Chosen<'r>> {
     // A held entry that is no longer short, or that the house can no longer
     // build, falls through to the list: the hold is a promise to save for
     // something, not a promise to wait for something that is already there.
@@ -561,8 +569,10 @@ pub(super) fn answer_where<'r>(
         && admits(entry.item)
         && (census.refineries > 0 && census.harvesters > 0
             || matches!(entry.item, Item::Power | Item::Refinery | Item::Weapons | Item::Barracks))
+        && (entry.want<=1||census.refineries>0&&census.harvesters>0
+            ||entry.item==Item::SupportSuperweapon)
         && owned(rules, obs, census, entry.item) < want(entry, census)
-        && let Some((ty, type_id)) = pick(rules, obs, census, entry.item)
+        && let Some((ty, type_id)) = pick_available(rules, obs, census, entry.item, &available)
     {
         return Some(Chosen {
             step: Some(step),
@@ -578,13 +588,14 @@ pub(super) fn answer_where<'r>(
         .filter(|(_,step)| {
             // Measured, funded extra capacity replaces the old absolute
             // surplus gate. Keep normal gates for first/essential facilities.
-            (step.want>1&&matches!(step.item,Item::Refinery|Item::Barracks|Item::Weapons
-                |Item::Repair|Item::Aircraft))
+            (step.want>1&&census.refineries>0&&census.harvesters>0
+                &&matches!(step.item,Item::Refinery|Item::Barracks|Item::Weapons
+                    |Item::Repair|Item::Aircraft))
                 ||open(step.gate,rules,obs,census,budget)
         })
         .filter(|(_, step)| owned(rules, obs, census, step.item) < want(step, census))
         .find_map(|(step, entry)| {
-            pick(rules, obs, census, entry.item).map(|(ty, type_id)| Chosen {
+            pick_available(rules, obs, census, entry.item, &available).map(|(ty, type_id)| Chosen {
                 step: Some(step),
                 item: entry.item,
                 ty,
@@ -801,18 +812,19 @@ fn tech_force_ready(census: &Census, free: i32) -> bool {
 /// How many of `item` the house has.
 fn owned(rules: &RuleSet, obs: &Observation<'_>, census: &Census, item: Item) -> usize {
     match item {
-        Item::Power => build::count_in(obs, rules, census, &rules.build_power_types),
+        Item::Power => build::owned_core(rules,obs,census,&rules.build_power_types,crate::rules::prerequisite::PrerequisiteGroup::Power),
         Item::Refinery => census.refineries,
         Item::Purifier => build::count_ore_purifiers(rules, obs),
         Item::IndustrialPlant => build::count_industrial_plants(rules, obs),
         Item::RobotControl => build::count_robot_centres(rules, obs),
         Item::SpySatellite => build::count_spy_satellites(rules, obs),
         Item::CloningVats => build::count_cloning_vats(rules, obs),
-        Item::Barracks => build::count_in(obs, rules, census, &rules.build_barracks_types),
-        Item::Weapons => build::count_in(obs, rules, census, &rules.build_weapons_types),
+        Item::Barracks => build::owned_core(rules,obs,census,&rules.build_barracks_types,crate::rules::prerequisite::PrerequisiteGroup::Barracks),
+        Item::Weapons => build::owned_core(rules,obs,census,&rules.build_weapons_types,crate::rules::prerequisite::PrerequisiteGroup::Factory),
         Item::Defense => build::defenses(rules, obs, census),
-        Item::Radar => build::count_in(obs, rules, census, &rules.build_radar_types),
-        Item::Tech => build::count_in(obs, rules, census, &rules.build_tech_types),
+        Item::Radar => build::owned_core(rules,obs,census,&rules.build_radar_types,
+            crate::rules::prerequisite::PrerequisiteGroup::Radar),
+        Item::Tech => build::owned_core(rules,obs,census,&rules.build_tech_types,crate::rules::prerequisite::PrerequisiteGroup::Tech),
         Item::Shipyard => obs.own_entities().filter(|entity| {
             obs.object_type(rules, entity.type_id).is_some_and(|ty|
                 ty.category == ObjectCategory::Building
@@ -836,40 +848,81 @@ fn owned(rules: &RuleSet, obs: &Observation<'_>, census: &Census, item: Item) ->
     }
 }
 
-fn pick<'r>(
+fn pick_available<'r>(
     rules: &'r RuleSet,
     obs: &Observation<'_>,
     census: &Census,
     item: Item,
+    available:&impl Fn(&ObjectType,InternedId)->bool,
 ) -> Option<(&'r ObjectType, InternedId)> {
-    match item {
-        Item::Power => build::first_buildable(rules, obs, &rules.build_power_types),
-        Item::Refinery => build::first_buildable(rules, obs, &rules.build_refinery_types),
+    use crate::rules::prerequisite::PrerequisiteGroup as Group;
+    // Named lists are preferences; native prerequisite group members are
+    // alternative providers. Native CanBuild and producer selection still rule.
+    let core=match item {
+        Item::Power=>Some((&rules.build_power_types,Group::Power)),
+        Item::Refinery=>Some((&rules.build_refinery_types,Group::Proc)),
+        Item::Barracks=>Some((&rules.build_barracks_types,Group::Barracks)),
+        Item::Weapons=>Some((&rules.build_weapons_types,Group::Factory)),
+        Item::Radar=>Some((&rules.build_radar_types,Group::Radar)),
+        Item::Tech=>Some((&rules.build_tech_types,Group::Tech)),
+        _=>None,
+    };
+    if let Some((names,group))=core {
+        // Preserve the existing support-granting lab preference if it is
+        // actually usable. Alternate providers remain eligible on failure.
+        if item==Item::Tech {
+            if let Some(choice)=build::tech_building(rules,obs).filter(|(ty,id)|
+                obs.can_build(rules,ty,true)==crate::sim::production::CanBuild::Yes
+                    &&obs.has_producer(rules,ty)&&available(ty,*id)) {return Some(choice);}
+        }
+        return build::available_core(rules,obs,names,group,available);
+    }
+    let native=|ty:&ObjectType,id:InternedId|
+        obs.can_build(rules,ty,true)==crate::sim::production::CanBuild::Yes
+        &&obs.has_producer(rules,ty)&&available(ty,id);
+    let choice=match item {
         Item::Purifier => build::ore_purifier_building(rules, obs),
         Item::IndustrialPlant => build::industrial_plant_building(rules, obs),
         Item::RobotControl => build::robot_control_building(rules, obs),
         Item::SpySatellite => build::spy_satellite_building(rules, obs),
         Item::CloningVats => build::cloning_vats_building(rules, obs),
-        Item::Barracks => build::first_buildable(rules, obs, &rules.build_barracks_types),
-        Item::Weapons => build::first_buildable(rules, obs, &rules.build_weapons_types),
         Item::Defense => build::defense_building(rules, obs, census),
-        Item::Radar => build::first_buildable(rules, obs, &rules.build_radar_types),
         // The lab that authorises a power the house will actually fire.
-        Item::Tech => build::tech_building(rules, obs),
         Item::Shipyard => {
             if census.refineries < 2 || census.harvesters < 2 { None }
-            else { build::naval_factory(rules, obs) }
+            else { build::naval_factory_where(rules,obs,available) }
         },
         // line_factory returns None as soon as one aircraft plant is owned;
         // the surplus step needs the same legal category even with one built.
         Item::Aircraft => build::line_factory(rules, obs, census, ProductionCategory::Aircraft)
+            .filter(|(ty,id)|native(ty,*id))
             .or_else(|| build::class_types(rules, obs, ObjectCategory::Building)
-                .find(|(ty, _)| ty.factory_type() == Some(FactoryType::AircraftType))),
+                .find(|(ty,id)| ty.factory_type()==Some(FactoryType::AircraftType)&&native(ty,*id))),
         Item::Support => expand::yard_maker_support(rules, obs, census),
         Item::Repair => build::unit_repair_building(rules, obs),
-        Item::Superweapon => build::superweapon_building(rules, obs),
-        Item::SupportSuperweapon => build::additional_superweapon_building(rules, obs),
-    }
+        Item::Superweapon => build::strategic_building_where(rules,obs,true,&native),
+        Item::SupportSuperweapon => build::strategic_building_where(rules,obs,false,&native),
+        _=>None, // core providers were handled above
+    };
+    choice.filter(|(ty,id)|native(ty,*id)).or_else(||{
+        // Failed first candidates cannot hide another real provider. No
+        // generic tech-level relaxation, fabricated role or hidden income.
+        let role=|ty:&ObjectType|match item{
+            Item::Purifier=>ty.ore_purifier,
+            Item::IndustrialPlant=>ty.factory_plant,
+            Item::CloningVats=>ty.cloning,
+            Item::SpySatellite=>ty.spy_sat,
+            Item::Repair=>ty.unit_repair,
+            Item::RobotControl=>ty.powers_unit.as_deref().is_some_and(|name|
+                rules.object(name).is_some_and(|unit|unit.powered_unit&&build::house_owns(rules,obs,unit))),
+            _=>false,
+        };
+        if !matches!(item,Item::Purifier|Item::IndustrialPlant|Item::CloningVats
+            |Item::SpySatellite|Item::Repair|Item::RobotControl){return None;}
+        build::class_types(rules,obs,ObjectCategory::Building)
+            .filter(|(ty,id)|role(ty)&&native(ty,*id))
+            .min_by_key(|(ty,id)|(obs.cost_of(rules,ty),*id))
+    })
 }
 
 #[cfg(all(test, tests_sim_p_s))]

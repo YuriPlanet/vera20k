@@ -577,6 +577,10 @@ pub trait Brain {
     /// Two-click powers start click-specific observation clocks here.
     fn intents_queued(&mut self, _queued: &[Intent]) {}
 
+    /// New manual authority over actors, even while the bot is paused and
+    /// no order is proposed. Policy-only release: no native Stop is implied.
+    fn actors_handed_to_player(&mut self, _actors: &[u64]) {}
+
     /// L2 deliberately suppressed an order due to a temporary scope change.
     /// No native command was rejected, so a brain may discard the intent
     /// without the backoff it applies to an actual admission failure.

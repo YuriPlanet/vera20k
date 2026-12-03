@@ -238,9 +238,12 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         // the existing fleet already close to servicing its current bays.
         let long_haul=brain.ore_scan.as_ref().is_some_and(|survey|survey.mean_distance>=14)
             &&census.harvesters>=bays.saturating_mul(super::ore::HARVESTERS_PER_BAY);
+        let paid_bay=build::first_buildable(rules,obs,&rules.build_refinery_types)
+            .is_some_and(|(ty,id)|legal(rules,obs,ty,id)
+                &&budget.free>=obs.cost_of(rules,ty).saturating_add(line_price.saturating_mul(2)));
         if ore&&census.harvesters>=bays.saturating_mul(2)
             &&(sustained(&s.bay_load,1)||long_haul)
-            &&budget.income.is_some_and(|rate|rate>0) {
+            &&(budget.income.is_some_and(|rate|rate>0)||paid_bay) {
             d.refineries=bays.saturating_add(1);
         }
         if repairs>0&&sustained(&s.repair_load,repairs.saturating_add(1)){

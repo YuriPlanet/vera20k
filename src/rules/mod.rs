@@ -215,6 +215,7 @@ pub mod building_extra_power;
 /// What a unit type can do, derived from its own rules keys.
 ///
 /// VERA's own model: the policy layers ask it instead of matching type names.
+pub mod ai_knowledge;
 pub mod capabilities;
 pub mod combat_capability;
 pub mod building_light;

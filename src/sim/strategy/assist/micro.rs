@@ -373,17 +373,33 @@ pub(super) fn run(
                         || super::tactics::supported_direct_trade(&brain.census, rules, obs,
                             item.entity_id, target, item.cell))
             },
-            |target| (target_rank(
-                prefer(rules,obs,item.preference,target,personnel_specialist)
-                    .saturating_add(super::doctrine::preference_penalty(
-                        rules,obs,item.entity_id,target)),
-                liberators.contains(&target) || controllers.contains(&target),
-                economic_raiders.contains(&target),
-                focus_targets.contains(&target),
-            ),super::tactics::shots_to_finish(rules,obs,item.entity_id,target),
-                structures.contains(&target)),
+            |target| {
+                let rank=target_rank(
+                    prefer(rules,obs,item.preference,target,personnel_specialist)
+                        .saturating_add(super::doctrine::preference_penalty(
+                            rules,obs,item.entity_id,target)),
+                    liberators.contains(&target) || controllers.contains(&target),
+                    economic_raiders.contains(&target),focus_targets.contains(&target));
+                let (slow,volleys)=super::tactics::local_fire_rank(rules,obs,item.entity_id,target);
+                // Urgent liberation/income ranks and direct self-defence
+                // retain priority. Ordinary role/focus preferences do not
+                // turn a demonstrably weak shot into a strong one.
+                (rank.min(2),if rank<2{0}else{slow},rank,volleys,structures.contains(&target))
+            },
             |target|obs.engage(rules,item.entity_id,target)==Engage::Ready,
         ) {
+            let id=item.entity_id;
+            let priority=|target:u64|{
+                if aimed_at.get(&target)==Some(&id)
+                    &&obs.engage(rules,target,id)==Engage::Ready
+                    &&obs.can_hurt(rules,target,id){0}
+                else if liberators.contains(&target)||controllers.contains(&target)
+                    ||brain.board.core_contacts().contains_key(&target){1}
+                else if economic_raiders.contains(&target){2}
+                else{3}
+            };
+            let emergency=obs.attack_target(id).is_some_and(|old|priority(enemy.0)<priority(old));
+            if super::tactics::keep_ready_contact(rules,obs,id,enemy.0,emergency){continue;}
             if try_crush(brain,rules,obs,out,item.entity_id,item.cell,
                 item.pilot,item.deployed,enemy.0,enemy.1) {
                 issued+=1;

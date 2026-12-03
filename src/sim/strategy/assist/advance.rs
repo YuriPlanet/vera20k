@@ -2243,9 +2243,15 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
         if fire_support::live_battery_shot(rules,obs,u) {continue;}
         // An actual live shot at a useful local mobile opponent is more
         // valuable than repeatedly re-aiming at another equally close one.
-        if old.is_some_and(|target|visible.iter().any(|e|e.entity_id==target
+        let holding_mobile=old.is_some_and(|target|visible.iter().any(|e|e.entity_id==target
             && super::convergence::mobile_threat(rules,obs,e)
-            && local_ready_shot(rules,obs,u,*e))) {continue;}
+            && local_ready_shot(rules,obs,u,*e)));
+        let weak=if super::tactics::uca_enabled() && holding_mobile && u.health_permille>600
+            && u.mission.known()==Some(MissionType::Attack) {
+            old.filter(|target|!brain.tracked.recent_native_attack(now,id,*target))
+                .and_then(|target|super::tactics::weak_native_shot(rules,obs,id,target))
+        }else{None};
+        if holding_mobile && weak.is_none(){continue;}
         let mut best=None;
         let mut secondary=None;
         for e in visible.iter().filter(|e|cell_distance(u.cell,e.cell)<=16) {
@@ -2259,6 +2265,11 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
             let theirs=super::tactics::actual_threat_reach(rules,obs,e.entity_id,id);
             let near=cell_distance(u.cell,e.cell);
             let ready=local_ready_shot(rules,obs,u,*e);
+            if let Some(old)=weak {
+                if !ready || !super::tactics::better_ready_contact(rules,obs,id,e.entity_id,old)
+                    || super::advanced::protect_controlled_friend(brain,rules,obs,id,e.entity_id)
+                {continue;}
+            }
             let pressing=obs.attack_target(e.entity_id).is_some_and(|target|target==id
                 || units.iter().any(|v|v.entity_id==target && cell_distance(v.cell,u.cell)<=8));
             // Only give a short approach when real local support can fight
@@ -2293,7 +2304,10 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
                 let Some((_,_,cell))=post else{continue;};
                 Goal::Move{cell}
             };
-            let rank=(!pressing,!ready,near,e.entity_id);
+            let slow=if ready && super::tactics::uca_enabled() {
+                super::tactics::local_fire_rank(rules,obs,id,e.entity_id).0
+            }else{0};
+            let rank=(!pressing,!ready,slow,near,e.entity_id);
             if best.is_none_or(|(old,_,_)|rank<old) {
                 if let Some(old)=best {
                     if matches!(old.2,Goal::Attack{..}) {secondary=Some(old);}
@@ -2308,18 +2322,20 @@ pub(super) fn local_contacts(brain:&mut AssistBrain,rules:&RuleSet,
         if matches!(goal,Goal::Attack{target} if old==Some(target))
             || matches!(goal,Goal::Move{cell} if obs.destination(id)==Some(cell)) {continue;}
         let (kind,target,cell)=match goal {
-            Goal::Attack{target}=>(super::tracked::TrackedKind::Attack,Some(target),enemy.cell),
+            Goal::Attack{target}=>(if weak.is_some(){super::tracked::TrackedKind::Engage}
+                else{super::tracked::TrackedKind::Attack},Some(target),enemy.cell),
             Goal::Move{cell}=>(super::tracked::TrackedKind::Move,None,cell),
             _=>continue,
         };
         if super::orders::issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
             id,kind,target,Some(cell),goal) {
-            if matches!(goal,Goal::Attack{..}) {
+            if matches!(goal,Goal::Attack{..}) && weak.is_none() {
                 if let Some((_,alternate,Goal::Attack{..}))=secondary {
                     out.offer_backup_attack(id,alternate.entity_id,"local-contact");
                 }
             }
             used+=1;
+            if weak.is_some(){log::debug!("auto play: ap015_ready_upgrade tick={now} actor={id} old={old:?} new={} owner=local-contact",enemy.entity_id);}
             log::debug!("auto play: v66_local_contact tick={now} actor={id} target={}",enemy.entity_id);
         }
     }

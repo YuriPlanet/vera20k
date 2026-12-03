@@ -488,6 +488,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // search steps, not time.
                 "sim/frame_profile.rs",
                 "sim/movement/path_batch.rs",
+                // AutoPlay Clock stamps diagnostics only. Frame/command
+                // budgets do not read its elapsed values.
+                "sim/strategy/assist/perf.rs",
             ],
         ),
         (
@@ -509,13 +512,16 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // by `#[path]`, which the test-gate scan cannot see.
                 "sim/movement/bridge_restamp_retail_probe.rs",
                 "sim/movement/bridge_tile_retail_probe.rs",
-                // The auto play policy's diagnostics: `AUTOPLAY_TRACE` names
-                // where to append its decision log and `AUTOPLAY_HONEST`
-                // decides whether that log may rewrite a plan it just made.
-                // Both are read once when the brain is built and reach no
-                // simulation state, hash or multiplayer checksum, so they
-                // cannot make two peers disagree.
+                // AutoPlay is an offline command producer. Its explicit
+                // process policy inputs (UCA/SBE, trace, honest, shadow and
+                // knowledge path) can alter proposals, not native rules or
+                // shared simulation computation. Replays retain admitted
+                // commands; comparisons must fix these policy inputs.
                 "sim/strategy/assist/mod.rs",
+                // Existing AP012 decision-cache/profile experiment switches.
+                // Cache bypass should be semantically identical; profiling
+                // does not choose a command. Verify with native A/B.
+                "sim/control/observation.rs",
             ],
         ),
         (

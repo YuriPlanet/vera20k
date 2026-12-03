@@ -152,7 +152,7 @@ python -m tools.cargo_run -- build --locked --release --no-default-features --bi
 
 ## Autoplay measurement loop
 
-For V42.1 regression acceptance use `python -m tools.autoplay_benchmark` and
+For current AutoPlay fixed-seed regression use `python -m tools.autoplay_benchmark` and
 [the fixed-seed benchmark guide](../autoplay/docs/benchmark-v42.1.md). It
 saves each result immediately, guards resume identity and supports exact paired
 comparisons. The legacy runner below is retained for ad hoc checks.

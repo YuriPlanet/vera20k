@@ -170,6 +170,8 @@ pub(crate) enum HotkeyCommand {
     /// Auto play's scope key: the three halves keep running, but only over the
     /// objects standing in the brain's teams.
     ToggleAutoPlaySquads,
+    /// Explicit manual reservation / hand-back of the selected owned units.
+    ToggleAutoPlayManualSelection,
     /// VERA: turn HD art (`render::hd_switch`, `[VERA] HdArt=`) on or off at once,
     /// the same setting as the Options list, and save it. Page Up by default.
     /// Pure presentation; match only.

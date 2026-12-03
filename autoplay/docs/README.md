@@ -1,39 +1,50 @@
-# Autoplay
+# AutoPlay 文档入口
 
-The auto-play stack: an agent that drives the local player's house.
+**定位：** 玩家侧无障碍托管系统 + 规则驱动自主 RTS Bot。  
+**设计基准：** V2.1（2026-12-02）。**源码候选：** AP-020 R5b 稳定化候选（基于 AP-019 交付源码，未编译）。  
+**最新完整 Dev 实测：** AP-019，89/120 胜、22负、9未决；AP-020 尚未实测。
 
-This folder is the policy crate's documentation. `../src/` is the code;
-`../../docs/autoplay.md` is the actuation-layer specification and
-`../../docs/ai-layers.md` is the layer table.
+## 当前开发只读这些
 
-## Read in this order
-
-| Document | What it answers |
+| 文档 | 唯一职责 |
 |---|---|
-| [status.md](status.md) | Where the policy stands today: what runs, what is measured, what is broken. |
-| [handover.md](handover.md) | How to build, test and run it on this machine, and which landmines are already known. |
-| [plan.md](plan.md) | The boundary this line holds to, and what is next in what order. |
-| [spec.md](spec.md) | The acceptance criteria: every requirement and its observable test. |
-| [acceptance.md](acceptance.md) | How a match is scored, and what the reference replays are for. |
-| [reference-1v29-win.md](reference-1v29-win.md) | A human 1v29 win read back as a reference. |
-| [matrix.md](matrix.md) | Running a whole matrix: factions x opponents x maps, the CSV, and the pivot tables. |
-| [benchmark-v42.1.md](benchmark-v42.1.md) | Fixed V41 seeds, durable staged regression runs, same-engine A/B and recovery diagnostics. |
-| [split-orders.md](split-orders.md) | The plan for splitting `assist::orders`: scope, the function-by-function target tree, and why the eight-way split was rejected. Not applied. |
+| [spec.md](spec.md) | 产品定义、三层职责、规则与可选 MOD 知识、玩家授权、通解；需求唯一权威 |
+| [architecture.md](architecture.md) | 当前实现与目标架构的对应、模块边界、迁移约束 |
+| [coverage.md](coverage.md) | 具体游戏功能、旧需求迁移、可观测完成条件 |
+| [plan.md](plan.md) | AP-020 可靠性工作包、验收和回退顺序 |
+| [status.md](status.md) | 当前代码与实际运行证据、阻断问题、下一步 |
+| [handover.md](handover.md) | 构建、运行、现有托管开关、诊断及发行准备 |
+| [acceptance.md](acceptance.md) | 验收原则、场景、指标和版本门槛 |
 
-## history/
+## 工具与参考
 
-Everything in [`history/`](history/) is **frozen**. It is the record of how
-the current state was reached: fourteen numbered rounds of measurement, ten
-investigations that each settled a question, and the superseded v2-era plans.
-It is kept because a measurement that is not written down gets repeated — but
-nothing there describes the code as it is now, and none of it is an
-acceptance source. Where `history/` and `status.md` disagree, `status.md`
-wins.
+- [固定种子基线](benchmark-v42.1.md)：正式回归的执行方式。文件名保留兼容现有工具，正文为现行协议。
+- [战役地形 arena](campaign-baseline.md)：不等同于真实战役。
+- [构建门控](ap010-validation.md) 与 [机器读取的测试清单](ap010-tests.json)：保留原路径。
+- [旧矩阵工具](matrix.md)：仅用于临时诊断，不承担正式回归。
+- [原版人类 1v29 参考](reference-1v29-win.md)：历史对局分析，不是当前 Bot 的成绩。
+- [原生命令与操作契约](../../docs/autoplay.md)、[原有代码层级契约](../../docs/ai-layers.md)：引擎内部技术参考，不是第二份产品需求。
 
-## Naming
+## 论文与证据
 
-The engine's decision layer is `sim::strategy::assist`, and its brain is
-`AssistBrain`. It was called `retail` until 2026-11-20; the rename is
-recorded at the top of `src/sim/strategy/assist/mod.rs`. A "retail" in this
-repository otherwise always means the original game — retail INIs, the retail
-install, retail oracles — and never this module.
+[research/README.md](research/README.md) 是研究资料入口，包含开发历程、开题、实验登记及历史证据。设计主线与历史档案分离。
+
+## 维护规则
+
+1. 需求变更只改 `spec.md`，并同步关联的覆盖项与验收项。算法调整不另立产品需求。
+2. 接口与职责只在 `architecture.md` 维护；代码未迁移的目标边界明确标注。
+3. `status.md` 只记录最新可证实状态，不再累计每轮聊天、失败尝试或临时任务。
+4. 历史实验按 Git 提交、运行身份和证据编号引用。独特负面结果不能只记一句“失败”；保留原始数据、条件和可恢复路径。
+5. 不再新建 `optimization-vNN.md`、`round-N.md`、`status-vNN.md` 或多份相互覆盖的计划。实际运行产物留在忽略目录或外部研究档案。
+6. 2026-12-02 以前的旧专题记录及原始需求已另存于本次迁移包的 `archive-before/`，不再作为工作树中的现行说明。此次不改写 Git 历史；本地快照未必已全部提交，因此不要只依赖 Git 找回被移除的资料。
+
+仓库仍遵守 [AGENTS.md](../../AGENTS.md)、[工具说明](../../tools/README.md) 和 [LEGAL.md](../../LEGAL.md)。AutoPlay 的设计文档不替代引擎工作规范、许可和游戏规则。
+
+### AP-018 新操作（源码候选）
+
+在键盘设置的 VERA20k 类别中配置「AutoPlay：接管／交还选中单位」。
+本键没有预设快捷键，避免与已有键位冲突。选择己方可控对象，按键保留给玩家；
+选中对象全部已经明确接管时，再按键交还原托管范围。混合选择统一接管。
+交还不自动启用已关闭的工作域，也不修改玩家编队。仅接管可在暂停托管时建立会话。
+普通待执行输入的短期让行与明确接管不同，详见 [架构](architecture.md)
+和 [验收](ap010-validation.md)。已有原生命令不保证立即停止。

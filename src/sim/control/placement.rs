@@ -22,7 +22,7 @@ use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ai_base_site::{SiteKey, find_base_building_site};
 use crate::sim::behavior::view::cell_distance;
-use crate::sim::control::observation::Observation;
+use crate::sim::control::observation::{Observation,ObservedStrike};
 use crate::sim::strategy::assist::trace_enabled;
 use crate::sim::intern::InternedId;
 
@@ -105,6 +105,30 @@ fn rect_distance(cell: (u16, u16), origin: (u16, u16), foundation: (u16, u16)) -
         0
     };
     dx.max(dy)
+}
+
+fn critical_infrastructure(ty:&ObjectType)->bool{
+    ty.category==ObjectCategory::Building&&!ty.wall&&!ty.is_base_defense
+        &&(ty.power>0||ty.resource_destination||ty.construction_yard
+            ||ty.factory_type().is_some()||ty.unit_repair||ty.protect_with_wall)
+}
+
+/// Minimum Chebyshev separation of two complete foundations (not their
+/// top-left coordinates). Saturation keeps spread a bounded preference.
+fn foundation_gap(a:(u16,u16),af:(u16,u16),b:(u16,u16),bf:(u16,u16))->i32{
+    let axis=|a:u16,aw:u16,b:u16,bw:u16|{
+        let a=i32::from(a);let b=i32::from(b);
+        (b-a-i32::from(aw.max(1))+1).max(a-b-i32::from(bw.max(1))+1).max(0)
+    };
+    axis(a.0,af.0,b.0,bf.0).max(axis(a.1,af.1,b.1,bf.1))
+}
+
+#[cfg(all(test,tests_sim_c_g))]
+#[test]
+fn ap020_r5a_foundation_separation_uses_edges(){
+    assert_eq!(foundation_gap((10,10),(4,3),(13,11),(2,2)),0);
+    assert_eq!(foundation_gap((10,10),(4,3),(14,11),(2,2)),1);
+    assert_eq!(foundation_gap((10,10),(4,3),(18,11),(2,2)),5);
 }
 
 /// A bounded counterfactual: can the presently open perimeter of a factory,
@@ -216,6 +240,9 @@ pub struct Placement<'a, 'b> {
     /// the hidden overlay grid here: the owning brain supplies its ore memory.
     ore_patches: Vec<((u16, u16), u32)>,
     ore_radius: i32,
+    strikes:Vec<ObservedStrike>,
+    infrastructure:Vec<((u16,u16),(u16,u16))>,
+    preserve_exits:bool,
 }
 
 /// A deterministic, scale-free ordering within a legal foundation window.
@@ -279,6 +306,7 @@ struct Candidate {
     ring: i32,
     /// How much historically observed ore the deployed slave workers can reach.
     ore_coverage: i64,
+    separation:i32,
     cell: (u16, u16),
 }
 
@@ -292,7 +320,34 @@ impl<'a, 'b> Placement<'a, 'b> {
             front: None,
             ore_patches: Vec::new(),
             ore_radius: 0,
+            strikes:Vec::new(),
+            infrastructure:Vec::new(),
+            preserve_exits:false,
         }
+    }
+
+    /// Assist-only layout context. The ordinary opening is unchanged.
+    /// A mature base favours separation of vital foundations within its
+    /// existing legal district, rather than pushing into unknown terrain.
+    pub(crate) fn infrastructure_layout(mut self,mature:bool)->Self{
+        self.preserve_exits=true;
+        self.strikes=self.obs.observed_superweapon_strikes(self.rules);
+        if mature {
+            self.infrastructure=self.obs.own_entities().filter_map(|e|{
+                let ty=self.obs.object_type(self.rules,e.type_id)?;
+                (critical_infrastructure(ty)).then_some((e.cell,ty.foundation.dimensions()))
+            }).collect();
+        }
+        self
+    }
+
+    pub(crate) fn strike_clear(&self,ty:&ObjectType,cell:(u16,u16))->bool{
+        self.strikes.iter().all(|strike|
+            rect_distance(strike.cell,cell,ty.foundation.dimensions())>strike.radius)
+    }
+
+    fn dispersing(&self,ty:&ObjectType)->bool{
+        !self.infrastructure.is_empty()&&critical_infrastructure(ty)
     }
 
     /// Restrict site search to a committed outpost. The primary base's native
@@ -537,6 +592,16 @@ impl<'a, 'b> Placement<'a, 'b> {
         attempt: u32,
         allowed: impl Fn((u16, u16)) -> bool,
     ) -> Option<(u16, u16)> {
+        self.select_cell_for_where(type_id,attempt,allowed,true)
+    }
+
+    /// Exact unconstrained feasibility query, not a placement commitment.
+    pub(crate) fn probe_cell_for(&self,type_id:InternedId)->Option<(u16,u16)> {
+        self.select_cell_for_where(type_id,0,|_|true,false)
+    }
+
+    fn select_cell_for_where(&self,type_id:InternedId,attempt:u32,
+        allowed:impl Fn((u16,u16))->bool,report:bool)->Option<(u16,u16)> {
         let ty = self.obs.object_type(self.rules, type_id)?;
         let foundation = ty.foundation.dimensions();
         let crowd = self.crowd();
@@ -544,10 +609,10 @@ impl<'a, 'b> Placement<'a, 'b> {
         // player's observed gun line. For a directional defense, include all
         // admissible positions in the same sweep instead of pinning the first
         // attempt to a possibly rear-facing native cell.
-        let native=(if self.front.is_none()&&self.ore_patches.is_empty(){
+        let native=(if self.front.is_none()&&self.ore_patches.is_empty()&&!self.dispersing(ty){
             self.native_site(ty)
         }else{None}).filter(|&cell|{
-            allowed(cell)
+            allowed(cell)&&self.strike_clear(ty,cell)
                 && self.preferred.is_none_or(|anchor| cell_distance(cell, anchor) <= PLACEMENT_SCAN_RADIUS)
                 && self.obs.placement_admits(self.rules, ty, cell.0, cell.1)
                 && (ty.wall || !self.covers_reserved(cell,foundation))
@@ -556,7 +621,9 @@ impl<'a, 'b> Placement<'a, 'b> {
         });
         if attempt == 0 {
             if let Some(cell) = native {
-                log::info!("auto play: site for {} from native search at {cell:?}", ty.id);
+                if report || trace_enabled("AUTOPLAY_TRACE_SITE") {
+                    log::info!("auto play: site for {} from native search at {cell:?}", ty.id);
+                }
                 return Some(cell);
             }
         }
@@ -573,10 +640,9 @@ impl<'a, 'b> Placement<'a, 'b> {
             });
             log::info!("site trace: type={} cell={site:?} ore={near:?}", ty.id);
         }
-        log::info!(
-            "auto play: site for {} from sweep at {site:?} (attempt {attempt})",
-            ty.id
-        );
+        if report || trace_enabled("AUTOPLAY_TRACE_SITE") {
+            log::info!("auto play: site for {} from sweep at {site:?} (attempt {attempt})",ty.id);
+        }
         site
     }
 
@@ -586,7 +652,7 @@ impl<'a, 'b> Placement<'a, 'b> {
         allowed:impl Fn((u16,u16))->bool)->bool {
         let Some(ty)=self.obs.object_type(self.rules,type_id)else{return false;};
         let foundation=ty.foundation.dimensions();
-        allowed(cell)&&(ty.wall || !self.covers_reserved(cell,foundation))
+        allowed(cell)&&self.strike_clear(ty,cell)&&(ty.wall || !self.covers_reserved(cell,foundation))
             &&(ty.wall || !self.seals_production_exit(cell,foundation))
             &&(ty.wall || !self.too_close(cell,foundation,&self.crowd()))
             &&self.obs.placement_admits(self.rules,ty,cell.0,cell.1)
@@ -623,7 +689,7 @@ impl<'a, 'b> Placement<'a, 'b> {
                             u16::try_from(i32::from(anchor.0) + dx).ok(),
                             u16::try_from(i32::from(anchor.1) + dy).ok(),
                         ) else { continue; };
-                        if !allowed((rx, ry))
+                        if !allowed((rx, ry))||!self.strike_clear(ty,(rx,ry))
                             || self.preferred.is_some_and(|anchor| cell_distance((rx, ry), anchor) > PLACEMENT_SCAN_RADIUS)
                             || self.too_close((rx, ry), (width, height), &crowd)
                             || self.covers_reserved((rx,ry),(width,height))
@@ -731,7 +797,7 @@ impl<'a, 'b> Placement<'a, 'b> {
                         };
                         if !seen.insert((rx, ry))
                             || skip == Some((rx, ry))
-                            || !allowed((rx, ry))
+                            || !allowed((rx, ry))||!self.strike_clear(ty,(rx,ry))
                             || self.preferred.is_some_and(|anchor| cell_distance((rx, ry), anchor) > PLACEMENT_SCAN_RADIUS)
                             || !self.obs.placement_admits(self.rules, ty, rx, ry)
                         {
@@ -746,6 +812,11 @@ impl<'a, 'b> Placement<'a, 'b> {
                             ring,
                             ore_coverage: known_ore_coverage((rx, ry),
                                 &self.ore_patches, self.ore_radius),
+                            separation:if self.dispersing(ty){
+                                self.infrastructure.iter().map(|&(at,shape)|
+                                    foundation_gap((rx,ry),foundation,at,shape))
+                                    .min().unwrap_or(0).min(6)
+                            }else{0},
                             cell: (rx, ry),
                         });
                     }
@@ -831,6 +902,7 @@ impl<'a, 'b> Placement<'a, 'b> {
                         .cmp(&defense_position_key(home,enemy,b.cell))
                 }))
                 .then(b.ore_coverage.cmp(&a.ore_coverage))
+                .then(b.separation.cmp(&a.separation))
                 .then(a.sector.cmp(&b.sector))
                 .then(b.open.cmp(&a.open))
                 .then(a.ring.cmp(&b.ring))
@@ -851,7 +923,14 @@ impl<'a, 'b> Placement<'a, 'b> {
                 self.seals_production_exit(site.cell,foundation),ordinal,site))
             .collect();
         ranked.sort_by_key(|(risk,index,_)|(*risk,*index));
-        admitted.splice(0..0,ranked.into_iter().map(|(_,_,site)|site));
+        if self.preserve_exits&&!ty.wall {
+            // Never spend a paid structure to close an observed last exit.
+            // A bounded unsuccessful search is not evidence of global
+            // impossibility: let the existing site job retry later.
+            admitted=ranked.into_iter().filter_map(|(risk,_,site)|(!risk).then_some(site)).collect();
+        }else{
+            admitted.splice(0..0,ranked.into_iter().map(|(_,_,site)|site));
+        }
         let index = usize::try_from(attempt).ok()?;
         admitted.get(index).map(|candidate| {
             // The one line a play test needs to replay a layout: what was
@@ -899,6 +978,7 @@ impl<'a, 'b> Placement<'a, 'b> {
                 open: candidate.open,
                 ring: candidate.ring,
                 ore_coverage: candidate.ore_coverage,
+                separation:candidate.separation,
                 cell: candidate.cell,
             })
             .collect();

@@ -145,6 +145,184 @@ pub(super) fn avoid_invulnerable_assault(
     }
 }
 
+// A short response window is a planning estimate, never a promised ETA or
+// proof of a kill. Keep actual ready output separate from approaching actors.
+const CORE_RESPONSE_TICKS:u64=270;
+const CORE_REVIEW_TICKS:u64=15;
+const CORE_RELIEF_REACH:i32=24;
+const CORE_RELIEF_PER_REVIEW:usize=4;
+const CORE_RELIEF_CANDIDATES:usize=12;
+
+fn core_output_gap(hp:Option<i32>,ready_output:u64)->bool {
+    hp.is_some_and(|v|v>0 && ready_output<(v as u64).saturating_mul(1000))
+}
+
+/// Do not call a distant, merely reachable unit ready. At most one observed
+/// approaching responder is credited as a pending approach; real ready fire
+/// may still be added while that approach has not arrived.
+fn core_relief_slot(gap:bool,ready:bool,pending:usize)->bool {
+    gap&&(ready||pending==0)
+}
+
+/// Select exactly the same first N unique-key rows as a complete sort.
+/// Do not sort a large tail that this bounded review cannot inspect.
+fn retain_best<T,K:Ord>(rows:&mut Vec<T>,limit:usize,key:impl Fn(&T)->K){
+    if rows.len()>limit{
+        rows.select_nth_unstable_by_key(limit,&key);
+        rows.truncate(limit);
+    }
+    rows.sort_unstable_by_key(key);
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_r5_bounded_core_selection_matches_full_sort(){
+    let original:Vec<_>=(0..97).rev().map(|id|(id%7,id)).collect();
+    for limit in [0,1,12,97,100]{
+        let mut expected=original.clone();expected.sort_unstable();expected.truncate(limit);
+        let mut selected=original.clone();retain_best(&mut selected,limit,|r|*r);
+        assert_eq!(selected,expected);
+    }
+}
+
+/// Supplemental local response inside the existing base-defence owner.
+/// A native attack on a core contact is evidence of assignment; a proposal
+/// is not a receipt. Do not introduce a second persistent actor ledger.
+pub(super) fn reinforce_core(brain:&mut AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,out:&mut Outbox) {
+    let now=obs.tick();
+    if !obs.forces_enabled() || now%CORE_REVIEW_TICKS!=0 || !brain.board.core_at_risk(){return;}
+    let core=brain.board.core_contacts().clone();
+    let visible:Vec<_>=obs.visible_enemy_entities().collect();
+    let mut contacts:Vec<_>=visible.iter().filter_map(|e|{
+        let asset=*core.get(&e.entity_id)?;
+        let cell=obs.observed_object_cell(asset)?;
+        if !obs.owns_object(asset)||!obs.intelligence_contact(rules,e.entity_id)
+            ||obs.attack_target(e.entity_id)!=Some(asset)
+            ||obs.visible_enemy_invulnerable(e.entity_id){return None;}
+        let health=brain.census.unit(asset).map_or(1000,|u|u.health_permille);
+        Some((health,e.entity_id,asset,cell,*e))
+    }).collect();
+    contacts.sort_unstable_by_key(|r|(r.0,r.1,r.2));
+    if contacts.is_empty(){return;}
+    let cover_actors:BTreeSet<_>=brain.cover_detail.values().map(|(id,_,_)|*id).collect();
+
+    // Count each native actor once, for its one actual target. Fixed guns
+    // are included when their observed target is ready; a moving tank is not.
+    let mut fire=BTreeMap::<u64,u64>::new();
+    let mut pending=BTreeMap::<u64,usize>::new();
+    for own in obs.own_entities() {
+        let id=own.entity_id;
+        let Some(target)=obs.attack_target(id).filter(|t|core.contains_key(t)) else{continue;};
+        if obs.owned_by_hand(id)||obs.out_of_ammo(id)
+            ||!obs.can_contribute_attack(rules,id,target){continue;}
+        if obs.engage(rules,id,target)==crate::sim::control::observation::Engage::Ready {
+            let estimate=obs.fire_estimate(rules,id,target);
+            let credit=response_credit(estimate,CORE_RESPONSE_TICKS,true);
+            let sum=fire.entry(target).or_default();*sum=sum.saturating_add(credit);
+        }else if obs.destination(id).is_some()
+            &&obs.observed_object_cell(target).is_some_and(|at|
+                super::advance::cell_distance(own.cell,at)<=CORE_RELIEF_REACH){
+            *pending.entry(target).or_default()+=1;
+        }
+    }
+    let mut proposed=0;
+    for (_,target,asset,home,e) in contacts {
+        if proposed>=CORE_RELIEF_PER_REVIEW{break;}
+        let ready_output=fire.get(&target).copied().unwrap_or(0);
+        let approaching=pending.get(&target).copied().unwrap_or(0);
+        let hp=obs.health(target);
+        let gap=core_output_gap(hp,ready_output);
+        if now%600==0 {
+            log::info!("auto play: ap020_core_demand tick={now} asset={asset} threat={target} hp={hp:?} ready_output={ready_output} pending={approaching} gap={gap}");
+        }
+        if !gap{continue;}
+        // Rank cheaply before any route/safety query. The local garrison and
+        // uncommitted nearby units are eligible, not the all-map attack force.
+        let mut candidates:Vec<_>=brain.census.units.iter().copied().filter(|u|{
+            let id=u.entity_id;
+            super::advance::cell_distance(u.cell,e.cell)<=CORE_RELIEF_REACH
+                &&super::advance::cell_distance(u.cell,home)<=CORE_RELIEF_REACH
+                &&brain.census.available(u)&&u.controllable()&&u.traits.combat
+                &&obs.attack_target(id).is_none_or(|old|
+                    old!=target
+                    &&super::advance::cell_distance(u.cell,home)<=BASE_ALERT_RADIUS
+                    &&obs.engage(rules,id,old)!=crate::sim::control::observation::Engage::Ready
+                    &&obs.engage(rules,id,target)==crate::sim::control::observation::Engage::Ready)
+                &&!u.traits.scout&&!u.traits.suicide&&!u.traits.captures
+                &&!u.traits.irreplaceable&&!u.traits.yard_maker&&!u.traits.harvester
+                &&!u.in_service()&&!obs.owned_by_hand(id)
+                &&!brain.census.exclusive.contains(&id)
+                &&brain.tracked.tasks.get(id).is_none()
+                &&!brain.tracked.held(now,id)
+                &&!brain.joint_ops.reserves(id)&&!brain.asset_guards.contains_key(&id)
+                &&!brain.specialist_shuttles.contains_key(&id)
+                &&!brain.specialist_shuttles.values().any(|trip|trip.has_passenger(id))
+                &&!brain.crate_claims.contains_key(&id)&&!brain.crate_returns.contains_key(&id)
+                &&!cover_actors.contains(&id)
+                &&!brain.mine_clearance.get(&id).is_some_and(|lease|now<lease.until)
+                &&!super::super_ops::owns_strike_actor(brain,id)
+                &&!super::advance::charge_member(brain,now,id)
+                &&!super::advance::siege_member(brain,now,id)
+                &&!brain.safety.reserved(rules,obs,u)
+                &&!ordered_this_frame(out,id)
+                &&!obs.out_of_ammo(id)
+                // Do not divert a travelling remote front. A genuinely local
+                // departure may still be borrowed before its next attack.
+                &&(super::advance::cell_distance(u.cell,home)<=BASE_ALERT_RADIUS
+                    ||(obs.destination(id).is_none()
+                        &&super::advance::ordinary::assigned_target(brain,id).is_none()))
+        }).filter_map(|u|{
+            let id=u.entity_id;
+            if !obs.can_hurt(rules,id,target)||!obs.can_engage(rules,id,target)
+                ||protect_controlled_friend(brain,rules,obs,id,target){return None;}
+            let ready=obs.engage(rules,id,target)==crate::sim::control::observation::Engage::Ready;
+            if !core_relief_slot(gap,ready,approaching){return None;}
+            Some((!ready,super::advance::cell_distance(u.cell,e.cell),
+                std::cmp::Reverse(u.health_permille),id,u))
+        }).collect();
+        retain_best(&mut candidates,CORE_RELIEF_CANDIDATES,|r|(r.0,r.1,r.2,r.3));
+        for (approach,_,_,id,u) in candidates {
+            if approach {
+                // A target's occupied building cell is not a path witness.
+                // Leave fixed-gun assault to existing standoff/siege owners.
+                if !obs.has_zone_grid()||!obs.entity_type(rules,target).is_some_and(|ty|
+                    ty.category!=ObjectCategory::Building)
+                    ||!super::orders::reachable(rules,obs,id,e.cell)
+                    ||super::tactics::lethal_approach(rules,obs,id,u.cell,e.cell).is_some()
+                {continue;}
+            }
+            let post=if approach{e.cell}else{u.cell};
+            if !brain.safety.known_control_leg(rules,obs,id,u.cell,post,false)
+                ||!super::safety::safe_attack_leg(rules,obs,&u,post,&visible)
+                ||(super::tactics::unfavourable_direct_trade(rules,obs,id,target)
+                    &&!super::tactics::supported_direct_trade(&brain.census,rules,obs,id,target,u.cell))
+            {continue;}
+            if issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,
+                id,TrackedKind::Engage,Some(target),Some(e.cell),Goal::Attack{target}) {
+                proposed+=1;
+                // This remains a proposal: final safety/Tracker reconciliation
+                // and L2 own acceptance. Do not add it to ready fire.
+                log::info!("auto play: ap020_core_relief tick={now} actor={id} asset={asset} threat={target} approach={approach} proposed=true");
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(all(test,tests_sim_p_s))]
+#[test]
+fn ap020_r3_core_credit_is_not_an_approach_receipt(){
+    assert!(!core_output_gap(None,0));
+    assert!(!core_output_gap(Some(0),0));
+    assert!(core_output_gap(Some(100),99_999));
+    assert!(!core_output_gap(Some(100),100_000));
+    assert!(core_relief_slot(true,true,3));
+    assert!(core_relief_slot(true,false,0));
+    assert!(!core_relief_slot(true,false,1));
+    assert!(!core_relief_slot(false,true,0));
+}
+
 /// Highest priority local response, without pulling the remote attack squad
 /// away from its objective. Defenders choose a visible target that actually
 /// threatens a yard, mine or harvester; they do not shoot neutral property.
@@ -152,6 +330,11 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
     obs: &Observation<'_>, out: &mut Outbox) {
     let mut sites: Vec<(u16, u16)> = brain.census.yard_cells.iter()
         .chain(brain.census.refinery_cells.iter()).copied().collect();
+    let core=brain.board.core_contacts().clone();
+    if !core.is_empty(){
+        sites.extend(core.values().filter_map(|id|obs.observed_object_cell(*id)));
+        sites.sort_unstable();sites.dedup();
+    }
     // A foreign-side mobile yard is 3,000 credits' worth of future technology.
     // Treat it as a temporary protected base asset on the entire trip home,
     // including when it was found outside any existing base perimeter.
@@ -167,12 +350,12 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
         .filter(|e| obs.object_type(rules,e.type_id).is_some_and(|ty| ty.category == ObjectCategory::Building))
         .map(|e| e.entity_id).collect();
     let threats: Vec<_> = obs.visible_enemy_entities()
-        .filter(|enemy| obs.entity_type(rules, enemy.entity_id)
+        .filter(|enemy| core.contains_key(&enemy.entity_id) || obs.entity_type(rules, enemy.entity_id)
             .is_some_and(|ty| (ty.category != ObjectCategory::Building
                 && super::convergence::mobile_threat(rules,obs,enemy))
                 || ((0..8).any(|slot| ty.weapon_at(slot).is_some())
                     && obs.attack_target(enemy.entity_id).is_some())))
-        .filter(|enemy| sites.iter().any(|site| {
+        .filter(|enemy| core.contains_key(&enemy.entity_id) || sites.iter().any(|site| {
             let air = obs.entity_type(rules, enemy.entity_id).is_some_and(|ty|
                 airborne(ty,obs.is_deployed(enemy.entity_id)));
             // A mind-controller creeping toward the yard is an emergency
@@ -243,6 +426,12 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
                 && obs.can_engage(rules, defender.entity_id, enemy.entity_id)
                 && obs.can_hurt(rules, defender.entity_id, enemy.entity_id)
         });
+        // A local compatible gun may protect a directly threatened sole
+        // core without borrowing a remote or unready unit for the new branch.
+        let core_emergency=local&&threats.iter().any(|e|core.contains_key(&e.entity_id)
+            && !obs.visible_enemy_invulnerable(e.entity_id)
+            && obs.can_hurt(rules,defender.entity_id,e.entity_id)
+            && obs.engage(rules,defender.entity_id,e.entity_id)==crate::sim::control::observation::Engage::Ready);
         let local_contact = local && brain.census.main_available(defender) && obs.attack_target(defender.entity_id).is_some_and(|id|
             visible_buildings.contains(&id))
             && threats.iter().any(|e| super::convergence::mobile_threat(rules,obs,e)
@@ -250,7 +439,7 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
                 && obs.can_hurt(rules,defender.entity_id,e.entity_id));
         if !(defenders.contains(&defender.entity_id) || local_reserve
             || emergency_loan || air_emergency || critical_emergency || local_contact
-            || shared_local)
+            || core_emergency || shared_local)
             || !defender.controllable()
             ||super::super_ops::owns_strike_actor(brain,defender.entity_id)
             ||guard_site.is_some()&&!local
@@ -262,9 +451,16 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
             || ordered_this_frame(out, defender.entity_id)
             || (brain.tracked.held(obs.tick(), defender.entity_id)
                 && !emergency_loan && !air_emergency && !critical_emergency && !local_contact
-                && !(local && obs.attack_target(defender.entity_id).is_none()))
+                && !core_emergency && !(local && obs.attack_target(defender.entity_id).is_none()))
         { continue; }
+        let core_only=core_emergency&&!(defenders.contains(&defender.entity_id)||local_reserve
+            ||emergency_loan||air_emergency||critical_emergency||local_contact||shared_local);
+        let core_only=core_only || core_emergency&&brain.tracked.held(obs.tick(),defender.entity_id)
+            &&!emergency_loan&&!air_emergency&&!critical_emergency&&!local_contact
+            &&!(local&&obs.attack_target(defender.entity_id).is_none());
         let target = threats.iter()
+            .filter(|enemy| !core_only || (core.contains_key(&enemy.entity_id)
+                &&obs.engage(rules,defender.entity_id,enemy.entity_id)==crate::sim::control::observation::Engage::Ready))
             .filter(|enemy|in_guard_district(enemy))
             .filter(|enemy| squared_distance(defender.cell, enemy.cell)
                 <= DEFENDER_REACH * DEFENDER_REACH)
@@ -320,11 +516,31 @@ pub(super) fn protect_base(brain: &mut AssistBrain, rules: &RuleSet,
                         super::tactics::mind_control_reach(rules, ty).is_some(),
                         super::tactics::emergency_threat_score(rules,ty)))
                     .unwrap_or((false, false, 0));
-                (-urgency, !attacks_asset, !airborne, !controller, !parasite_weapon,
+                (!core.contains_key(&enemy.entity_id), -urgency, !attacks_asset, !airborne, !controller, !parasite_weapon,
                     sites.iter().chain(miners.iter()).map(|site| squared_distance(*site,enemy.cell))
                         .min().unwrap_or(i32::MAX),enemy.entity_id)
             });
         let Some(target) = target else { continue; };
+        let id=defender.entity_id;
+        if obs.attack_target(id)==Some(target.entity_id){continue;}
+        // Core-to-core and ordinary-to-ordinary ties must not reset a good
+        // native firing cycle. New direct emergencies may still replace it.
+        if let Some(old)=obs.attack_target(id) {
+            let priority=|enemy:u64| {
+                if core.contains_key(&enemy){0}
+                else if obs.attack_target(enemy)==Some(id)
+                    ||obs.attack_target(enemy).is_some_and(|asset|
+                        brain.census.units.iter().any(|u|u.entity_id==asset
+                            &&(u.traits.yard||u.traits.refinery||u.traits.harvester)))
+                    ||obs.entity_type(rules,enemy).is_some_and(|ty|
+                        super::tactics::emergency_threat_score(rules,ty)>=900
+                            ||airborne(ty,obs.is_deployed(enemy))){1}
+                else{2}
+            };
+            let emergency=priority(target.entity_id)<priority(old)
+                &&obs.engage(rules,id,target.entity_id)==crate::sim::control::observation::Engage::Ready;
+            if super::tactics::keep_ready_contact(rules,obs,id,target.entity_id,emergency){continue;}
+        }
         if issue_tracked(&mut brain.tracked, brain.trace, out, rules, obs,
             defender.entity_id, TrackedKind::Engage, Some(target.entity_id), Some(target.cell),
             Goal::Attack { target: target.entity_id }) { issued += 1; }
@@ -403,7 +619,8 @@ pub(super) fn attempt_liberation(brain:&mut AssistBrain,rules:&RuleSet,
     // currently present ground force. Share the original four-order budget.
     let vulnerable=std::cell::OnceCell::new();
     let mut targets:Vec<(bool,i32,u64)>=visible.iter().filter_map(|e|{
-        let rescue=controllers.contains(&e.entity_id);
+        let rescue=controllers.contains(&e.entity_id)
+            ||brain.safety.recent_control_response(e.entity_id,now);
         let reach=super::tactics::actor_control_reach(rules,obs,e.entity_id)?;
         if obs.object_type(rules,e.type_id).is_some_and(|ty|ty.category==ObjectCategory::Building)
             &&!obs.visible_enemy_building_operational(rules,e.entity_id){return None;}

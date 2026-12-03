@@ -39,19 +39,19 @@ Regenerate after re-extracting `mapsmd03.mix`:
 
 ```
 python -m tools.autoplay_campaign manifest \
-  --ra2-dir "I:/SteamLibrary/steamapps/common/Command & Conquer Red Alert II"
+  --ra2-dir "PATH/TO/RETAIL"
 ```
 
 ## Run and report
 
 ```
-python -m tools.autoplay_campaign run --label V52-campaign \
-  --run-dir target/autoplay-results/v52-campaign \
+python -m tools.autoplay_campaign run --label CANDIDATE-campaign \
+  --run-dir target/autoplay-results/candidate-campaign \
   --binary <path to autoplay-match.exe> \
-  --ra2-dir "I:/SteamLibrary/steamapps/common/Command & Conquer Red Alert II" --jobs 14
+  --ra2-dir "PATH/TO/RETAIL" --jobs 14
 
 python -m tools.autoplay_campaign report \
-  --run-dir target/autoplay-results/v52-campaign [--before <earlier campaign run>]
+  --run-dir target/autoplay-results/candidate-campaign [--before <earlier campaign run>]
 ```
 
 `run` is resumable: receipts under `results/<seed>.json` are re-verified
@@ -64,7 +64,9 @@ retail inputs, jobs or benchmark runner hash differ.
 The per-case machinery is `tools/autoplay_benchmark.py`'s: `run_case`,
 `load_receipts`, `export_csv` and the CSV columns are shared, and the campaign
 tool imports them rather than copying them. That module's manifest and
-`expected_opening` stay untouched, because the V52 acceptance flow pins its
-hash; the campaign suite keeps its own manifest and its own identity fields,
+`expected_opening` stay untouched, because the fixed-seed protocol preserves its
+identity; the campaign suite keeps its own manifest and its own identity fields,
 plus `benchmark_runner_sha256` so a report says which arena runner produced the
 cases.
+
+See [the current acceptance protocol](acceptance.md) for real campaign-stage checks.

@@ -76,6 +76,7 @@ pub(super) struct Signals {
     pub(super) refineries: usize,
     pub(super) harvesters: usize,
     pub(super) raiders_visible: usize,
+    pub(super) core_at_risk: bool,
     pub(super) attack_members: usize,
     pub(super) fighters: usize,
     pub(super) fighting_points: i32,
@@ -87,7 +88,7 @@ pub(super) struct Signals {
 impl Signals {
     pub(super) fn economy_ok_for_preparation(self)->bool {
         self.yards>0 && self.refineries>0 && self.harvesters>=2
-            && self.raiders_visible==0 && (self.credits>=6500
+            && !self.core_at_risk && self.raiders_visible==0 && (self.credits>=6500
                 || self.income_per_minute.is_some_and(|rate|rate>=1200))
     }
 
@@ -99,7 +100,7 @@ impl Signals {
         // A second base is not an opening purchase. There must be a real,
         // last-seen field, an unloading bay and enough working miners and
         // fighters that paying for an MCV will not starve the first base.
-        self.yards > 0
+        !self.core_at_risk && self.yards > 0
             && self.refineries > 0
             && self.harvesters >= 2
             && self.fighters >= 6
@@ -189,6 +190,7 @@ impl Signals {
             refineries: census.refineries,
             harvesters: census.harvesters,
             raiders_visible,
+            core_at_risk:false,
             attack_members,
             fighters: census.available_fighters(),
             fighting_points: census.army_points(),
@@ -209,6 +211,7 @@ pub(super) struct Director {
     initialized: bool,
     last_raid_at: Option<u64>,
     raided_now: bool,
+    core_at_risk: bool,
     income_stable_since: Option<u64>,
     force_samples: VecDeque<(u64, i32)>,
     loss_recovery_since: Option<u64>,
@@ -230,7 +233,7 @@ impl Director {
     /// invoke one production function directly. In a real frame `think`
     /// initializes the director before any module makes a purchase.
     pub(super) fn may_expand(&self) -> bool {
-        !self.initialized || self.objective == Objective::ExpandOre
+        !self.core_at_risk && (!self.initialized || self.objective == Objective::ExpandOre)
     }
 
     pub(super) fn recovering_income(&self) -> bool {
@@ -260,7 +263,7 @@ impl Director {
     /// independent of a power shortfall. Keep the reasons distinct so an
     /// independent specialist purchase does not wait on an impossible job.
     pub(super) fn recovery_spending(&self) -> bool {
-        self.initialized && (self.recovering_under_fire()
+        self.initialized && (self.core_at_risk || self.recovering_under_fire()
             || self.objective == Objective::RecoverYard
             || (self.had_income_chain && self.recovering_income()))
     }
@@ -274,11 +277,13 @@ impl Director {
         self.raided_now
     }
 
+    pub(super) fn core_at_risk(&self)->bool {self.core_at_risk}
+
     pub(super) fn permits_build(&self, item: Item) -> bool {
         if !self.initialized {
             return true;
         }
-        if self.recovering_under_fire() {
+        if self.core_at_risk || self.recovering_under_fire() {
             return matches!(item, Item::Power | Item::Refinery | Item::Barracks
                 | Item::Weapons | Item::Support | Item::Repair);
         }
@@ -338,8 +343,9 @@ impl Director {
         self.had_yard |= signals.yards>0;
         self.field_operation=(signals.campaign||signals.field_without_builder)
             &&!self.had_yard&&signals.yards==0;
-        self.raided_now = signals.raiders_visible > 0;
-        if signals.raiders_visible > 0 {
+        self.core_at_risk=signals.core_at_risk;
+        self.raided_now = signals.raiders_visible > 0 || self.core_at_risk;
+        if self.raided_now {
             self.last_raid_at = Some(now);
         }
         if signals.economy_ok() {
@@ -350,7 +356,7 @@ impl Director {
         }
         self.observe_force(now, signals.fighting_points);
 
-        let threatened = signals.raiders_visible > 0 || self.last_raid_at
+        let threatened = self.raided_now || self.last_raid_at
             .is_some_and(|at| now.saturating_sub(at) < BASE_QUIET_FRAMES);
         let economy_recovered = self.income_stable_since
             .is_some_and(|at| now.saturating_sub(at) >= ECONOMY_STABLE_FRAMES);
@@ -375,7 +381,7 @@ impl Director {
             Objective::RecoverYard | Objective::RecoverIncome | Objective::HoldBase)
             && (desired == Objective::RecoverYard
                 || (desired == Objective::RecoverIncome && !signals.economy_ok())
-                || signals.raiders_visible > 0);
+                || self.raided_now);
         if !self.initialized || desired != self.objective && (urgent
             || self.objective == Objective::RebuildArmy
             || now.saturating_sub(self.started_at) >= MIN_DIRECTIVE_FRAMES)
@@ -540,6 +546,21 @@ mod tests {
         director.observe(0,Signals{fighters:3,credits:1500,..Default::default()});
         assert!(!director.field_operation());
         assert_eq!(director.objective(),Objective::RecoverYard);
+    }
+
+    #[test]
+    fn ap017_core_alert_preempts_expansion_and_releases_emergency_wallet() {
+        let mut d=Director::default();let mut s=base();s.far_ore_stock=40;
+        ready(&mut d,s);assert!(d.may_expand());
+        s.core_at_risk=true;d.observe(401,s);
+        assert_eq!(d.objective(),Objective::HoldBase);
+        assert!(d.under_attack_now()&&d.recovery_spending());
+        assert!(!d.may_expand()&&!d.permits_build(Item::Superweapon));
+        assert!(d.permits_build(Item::Weapons));
+        s.core_at_risk=false;d.observe(402,s);
+        assert!(!d.core_at_risk()&&!d.under_attack_now());
+        assert!(!d.may_expand()); // quiet window, not a permanent emergency
+        d.observe(800,s);assert!(d.may_expand());
     }
 
     #[test]

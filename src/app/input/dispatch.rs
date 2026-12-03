@@ -2064,9 +2064,14 @@ fn install_auto_play(
     match_state: &mut MatchState,
     domains: crate::sim::control::board::AutoPlayDomains,
 ) -> bool {
+    if match_state.match_diagnostics.is_replay_playback() || match_state.live_network.is_some() {
+        return false;
+    }
     let Some(owner) = match_state
         .sim_runtime
         .runtime()
+        .filter(|runtime| runtime.simulation.session().game_mode().is_single_player()
+            && !runtime.simulation.session().has_custom_control_grants())
         .and_then(|runtime| runtime.simulation.session().current_house())
     else {
         return false;
@@ -2140,6 +2145,32 @@ fn toggle_auto_play_switch(
     post_auto_play_state(platform, renderer, diag, frontend, match_state, persistence);
 }
 
+/// Explicit object reservation is a separate key, not a change to group scope.
+fn toggle_auto_play_manual_selection(
+    platform: &PlatformState, renderer: &RendererState, diag: &DiagnosticsState,
+    frontend: &FrontendState, match_state: &mut MatchState, persistence: &PersistenceState,
+) {
+    let selected = selection::selected_in_order(frontend, match_state);
+    let message = if selected.is_empty() {
+        crate::i18n::tr("VERA:AutoPlayManualPick")
+    } else if match_state.auto_play.is_none()
+        && !install_auto_play(match_state, crate::sim::control::board::AutoPlayDomains::NONE) {
+        crate::i18n::tr("VERA:AutoPlayOfflineOnly")
+    } else {
+        let result = if let (Some(session), Some(runtime)) =
+            (match_state.auto_play.as_mut(), match_state.sim_runtime.runtime()) {
+            session.toggle_manual_reservation(&runtime.simulation, &runtime.resources.rules, &selected)
+        } else { None };
+        match result {
+            Some((true, n)) => crate::i18n::tr_fill("VERA:AutoPlayManualReserved", &[("count", &n)]),
+            Some((false, n)) => crate::i18n::tr_fill("VERA:AutoPlayManualReturned", &[("count", &n)]),
+            None => crate::i18n::tr("VERA:AutoPlayManualEmpty"),
+        }
+    };
+    crate::app::input::messages::post_selection_navigation_text(
+        platform, renderer, diag, frontend, match_state, persistence, &message);
+}
+
 /// Report which switches are on. A toggle gives no other sign it fired, and
 /// this is the message sink that takes plain text rather than a CSF template.
 fn post_auto_play_state(
@@ -2157,14 +2188,14 @@ fn post_auto_play_state(
             } else {
                 ", ungrouped only"
             };
+            let (reserved, leases) = host.manual_counts();
+            let effective = host.effective_work();
             format!(
-                "Auto play: {} ({}){}",
-                host.domains().describe(),
-                host.policy_name(),
-                scope
+                "Auto play: {} ({}){}; manual={reserved}, input hold={leases}; active: {}",
+                host.domains().describe(), host.policy_name(), scope, effective.describe()
             )
         }
-        None => "Auto play off".to_string(),
+        None => crate::i18n::tr("VERA:AutoPlayOfflineOnly"),
     };
     crate::app::input::messages::post_selection_navigation_text(
         platform,

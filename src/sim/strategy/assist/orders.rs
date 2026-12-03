@@ -4309,7 +4309,7 @@ pub(super) fn repairs(
     let mut budget = *budget;
     let mut issued = 0;
     let mut whole: Vec<u64> = Vec::new();
-    let mut hurt: Vec<(bool,i32,u64,i32)> = Vec::new();
+    let mut hurt: Vec<(bool,bool,i32,u64,i32)> = Vec::new();
     for entity in obs.own_entities() {
         let Some(ty) = obs.object_type(rules, entity.type_id) else {
             continue;
@@ -4329,12 +4329,14 @@ pub(super) fn repairs(
             i32::try_from(i64::from(entity.health.max(0)) * 1_000 / i64::from(full)).unwrap_or(0);
         if permille >= 1_000 {
             whole.push(entity.entity_id);
-        } else if permille < REPAIR_HEALTH_PERMILLE && brain.repaired.contains(&entity.entity_id) {
+        } else if (permille < REPAIR_HEALTH_PERMILLE
+            || brain.board.core_targeted(entity.entity_id)&&permille<950)
+            && brain.repaired.contains(&entity.entity_id) {
             // Repair actual infrastructure before incidental towers. Never
             // start a repair on an already active native toggle.
             if let Some((false,cost)) = obs.own_repair_quote(rules,entity.entity_id) {
                 let core = ty.resource_destination || ty.factory_type().is_some() || ty.power > 0;
-                hurt.push((!core,permille,entity.entity_id,cost));
+                hurt.push((!brain.board.core_targeted(entity.entity_id),!core,permille,entity.entity_id,cost));
             }
         }
     }
@@ -4346,7 +4348,7 @@ pub(super) fn repairs(
         brain.repairing.remove(entity_id);
     }
     hurt.sort_unstable();
-    for (optional,_,entity_id,cost) in hurt {
+    for (_unthreatened,_optional,_,entity_id,cost) in hurt {
         if issued >= FORCE_ORDERS_PER_FRAME {
             break;
         }
@@ -4846,6 +4848,9 @@ const SUPER_RETRY_FRAMES: u64 = 600;
 struct FerryPassenger {
     actor:u64,
     boarded:bool,
+    landed_at:Option<u64>,
+    handoff_at:Option<u64>,
+    landing_confirmed:bool,
     last_cell:(u16,u16),
     refusals:u8,
 }
@@ -4881,7 +4886,7 @@ impl SpecialistShuttle {
         self.passengers.iter().map(|p|p.actor)
     }
     pub(super) fn cancel_waiting(&mut self,id:u64) {
-        if self.passengers.iter().any(|p|p.actor==id&&p.boarded){
+        if self.passengers.iter().any(|p|p.actor==id&&p.boarded&&p.landed_at.is_none()){
             self.returning=true;
         }else{
             self.passengers.retain(|p|p.actor!=id);
@@ -4893,12 +4898,72 @@ impl SpecialistShuttle {
         if p.refusals>=3{self.cancel_waiting(id);}
     }
 
+    pub(super) fn abort_route(&mut self){
+        self.returning=true;self.departed=true;self.return_post=None;
+    }
     pub(super) fn is_empty(&self)->bool {self.passengers.is_empty()}
+    pub(super) fn reserves_capture(&self,target:u64)->bool{
+        self.capture && !self.returning && self.target==target && !self.is_empty()
+    }
+
+    /// Only the exact submitted Capture may transfer a landed passenger.
+    /// Deferred, refused, or filtered proposals retain the appointment.
+    fn settle_handoff(&mut self,now:u64,actor:u64,goal:Goal,accepted:bool)->bool{
+        if !self.capture || self.returning || goal!=(Goal::Capture{target:self.target}){return false;}
+        let Some(i)=self.passengers.iter().position(|p|p.actor==actor
+            &&p.landed_at.is_some()&&p.landing_confirmed&&p.handoff_at==Some(now))else{return false;};
+        if accepted{self.passengers.remove(i);}
+        else{self.passengers[i].handoff_at=None;}
+        true
+    }
+
+    fn refuse_handoff(&mut self,now:u64,actor:u64,goal:Goal)->bool{
+        if !self.capture || self.returning || goal!=(Goal::Capture{target:self.target}){return false;}
+        let Some(i)=self.passengers.iter().position(|p|p.actor==actor
+            &&p.landed_at.is_some()&&p.landing_confirmed&&p.handoff_at==Some(now))else{return false;};
+        let p=&mut self.passengers[i];
+        p.handoff_at=None;
+        p.refusals=p.refusals.saturating_add(1);
+        if p.refusals<3{return false;}
+        self.passengers.remove(i);
+        true
+    }
+
     pub(super) fn capture_prize(&self,obs:&Observation<'_>)->Option<u64> {
         (self.capture&&!self.returning&&obs.tick()<self.until
             && self.passengers.iter().any(|p|obs.owns_object(p.actor)
                 && !obs.owned_by_hand(p.actor) && obs.health(p.actor).is_some_and(|hp|hp>0)))
             .then_some(self.target)
+    }
+}
+
+fn landing_pending(now:u64,landed:u64)->bool{now.saturating_sub(landed)<180}
+
+/// The specialist ledger must have received the matching admission before
+/// a ferry transfers ownership. An erased journal cannot become a success.
+pub(super) fn settle_ferry_handoff(brain:&mut AssistBrain,now:u64,actor:u64,goal:Goal,accepted:bool){
+    let Goal::Capture{target}=goal else{return;};
+    let transferred=accepted&&brain.tracked.tasks.get(actor).is_some_and(|job|
+        job.kind==JobKind::Engineer && job.target==Some(target));
+    for (&carrier,plan) in &mut brain.specialist_shuttles {
+        if plan.settle_handoff(now,actor,goal,transferred){
+            log::debug!("auto play: ap016_ferry_handoff tick={now} carrier={carrier} actor={actor} target={target} admitted={transferred}");
+            break;
+        }
+    }
+}
+
+/// Only an explicit native Refused callback consumes a retry. Deferral,
+/// safety filtering and scope transfer never count as admission failure.
+pub(super) fn refuse_ferry_handoff(brain:&mut AssistBrain,now:u64,actor:u64,goal:Goal){
+    let Goal::Capture{target}=goal else{return;};
+    let exhausted=brain.specialist_shuttles.values_mut().any(|plan|
+        plan.refuse_handoff(now,actor,goal));
+    if exhausted{
+        brain.specialist_risk_after.entry((actor,target))
+            .and_modify(|until|*until=(*until).max(now.saturating_add(450)))
+            .or_insert(now.saturating_add(450));
+        log::debug!("auto play: ap016_ferry_end tick={now} actor={actor} target={target} reason=refusals_exhausted");
     }
 }
 
@@ -5082,7 +5147,9 @@ pub(super) fn ferry_destination(brain:&AssistBrain,rules:&RuleSet,obs:&Observati
         &&person_safe(start,*p)
         &&boat_safe(from,*p));
     pickups.sort_by_key(|p|(cell_distance(start,*p)+cell_distance(from,*p),*p));
-    let drops=ferry_posts(obs,site.cell,&[6,8,10,12,16]);
+    let drops=ferry_posts(obs,site.cell,if boat.gunner&&capture{
+        &[2,3,4,6,8,10,12,16]
+    }else{&[6,8,10,12,16]});
     let mut best=None;
     for pickup in pickups.into_iter().take(4){
         for drop in drops.iter().copied().filter(|p|obs.is_cell_visible(p.0,p.1)
@@ -5186,11 +5253,14 @@ pub(super) fn specialist_transports(
     let visible:Vec<_>=obs.visible_enemy_entities().filter(|e|
         !obs.object_type(rules,e.type_id).is_some_and(|ty|ty.underwater)
             || obs.naval_contact_visible(e.entity_id)).collect();
-    let mut active:Vec<_>=std::mem::take(&mut brain.specialist_shuttles).into_iter().collect();
+    // Keep other appointments visible during this review. Removing the
+    // entire map temporarily hid their passenger and prize reservations.
+    let mut active:Vec<_>=brain.specialist_shuttles.keys().copied().collect();
     let n=active.len();
     if n>0{active.rotate_left((now/15) as usize%n);}
     let mut issued=0usize;
-    for (carrier,mut plan) in active {
+    for carrier in active {
+        let Some(mut plan)=brain.specialist_shuttles.remove(&carrier)else{continue;};
         if !obs.owns_object(carrier)||obs.owned_by_hand(carrier)
             || obs.health(carrier).is_none_or(|hp|hp<=0)
             || plan.passengers.iter().any(|p|obs.owned_by_hand(p.actor))
@@ -5216,45 +5286,83 @@ pub(super) fn specialist_transports(
             let loaded=obs.inside_transport(id)==Some(carrier);
             if loaded {
                 if !p.boarded{plan.progress=now;}
-                p.boarded=true;p.refusals=0;
+                p.boarded=true;p.landed_at=None;p.handoff_at=None;p.landing_confirmed=false;p.refusals=0;
                 remaining.push(p);continue;
             }
             if p.boarded {
-                plan.progress=now;
-                // Only the actual exit from cargo completes this passenger's
-                // delivery. Do not infer arrival from the unload command.
-                brain.tracked.cancel_for_safety(id);
-                if plan.departed && !plan.returning && obs.inside_transport(id).is_none()
-                    && obs.observed_object_cell(id).is_some_and(|at|cell_distance(at,plan.drop)<=8)
-                {
-                    log::info!("auto play: stable_u9_ferry_delivered tick={now} carrier={carrier} passenger={id} target={}",plan.target);
-                    if plan.capture && obs.observed_object_cell(plan.target).is_some() {
-                        let legal=brain.asset_ops.permits_capture(id,plan.target)
-                            &&super::site_risk::capture_direct_safe(rules,obs,
-                                plan.target,plan.target_cell,&visible)
-                            && !brain.tracked.tasks.reserved(JobKind::Engineer,plan.target,id)
-                            && !brain.census.units.iter().any(|u|u.entity_id!=id&&u.traits.engineer
-                                &&super::safety::native_capture_target(obs,u)==Some(plan.target))
-                            &&brain.census.unit(id).is_some_and(|u|
-                                brain.safety.engineer_assignment(rules,obs,u,plan.target));
-                        if legal&&let Some((at,_))=obs.object_cell_and_type(id){
-                            brain.tracked.tasks.claim(now,id,JobKind::Engineer,
-                                Some(plan.target),Some(plan.target_cell),at);
-                            log::info!("auto play: ap009_ferry_handoff tick={now} actor={id} target={}",plan.target);
-                            if issued<FERRY_ORDERS&&!ordered_this_frame(out,id)
-                                && issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
-                                    TrackedKind::Capture,Some(plan.target),Some(plan.target_cell),
-                                    Goal::Capture{target:plan.target}){
-                                brain.tracked.tasks.claim_requested(now,id,JobKind::Engineer,
-                                    Some(plan.target),Some(plan.target_cell),at,
-                                    Goal::Capture{target:plan.target});
-                                brain.asset_ops.submitted(now,id,plan.target);
-                                issued+=1;
-                            }
-                        }
-                    }else if !plan.capture {
-                        super::advance::ordinary::resume_delivery(brain,id,plan.target,now);
+                // The actual exit (not the Unload request) starts a bounded
+                // handoff. While the native passenger has no current cell,
+                // keep the ticket but do not issue another unload or click.
+                if p.landed_at.is_none(){brain.tracked.cancel_for_safety(id);}
+                if plan.departed && !plan.returning && obs.inside_transport(id).is_none(){
+                    let first_landing=p.landed_at.is_none();
+                    let landed=*p.landed_at.get_or_insert(now);
+                    p.handoff_at=None; // synchronous receipt absent: never credit it
+                    if first_landing{
+                        plan.progress=now;
+                        plan.until=plan.until.max(now.saturating_add(180));
+                        log::debug!("auto play: ap016_ferry_exit tick={now} carrier={carrier} passenger={id} target={}",plan.target);
                     }
+                    if !landing_pending(now,landed){
+                        log::debug!("auto play: ap016_ferry_end tick={now} actor={id} target={} reason=handoff_timeout",plan.target);
+                        continue;
+                    }
+                    let Some(at)=obs.observed_object_cell(id)else{
+                        remaining.push(p);continue;
+                    };
+                    // A delayed native cell does not certify arrival at the
+                    // intended drop. On the first usable position require
+                    // the same landing vicinity as before.
+                    if !p.landing_confirmed{
+                        if cell_distance(at,plan.drop)>8{continue;}
+                        p.landing_confirmed=true;
+                        log::info!("auto play: stable_u9_ferry_delivered tick={now} carrier={carrier} passenger={id} target={}",plan.target);
+                    }
+                    if !plan.capture{
+                        super::advance::ordinary::resume_delivery(brain,id,plan.target,now);
+                        continue;
+                    }
+                    if obs.owns_object(plan.target)||brain.safety.specialist_returning(id)
+                        ||brain.tracked.tasks.reserved(JobKind::Engineer,plan.target,id)
+                        ||brain.specialist_shuttles.values().any(|trip|trip.reserves_capture(plan.target))
+                        ||brain.census.units.iter().any(|u|u.entity_id!=id&&u.traits.engineer
+                            &&super::safety::native_capture_target(obs,u)==Some(plan.target))
+                    {continue;}
+                    if brain.tracked.tasks.get(id).is_some_and(|j|
+                        j.kind!=JobKind::Engineer||j.target!=Some(plan.target)){continue;}
+                    if obs.observed_object_cell(plan.target).is_none(){
+                        if !obs.is_cell_visible(plan.target_cell.0,plan.target_cell.1){remaining.push(p);}
+                        continue;
+                    }
+                    let safe=super::site_risk::capture_direct_safe(rules,obs,
+                        plan.target,plan.target_cell,&visible);
+                    if !safe{continue;}
+                    if brain.census.unit(id).is_some_and(|u|
+                        super::safety::native_capture_target(obs,u)==Some(plan.target)) {
+                        brain.tracked.tasks.claim(now,id,JobKind::Engineer,
+                            Some(plan.target),Some(plan.target_cell),at);
+                        log::debug!("auto play: ap016_ferry_native_handoff tick={now} actor={id} target={}",plan.target);
+                        continue;
+                    }
+                    if cell_distance(at,plan.drop)>8{continue;}
+                    let legal=brain.asset_ops.permits_capture(id,plan.target)
+                        &&brain.specialist_risk_after.get(&(id,plan.target)).is_none_or(|until|now>=*until)
+                        &&brain.census.unit(id).is_some_and(|u|
+                            brain.safety.engineer_assignment(rules,obs,u,plan.target));
+                    if legal && issued<FERRY_ORDERS && !ordered_this_frame(out,id)
+                        &&issue_tracked(&mut brain.tracked,brain.trace,out,rules,obs,id,
+                            TrackedKind::Capture,Some(plan.target),Some(plan.target_cell),
+                            Goal::Capture{target:plan.target}) {
+                        // No durable claim before the actual proposal. If it
+                        // is filtered or rejected, the ledger rolls back and
+                        // the ferry still owns the bounded appointment.
+                        brain.tracked.tasks.claim_requested(now,id,JobKind::Engineer,
+                            Some(plan.target),Some(plan.target_cell),at,Goal::Capture{target:plan.target});
+                        brain.asset_ops.submitted(now,id,plan.target);
+                        p.handoff_at=Some(now);
+                        issued+=1;
+                    }
+                    remaining.push(p);
                 }
                 continue;
             }
@@ -5273,7 +5381,13 @@ pub(super) fn specialist_transports(
             }
             continue;
         }
-        let loaded=plan.passengers.iter().any(|p|p.boarded);
+        if !plan.returning&&plan.passengers.iter().all(|p|p.landed_at.is_some()){
+            // Preserve the target appointment, but there is no cargo left.
+            // Hold this ticket for the bounded native handoff only.
+            brain.specialist_shuttles.insert(carrier,plan);
+            continue;
+        }
+        let loaded=plan.passengers.iter().any(|p|p.boarded&&p.landed_at.is_none());
         if plan.progress==now&&!plan.returning{
             // A long connected voyage can finish while real progress is
             // observed. Command requests and oscillation do not extend it.
@@ -5290,7 +5404,8 @@ pub(super) fn specialist_transports(
             &&obs.observed_object_cell(plan.target).is_some();
         let capture_safe=!plan.capture||!target_seen
             ||super::site_risk::capture_direct_safe(rules,obs,plan.target,plan.target_cell,&visible);
-        let safe_drop=capture_safe&&obs.is_cell_revealed(plan.drop.0,plan.drop.1)
+        let safe_drop=capture_safe&&brain.safety.known_control_leg(rules,obs,carrier,cell,plan.drop,false)
+            &&obs.is_cell_revealed(plan.drop.0,plan.drop.1)
             && ferry_reachable(obs,boat,mode,cell,plan.drop)
             && ferry_leg(rules,obs,carrier,&visible,cell,plan.drop)
             && plan.passengers.iter().all(|p|
@@ -5316,7 +5431,7 @@ pub(super) fn specialist_transports(
             // Release only the not-yet-loaded reservations. Never erase
             // an actual cargo member on a refusal or expiry.
             plan.passengers.retain(|p|{
-                if p.boarded{return true;}
+                if p.boarded&&(p.landed_at.is_none()||!plan.returning){return true;}
                 brain.tracked.cancel_for_safety(p.actor);
                 if obs.own_destination_object(p.actor)==Some(carrier) {
                     if !ordered_this_frame(out,p.actor)&&issued<FERRY_ORDERS
@@ -5482,7 +5597,7 @@ pub(super) fn specialist_transports(
                 let Some(person)=obs.entity_type(rules,u.entity_id) else{continue;};
                 let mut reserved=ferry_size(person);
                 if reserved>boat.passengers {continue;}
-                let mut cohort=vec![FerryPassenger{actor:u.entity_id,boarded:false,last_cell:u.cell,refusals:0}];
+                let mut cohort=vec![FerryPassenger{actor:u.entity_id,boarded:false,landed_at:None,handoff_at:None,landing_confirmed:false,last_cell:u.cell,refusals:0}];
                 if !capture {
                     for other in &passengers {
                         if other.entity_id==u.entity_id || !ferry_passenger_for(brain,rules,obs,other,site,false)
@@ -5493,7 +5608,7 @@ pub(super) fn specialist_transports(
                             || !ferry_passenger_route(rules,obs,other.entity_id,boat,carrier.cell,
                                 origin,drop,site,false,&visible) {continue;}
                         reserved=reserved.saturating_add(size);
-                        cohort.push(FerryPassenger{actor:other.entity_id,boarded:false,last_cell:other.cell,refusals:0});
+                        cohort.push(FerryPassenger{actor:other.entity_id,boarded:false,landed_at:None,handoff_at:None,landing_confirmed:false,last_cell:other.cell,refusals:0});
                     }
                     // A lone combat taxi can reinforce a real local force;
                     // an isolated contested landing needs a cohesive cargo.
@@ -5607,7 +5722,8 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
         let Some(ty)=obs.entity_type(rules,id) else{continue;};
         let guns=super::safety::envelopes(rules,obs,id,&visible,true);
         let native=obs.attack_target(id);
-        let safe_here=super::safety::safe_leg(&guns,u.cell,u.cell,false);
+        let safe_here=super::safety::safe_leg(&guns,u.cell,u.cell,false)
+            &&brain.safety.known_control_leg(rules,obs,id,u.cell,u.cell,false);
         let safe_native=u.mission.known()==Some(MissionType::Attack)&&safe_here;
         let mut targets:Vec<_>=visible.iter().filter_map(|e|{
             if !brain.maritime.attack_allowed(id,e.entity_id,obs.tick())
@@ -5643,7 +5759,8 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
             if !not_ready {
                 // Do not create or renew a shore attack inside a threat box.
                 // The existing safety owner handles the actual retreat.
-                if !safe_here&&!sea{continue;}
+                if !brain.safety.known_control_leg(rules,obs,id,u.cell,u.cell,false)
+                    ||(!safe_here&&!sea){continue;}
                 if obs.attack_target(id)==Some(target) {
                     brain.maritime.tasks.insert(id,(target,e.cell));working=true;break;
                 }
@@ -5672,8 +5789,10 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
                 let post=super::safety::approach_post(u.cell,e.cell,reach);
                 let safe=obs.known_water_cell(post.0,post.1)
                     &&obs.can_reach(ty.movement_zone,u.cell,post)
-                    &&super::safety::safe_leg(&guns,u.cell,post,false);
-                let viable=!safe&&super::naval::local_entry(brain,rules,obs,&u,e,&visible);
+                    &&super::safety::safe_leg(&guns,u.cell,post,false)
+                    &&brain.safety.known_control_leg(rules,obs,id,u.cell,post,false);
+                let viable=!safe&&brain.safety.known_control_leg(rules,obs,id,u.cell,post,false)
+                    &&super::naval::local_entry(brain,rules,obs,&u,e,&visible);
                 if safe||viable {
                     if obs.attack_target(id)==Some(target) {
                         brain.maritime.tasks.insert(id,(target,e.cell));working=true;break;
@@ -5700,7 +5819,8 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
                         u16::try_from(i32::from(e.cell.1)+dy)) else{continue;};
                     let post=(x,y);
                     if !obs.known_water_cell(x,y) || !obs.can_reach(ty.movement_zone,u.cell,post)
-                        || !super::safety::safe_leg(&guns,u.cell,post,false) {continue;}
+                        || !super::safety::safe_leg(&guns,u.cell,post,false)
+                        || !brain.safety.known_control_leg(rules,obs,id,u.cell,post,false) {continue;}
                     let crowd=assigned.iter().filter(|p|cell_distance(**p,post)<=2).count();
                     let score=(obs.destination(id)!=Some(post),crowd,cell_distance(u.cell,post),post);
                     if best.is_none_or(|old|score<old){best=Some(score);}
@@ -5718,7 +5838,8 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
             }
         }
         if working{continue;}
-        if let Some((contact,post))=super::naval::search_cell(brain,rules,obs,&u) {
+        if let Some((contact,post))=super::naval::search_cell(brain,rules,obs,&u)
+            .filter(|(_,post)|brain.safety.known_control_leg(rules,obs,id,u.cell,*post,false)) {
             if obs.destination(id)==Some(post) {
                 brain.maritime.tasks.insert(id,(contact,post));continue;
             }
@@ -5729,7 +5850,8 @@ pub(super) fn naval_operations(brain:&mut AssistBrain,rules:&RuleSet,
                 brain.maritime.tasks.insert(id,(contact,post));issued+=1;working=true;
                 log::debug!("auto play: stable_u9_sea_search tick={} actor={id} contact={contact} cell={post:?}",obs.tick());
             }
-        }else if let Some((carrier,post))=super::naval::landing_support(brain,rules,obs,&u,&visible){
+        }else if let Some((carrier,post))=super::naval::landing_support(brain,rules,obs,&u,&visible)
+            .filter(|(_,post)|brain.safety.known_control_leg(rules,obs,id,u.cell,*post,false)){
             if cell_distance(u.cell,post)<=1||obs.destination(id)==Some(post){
                 brain.maritime.tasks.insert(id,(carrier,post));continue;
             }
@@ -5781,8 +5903,8 @@ mod transport_tests {
     #[test]
     fn cancellation_releases_only_waiting_members() {
         let mut ticket=SpecialistShuttle{
-            passengers:vec![FerryPassenger{actor:1,boarded:true,last_cell:(4,5),refusals:0},
-                FerryPassenger{actor:2,boarded:false,last_cell:(4,5),refusals:0}],
+            passengers:vec![FerryPassenger{actor:1,boarded:true,landed_at:None,handoff_at:None,landing_confirmed:false,last_cell:(4,5),refusals:0},
+                FerryPassenger{actor:2,boarded:false,landed_at:None,handoff_at:None,landing_confirmed:false,last_cell:(4,5),refusals:0}],
             target:3,target_cell:(30,30),capture:false,target_static:true,drop:(24,24),origin:(4,5),
             until:3600,departed:false,returning:false,return_post:None,last_carrier:(4,5),progress:0,
         };
@@ -5795,6 +5917,74 @@ mod transport_tests {
         ticket.cancel_waiting(1);
         assert!(ticket.returning&&!ticket.is_empty());
     }
+    #[test]
+    fn ap012_landing_handoff_is_bounded_and_not_cargo(){
+        assert!(landing_pending(1179,1000));
+        assert!(!landing_pending(1180,1000));
+        let mut ticket=SpecialistShuttle{
+            passengers:vec![FerryPassenger{actor:1,boarded:true,landed_at:Some(1000),handoff_at:None,landing_confirmed:false,last_cell:(24,24),refusals:0}],
+            target:3,target_cell:(30,30),capture:true,target_static:true,drop:(24,24),origin:(4,5),
+            until:3600,departed:true,returning:false,return_post:None,last_carrier:(24,24),progress:1000,
+        };
+        ticket.cancel_waiting(1);
+        assert!(ticket.is_empty()&&!ticket.returning);
+    }
+    #[test]
+    fn ap016_ferry_handoff_waits_for_exact_native_receipt(){
+        let mut ticket=SpecialistShuttle{
+            passengers:vec![FerryPassenger{actor:1,boarded:true,landed_at:Some(1000),
+                handoff_at:Some(1020),landing_confirmed:true,last_cell:(24,24),refusals:0}],
+            target:3,target_cell:(30,30),capture:true,target_static:true,drop:(24,24),origin:(4,5),
+            until:1180,departed:true,returning:false,return_post:None,last_carrier:(24,24),progress:1000,
+        };
+        let goal=Goal::Capture{target:3};
+        assert!(!ticket.settle_handoff(1019,1,goal,true));
+        assert!(!ticket.settle_handoff(1020,2,goal,true));
+        assert!(!ticket.settle_handoff(1020,1,Goal::Capture{target:4},true));
+        assert!(ticket.settle_handoff(1020,1,goal,false));
+        assert!(ticket.reserves_capture(3));
+        assert!(!ticket.settle_handoff(1020,1,goal,true));
+        ticket.passengers[0].handoff_at=Some(1060);
+        assert!(ticket.settle_handoff(1060,1,goal,true));
+        assert!(ticket.is_empty());
+        assert!(!ticket.reserves_capture(3));
+    }
+
+    #[test]
+    fn ap016_ferry_deferral_does_not_consume_native_refusal_budget(){
+        let mut ticket=SpecialistShuttle{
+            passengers:vec![FerryPassenger{actor:1,boarded:true,landed_at:Some(1000),
+                handoff_at:Some(1020),landing_confirmed:true,last_cell:(24,24),refusals:0}],
+            target:3,target_cell:(30,30),capture:true,target_static:true,drop:(24,24),origin:(4,5),
+            until:1180,departed:true,returning:false,return_post:None,last_carrier:(24,24),progress:1000,
+        };
+        let goal=Goal::Capture{target:3};
+        assert!(ticket.settle_handoff(1020,1,goal,false));
+        assert_eq!(ticket.passengers[0].refusals,0);
+        for now in [1050,1080]{
+            ticket.passengers[0].handoff_at=Some(now);
+            assert!(!ticket.refuse_handoff(now,1,goal));
+            assert!(!ticket.refuse_handoff(now,1,goal)); // duplicate receipt
+        }
+        assert_eq!(ticket.passengers[0].refusals,2);
+        ticket.passengers[0].handoff_at=Some(1110);
+        assert!(ticket.refuse_handoff(1110,1,goal));
+        assert!(ticket.is_empty());
+    }
+
+    #[test]
+    fn ap016_aborted_ferry_cannot_transfer_a_late_capture_receipt(){
+        let mut ticket=SpecialistShuttle{
+            passengers:vec![FerryPassenger{actor:1,boarded:true,landed_at:Some(1000),
+                handoff_at:Some(1020),landing_confirmed:true,last_cell:(24,24),refusals:0}],
+            target:3,target_cell:(30,30),capture:true,target_static:true,drop:(24,24),origin:(4,5),
+            until:1180,departed:true,returning:false,return_post:None,last_carrier:(24,24),progress:1000,
+        };
+        ticket.abort_route();
+        assert!(!ticket.settle_handoff(1020,1,Goal::Capture{target:3},true));
+        assert!(!ticket.reserves_capture(3));
+    }
+
     #[test]
     fn retail_transport_modes_are_derived_from_rules() {
         let Some(rules)=crate::rules::retail_ini_fixture::retail_unlayered_rules() else{return;};

@@ -4,7 +4,8 @@
 
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::control::observation::{EnemyEntity, Observation};
+use crate::sim::control::observation::{EnemyEntity, Engage, Observation};
+use crate::sim::control::engagement::{DirectShot, Assessment, assess, losing_direct_trade};
 
 use super::threats::distance;
 
@@ -329,6 +330,101 @@ pub(super) fn shots_to_finish(rules:&RuleSet,obs:&Observation<'_>,actor:u64,targ
     obs.fire_estimate(rules,actor,target).shots_to_finish(hp)
 }
 
+/// Explicit rollback for the AP015 local changes, fixed for the process.
+/// The legacy score and ordinary owner remain intact when disabled.
+pub(super) fn uca_enabled() -> bool {
+    super::uca_enabled()
+}
+
+/// Called for already screened local candidates. Preserve the original
+/// shots-to-finish ordering except for a known, very slow direct attack.
+/// The penalty does not turn unknown/special effects into a weak attack.
+pub(super) fn local_fire_rank(rules:&RuleSet,obs:&Observation<'_>,actor:u64,target:u64)->(u8,u32) {
+    let Some(hp)=obs.health(target) else{return (0,u32::MAX);};
+    let fire=obs.fire_estimate(rules,actor,target);
+    let slow=uca_enabled() && assess(true,fire,hp)==Assessment::Slow;
+    (u8::from(slow),fire.shots_to_finish(hp))
+}
+
+/// Only an ordinary, native-ready, genuinely slow shot may be reconsidered.
+/// The caller already owns the actor; specialized batteries, liberation,
+/// current hostile attacks on our objects and other task gates stay protected.
+pub(super) fn weak_native_shot(rules:&RuleSet,obs:&Observation<'_>,actor:u64,target:u64)->Option<DirectShot> {
+    if !uca_enabled() || !obs.forces_enabled() || !obs.owns_object(actor)
+        || obs.owned_by_hand(actor) || obs.attack_target(actor)!=Some(target)
+        || !obs.visible_enemy_contains(target) {return None;}
+    let fire=DirectShot::from_estimate(obs.fire_estimate(rules,actor,target),obs.health(target)?)?;
+    if !fire.slow() || !obs.intelligence_contact(rules,target)
+        || obs.visible_enemy_invulnerable(target) || obs.out_of_ammo(actor)
+        || obs.visible_liberation_target(target).is_some()
+        || obs.own_destination_object(actor).is_some_and(|id|id!=target)
+        || obs.engage(rules,actor,target)!=Engage::Ready
+        || !unambiguous_live_weapon(rules,obs,actor)
+        || obs.attack_target(target).is_some_and(|id|obs.owns_object(id))
+        || actor_control_reach(rules,obs,target).is_some()
+        || obs.entity_type(rules,target).is_some_and(|ty|
+            ty.category==ObjectCategory::Building
+                && super::siege_counter::dangerous_battery(rules,ty)
+                && obs.visible_enemy_building_operational(rules,target))
+    {return None;}
+    Some(fire)
+}
+
+/// Voluntary replacement needs stronger evidence than ordinary ranking.
+/// Do not treat a hypothetical second slot's higher output as proof of what
+/// the actor will actually fire. A Gunner uses the one current native slot.
+fn unambiguous_live_weapon(rules:&RuleSet,obs:&Observation<'_>,actor:u64)->bool {
+    let Some(ty)=obs.entity_type(rules,actor) else{return false;};
+    if ty.gunner {return obs.active_gunner_weapon(rules,actor).is_some_and(|w|!w.never_use);}
+    let count=ty.weapon_record_count();
+    if count==0 || count>8 {return false;}
+    let mut first:Option<&str>=None;
+    for slot in 0..count {
+        let Some(w)=obs.observed_actor_weapon(rules,actor,slot).filter(|w|!w.never_use) else{continue;};
+        if first.is_some_and(|id|id!=w.id.as_str()){return false;}
+        first=Some(w.id.as_str());
+    }
+    first.is_some()
+}
+
+/// New voluntary retargets never authorize a chase or interrupt a special
+/// service contract. Actual route, task, controlled-friend and admission
+/// checks are still the responsibility of the existing caller and final gate.
+pub(super) fn better_ready_contact(rules:&RuleSet,obs:&Observation<'_>,actor:u64,target:u64,old:DirectShot)->bool {
+    obs.attack_target(actor)!=Some(target) && obs.intelligence_contact(rules,target)
+        && !obs.visible_enemy_invulnerable(target)
+        && obs.visible_liberation_target(target).is_none()
+        && obs.entity_type(rules,target).is_some_and(|ty|ty.category!=ObjectCategory::Building)
+        && obs.engage(rules,actor,target)==Engage::Ready
+        && obs.can_contribute_attack(rules,actor,target)
+        && obs.health(target).and_then(|hp|
+            DirectShot::from_estimate(obs.fire_estimate(rules,actor,target),hp))
+            .is_some_and(|new|new.decisively_improves(old))
+}
+
+/// A verified native-ready shot deserves continuity across independent
+/// ordinary target selectors. It is not a timed lock: invalid targets,
+/// unsafe trades, emergencies and a proven AP015 upgrade remain interruptible.
+pub(super) fn keep_ready_contact(rules:&RuleSet,obs:&Observation<'_>,actor:u64,
+    candidate:u64,emergency:bool)->bool {
+    use crate::sim::control::observation::Engage;
+    if emergency{return false;}
+    let Some(old)=obs.attack_target(actor).filter(|old|*old!=candidate)else{return false;};
+    if !obs.owns_object(actor)||obs.owned_by_hand(actor)||!obs.forces_enabled()
+        ||!obs.intelligence_contact(rules,old)||!obs.is_hostile(old)
+        ||obs.visible_enemy_invulnerable(old)||obs.out_of_ammo(actor)
+        ||obs.visible_liberation_target(old).is_some()
+        ||obs.own_destination_object(actor).is_some_and(|id|id!=old)
+        ||obs.engage(rules,actor,old)!=Engage::Ready
+        ||!obs.can_contribute_attack(rules,actor,old)
+        ||unfavourable_direct_trade(rules,obs,actor,old)
+        ||(!psychic_immune(rules,obs,actor)&&obs.observed_object_cell(actor)
+            .is_some_and(|at|controller_covering(rules,obs,at).is_some()))
+    {return false;}
+    !weak_native_shot(rules,obs,actor,old)
+        .is_some_and(|shot|better_ready_contact(rules,obs,actor,candidate,shot))
+}
+
 /// A conservative opportunity to complete one already reachable exchange,
 /// not permission to charge an enemy or to ignore a controller. Engage::Ready
 /// means range, so explicitly check the own reload clock as well.
@@ -363,18 +459,6 @@ pub(super) fn actual_threat_reach(
     rules: &RuleSet, obs: &Observation<'_>, attacker: u64, victim: u64,
 ) -> i32 {
     effective_reach_against(rules, obs, attacker, victim)
-}
-
-/// True only for a *pronounced* losing solo exchange, not an equal fight.
-/// An overwhelming allied tank group can still make a good coordinated push.
-fn losing_direct_trade(our_dps: i64, their_dps: i64, our_hp: i32, their_hp: i32,
-    our_reach: i32, their_reach: i32) -> bool {
-    if their_dps <= 0 || our_hp <= 0 || their_hp <= 0 { return false; }
-    if our_reach >= their_reach + 3 { return false; } // can standoff
-    if our_dps <= 0 { return true; }
-    // Time to kill them / time for them to kill us >= 1.8.
-    i128::from(their_hp)*i128::from(their_dps)*10
-        >= i128::from(our_hp)*i128::from(our_dps)*18
 }
 
 /// The old name was vehicle-only. All ordinary direct-fire matchups now
