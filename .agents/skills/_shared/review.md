@@ -26,10 +26,10 @@ reach as coverage gaps.
 
 ## When
 
-Run one fresh read-only critic for each PR after implementation and validation.
-For changes to gameplay behavior or online play (protocol, relay, lobby exchange,
-accounts, updater), run it before opening the PR. For other changes, complete it
-before merging. Match the review scope to the change. Review each validated,
+Complete one fresh read-only critic review after validation and before merging
+each PR. Run it before opening gameplay or online-play PRs you prepare (protocol,
+relay, lobby exchange, accounts, updater). For an already-open PR, review the
+proposed merge. Match the review scope to the change. Review each validated,
 dependency-coherent mechanism in its own PR.
 Do not run critics per implementation increment, or follow-up or replacement critics
 after fixes or revisions, unless the user explicitly asks.
@@ -37,8 +37,9 @@ after fixes or revisions, unless the user explicitly asks.
 ## Packet
 
 - The requirement: issue, brief or user request.
-- The commit to review, its diff command (`git -C <checkout> diff <base>...<sha>`)
-  and the diff itself: inline when short, otherwise saved to a scratch file.
+- The commit to review and its diff. Use `git -C <checkout> diff <base>...<sha>`
+  in a checkout or `gh pr diff <number>` for an open PR. Include a short diff
+  inline and save longer diffs to a scratch file.
 - The changed functions, with the native address and name for any behavior they port.
 - The evidence the owner used. For native parity, include Rust and Ghidra functions,
   harness docs and retail INI sections.
