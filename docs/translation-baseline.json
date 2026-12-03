@@ -829,8 +829,8 @@
     },
     "zh-CN/Networking.md": {
       "source": "Networking.md",
-      "sourceHash": "64248f737f224f1a978e716b9ab00af9bbe979946940d293d8760e3c7dc2e037",
-      "translationHash": "333dd8cd567f9089c99ed48f9760adb1a09aa7a7968910ff37ddcd42a61edfbb"
+      "sourceHash": "041128c0afbfd933b26c9cf4e472c7f8d42e04180cbc87b29ce44f540c3be0c4",
+      "translationHash": "75d69a8991e60636085c3a1b3f2828cbf8970767c6fb02afc560f174944e4872"
     },
     "zh-CN/ai-nearest-enemy.md": {
       "source": "ai-nearest-enemy.md",

@@ -102,6 +102,8 @@ sccache --show-stats                  # hits, misses, cache location
 
 两条路径需要同样的可用空间，并复制进新的 `files/ra2-staging-*` 文件夹，同时旧安装保持选中（`AssetImportJob.run`）。卡片按 16 MB 步进统计已复制的兆字节；取消会等到部分副本被删除。只有完整副本才重命名为 `files/ra2-import-*`，随后写入 `config.toml`。导入中途被杀死的进程永不删除自己的暂存文件夹，因此每次导入先删掉任何 `ra2-staging-*` 文件夹（`removeAbandoned`），再检查可用空间；安装目录永远不会叫这个名字。旧版本下被杀死留下的文件夹命名得像安装目录，会保留下来，更早的安装也保留。所选文件夹或 ZIP 永不改动。活动通过 URI 区分两种答案（`DocumentsContract.isTreeUri`），两者都经同一个 `nativeOnFolderPicked` 调用返回。
 
+<a id="hd-map-previews"></a>
+
 ## 高清地图预览
 
 地图列表先绘制自己的缩略图，直到所选地图更清晰的图片到达，与桌面版一致。在 Android 上，隐藏的 `--map-picture` 运行无法按桌面方式启动：`current_exe()` 是 `/system/bin/app_process64`，而裸 app_process 会以 `Error changing dalvik-cache ownership` 中止。因此该运行放在自己的进程里。
