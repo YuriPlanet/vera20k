@@ -311,8 +311,11 @@ fn the_eligibility_arithmetic_matches_the_original() {
         let eligible = flag(&row["eligible"]);
         match row["name"].as_str().unwrap() {
             "defense" => {
-                let base_defense =
-                    flag(&row["base_defense"]) || row["second"].as_bool() == Some(true);
+                let base_defense = trigger_is_base_defense(
+                    flag(&row["base_defense"]),
+                    row["second"].as_bool(),
+                    false,
+                );
                 // The house plays Normal (index 1).
                 let admitted = defense_gate(
                     flag(&row["enemy"]),
@@ -340,6 +343,47 @@ fn the_eligibility_arithmetic_matches_the_original() {
             }
             other => panic!("no eligibility section {other}"),
         }
+    }
+}
+
+/// Original RA2 (`Is_Eligible @ 0x0041C990..0x0041C9C4`) counts a trigger
+/// as base defense only when its first TeamType is and its second, if any,
+/// is too; gamemd takes either (`the_eligibility_arithmetic_matches_the_original`).
+/// With no enemy only a base-defense trigger passes the defense gate, so
+/// the selector picks a trigger whose second TeamType is no base defense in
+/// gamemd and nothing in RA2.
+#[test]
+fn ra2_base_defense_needs_every_team_type() {
+    let row = serde_json::json!({
+        "cap": [30, 30, 30],
+        "max_defense": [2, 2, 2],
+        "difficulty": 1,
+        "ratio": 100,
+        "active": true,
+        "enemy": false,
+        "team_types": [true, false],
+        "teams": [],
+        "triggers": [[0, 1, "4049000000000000"]],
+    });
+    for ra2 in [false, true] {
+        let SelectorFixture {
+            mut sim,
+            mut rules,
+            owner,
+            team_types,
+            ..
+        } = selector_fixture(&row);
+        rules.set_ra2_for_test(ra2);
+        let admission = AiTriggerAdmission::resolve(&sim.session, &sim.houses[&owner]);
+        let picked = select_team_types(
+            &mut sim,
+            &rules,
+            owner,
+            admission,
+            &mut FrameEffects::default(),
+        );
+        let expected = if ra2 { Vec::new() } else { team_types };
+        assert_eq!(picked, expected, "ra2 {ra2}");
     }
 }
 
