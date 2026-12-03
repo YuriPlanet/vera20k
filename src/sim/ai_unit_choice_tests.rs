@@ -362,3 +362,13 @@ fn ra2_keeps_harvesters_per_refinery_on_the_map() {
     assert_eq!(chooser_block_unit_choice(&rules, 0, 2), 1, "2 < 3 * 1");
     assert_eq!(chooser_block_unit_choice(&rules, 0, 3), -1, "3 = 3 * 1");
 }
+
+/// Original RA2's chooser block runs every frame (`HouseClass::AI @
+/// 0x004E4110`, `0x004E4C23..0x004E4DE9`); gamemd's every eighth.
+#[test]
+fn ra2_chooses_production_on_every_frame() {
+    let mut rules = ra2_harvester_rules();
+    assert_eq!(chooser_block_unit_choice(&rules, 1, 2), 1);
+    rules.set_ra2_for_test(false);
+    assert_eq!(chooser_block_unit_choice(&rules, 1, 2), -1);
+}
