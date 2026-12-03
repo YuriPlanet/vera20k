@@ -72,7 +72,7 @@ pub(crate) fn preflight_recalc(
     }
 
     let defense_counts = if rules.ra2() {
-        Some(ra2_base_defense_counts(rules, side_index))
+        Some(ra2_base_defense_counts(rules, profile, side_index))
     } else {
         defense_counts_override(rules, profile, side_index)
             .or_else(|| rules.side_base_defense_counts(side_index))
@@ -326,7 +326,7 @@ pub(crate) fn recalc_base_plan(
     // copies only GameSpeed and BuildOffAlly), so `super_weapons` is already
     // true there.
     let mut defense_count = if rules.ra2() {
-        ra2_base_defense_counts(rules, side_index)[difficulty.table_index()]
+        ra2_base_defense_counts(rules, profile, side_index)[difficulty.table_index()]
     } else {
         yr_base_defense_count(rules, profile, side_index, difficulty)
     };
@@ -418,13 +418,15 @@ fn yr_base_defense_count(
 
 /// game.exe's base defense counts (`0x004EF8B5`, `0x004EFFDD..0x004EFFF3`):
 /// `SovietBaseDefenseCounts=` for side 1, `AlliedBaseDefenseCounts=` for
-/// every other side.
-fn ra2_base_defense_counts(rules: &RuleSet, side_index: i32) -> &[i32] {
-    if side_index == 1 {
+/// every other side. A house that plays VERA AI takes VERA AI's list for
+/// the side game.exe reads, never the third side's (docs/en/vera-ai.md).
+fn ra2_base_defense_counts(rules: &RuleSet, profile: AiProfile, side_index: i32) -> &[i32] {
+    let side = if side_index == 1 { 1 } else { 0 };
+    defense_counts_override(rules, profile, side).unwrap_or(if side == 1 {
         &rules.soviet_base_defense_counts
     } else {
         &rules.allied_base_defense_counts
-    }
+    })
 }
 
 /// game.exe's extra refineries (`0x004EFD7A..0x004EFD88`): `2 - difficulty`,
@@ -600,6 +602,17 @@ mod tests {
         difficulty: HouseDifficulty,
         seed: u64,
     ) -> (BasePlanState, SimRng) {
+        generated_values_for(rules, country, side, difficulty, AiProfile::Original, seed)
+    }
+
+    fn generated_values_for(
+        rules: &RuleSet,
+        country: &str,
+        side: i32,
+        difficulty: HouseDifficulty,
+        profile: AiProfile,
+        seed: u64,
+    ) -> (BasePlanState, SimRng) {
         let mut plan = BasePlanState::default();
         plan.set_percent_built_for_test(37);
         plan.set_nodes_for_test(vec![BasePlanNode {
@@ -616,7 +629,7 @@ mod tests {
             country,
             side,
             difficulty,
-            AiProfile::Original,
+            profile,
             false,
             10,
             true,
@@ -660,6 +673,42 @@ mod tests {
         rules.set_ra2_for_test(true);
         assert_eq!(counts(&rules, HouseDifficulty::Hard), (3, 0));
         assert_eq!(counts(&rules, HouseDifficulty::Easy), (1, 0));
+    }
+
+    /// In RA2 Mode a house that plays VERA AI takes VERA AI's defense count
+    /// for the side game.exe reads: Allied for side 2, never the third
+    /// side's.
+    #[test]
+    fn ra2_vera_ai_counts_defenses_for_game_exes_sides() {
+        let mut rules = planner_rules(
+            "HARV",
+            "Americans,Russians,YuriCountry",
+            "0,0,0",
+            "1,1,1",
+            "0,0,0",
+            "0,0,0",
+            "3,3,3",
+            "",
+            "",
+        );
+        rules.set_ra2_for_test(true);
+        let vera = rules.ai_rules(AiProfile::Vera);
+        let normal = HouseDifficulty::Normal.table_index();
+        let allied = vera.vera_base_defense_counts(0).unwrap()[normal];
+        assert_ne!(allied, vera.vera_base_defense_counts(2).unwrap()[normal]);
+        let defenses = |profile| {
+            let (plan, _) = generated_values_for(
+                &rules,
+                "YuriCountry",
+                2,
+                HouseDifficulty::Normal,
+                profile,
+                7,
+            );
+            values(&plan).iter().filter(|&&node| node == -1).count()
+        };
+        assert_eq!(defenses(AiProfile::Original), 0);
+        assert_eq!(defenses(AiProfile::Vera), allied as usize);
     }
 
     /// game.exe's FirstBuildableFromArray (`0x004EF600`) refuses a type
