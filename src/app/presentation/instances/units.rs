@@ -1119,6 +1119,7 @@ pub(crate) fn unit_visitor<'a>(
                     model.body_pictures,
                     crate::render::vxl_raster::voxel_facing_step(body_facing),
                 );
+                let mut picture_shadow_parts = LiftedShadowParts::default();
                 if let Some(declared) = declared_model {
                     let (turret_facing, barrel_elevation) = match body {
                         BodyDraw::Turret { .. } => (render_pose.turret, render_pose.barrel),
@@ -1285,6 +1286,7 @@ pub(crate) fn unit_visitor<'a>(
                         ground_pose,
                         pieces,
                         high_terrain,
+                        &mut picture_shadow_parts,
                     );
                 } else {
                     // A type with indexed gun models shares its bare hull key when
@@ -1419,7 +1421,13 @@ pub(crate) fn unit_visitor<'a>(
                         // the voxel image's place.
                         match body_picture {
                             Some(picture) => {
-                                super::hd_units::push_picture(picture, sprite, body_center, pieces)
+                                super::hd_units::push_picture(picture, sprite, body_center, pieces);
+                                picture_shadow_parts.push(
+                                    texture_source,
+                                    entry,
+                                    sprite.position,
+                                    [center_x, center_y],
+                                );
                             }
                             None => push_unit_sprite(texture_source, sprite, pieces),
                         }
@@ -1464,6 +1472,7 @@ pub(crate) fn unit_visitor<'a>(
                         band,
                         pieces,
                         high_terrain,
+                        picture_shadow_parts,
                     );
                 }
 
@@ -2714,9 +2723,96 @@ fn lifted_unit_shadow_pose(
     Some(shadow)
 }
 
+/// Voxel parts whose draw was replaced by HD art pictures (`hd_units`),
+/// kept on the stack so [`emit_lifted_unit_shadow`] still stamps the
+/// unit's native voxel silhouette into its lifted shadow mask.
+#[derive(Default)]
+struct LiftedShadowParts {
+    parts: [Option<crate::render::unit_atlas::UnitShadowPart>; 3],
+    len: usize,
+}
+
+impl LiftedShadowParts {
+    fn push(
+        &mut self,
+        source: UnitTextureSource,
+        entry: UnitSpriteEntry,
+        position: [f32; 2],
+        body_anchor: [f32; 2],
+    ) {
+        let (page, posed) = match source {
+            UnitTextureSource::Stable(page) => (page, false),
+            UnitTextureSource::Pose(page) | UnitTextureSource::Styled(page) => (page, true),
+        };
+        if self.len < self.parts.len() {
+            self.parts[self.len] = Some(crate::render::unit_atlas::UnitShadowPart {
+                entry: UnitSpriteEntry {
+                    offset_x: 0.,
+                    offset_y: 0.,
+                    native_draw_bounds: None,
+                    page,
+                    ..entry
+                },
+                point: [
+                    128 + (position[0] - body_anchor[0]) as i32,
+                    128 + (position[1] - body_anchor[1]) as i32,
+                ],
+                posed,
+            });
+            self.len += 1;
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn into_vec(self) -> Vec<crate::render::unit_atlas::UnitShadowPart> {
+        self.parts.into_iter().flatten().collect()
+    }
+}
+
+fn lifted_shadow_mask_parts(
+    pieces: &[ObjectPieceInstance],
+    picture_shadow_parts: LiftedShadowParts,
+    body_anchor: [f32; 2],
+) -> Vec<crate::render::unit_atlas::UnitShadowPart> {
+    if !picture_shadow_parts.is_empty() {
+        return picture_shadow_parts.into_vec();
+    }
+    pieces
+        .iter()
+        .filter_map(|piece| {
+            let (page, posed) = match piece.target {
+                ObjectTexture::UnitAtlasPage(page) => (page, false),
+                ObjectTexture::UnitPosePage(page) => (page, true),
+                _ => return None,
+            };
+            let sprite = &piece.instance;
+            Some(crate::render::unit_atlas::UnitShadowPart {
+                entry: UnitSpriteEntry {
+                    uv_origin: sprite.uv_origin,
+                    uv_size: sprite.uv_size,
+                    pixel_size: sprite.size,
+                    offset_x: 0.,
+                    offset_y: 0.,
+                    native_draw_bounds: None,
+                    page,
+                },
+                point: [
+                    128 + (sprite.position[0] - body_anchor[0]) as i32,
+                    128 + (sprite.position[1] - body_anchor[1]) as i32,
+                ],
+                posed,
+            })
+        })
+        .collect()
+}
+
 /// The original Unit suffix follows stable, split-gun and posed bodies alike.
 /// Its composed mask reads those exact pieces; a high-flight stencil is
 /// unmasked, and positive low flight uses the existing frame-local pages.
+#[allow(clippy::too_many_arguments)]
 fn emit_lifted_unit_shadow(
     vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
     match_state: &MatchState,
@@ -2732,6 +2828,7 @@ fn emit_lifted_unit_shadow(
     band: EntityDrawBand,
     pieces: &mut Vec<ObjectPieceInstance>,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+    picture_shadow_parts: LiftedShadowParts,
 ) {
     use crate::render::unit_shadow::UnitShadowMask;
     if !has_lifted_unit_shadow(entity)
@@ -2793,33 +2890,7 @@ fn emit_lifted_unit_shadow(
     let (entry, source) = if pose.mask == UnitShadowMask::None {
         (entry, UnitTextureSource::Stable(entry.page))
     } else {
-        let parts: Vec<_> = pieces
-            .iter()
-            .filter_map(|piece| {
-                let (page, posed) = match piece.target {
-                    ObjectTexture::UnitAtlasPage(page) => (page, false),
-                    ObjectTexture::UnitPosePage(page) => (page, true),
-                    _ => return None,
-                };
-                let sprite = &piece.instance;
-                Some(crate::render::unit_atlas::UnitShadowPart {
-                    entry: UnitSpriteEntry {
-                        uv_origin: sprite.uv_origin,
-                        uv_size: sprite.uv_size,
-                        pixel_size: sprite.size,
-                        offset_x: 0.,
-                        offset_y: 0.,
-                        native_draw_bounds: None,
-                        page,
-                    },
-                    point: [
-                        128 + (sprite.position[0] - body_anchor[0]) as i32,
-                        128 + (sprite.position[1] - body_anchor[1]) as i32,
-                    ],
-                    posed,
-                })
-            })
-            .collect();
+        let parts = lifted_shadow_mask_parts(pieces, picture_shadow_parts, body_anchor);
         let flushes = match_state
             .match_presentation
             .voxel_images
@@ -3250,6 +3321,7 @@ fn emit_turret_unit_sprites(
     mut ground_pose: Option<crate::render::vxl_raster::GroundPose>,
     pieces: &mut Vec<ObjectPieceInstance>,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+    picture_shadow_parts: &mut LiftedShadowParts,
 ) {
     let slope_type = stable_slope_for_key(slope_state);
     let voxel_adjust = super::foot_depth::unit_z_adjust(
@@ -3478,6 +3550,18 @@ fn emit_turret_unit_sprites(
         let turret_center = [center_x + tur_ox, center_y + tur_oy];
         super::hd_units::push_picture(body, part, [center_x, center_y], pieces);
         super::hd_units::push_picture(gun, part, turret_center, pieces);
+        let voxel_body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));
+        for (entry, source, [ox, oy]) in voxel_body.into_iter().chain(turret_layers()) {
+            picture_shadow_parts.push(
+                source,
+                entry,
+                [
+                    center_x + entry.offset_x + ox,
+                    center_y + entry.offset_y + oy,
+                ],
+                [center_x, center_y],
+            );
+        }
     } else {
         let body = body_entry_opt.map(|(entry, source)| (entry, source, [0.0, 0.0]));
         for (entry, texture_source, [ox, oy]) in body.into_iter().chain(turret_layers()) {
@@ -4069,6 +4153,105 @@ mod tests {
                 phase_den: SLOPE_TRANSITION_FRAMES,
             }),
             "session frame 51 presents processed frame 50, one third through a timer started at 49"
+        );
+    }
+
+    /// A lifted (Hover / Jumpjet / falling) unit drawn with HD art pictures
+    /// pushes `ShpPage` sprites onto `pieces`, which `emit_lifted_unit_shadow`
+    /// ignores; keeping the substituted voxel parts in [`LiftedShadowParts`]
+    /// preserves the exact mask inputs that native voxel draws produce.
+    #[test]
+    fn lifted_shadow_mask_uses_substituted_voxel_parts_when_hd_pictures_replace_body() {
+        let anchor = [200.0, 300.0];
+        let body_entry = UnitSpriteEntry {
+            uv_origin: [0.1, 0.2],
+            uv_size: [0.25, 0.25],
+            pixel_size: [34.0, 22.0],
+            offset_x: -17.0,
+            offset_y: -14.0,
+            native_draw_bounds: None,
+            page: 2,
+        };
+        let turret_entry = UnitSpriteEntry {
+            uv_origin: [0.4, 0.5],
+            uv_size: [0.2, 0.2],
+            pixel_size: [31.0, 28.0],
+            offset_x: -15.0,
+            offset_y: -25.0,
+            native_draw_bounds: None,
+            page: 3,
+        };
+        let mut substituted = LiftedShadowParts::default();
+        substituted.push(
+            UnitTextureSource::Stable(body_entry.page),
+            body_entry,
+            [
+                anchor[0] + body_entry.offset_x,
+                anchor[1] + body_entry.offset_y,
+            ],
+            anchor,
+        );
+        substituted.push(
+            UnitTextureSource::Stable(turret_entry.page),
+            turret_entry,
+            [
+                anchor[0] + turret_entry.offset_x + 2.0,
+                anchor[1] + turret_entry.offset_y - 3.0,
+            ],
+            anchor,
+        );
+        let hd_pieces = vec![ObjectPieceInstance {
+            target: ObjectTexture::ShpPage(9),
+            render_z: RenderZPolicy::ReadOnly,
+            instance: SpriteInstance::default(),
+        }];
+        let native_pieces = vec![
+            ObjectPieceInstance {
+                target: ObjectTexture::UnitAtlasPage(body_entry.page),
+                render_z: RenderZPolicy::ReadOnly,
+                instance: SpriteInstance {
+                    position: [
+                        anchor[0] + body_entry.offset_x,
+                        anchor[1] + body_entry.offset_y,
+                    ],
+                    size: body_entry.pixel_size,
+                    uv_origin: body_entry.uv_origin,
+                    uv_size: body_entry.uv_size,
+                    ..Default::default()
+                },
+            },
+            ObjectPieceInstance {
+                target: ObjectTexture::UnitAtlasPage(turret_entry.page),
+                render_z: RenderZPolicy::ReadOnly,
+                instance: SpriteInstance {
+                    position: [
+                        anchor[0] + turret_entry.offset_x + 2.0,
+                        anchor[1] + turret_entry.offset_y - 3.0,
+                    ],
+                    size: turret_entry.pixel_size,
+                    uv_origin: turret_entry.uv_origin,
+                    uv_size: turret_entry.uv_size,
+                    ..Default::default()
+                },
+            },
+        ];
+
+        let from_hd = lifted_shadow_mask_parts(&hd_pieces, substituted, anchor);
+        let from_native =
+            lifted_shadow_mask_parts(&native_pieces, LiftedShadowParts::default(), anchor);
+        assert_eq!(from_hd.len(), 2);
+        assert_eq!(from_hd.len(), from_native.len());
+        for (hd, native) in from_hd.iter().zip(from_native.iter()) {
+            assert_eq!(hd.entry.page, native.entry.page);
+            assert_eq!(hd.entry.uv_origin, native.entry.uv_origin);
+            assert_eq!(hd.entry.uv_size, native.entry.uv_size);
+            assert_eq!(hd.entry.pixel_size, native.entry.pixel_size);
+            assert_eq!(hd.point, native.point);
+            assert_eq!(hd.posed, native.posed);
+        }
+        // Without substituted parts, ShpPage pieces yield no voxel shadow parts.
+        assert!(
+            lifted_shadow_mask_parts(&hd_pieces, LiftedShadowParts::default(), anchor).is_empty()
         );
     }
 }
