@@ -609,6 +609,7 @@ pub(crate) fn prepare_terminal_exit(state: &mut AppState) {
 }
 
 /// BACK on Android: the dialog answers as its Cancel, like the box's button.
+#[cfg(target_os = "android")]
 pub(crate) fn cancel(state: &mut AppState) {
     close(state, KeyboardExit::Cancel);
 }

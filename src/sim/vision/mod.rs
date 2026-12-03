@@ -953,7 +953,7 @@ impl FogState {
             by_owner: old,
             sensors_by_house: mut old_sensors,
             disguise_detect_by_house: mut old_disguise,
-            cloaked_by_houses: mut cloaked_by_houses,
+            mut cloaked_by_houses,
             ..
         } = reuse;
         // The previous copy's whole-map arrays take the new values in place
