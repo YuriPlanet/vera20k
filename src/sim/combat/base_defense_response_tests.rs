@@ -588,3 +588,80 @@ fn retail_bridge_base_response_runs_through_the_protected_damage_receiver() {
         );
     }
 }
+
+/// Whether a lone `DEFENDER` with `defender` lines answers the victim's call
+/// against the attacker (`Armor=none`), in RA2 Mode or not.
+fn defender_answers(ra2: bool, defender: &str) -> bool {
+    use crate::sim::movement::bridge_layer_oracle_tests as native;
+    let corpus = native::corpus();
+    let row = corpus["response_seams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["input"]["family"] == "drive"
+                && row["movement_zone"] == 0
+                && row["output"]["reachable"] == true
+        })
+        .unwrap();
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nBaseDefenseDelay=.25\n\
+         [AI]\nComputerBaseDefenseResponse=3\n\
+         [VehicleTypes]\n0=ATTACKER\n1=VICTIM\n2=DEFENDER\n\
+         [ATTACKER]\nStrength=100\nCost=50\nThreatPosed=50\n\
+         [VICTIM]\nStrength=100\n\
+         [DEFENDER]\nStrength=100\nCost=100\nThreatPosed=100\nSpeed=4\nMovementZone=Normal\n{defender}\
+         [GUN]\nDamage=10\nRange=5\nWarhead=WH\n\
+         [NUMB]\nDamage=10\nRange=5\nWarhead=ZERO\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [ZERO]\nVerses=0%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )))
+    .unwrap();
+    rules.set_ra2_for_test(ra2);
+    let mut sim = response_world(41, (5, 5));
+    let input = &row["input"];
+    let terrain = native::terrain(input);
+    *sim.map.zone_grid = Some(native::zones(&terrain, row).into());
+    *sim.map.resolved_terrain = Some(terrain);
+    sim.set_playfield_bounds_for_test(Some(
+        crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8),
+    ));
+    sim.set_playfield_size_height_for_test(Some(8));
+    sim.substrate
+        .entities
+        .insert(native::candidate(&row["victim"], 1, "VICTIM"));
+    let mut candidate = native::candidate(input, 3, "DEFENDER");
+    candidate.lifecycle.set_in_limbo_for_test(false);
+    sim.substrate.entities.insert(candidate);
+    *sim.scenario_rng = SimRng::new(0x708080);
+    respond(&mut sim, &rules);
+    sim.substrate
+        .entities
+        .get(3)
+        .unwrap()
+        .attack_target
+        .target()
+        == Some(TargetKind::Entity(2))
+}
+
+/// game.exe's RespondToBaseAttack (`0x006D3400`) admits a candidate whose
+/// current weapon's warhead does not have `Verses=` 0 against the attacker's
+/// armor (`0x006D35F5..0x006D3627`): no GetFireError, no ResourceGatherer=
+/// gate. gamemd refuses a gatherer.
+#[test]
+fn ra2_base_response_admits_by_the_warhead_verses() {
+    for (defender, gamemd, game) in [
+        ("Primary=GUN\n", true, true),
+        ("Primary=GUN\nResourceGatherer=yes\n", false, true),
+        ("Primary=NUMB\n", false, false),
+    ] {
+        assert_eq!(
+            [
+                defender_answers(false, defender),
+                defender_answers(true, defender)
+            ],
+            [gamemd, game],
+            "{defender}"
+        );
+    }
+}
