@@ -193,6 +193,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         custom_owner,
         rules.ares_form(),
         false,
+        false,
     );
     assert_eq!(
         custom.houses[&custom_owner].enemy_house(),
@@ -210,6 +211,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         &mut sim.houses,
         owner,
         rules.ares_form(),
+        false,
         false,
     );
     assert_eq!(sim.houses[&owner].enemy_house(), None);
@@ -230,6 +232,7 @@ fn post_map_ai_hate_delays_defer_enemy_selection_across_save_load() {
         &mut restored.houses,
         owner,
         rules.ares_form(),
+        false,
         false,
     );
     assert_eq!(restored.houses[&owner].enemy_house(), Some(names[1]));
@@ -676,4 +679,85 @@ fn all_to_hunt_override_is_persistent_and_follows_designated_enemy() {
     house.set_enemy_house_for_test(None);
     assert_eq!(all_to_hunt_score_override(&house, bystander), None);
     assert!(house.strategy_emergency().all_to_hunt_bias());
+}
+
+fn ra2_enemy_oracle() -> &'static [Value] {
+    crate::test_fixture::json("tools/ra2_ai_oracle/enemy_search.json")["cases"]
+        .as_array()
+        .unwrap()
+}
+
+fn lepton_coord(value: &Value) -> [i32; 3] {
+    if value.is_null() {
+        return [0; 3];
+    }
+    [int(&value[0]), int(&value[1]), int(&value[2])]
+}
+
+/// game.exe's enemy search distances (`0x004E8A6E..0x004E8ACA`, executed
+/// from `0x004E8990`): every candidate's against the searching house's
+/// centre, the empty coordinate for a house without one.
+#[test]
+fn ra2_center_distances_match_native_execution() {
+    for row in ra2_enemy_oracle() {
+        let houses = row["houses"].as_array().unwrap();
+        let origin = lepton_coord(&houses[int(&row["own"]) as usize][0]);
+        for entry in row["distances"].as_array().unwrap() {
+            let peer = lepton_coord(&houses[int(&entry[0]) as usize][0]);
+            assert_eq!(
+                ra2_center_distance(origin, peer),
+                int(&entry[1]),
+                "{}: peer {}",
+                row["name"],
+                entry[0]
+            );
+        }
+    }
+}
+
+/// game.exe's enemy search (`0x004E8990..0x004E8AFC`) on houses whose
+/// centres are cell centres or none: the house that takes the anger point.
+#[test]
+fn ra2_enemy_search_matches_native_execution() {
+    let mut replayed = 0;
+    for row in ra2_enemy_oracle() {
+        let rows = row["houses"].as_array().unwrap();
+        let cells: Option<Vec<Option<(u16, u16)>>> = rows
+            .iter()
+            .map(|house| {
+                let coord = &house[0];
+                if coord.is_null() {
+                    return Some(None);
+                }
+                let [x, y, z] = lepton_coord(coord);
+                (x & 0xFF == 0x80 && y & 0xFF == 0x80 && z == 0)
+                    .then(|| Some(((x >> 8) as u16, (y >> 8) as u16)))
+            })
+            .collect();
+        let Some(cells) = cells else {
+            continue;
+        };
+        let (mut sim, names) = houses(true, cells.len());
+        for ((&name, house), cell) in names.iter().zip(rows).zip(&cells) {
+            let state = sim.houses.get_mut(&name).unwrap();
+            state.set_base_center_for_test(*cell);
+            state.set_multiplay_passive_for_test(flag(&house[1]));
+            state.set_is_defeated_for_test(flag(&house[2]));
+        }
+        let owner = names[int(&row["own"]) as usize];
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            false,
+            true,
+        );
+        let native = row["enemy"].as_i64().map(|index| names[index as usize]);
+        assert_eq!(sim.houses[&owner].enemy_house(), native, "{}", row["name"]);
+        replayed += 1;
+    }
+    assert_eq!(replayed, 9, "every cell-centre case");
 }

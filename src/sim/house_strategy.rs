@@ -20,6 +20,10 @@
 //!    all distances are zero and the first house in HouseClass::Array that is
 //!    not the house, not passive and not defeated takes one anger point,
 //!    ally or not. The anger rescan ([`update_anger_nodes`]) picks the enemy.
+//!    Original RA2 (game.exe `0x004E8990`) reads each candidate's own centre
+//!    coordinate, so the strictly nearest one takes the point
+//!    ([`ra2_nearest_peer`]); a house without a centre has none (no
+//!    alternate centre there).
 //!    Its own per-house timer (`+0x5640`/`+0x5648`) starts from
 //!    `AIHateDelays[difficulty]` during non-campaign Post_Map_Init
 //!    (`0x00686A12..0x00686A2B`); Strategy never restarts it.
@@ -52,6 +56,10 @@
 //! RESIDUALS:
 //! - The own-coordinate test against the empty coordinate
 //!   (`0x004FD5B9..0x004FD5E5`) is dormant: no cell's coordinate is zero.
+//! - RA2: a projection that settles on cell `(0, 0)` stores its centre
+//!   coordinate natively (`0x004E87E3..0x004E8804`), while VERA's shared
+//!   projection reads that cell as none, so the house would not search.
+//!   Cell `(0, 0)` lies outside every playable map area.
 
 use crate::sim::world::FrameEffects;
 
@@ -125,6 +133,7 @@ fn building_strategy(
         owner,
         rules.ares_form(),
         rules.general.ai_nearest_enemy,
+        rules.ra2(),
     );
     forget_defeated_enemy(
         &sim.interner,
@@ -319,6 +328,7 @@ fn pick_enemy(
     owner: InternedId,
     ares: bool,
     nearest_enemy: bool,
+    ra2: bool,
 ) {
     let policy = session.rule_policy();
     if !policy.runs_ai_strategy() {
@@ -327,12 +337,19 @@ fn pick_enemy(
     let Some(house) = houses.get(&owner) else {
         return;
     };
+    // RA2 tests its own centre coordinate against the empty one
+    // (`0x004E89F1..0x004E8A25`); it has no alternate centre.
+    let no_center = if ra2 {
+        house.base_center().is_none()
+    } else {
+        house.base_origin() == (0, 0)
+    };
     if !house
         .enemy_search_timer()
         .expired(session.binary_frame() as i32)
         || house.enemy_house().is_some()
         || house.multiplay_passive()
-        || house.base_origin() == (0, 0)
+        || no_center
     {
         return;
     }
@@ -362,7 +379,14 @@ fn pick_enemy(
                 .min_by_key(|peer| base_distance_squared(origin, houses[peer].base_origin()))
         })
         .flatten();
-    if let Some(peer) = nearest.or(first) {
+    let pick = if nearest_enemy {
+        nearest.or(first)
+    } else if ra2 {
+        ra2_nearest_peer(houses, owner)
+    } else {
+        first
+    };
+    if let Some(peer) = pick {
         update_anger_nodes(
             houses,
             house_alliances,
@@ -375,6 +399,48 @@ fn pick_enemy(
             nearest_enemy,
         );
     }
+}
+
+/// game.exe's enemy search (`0x004E8A2B..0x004E8AF7`): of the houses in
+/// HouseClass::Array order that are not `owner`, not passive and not
+/// defeated (allies included), the first whose centre lies strictly nearest
+/// `owner`'s ([`ra2_center_distance`]); none past `i32::MAX`.
+fn ra2_nearest_peer(houses: &Houses, owner: InternedId) -> Option<InternedId> {
+    let origin = ra2_center_coord(houses.get(&owner)?);
+    let mut nearest = None;
+    let mut least = i32::MAX;
+    for &peer in houses.order() {
+        let Some(house) = houses.get(&peer) else {
+            continue;
+        };
+        if peer == owner || house.multiplay_passive() || house.is_defeated() {
+            continue;
+        }
+        let distance = ra2_center_distance(origin, ra2_center_coord(house));
+        if distance < least {
+            least = distance;
+            nearest = Some(peer);
+        }
+    }
+    nearest
+}
+
+/// game.exe's house centre (`HouseClass+0x53BC..+0x53C4`, leptons): its
+/// writers store a cell's centre at height 0 (`cell * 256 + 128`, e.g. the
+/// projection `0x004E87E3..0x004E8804`) where gamemd stores the cell
+/// (`+0x5490`, [`HouseState::base_center`]); none reads the empty
+/// coordinate (`0x00A40F48`, zero).
+fn ra2_center_coord(house: &HouseState) -> [i32; 3] {
+    house.base_center().map_or([0; 3], |(x, y)| {
+        [i32::from(x) * 256 + 128, i32::from(y) * 256 + 128, 0]
+    })
+}
+
+/// `0x004E8A6E..0x004E8ACA`: the three deltas squared and summed on the
+/// x87 stack, through `Sqrt_Approx` (`0x004BA410`) and `ftol`
+/// (`0x0077F110`).
+fn ra2_center_distance(origin: [i32; 3], peer: [i32; 3]) -> i32 {
+    crate::util::native_x87::distance_3d_leptons(peer, origin)
 }
 
 /// `0x004FD723..0x004FD772`: a defeated enemy's anger node is cancelled
