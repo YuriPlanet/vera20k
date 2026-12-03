@@ -3604,7 +3604,6 @@ fn finish_simulation_frame(
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         crate::ui::pause_menu::InGameMenuState::Menu,
                     );
                 }
@@ -4494,7 +4493,7 @@ pub(crate) fn update_building_placement_preview(
 /// Admit the voxel models and grow the SHP atlas when the atlas check finds a
 /// changed look they lack, and again after a growth publishes. A new voxel
 /// model's pictures are drawn the first time a frame shows them
-/// ([`crate::render::unit_atlas::admit_world_models`]); the SHP raster runs on
+/// ([`crate::render::unit_atlas::admit_world_and_image_models`]); the SHP raster runs on
 /// a worker ([`EntityAtlasGrowth::start`]) and [`publish_entity_atlas_growth`]
 /// completes it. Reuses the process asset manager instead of creating a new
 /// one (avoids re-opening all MIX archives from disk).

@@ -3,8 +3,9 @@
 //! Coverage is scoped to the mechanism this slice landed: pool construction,
 //! the update-timer gate (negative half only), the `Spawner=yes` fire
 //! hand-off, the missile launch path (stationary gate, kamikaze window, flight
-//! speed), the impact damage, both `Kill_All_Spawns` entry points, and the
-//! aircraft dock (`ComingHome` → `Reloading` → `ReadyDocked`).
+//! speed), the impact damage, Ares' own Detach_All leaving the docked missile,
+//! and the aircraft dock (`ComingHome` → `Reloading` → `ReadyDocked`). No test
+//! here runs `Kill_All_Spawns`.
 //!
 //! The manager's own bodies are compared step by step with the original in
 //! `spawn_manager::oracle_tests`; these tests reach them through production.

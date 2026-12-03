@@ -2,6 +2,7 @@
 //! construction, logic-membership and lifecycle consistency checks, the live
 //! object walk, and debris voxel admission.
 
+#[cfg(debug_assertions)]
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;

@@ -207,6 +207,17 @@ impl PlayerPictures {
         first_picture(&self.pages[page as usize], &self.shared, page, load)
     }
 
+    /// Drop every picture cached for the lost device. The folder stays,
+    /// and the next draw reads each page again onto the new device.
+    #[cfg(any(
+        test,
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    pub(crate) fn forget_device_art(&mut self) {
+        self.pages = Default::default();
+        self.shared = Default::default();
+    }
+
     /// `page`'s own picture alone, read as [`Self::get`] reads it.
     pub(crate) fn own(
         &self,
@@ -674,6 +685,22 @@ fn box_blur(
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuilt_graphics_drop_the_loaded_pictures_and_keep_the_folder() {
+        let mut pictures = PlayerPictures::new(Some(PathBuf::from("pictures")));
+        // A page already read (here: found missing) and the shared picture.
+        assert!(
+            pictures.pages[WidePage::InGameAllied as usize]
+                .set(None)
+                .is_ok()
+        );
+        assert!(pictures.shared.set(None).is_ok());
+        pictures.forget_device_art();
+        assert!(pictures.pages.iter().all(|page| page.get().is_none()));
+        assert!(pictures.shared.get().is_none());
+        assert_eq!(pictures.folder.as_deref(), Some(Path::new("pictures")));
+    }
 
     #[test]
     fn the_backdrop_covers_its_area_without_changing_the_pictures_shape() {

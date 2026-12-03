@@ -213,6 +213,7 @@ pub fn techno_triggers_cell_inset(
     cell_inset_distance_within_threshold(distance, threshold)
 }
 
+#[cfg(test)]
 fn cell_inset_distance_within_threshold(distance: i16, threshold: f32) -> bool {
     if threshold.is_nan() {
         // Native FCOMP sets the unordered C0/C3 flags; TEST AH, 0x41 is then

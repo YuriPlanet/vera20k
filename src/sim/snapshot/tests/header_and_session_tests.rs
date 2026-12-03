@@ -708,6 +708,24 @@ fn current_house_is_saved_client_input_with_validated_reference() {
     );
 }
 
+/// A save holds its match's speed, which SpeedNormalize reads as a table
+/// column. A speed with no column refuses the load before anything reads it;
+/// column 7 and the 90-tick preset still load.
+#[test]
+fn a_saved_game_speed_without_a_speed_normalize_column_refuses_the_load() {
+    for (speed, refused) in [(7, false), (8, false), (9, true), (-1, true)] {
+        let mut sim = Simulation::new();
+        sim.session.game_options_mut_for_test().game_speed = speed;
+        let bytes = GameSnapshot::save(&sim, 0, 0, "game-speed", 0);
+        let mut restored = GameSnapshot::load(&bytes).expect("current schema").sim;
+        assert_eq!(
+            restored.restore_after_snapshot_load().err(),
+            refused.then_some(SnapshotRestoreError::InvalidGameSpeed { speed }),
+            "GameSpeed {speed}"
+        );
+    }
+}
+
 #[test]
 fn scenario_side_snapshot_matches_original_signed_retention() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(

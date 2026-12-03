@@ -75,8 +75,9 @@
 //! # Stock actions (5.2)
 //!
 //! Stock actions run through the map trigger executor
-//! (`Simulation::run_untriggered_stock_action`, TActionClass::Execute
-//! `0x006DD8B0`) with no live trigger; the operands are mapped to what
+//! (`Simulation::apply_live_trigger_action`, TActionClass::Execute
+//! `0x006DD8B0`) with no live trigger (`StockActionCall::into_untriggered_action`),
+//! and their effects are published; the operands are mapped to what
 //! `TActionClass::Read @ 0x006DD5B0` would have stored:
 //!
 //! | Kinds | Mapping |
@@ -1911,12 +1912,19 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         }
-        let handled = self.sim.run_untriggered_stock_action(
-            call,
+        // The map trigger executor (TActionClass::Execute 0x006DD8B0) with no live trigger,
+        // then the publication of its effects.
+        let (action, context) = call.into_untriggered_action();
+        let mut effects = Vec::new();
+        let handled = self.sim.apply_live_trigger_action(
+            &action,
+            context,
+            &mut effects,
             self.ctx.rules,
             self.ctx.overlay_registry,
             self.ctx.frame_effects,
         );
+        self.sim.publish_trigger_effects(effects);
         if handled {
             Ok(0)
         } else {

@@ -32,7 +32,7 @@ use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::spawn_manager::SpawnManagerStore;
+use crate::sim::spawn_manager::{SpawnExpiryTail, SpawnManagerStore};
 use crate::sim::temporal::temporal_pointer_expired;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
@@ -491,14 +491,29 @@ impl Simulation {
                 rules,
                 effects,
             );
-            // Techno707B24 forwards this manager independently of control.
-            crate::sim::spawn_manager::notify_pointer_expired(
-                self,
+            // Techno707B24 forwards this manager independently of control;
+            // its PointerExpired arm's tail runs here.
+            if let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(
+                &mut self.substrate,
+                &self.kamikaze,
+                self.session.binary_frame(),
                 listener_id,
                 hut_id,
-                rules,
-                effects,
-            );
+            ) {
+                if tail == SpawnExpiryTail::KillAllSpawns {
+                    crate::sim::spawn_manager::kill_all_spawns_with_context(
+                        self,
+                        listener_id,
+                        UninitContext::new(rules).with_effects(effects),
+                    );
+                }
+                crate::sim::spawn_manager::clear_all_spawn_targets(
+                    self,
+                    listener_id,
+                    rules,
+                    effects,
+                );
+            }
         }
     }
 
@@ -1748,15 +1763,29 @@ impl Simulation {
                 // test, so it runs on a cloak dive as well as on UnInit. Ares
                 // 3.0 TechnoClass_PointerGotInvalid_SpawnCloakOwner (1004A910,
                 // hook 0x707B19) skips it for the manager's own owner unless
-                // it is removed, so a cloaking carrier keeps its spawns.
+                // it is removed, so a cloaking carrier keeps its spawns. The
+                // PointerExpired arm's tail runs here.
                 if !(context.rules.ares()
                     && control == PointerExpiryControl::DetachAll
                     && expired_id == listener_id)
-                {
-                    crate::sim::spawn_manager::notify_pointer_expired(
-                        self,
+                    && let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(
+                        &mut self.substrate,
+                        &self.kamikaze,
+                        self.session.binary_frame(),
                         listener_id,
                         expired_id,
+                    )
+                {
+                    if tail == SpawnExpiryTail::KillAllSpawns {
+                        crate::sim::spawn_manager::kill_all_spawns_with_context(
+                            self,
+                            listener_id,
+                            UninitContext::new(context.rules()).with_effects(context.effects()),
+                        );
+                    }
+                    crate::sim::spawn_manager::clear_all_spawn_targets(
+                        self,
+                        listener_id,
                         context.rules(),
                         context.effects(),
                     );

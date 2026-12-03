@@ -71,7 +71,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         mode: SavedSeedMode,
     ) {
         let Some(layout) = Self::saved_game_layout(
@@ -117,7 +116,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             InGameMenuState::SavedGame(mode),
         );
     }
@@ -263,7 +261,6 @@ impl App {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 InGameMenuState::Menu,
             );
         }
@@ -598,7 +595,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         path: &std::path::Path,
         result: Result<(), crate::app::persistence::PreparedLoadError>,
     ) {
@@ -621,7 +617,6 @@ impl App {
                     audio,
                     persistence,
                     settings,
-                    startup,
                     InGameMenuState::Closed,
                 );
             }

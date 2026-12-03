@@ -222,7 +222,8 @@ impl PreparedNetworkStartup {
     }
 }
 
-/// Explicit campaign settings, from a client or the process speed-control flag.
+/// Explicit campaign settings: a client's, a saved game's, or the speed a
+/// mission was played at ([`PreparedCampaignStartup::restart`]).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CampaignLaunchOptions {
     pub game_speed: i32,
@@ -232,15 +233,20 @@ pub struct CampaignLaunchOptions {
 }
 
 impl CampaignLaunchOptions {
-    /// Main_Tick55D767..55D796 skips the ordinary speed2 store when the
-    /// Parse_Command_Line52F94B flag is set. Reuse the existing launch path;
-    /// ScenarioSession remains the only live game-speed owner.
-    pub(crate) fn for_speed_control(enabled: bool, game_speed: i32) -> Option<Self> {
-        enabled.then(|| Self {
-            game_speed,
+    /// VERA: the options a campaign started without any gets for its
+    /// Restart, defeat retry and next mission, at the speed it was played at
+    /// ([`PreparedCampaignStartup::restart`]). The speed is held to one the
+    /// in-game menu offers (`clamp_game_speed`, as its slider holds
+    /// `[Options] GameSpeed=`): SpeedNormalize
+    /// (`GameOptions::speed_normalize`) has no column for another. Reuse the
+    /// existing launch path; ScenarioSession remains the only live
+    /// game-speed owner.
+    fn at_played_speed(game_speed: i32) -> Self {
+        Self {
+            game_speed: i32::from(crate::sim::game_options::clamp_game_speed(game_speed)),
             build_off_ally: crate::sim::game_options::GameOptions::default().build_off_ally,
             scenario_directory: None,
-        })
+        }
     }
 }
 
@@ -408,7 +414,10 @@ impl PreparedCampaignStartup {
         self.difficulty
     }
 
-    /// Only explicit external overrides replace the existing campaign defaults.
+    /// Launch options replace the existing campaign defaults: a client's, a
+    /// saved game's, or the speed a mission was played at for its Restart
+    /// and next mission ([`Self::restart`]). A new campaign has none and
+    /// starts at gamemd's speed 2 (`GameOptions::install_campaign_startup`).
     pub fn game_options(&self) -> Option<crate::sim::game_options::GameOptions> {
         self.launch_options
             .as_ref()
@@ -438,6 +447,9 @@ impl PreparedCampaignStartup {
     /// global false and the player's difficulty row 1, which SetDifficulty
     /// puts on the player House whatever Options.Difficulty says. The
     /// computer rows and the session's Options.Difficulty are read again.
+    ///
+    /// VERA: `game_speed`, the speed the mission was played at, carries over
+    /// ([`Self::launch_options_at`]).
     pub fn restart(
         &self,
         difficulty: i32,
@@ -451,13 +463,7 @@ impl PreparedCampaignStartup {
             scenario_file: self.scenario_file.clone(),
             mission_counter: self.mission_counter,
             difficulty,
-            launch_options: self
-                .launch_options
-                .as_ref()
-                .map(|options| CampaignLaunchOptions {
-                    game_speed,
-                    ..options.clone()
-                }),
+            launch_options: Some(self.launch_options_at(game_speed)),
             carry_over: Some(self.carry_over.unwrap_or(CampaignCarryOver::CLEARED)),
             play_action_movie: false,
             seed: read_match_seed(clock),
@@ -469,7 +475,8 @@ impl PreparedCampaignStartup {
     /// the record `0x004C6180` saved from the won mission. Options.Difficulty
     /// is read again for the session; the player House's row comes from the
     /// record. `None`, with no seed read, when the chosen name is not a map
-    /// name ([`prepare_campaign_scenario`]).
+    /// name ([`prepare_campaign_scenario`]). VERA: `game_speed`, the speed
+    /// the won mission was played at, carries over ([`Self::launch_options_at`]).
     pub fn next_mission(
         &self,
         scenario: String,
@@ -488,17 +495,31 @@ impl PreparedCampaignStartup {
             scenario,
             mission_counter,
             difficulty,
-            launch_options: self
-                .launch_options
-                .as_ref()
-                .map(|options| CampaignLaunchOptions {
-                    game_speed,
-                    ..options.clone()
-                }),
+            launch_options: Some(self.launch_options_at(game_speed)),
             carry_over: Some(carry_over),
             play_action_movie: true,
             seed: read_match_seed(clock),
         })
+    }
+
+    /// The launch options Restart, the defeat retry and the next mission
+    /// start with: this start's, at the speed the mission was played at.
+    ///
+    /// gamemd starts every campaign mission at speed 2: SessionClass::Resume
+    /// (`0x0069BAB0`) stores it at `0x0069BAE7` in GameMode 0, after
+    /// Main_Game's start (`0x0048CE85`) and after each arm of the termination
+    /// router (`0x0055D154`, `0x0055D1E2`, `0x0055D240`, `0x0055D28D`).
+    /// VERA shows Game Controls' speed row in every campaign mission
+    /// (`input::in_game_options::init`) and keeps the speed chosen there, so
+    /// a campaign started without launch options gets them here.
+    fn launch_options_at(&self, game_speed: i32) -> CampaignLaunchOptions {
+        match &self.launch_options {
+            Some(options) => CampaignLaunchOptions {
+                game_speed,
+                ..options.clone()
+            },
+            None => CampaignLaunchOptions::at_played_speed(game_speed),
+        }
     }
 }
 
@@ -1492,43 +1513,47 @@ mod tests {
         }
     }
 
+    /// VERA: a campaign starts at gamemd's speed 2 (no options), and the
+    /// speed played at, even Unlimited, carries into Restart and the next
+    /// mission, where gamemd starts each at 2 again (SessionClass::Resume
+    /// `0x0069BAE7`). A Restart without a world reads `[Options] GameSpeed=`
+    /// (`App::prepare_campaign_restart`), held to the slider's range.
     #[test]
-    fn speed_control_campaign_preserves_uncapped_speed_through_start_and_restart() {
-        use crate::app::frontend::startup_options::consume_retail_switches;
+    fn campaign_restart_and_next_mission_keep_the_speed_played_at() {
         let ini = crate::rules::ini_parser::IniFile::from_str(
             "[Battles]\n0=ALL1\n[ALL1]\nCD=2\nScenario=ALL01UMD.MAP\n",
         );
         let mut campaigns = crate::rules::campaigns::CampaignRegistry::default();
         campaigns.apply_ini(&ini, &crate::rules::movies::MovieRegistry::default());
-        let (ordinary, _) = consume_retail_switches(Vec::new());
-        assert!(
-            CampaignLaunchOptions::for_speed_control(ordinary.campaign_speed_control, 0).is_none()
-        );
-        let (enabled, rest) = consume_retail_switches(vec!["-speedcontrol".into()]);
-        assert!(rest.is_empty());
         let mut clock = CountingClock {
             value: 731,
             reads: 0,
         };
-        let startup = prepare_campaign_startup(
-            &campaigns,
-            "ALL1",
-            1,
-            None,
-            CampaignLaunchOptions::for_speed_control(enabled.campaign_speed_control, 0),
-            &mut clock,
-        )
-        .unwrap();
-        let options = startup.game_options().unwrap();
-        assert_eq!(options.game_speed, 0);
+        let speed =
+            |startup: &PreparedCampaignStartup| startup.game_options().map(|o| o.game_speed);
+        let startup =
+            prepare_campaign_startup(&campaigns, "ALL1", 1, None, None, &mut clock).unwrap();
+        assert_eq!(speed(&startup), None, "the first mission starts at speed 2");
+        let restart = startup.restart(1, 0, &mut clock);
+        assert_eq!(speed(&restart), Some(0), "Unlimited, played at");
         assert_eq!(
-            options.build_off_ally,
+            restart.game_options().unwrap().build_off_ally,
             crate::sim::game_options::GameOptions::default().build_off_ally
         );
-        let restart = startup.restart(1, 4, &mut clock);
-        assert_eq!(restart.game_options().unwrap().game_speed, 4);
         assert_eq!(restart.scenario(), startup.scenario());
         assert_eq!(restart.campaign_index(), startup.campaign_index());
+        let next = restart
+            .next_mission(
+                "ALL02UMD.MAP".into(),
+                2,
+                1,
+                4,
+                CampaignCarryOver::CLEARED,
+                &mut clock,
+            )
+            .unwrap();
+        assert_eq!(speed(&next), Some(4));
+        assert_eq!(speed(&startup.restart(1, 99, &mut clock)), Some(6));
         let campaign = LoadingStartup::Campaign(startup).match_spec();
         assert_eq!(campaign.topology(), ExecutionTopology::LocalOffline);
         assert_eq!(

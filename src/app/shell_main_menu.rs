@@ -1192,6 +1192,7 @@ impl App {
     /// and Extensions pages sit beside it, and their last sidebar row is its
     /// Previous Page button); the opening page itself leaves, as its Back button
     /// does.
+    #[cfg(target_os = "android")]
     pub(crate) fn back_from_launcher_options(state: &mut AppState) {
         use crate::ui::main_menu_dialogs::options::Category;
         let Some(mut dialog) = state.frontend.options_dialog.take() else {
@@ -1295,7 +1296,6 @@ impl App {
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         result,
                     )
                 });
@@ -1321,7 +1321,6 @@ impl App {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     dialog,
                     result,
                     None,
@@ -1355,7 +1354,6 @@ impl App {
                             &mut state.audio,
                             &state.persistence,
                             &mut state.settings,
-                            &state.startup,
                             LauncherParentResult::Back,
                         );
                         crate::app::updater::open_check(
@@ -1393,7 +1391,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         result: crate::ui::main_menu_dialogs::options::LauncherParentResult,
     ) {
         // The key page and VERA's Mods page are children of Options: closing
@@ -1425,7 +1422,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             dialog,
             result,
             None,
@@ -1450,7 +1446,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
         opened: crate::ui::main_menu_dialogs::options::LauncherOptionsPacked,
     ) {
@@ -1470,7 +1465,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             dialog,
             LauncherParentResult::Back,
             Some(opened),
@@ -1539,7 +1533,6 @@ impl App {
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
     ) {
         let Some(dialog) = frontend.options_dialog.take() else {
             return;
@@ -1560,7 +1553,6 @@ impl App {
             audio,
             persistence,
             settings,
-            startup,
             dialog,
             LauncherParentResult::Terminal,
             None,
@@ -2224,7 +2216,6 @@ impl App {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
         );
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.shell_route,
@@ -2246,7 +2237,6 @@ impl App {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
         );
         if crate::app::input::precedence::route_page(
             &state.frontend,

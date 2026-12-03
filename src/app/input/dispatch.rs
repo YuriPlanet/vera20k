@@ -336,7 +336,6 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     menu,
                     Some(pressed),
                 );
@@ -2115,7 +2114,6 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     menu,
                     None,
                 )

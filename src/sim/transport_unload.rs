@@ -48,7 +48,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::{
     DepartureFailure, DepartureRoute, depart_cargo_head, exit_cell_position,
-    reveal_unloaded_passenger,
+    release_unloading_passenger,
 };
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::passability::LandType;
@@ -63,7 +63,9 @@ use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
-use crate::sim::world::{FrameEffects, PlacementEvidence, SimSoundEvent, Simulation};
+use crate::sim::world::{
+    FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
+};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
 
@@ -655,16 +657,22 @@ fn eject_head_passenger(
                 place_cell.1,
                 z,
             );
-            reveal_unloaded_passenger(
-                sim,
-                rules,
+            // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+            let request = release_unloading_passenger(
+                &mut sim.substrate.entities,
                 transport_id,
                 pax_id,
                 position,
                 PlacementEvidence::MarkSucceeded,
-                Some((octant as u8) << 5),
-                effects,
-            )?;
+            );
+            let outcome = sim.try_reveal_entity_with_context(
+                pax_id,
+                request,
+                UninitContext::new(rules)
+                    .with_effects(effects)
+                    .with_unlimbo_facing(Some((octant as u8) << 5)),
+            );
+            DepartureFailure::from_ground_reveal(outcome)?;
 
             // OpenTopped: `TechnoClass::ClearInOpenTransport` (`0x007104A0`) drops the
             // passenger's in-transport firing membership; VERA's open-topped registry
@@ -1038,16 +1046,22 @@ pub(crate) fn building_mission_unload_absorber(
                 adjacent.1,
                 z,
             );
-            reveal_unloaded_passenger(
-                sim,
-                rules,
+            // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+            let request = release_unloading_passenger(
+                &mut sim.substrate.entities,
                 id,
                 passenger_id,
                 position,
                 PlacementEvidence::MarkSucceeded,
-                Some((octant as u8) << 5),
-                effects,
-            )?;
+            );
+            let outcome = sim.try_reveal_entity_with_context(
+                passenger_id,
+                request,
+                UninitContext::new(rules)
+                    .with_effects(effects)
+                    .with_unlimbo_facing(Some((octant as u8) << 5)),
+            );
+            DepartureFailure::from_ground_reveal(outcome)?;
 
             if let Some(sound) = rules.general.leave_bio_reactor_sound.as_ref() {
                 let coordinate = sim.substrate.entities.get(id).map(|building| {
@@ -1958,16 +1972,22 @@ fn eject_from_aircraft(
             {
                 loco.store_ground_layer(false);
             }
-            reveal_unloaded_passenger(
-                sim,
-                rules,
+            // Tests make this release and Reveal through `reveal_unloaded_passenger`.
+            let request = release_unloading_passenger(
+                &mut sim.substrate.entities,
                 aircraft_id,
                 pax_id,
                 position,
                 placement,
-                Some(facing),
-                effects,
-            )?;
+            );
+            let outcome = sim.try_reveal_entity_with_context(
+                pax_id,
+                request,
+                UninitContext::new(rules)
+                    .with_effects(effects)
+                    .with_unlimbo_facing(Some(facing)),
+            );
+            DepartureFailure::from_ground_reveal(outcome)?;
             // KickOutUnit leaves the passenger's target alone
             // (`0x00415BF9..0x00415C21`).
             // Aircraft415C05 queues Move directly before destination415C21,

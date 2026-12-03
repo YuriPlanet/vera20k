@@ -101,7 +101,6 @@ pub(crate) fn open(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     request: DiplomacyRequest,
 ) {
     let mode = match_state.session_mode();
@@ -131,7 +130,6 @@ pub(crate) fn open(
             audio,
             persistence,
             settings,
-            startup,
         )
     {
         return;
@@ -155,7 +153,6 @@ pub(crate) fn open(
                 audio,
                 persistence,
                 settings,
-                startup,
                 InGameMenuState::Diplomacy,
             );
         }
@@ -175,7 +172,6 @@ pub(crate) fn open(
             audio,
             persistence,
             settings,
-            startup,
         ),
     }
 }
@@ -527,7 +523,6 @@ pub(super) fn pointer(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
     let Some(layout) = layout(
@@ -591,7 +586,6 @@ pub(super) fn pointer(
                     audio,
                     persistence,
                     settings,
-                    startup,
                     InGameMenuState::Closed,
                 );
             }
