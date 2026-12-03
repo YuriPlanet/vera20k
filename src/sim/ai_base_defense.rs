@@ -37,6 +37,10 @@
 //! `AI_ChooseNextProduction @ 0x004F1190` instead, the same body but for:
 //! - the values: those game.exe derives from each base defense's Primary
 //!   weapon (`0x0045EAA0`, `RuleSet::derive_ra2_base_defense_values`);
+//! - the coverage values: each building's getter (`0x00451710`,
+//!   `0x00451760`, `0x004517B0`, [`Category::building_value`]) reads its
+//!   type's value when positive, else the first of its three upgrades'
+//!   positive values, else 0;
 //! - the threat: a third each, stored at `0x004F1541..0x004F154D` with no
 //!   force values and no draws;
 //! - the candidates (`0x004F1E50`, `0x004F1FF0`, `0x004F2190`): every
@@ -77,10 +81,6 @@
 //!   alone (`0x004F5960`), while VERA's shared `RuleSet::cost_of` also takes
 //!   the FactoryPlant factor; retail RA2 rules have no FactoryPlant, so the
 //!   two agree there.
-//! - RA2: the coverage reads each building's type values, while game.exe's
-//!   building getters (`0x00451710`, `0x00451760`, `0x004517B0`) take the
-//!   first upgrade's positive value when the type's is 0; retail RA2 rules
-//!   have no `PowersUpBuilding=` upgrade, so the two agree there.
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
@@ -141,6 +141,49 @@ impl Category {
             Self::Air => ty.anti_air_value,
             Self::Armor => ty.anti_armor_value,
             Self::Infantry => ty.anti_infantry_value,
+        }
+    }
+
+    /// The value the coverage pass reads for `building`: in YR its type's
+    /// (`0x00459870`, `0x00459880`, `0x00459890`); in RA2 game.exe's getters
+    /// (`0x00451710`, `0x00451760`, `0x004517B0`) keep the type's only when
+    /// above 0, else take the first upgrade slot (`BuildingClass+0x4C0`, all
+    /// three, holes skipped) whose value is above 0, else 0.
+    fn building_value(self, building: &CoverBuilding, ra2: bool) -> i32 {
+        let value = self.value(building.ty);
+        if !ra2 || value > 0 {
+            return value;
+        }
+        building
+            .upgrades
+            .iter()
+            .flatten()
+            .map(|upgrade| self.value(upgrade))
+            .find(|&value| value > 0)
+            .unwrap_or(0)
+    }
+}
+
+/// One building of the house as the coverage pass reads it.
+#[derive(Clone, Copy)]
+pub(crate) struct CoverBuilding<'r> {
+    /// Its cell (`vt+0x1B8`).
+    pub cell: (i16, i16),
+    pub ty: &'r ObjectType,
+    /// Its upgrade types (`BuildingClass+0x5EC`, game.exe `+0x4C0`), holes
+    /// and retained types as
+    /// [`crate::sim::building_upgrades::BuildingUpgrades::types`] keeps them.
+    pub upgrades: [Option<&'r ObjectType>; 3],
+}
+
+impl<'r> CoverBuilding<'r> {
+    /// A building without upgrades.
+    #[cfg(all(test, tests_sim_a_b))]
+    pub(crate) fn plain(cell: (i16, i16), ty: &'r ObjectType) -> Self {
+        Self {
+            cell,
+            ty,
+            upgrades: [None; 3],
         }
     }
 }
@@ -336,10 +379,8 @@ pub(crate) struct DefenseChoice<'r> {
     pub center: (i16, i16),
     /// `HouseClass+0x5754..+0x5760`.
     pub bounds: (i32, i32, i32, i32),
-    /// `HouseClass+0x6C`: each building's cell (`vt+0x1B8`) and type.
-    pub buildings: Vec<((i16, i16), &'r ObjectType)>,
-    /// `HouseTypeClass+0xBC`.
-    pub side_index: i32,
+    /// `HouseClass+0x6C`: each building's cell, type and upgrades.
+    pub buildings: Vec<CoverBuilding<'r>>,
     /// `1 << FindIndexOfName(HouseTypeClass+0x98)` (`0x00507B92`); retail
     /// leaves every country's `ParentCountry=` at its own name.
     pub country_bit: u32,
@@ -395,10 +436,16 @@ impl<'r> DefenseChoice<'r> {
             .filter_map(|&id| {
                 let building = entities.get(id)?;
                 let ty = interner.object_type(building.type_ref(), rules)?;
-                Some((
-                    (building.position.rx() as i16, building.position.ry() as i16),
+                let upgrades = building.building_upgrades().types().map(|upgrade| {
+                    upgrade.and_then(|upgrade| {
+                        interner.object_type_in_category(upgrade, ObjectCategory::Building, rules)
+                    })
+                });
+                Some(CoverBuilding {
+                    cell: (building.position.rx() as i16, building.position.ry() as i16),
                     ty,
-                ))
+                    upgrades,
+                })
             })
             .collect();
         let country_bit = rules.country_owner_mask(interner.resolve(house.house_type_id()));
@@ -416,7 +463,6 @@ impl<'r> DefenseChoice<'r> {
             center: (x as i16, y as i16),
             bounds: house.base_reservation().bounds(),
             buildings,
-            side_index: house.side_index(),
             country_bit,
             tech_level: house.tech_level(),
             candidates,
@@ -461,66 +507,9 @@ impl<'r> DefenseChoice<'r> {
     /// `draw` answers `RandomRanged` on the Scenario RNG. `None` when no list
     /// holds a candidate.
     pub(crate) fn pick(&self, mut draw: impl FnMut(i32, i32) -> i32) -> Option<DefensePick<'r>> {
-        let mut grids = Category::ALL.map(|_| CoverageGrid::new(self.bounds));
-        let mut sums = [[0_i32; 4]; 3];
-        for &(cell, ty) in &self.buildings {
-            let delta = (
-                cell.0.wrapping_sub(self.center.0),
-                cell.1.wrapping_sub(self.center.1),
-            );
-            if delta == (0, 0) {
-                continue;
-            }
-            let quadrant = quadrant(delta);
-            let values = Category::ALL.map(|category| category.value(ty));
-            if values[2].wrapping_add(values[1]).wrapping_add(values[0]) <= 0 {
-                continue;
-            }
-            for (slot, value) in values.into_iter().enumerate() {
-                sums[slot][quadrant] = sums[slot][quadrant].wrapping_add(value);
-                grids[slot].spread(cell, value);
-            }
-        }
-        let mut least = 999_999;
-        let mut weakest = None;
-        #[expect(
-            clippy::needless_range_loop,
-            reason = "sums three per-category quadrant tables in native order"
-        )]
-        for quadrant in 0..4 {
-            let total = sums[2][quadrant]
-                .wrapping_add(sums[1][quadrant])
-                .wrapping_add(sums[0][quadrant]);
-            if total < least {
-                least = total;
-                weakest = Some(quadrant);
-            }
-        }
-        let weakest_sums = Category::ALL
-            .map(|category| weakest.map_or(0, |quadrant| sums[category as usize][quadrant]));
-
-        // RA2 stores a third each without force values or draws
-        // (`0x004F1527..0x004F154D`), as `threat_ratios` does without an enemy.
-        let enemy = if self.rules.ra2() { None } else { self.enemy };
-        let threat = threat_ratios(enemy, self.fudge, &mut draw);
-
-        // `0x00507361..0x005073FA`: the weakest quadrant's shares, then the
-        // gaps, each stored as a float.
-        let shares: [MaskedX87Value; 3] = if least != 0 {
-            let total = X87::load_f32(X87::store_f32_masked_chop(X87::load_i32(least)));
-            weakest_sums.map(|sum| X87::div(X87::load_i32(sum), total))
-        } else {
-            [X87::load_f32(NativeF32Bits::POSITIVE_ZERO); 3]
-        };
-        let gap = |threat: NativeF32Bits, share: MaskedX87Value| {
-            X87::load_f32(X87::store_f32_masked_chop(X87::sub(
-                X87::load_f32(threat),
-                share,
-            )))
-        };
-        let air = gap(threat.air, shares[0]);
-        let armor = gap(threat.vehicles, shares[1]);
-        let infantry = gap(threat.infantry, shares[2]);
+        let (grids, sums) = self.coverage();
+        let (weakest, gaps) = self.weakest_and_gaps(&sums, &mut draw);
+        let [air, armor, infantry] = gaps.map(X87::load_f32);
         let greater = |lhs, rhs| X87::compare(lhs, rhs) == MaskedX87Ordering::Greater;
         let preferred = if greater(air, armor) && greater(air, infantry) {
             Category::Air
@@ -559,6 +548,69 @@ impl<'r> DefenseChoice<'r> {
         })
     }
 
+    /// The weakest quadrant (`0x00507236..0x0050727B`), the threat and the
+    /// gaps ([`category_gaps`]) from the coverage `sums`.
+    fn weakest_and_gaps(
+        &self,
+        sums: &[[i32; 4]; 3],
+        draw: &mut impl FnMut(i32, i32) -> i32,
+    ) -> (Option<usize>, [NativeF32Bits; 3]) {
+        let mut least = 999_999;
+        let mut weakest = None;
+        #[expect(
+            clippy::needless_range_loop,
+            reason = "sums three per-category quadrant tables in native order"
+        )]
+        for quadrant in 0..4 {
+            let total = sums[2][quadrant]
+                .wrapping_add(sums[1][quadrant])
+                .wrapping_add(sums[0][quadrant]);
+            if total < least {
+                least = total;
+                weakest = Some(quadrant);
+            }
+        }
+        let weakest_sums = Category::ALL
+            .map(|category| weakest.map_or(0, |quadrant| sums[category as usize][quadrant]));
+
+        // RA2 stores a third each without force values or draws
+        // (`0x004F1527..0x004F154D`), as `threat_ratios` does without an enemy.
+        let enemy = if self.rules.ra2() { None } else { self.enemy };
+        let threat = threat_ratios(enemy, self.fudge, draw);
+
+        (weakest, category_gaps(&threat, least, weakest_sums))
+    }
+
+    /// Coverage (`0x005070D5..0x0050722F`, RA2 `0x004F1370..0x004F14C2`):
+    /// each building off the plan centre whose three values sum above 0
+    /// adds them to its quadrant's sums and spreads them into the grids, both
+    /// in category order (air, armor, infantry).
+    fn coverage(&self) -> ([CoverageGrid; 3], [[i32; 4]; 3]) {
+        let ra2 = self.rules.ra2();
+        let mut grids = Category::ALL.map(|_| CoverageGrid::new(self.bounds));
+        let mut sums = [[0_i32; 4]; 3];
+        for building in &self.buildings {
+            let cell = building.cell;
+            let delta = (
+                cell.0.wrapping_sub(self.center.0),
+                cell.1.wrapping_sub(self.center.1),
+            );
+            if delta == (0, 0) {
+                continue;
+            }
+            let quadrant = quadrant(delta);
+            let values = Category::ALL.map(|category| category.building_value(building, ra2));
+            if values[2].wrapping_add(values[1]).wrapping_add(values[0]) <= 0 {
+                continue;
+            }
+            for (slot, value) in values.into_iter().enumerate() {
+                sums[slot][quadrant] = sums[slot][quadrant].wrapping_add(value);
+                grids[slot].spread(cell, value);
+            }
+        }
+        (grids, sums)
+    }
+
     /// The prerequisite vector (`0x005072B3..0x0050735F`): the types of the
     /// house's buildings that are neither `IsBaseDefense=` nor the
     /// `WallTower=`, repeats kept.
@@ -566,7 +618,7 @@ impl<'r> DefenseChoice<'r> {
         let wall_tower = self.rules.general.building_types.wall_tower.as_deref();
         self.buildings
             .iter()
-            .map(|&(_, ty)| ty)
+            .map(|building| building.ty)
             .filter(|ty| {
                 !ty.is_base_defense
                     && !wall_tower.is_some_and(|name| name.eq_ignore_ascii_case(&ty.id))
@@ -601,6 +653,26 @@ impl<'r> DefenseChoice<'r> {
         let cost = self.rules.cost_of(ty, self.cost_factors.as_ref());
         10_000_i32.checked_div(cost).unwrap_or(0)
     }
+}
+
+/// `0x00507361..0x005073FA`: each threat share less the weakest quadrant's
+/// share of that category (`least` is the quadrant's total; a zero total
+/// leaves each share 0), stored as floats, in category order.
+fn category_gaps(threat: &ThreatRatios, least: i32, weakest_sums: [i32; 3]) -> [NativeF32Bits; 3] {
+    let shares: [MaskedX87Value; 3] = if least != 0 {
+        let total = X87::load_f32(X87::store_f32_masked_chop(X87::load_i32(least)));
+        weakest_sums.map(|sum| X87::div(X87::load_i32(sum), total))
+    } else {
+        [X87::load_f32(NativeF32Bits::POSITIVE_ZERO); 3]
+    };
+    let gap = |threat: NativeF32Bits, share: MaskedX87Value| {
+        X87::store_f32_masked_chop(X87::sub(X87::load_f32(threat), share))
+    };
+    [
+        gap(threat.air, shares[0]),
+        gap(threat.vehicles, shares[1]),
+        gap(threat.infantry, shares[2]),
+    ]
 }
 
 /// `0x0050767B..0x00507787` (RA2 `0x004F196F..0x004F1A57`): a
