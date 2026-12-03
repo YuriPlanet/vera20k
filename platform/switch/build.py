@@ -36,17 +36,17 @@ CLIENT_AUTHOR = "无言独上西楼"
 PROFILE_FEATURES = "horizon-frame-profile,telemetry"
 
 
-def configure_client_control(nacp: Path, title_id: str):
+def configure_client_control(nacp: Path, title_id: str, title: str = CLIENT_TITLE):
     """Set NacpStruct fields from the SDK's switch/nacp.h layout."""
     data = bytearray(nacp.read_bytes())
     if len(data) != 0x4000:
         raise SystemExit(f"Unexpected NACP size: {len(data):#x}")
     # nacptool only initializes the older language entries. Use the same
     # HOME title in every NacpLanguageEntry.
-    title = CLIENT_TITLE.encode("utf-8").ljust(0x200, b"\0")
+    title_bytes = title.encode("utf-8").ljust(0x200, b"\0")
     author = CLIENT_AUTHOR.encode("utf-8").ljust(0x100, b"\0")
     for offset in range(0, 0x3000, 0x300):
-        data[offset:offset + 0x200] = title
+        data[offset:offset + 0x200] = title_bytes
         data[offset + 0x200:offset + 0x300] = author
     data[0x3025] = 1  # StartupUserAccount: Required.
     # SaveDataOwnerId, UserAccountSaveDataSize, UserAccountSaveDataJournalSize.
@@ -423,7 +423,7 @@ def main():
     run(sdk / "tools/bin/nacptool", "--create", title, CLIENT_AUTHOR, version, nacp,
         f"--titleid={title_id}")
     if args.client:
-        configure_client_control(nacp, title_id)
+        configure_client_control(nacp, title_id, title)
     nro_artifact = "vera20k-client-profile" if args.profile_sim else artifact
     elf2nro_args = [str(dist / f"{nro_artifact}.nro"), f"--nacp={nacp}",
         f"--icon={icon_path(ROOT, sdk, artifact)}"]
