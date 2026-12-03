@@ -2470,7 +2470,6 @@ impl Simulation {
     ///   and in its shared prefix; the Event9 DEPLOY route and the dormant
     ///   aircraft Unload arm bypass that prefix and keep a team member in
     ///   its team.
-    #[cfg(test)]
     pub(crate) fn order_actor_admits(&self, stable_id: u64) -> bool {
         order_actor_admits(&self.substrate.entities, stable_id)
     }
@@ -2910,3 +2909,4 @@ mod battle_opening_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 mod tests;
+    

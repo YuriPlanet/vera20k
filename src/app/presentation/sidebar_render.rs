@@ -590,11 +590,25 @@ fn refresh_projection(
         .sidebar_projection
         .model
         .set_cameo_frame(sim.session().binary_frame() as i32);
+    // A Begin in the frame that also inserted this entry published its link
+    // before the strip held the cameo; admit it in the pass that inserted it.
+    match_state
+        .match_presentation
+        .sidebar_projection
+        .model
+        .apply_pending_factory_links(sim, owner);
     match_state
         .match_presentation
         .sidebar_projection
         .model
         .reconcile_factory_links(sim, owner);
+    // Auto play's options are answered here, where the buttons and the Factory
+    // links they press against are both current.
+    match_state
+        .match_presentation
+        .sidebar_projection
+        .model
+        .apply_auto_play_orders(sim, rules, owner);
     match_state
         .match_presentation
         .sidebar_projection

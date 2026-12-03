@@ -25,6 +25,7 @@
 //! - `sim_frame_upkeep.rs` — vision and fog, building-down visits, wakes, hash cadence
 
 pub(crate) mod authored_load_host;
+pub(crate) mod autoplay_compat;
 mod bounce_terrain;
 pub mod bridge_orchestrator;
 #[cfg(any(test, feature = "test-support"))]
@@ -199,6 +200,7 @@ pub(crate) use techno_ai::techno_unlimbo_idle_mode;
 pub use techno_ai::{BuildingDelayedFire, DelayedFire};
 pub(crate) use techno_ai::{can_fire_at, weapon_at_index};
 mod command_schedule;
+pub(crate) use command_schedule::LocalCommandAdmission;
 mod planning;
 pub(crate) use planning::PlanningState;
 pub use planning::{
@@ -215,6 +217,19 @@ mod wall_restore_tests;
 mod world_commands;
 pub use world_commands::Selection;
 mod world_hash;
+
+/// The origin a deploy from `cell` uses: the foundation's corner, shifted a
+/// cell north-west when the foundation is wider than two.
+///
+/// `UnitClass::Deploy` puts the building down at that origin, so a caller
+/// that asks whether a cell would take the building has to ask about the
+/// origin and not about the cell.
+pub(crate) fn deploy_origin(
+    cell: (u16, u16),
+    yard: &crate::rules::object_type::ObjectType,
+) -> (i16, i16) {
+    world_spawn::deploy_origin_from_unit_cell(cell.0, cell.1, &yard.foundation)
+}
 
 #[cfg(all(test, tests_sim_world_c_o))]
 mod custom_foundation_tests;
@@ -1055,6 +1070,10 @@ pub struct Simulation {
     /// generated loads leave it `None`.
     #[serde(skip, default)]
     authored_tiberium_value_total: Forked<Option<i32>>,
+    /// Immutable, pre-game map knowledge for planning only. Not combat
+    /// visibility, not a live hidden entity query, and not native save state.
+    #[serde(skip, default)]
+    pub(crate) initial_map_intel: Forked<Option<std::sync::Arc<crate::sim::control::observation::InitialMapIntel>>>,
     #[serde(skip, default)]
     pub(crate) post_load_particle_system_constructed:
         Forked<crate::sim::ore_twinkle::PostLoadGasCloud>,

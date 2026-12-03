@@ -105,6 +105,8 @@ pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_fac
 pub use self::can_build::{CanBuild, primary_factory_category};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub(crate) use self::can_build::{buildable_by_player, owns_prerequisites};
+pub(crate) use self::can_build::{eligible_factories, same_primary_group};
+pub(crate) use self::factory::extra_factory_duration;
 pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_primary};
 pub(crate) use self::factory_ai::{
     AiPlacementTimer, detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,

@@ -44,6 +44,7 @@ Thumbs.db
 /infodocs/
 
 /docs/*
+!/docs/ai-layers.md
 !/docs/save-compatibility.md
 !/docs/capabilities.md
 !/docs/rfcs/
@@ -121,6 +122,7 @@ Thumbs.db
 !/docs/index.md
 !/docs/menu-reference.md
 !/docs/Networking.md
+!/docs/autoplay.md
 !/docs/ares-unit-delivery.md
 !/docs/ares-superweapon-building-gates.md
 !/docs/ares-superweapon-money.md
@@ -228,4 +230,22 @@ tools/vendor-eval/
 /android/local.properties
 /android/**/build/
 /android/app/src/main/jniLibs/
+# Reference matches: 140 MB of replays and logs, kept on disk and out of git
+/autoplay/reference/
+
+# Working notes kept on disk, not part of the engine
+/autoplay/docs/history/
+
+# Benchmark receipts and per-case logs (machine-local, hundreds of MB)
+/autoplay-runs/
+
+# Local same-seed retest scaffolding: custom seed manifests and a wall-clock
+# variant of the runner. Kept on disk for reproducibility, not part of the engine.
+/autoplay/benchmarks/r5-failed-seeds.json
+/autoplay/benchmarks/r5-failed-seeds-wall1800.json
+/tools/autoplay_benchmark_wall1800.py
+
+# Patch-installer rollback backups (local only, never committed)
+/.vera-*-original-source.zip
+
 !/docs/lightning-storm-concurrency.md

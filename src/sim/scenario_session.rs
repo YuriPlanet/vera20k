@@ -1521,6 +1521,12 @@ impl ScenarioSession {
     pub const fn game_mode(&self) -> ScenarioGameMode {
         self.game_mode
     }
+    /// The offline bot distinguishes the authored campaign from skirmish.
+    /// This is a product/scenario classification, not a gameplay-rule selector.
+    pub(crate) const fn is_stock_campaign(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Campaign)
+    }
+
     pub const fn execution_topology(&self) -> ExecutionTopology {
         self.game_mode.execution_topology()
     }

@@ -1239,6 +1239,7 @@ impl App {
                         frame_stopped: false,
                         live_network: None,
                         lan_service: None,
+                        auto_play: None,
                         startup: Default::default(),
                         sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(
                             high_terrain_lift,

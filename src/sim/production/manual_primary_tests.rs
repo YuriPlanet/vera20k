@@ -36,6 +36,30 @@ fn retail_factories() -> Option<(RuleSet, Simulation, u64, u64)> {
 }
 
 #[test]
+fn u18_producer_options_are_read_only_and_respect_primary_peer_scope(){
+    let Some((rules,mut sim,first,second))=retail_factories()else{return;};
+    let owner=sim.intern("Americans");
+    let ty=rules.object("MTNK").unwrap();
+    let options=eligible_factories(&sim,&rules,owner,ty);
+    assert!(options.contains(&first)&&options.contains(&second));
+    assert_eq!(find_factory(&sim,&rules,owner,ty,false,true,true),Some(first));
+    assert!(sim.production.is_primary_factory(first));
+    assert!(!sim.production.is_primary_factory(second));
+    {
+        let kept=std::collections::BTreeSet::from([first]);
+        let obs=crate::sim::control::observation::Observation::new(&sim,owner)
+            .with_control_scope(&kept,false);
+        assert!(!obs.can_switch_own_primary(&rules,second));
+        let obs=crate::sim::control::observation::Observation::new(&sim,owner);
+        assert!(obs.can_switch_own_primary(&rules,second));
+    }
+    assert!(sim.apply_command("Americans",
+        &Command::TogglePrimaryFactory{entity_id:second},Some(&rules)));
+    assert_eq!(find_factory(&sim,&rules,owner,ty,false,true,true),Some(second));
+    assert_eq!(eligible_factories(&sim,&rules,owner,ty),options);
+}
+
+#[test]
 fn primary_flag_survives_limbo_until_physical_disposal() {
     let Some((_rules, mut sim, first, second)) = retail_factories() else {
         return;

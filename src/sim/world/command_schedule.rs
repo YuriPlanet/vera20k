@@ -136,7 +136,38 @@ pub fn queue_options_request(
     )
 }
 
+/// Queue admission only: neither an accepted input nor a capacity wait
+/// proves any gameplay effect. Keep the public bool APIs for other callers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LocalCommandAdmission {
+    Accepted,
+    Capacity,
+    Rejected,
+}
+
 impl Simulation {
+    pub(crate) fn issue_local_command_receipt(&mut self, command: CommandEnvelope)
+        -> LocalCommandAdmission {
+        self.issue_local_commands_receipt([command])
+    }
+
+    /// Same native preparation and capacity check as the UI batch API,
+    /// but preserve the reason for a cooperative L2 client's wait.
+    pub(crate) fn issue_local_commands_receipt(&mut self,
+        commands:impl IntoIterator<Item=CommandEnvelope>)->LocalCommandAdmission {
+        issue_local_commands_receipt(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            &mut self.pending_commands,
+            &mut self.local_commands,
+            &self.dispatch_reserved_slots,
+            &mut self.frame_command_admissions,
+            *self.replaying_recorded_commands,
+            commands,
+        )
+    }
+
     /// Submit a freshly produced local command. Native events share the local
     /// command bound; local selection/Options use their ingress.
     /// The result describes queue admission, not whether input was handled.
@@ -230,8 +261,32 @@ pub fn issue_local_commands(
     replaying_recorded_commands: bool,
     commands: impl IntoIterator<Item = CommandEnvelope>,
 ) -> bool {
+    issue_local_commands_receipt(
+        entities, session, houses, pending_commands, local_commands,
+        dispatch_reserved_slots, frame_command_admissions,
+        replaying_recorded_commands, commands,
+    ) == LocalCommandAdmission::Accepted
+}
+
+fn issue_local_commands_receipt(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    pending_commands: &mut DoList<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_COMMAND_CAPACITY },
+    >,
+    local_commands: &mut LocalCommandStage<
+        crate::sim::world::queued_command::QueuedCommand,
+        { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
+    >,
+    dispatch_reserved_slots: &NativeCommandOccupancy,
+    frame_command_admissions: &mut Vec<CommandEnvelope>,
+    replaying_recorded_commands: bool,
+    commands: impl IntoIterator<Item = CommandEnvelope>,
+) -> LocalCommandAdmission {
     if replaying_recorded_commands {
-        return false;
+        return LocalCommandAdmission::Rejected;
     }
     let network = session.execution_topology().is_lockstep();
     let mut prepared = Vec::new();
@@ -282,8 +337,11 @@ pub fn issue_local_commands(
             dispatch_reserved_slots,
         )
     };
-    if !valid || native > limit {
-        return false;
+    if !valid {
+        return LocalCommandAdmission::Rejected;
+    }
+    if native > limit {
+        return LocalCommandAdmission::Capacity;
     }
     for (entry, ingress) in prepared {
         valid &= if ingress {
@@ -308,7 +366,8 @@ pub fn issue_local_commands(
             )
         };
     }
-    valid
+    if valid { LocalCommandAdmission::Accepted }
+    else { LocalCommandAdmission::Rejected }
 }
 
 fn prepare_local_command(
@@ -884,6 +943,40 @@ impl Simulation {
             &self.pending_commands,
             &self.local_commands,
         )
+    }
+
+    /// Whether queued input may change this house's active production.
+    pub(crate) fn has_pending_production_commands(&self, owner: InternedId) -> bool {
+        use crate::sim::command::{PlaceRecord, ProductionRecord, TargetHouseRecord};
+        queued_command_entries(&self.pending_commands, &self.local_commands).any(|entry| {
+            if let Some(record) = entry.record() {
+                if let Some(targeted) = TargetHouseRecord::decode(record) {
+                    return self.houses.order().get(usize::from(targeted.target_house)) == Some(&owner)
+                        && (ProductionRecord::decode(&targeted.command).is_some()
+                            || PlaceRecord::decode(&targeted.command).is_some());
+                }
+                return crate::sim::world::world_commands::command_sender_owner(
+                    &self.session, &self.houses, record.house_id(),
+                ) == Some(owner)
+                    && (ProductionRecord::decode(record).is_some()
+                        || PlaceRecord::decode(record).is_some());
+            }
+            entry.semantic().is_some_and(|command| {
+                command.owner == owner && matches!(command.payload,
+                    Command::QueueProduction { .. } | Command::SuspendProduction { .. }
+                    | Command::CancelProductionByType { .. } | Command::PlaceReadyBuilding { .. })
+            })
+        })
+    }
+
+    /// A pending own primary event may toggle the flag before a new one.
+    pub(crate) fn has_pending_primary_commands(&self, owner: InternedId) -> bool {
+        queued_commands(
+            &self.substrate.entities, &self.session, &self.houses,
+            &self.pending_commands, &self.local_commands,
+        )
+        .any(|command| command.owner == owner
+            && matches!(command.payload, Command::TogglePrimaryFactory { .. }))
     }
 }
 
