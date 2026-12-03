@@ -982,6 +982,12 @@ pub struct RuleSet {
     /// Original-RA2 `[AI] TiberiumFarScan=` (cell radius to find a new ore
     /// patch, game.exe RulesClass+0x13E4). Absent in YR; default 0.
     pub tiberium_far_scan: i32,
+    /// Original-RA2 `[General] HarvestersPerRefinery=` (game.exe
+    /// RulesClass+0x1414, constructor 2), one number for every difficulty;
+    /// gamemd reads a difficulty list instead
+    /// ([`GeneralRules::harvesters_per_refinery`]). Read in RA2 Mode only;
+    /// otherwise 2.
+    pub ra2_harvesters_per_refinery: i32,
     /// Signed `[General] AINavalYardAdjacency=` in cells. Native constructor
     /// default is 20 and the consumer shifts it left by eight without clamping.
     pub ai_naval_yard_adjacency: i32,

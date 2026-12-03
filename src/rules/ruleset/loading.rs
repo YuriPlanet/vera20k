@@ -1433,6 +1433,16 @@ impl RuleSet {
         // has no such keys, so it reads the 0 default with no behavior change.
         let tiberium_near_scan = ini.section_or_empty("AI").read_int("TiberiumNearScan", 0);
         let tiberium_far_scan = ini.section_or_empty("AI").read_int("TiberiumFarScan", 0);
+        // Original-RA2 `[General] HarvestersPerRefinery=`: game.exe's
+        // ReadGeneral reads one int (`0x0064B08D..0x0064B0A6`) into
+        // RulesClass+0x1414 (constructor 2), where gamemd reads a difficulty
+        // list. Read in RA2 Mode only.
+        let ra2_harvesters_per_refinery = if crate::util::ra2_launch::enabled() {
+            ini.section_or_empty("General")
+                .read_int("HarvestersPerRefinery", 2)
+        } else {
+            2
+        };
         // `DifficultyClass::ReadINI_IntVector @ 0x00475D70`, reached by
         // `RulesClass::ReadGeneral` for AISlaveMinerNumber
         // `0x00670585..0x006705B7`, AIExtraRefineries `0x006705F9..0x0067062A`
@@ -2015,6 +2025,7 @@ impl RuleSet {
             third_base_defense_counts,
             tiberium_near_scan,
             tiberium_far_scan,
+            ra2_harvesters_per_refinery,
             ai_naval_yard_adjacency,
             initial_veteran,
             infantry_ids,
