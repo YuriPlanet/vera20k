@@ -12,10 +12,8 @@
 
 # VERA20K
 
-VERA20K är en ny motor för Red Alert 2: Yuri's Revenge. Den spelar som originalet, med samma
-enheter, kartor och utseende, och körs på Windows, macOS och Linux. Den är byggd för större
-strider med upp till 20 000 enheter på en karta. Skirmish offline har upp till 120 spelarplatser.
-Matcher över LAN eller internet har upp till 30.
+VERA20K är en communitydriven nyimplementation av originalmotorn, `gamemd.exe`. Ta med din egen kopia av
+Red Alert 2: Yuri's Revenge för att utveckla eller spela.
 
 VERA20K görs av spelare, för spelare, och det är spelarna som har sista ordet om vart projektet
 ska gå.

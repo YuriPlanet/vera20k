@@ -12,10 +12,9 @@
 
 # VERA20K
 
-VERA20K ist eine neue Engine für Red Alert 2: Yuri's Revenge. Sie spielt sich wie das Original, mit
-denselben Einheiten, Karten und demselben Aussehen, und läuft unter Windows, macOS und Linux. Sie
-ist für größere Schlachten mit bis zu 20.000 Einheiten auf einer Karte gebaut. Offline-Gefechte bieten
-bis zu 120 Spielerplätze, LAN- und Online-Partien bis zu 30.
+VERA20K ist eine von der Community getragene Neuimplementierung der ursprünglichen Engine,
+`gamemd.exe`. Bring deine eigene Kopie von Red Alert 2: Yuri's Revenge mit, um zu
+entwickeln oder zu spielen.
 
 VERA20K wird von Spielern für Spieler gemacht, und die Spieler haben das letzte Wort, wohin sich
 das Projekt entwickelt.

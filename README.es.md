@@ -12,10 +12,8 @@
 
 # VERA20K
 
-VERA20K es un motor nuevo para Red Alert 2: Yuri's Revenge. Se juega como el original, con las
-mismas unidades, mapas y aspecto, y funciona en Windows, macOS y Linux. Está hecho para batallas
-más grandes, con hasta 20 000 unidades por mapa. Las escaramuzas sin conexión admiten hasta 120 plazas
-para jugadores y las partidas en red local o por internet, hasta 30.
+VERA20K es una reescritura del motor original, `gamemd.exe`, impulsada por la comunidad. Trae tu propia copia de
+Red Alert 2: Yuri's Revenge para empezar a desarrollar o a jugar.
 
 VERA20K está hecho por jugadores y para jugadores, y son los jugadores quienes tienen la última
 palabra sobre su rumbo.
