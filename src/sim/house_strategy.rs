@@ -58,10 +58,6 @@
 //! RESIDUALS:
 //! - The own-coordinate test against the empty coordinate
 //!   (`0x004FD5B9..0x004FD5E5`) is dormant: no cell's coordinate is zero.
-//! - RA2: a projection that settles on cell `(0, 0)` stores its centre
-//!   coordinate natively (`0x004E87E3..0x004E8804`), while VERA's shared
-//!   projection reads that cell as none, so the house would not search.
-//!   Cell `(0, 0)` lies outside every playable map area.
 
 use crate::sim::world::FrameEffects;
 
@@ -412,7 +408,7 @@ fn pick_enemy(
 /// defeated (allies included), the first whose centre lies strictly nearest
 /// `owner`'s ([`ra2_center_distance`]); none past `i32::MAX`.
 fn ra2_nearest_peer(houses: &Houses, owner: InternedId) -> Option<InternedId> {
-    let origin = ra2_center_coord(houses.get(&owner)?);
+    let origin = houses.get(&owner)?.ra2_center_coord();
     let mut nearest = None;
     let mut least = i32::MAX;
     for &peer in houses.order() {
@@ -422,24 +418,13 @@ fn ra2_nearest_peer(houses: &Houses, owner: InternedId) -> Option<InternedId> {
         if peer == owner || house.multiplay_passive() || house.is_defeated() {
             continue;
         }
-        let distance = ra2_center_distance(origin, ra2_center_coord(house));
+        let distance = ra2_center_distance(origin, house.ra2_center_coord());
         if distance < least {
             least = distance;
             nearest = Some(peer);
         }
     }
     nearest
-}
-
-/// game.exe's house centre (`HouseClass+0x53BC..+0x53C4`, leptons): its
-/// writers store a cell's centre at height 0 (`cell * 256 + 128`, e.g. the
-/// projection `0x004E87E3..0x004E8804`) where gamemd stores the cell
-/// (`+0x5490`, [`HouseState::base_center`]); none reads the empty
-/// coordinate (`0x00A40F48`, zero).
-fn ra2_center_coord(house: &HouseState) -> [i32; 3] {
-    house.base_center().map_or([0; 3], |(x, y)| {
-        [i32::from(x) * 256 + 128, i32::from(y) * 256 + 128, 0]
-    })
 }
 
 /// `0x004E8A6E..0x004E8ACA`: the three deltas squared and summed on the
@@ -728,7 +713,7 @@ pub(crate) fn update_anger_nodes(
 /// VERA `[General] AINearestEnemy=`, when set: the distances its search
 /// and its equal-anger rule compare, what gamemd's search
 /// (`0x004FD538..0x004FD71E`) means to measure. In RA2 mode they are
-/// game.exe's own ([`ra2_center_coord`], [`ra2_center_distance`]).
+/// game.exe's own ([`HouseState::ra2_center_coord`], [`ra2_center_distance`]).
 #[derive(Clone, Copy)]
 pub(crate) struct NearestEnemy<'t> {
     /// The map's cells, for their ground height; a map-less fixture reads
@@ -762,10 +747,10 @@ impl<'t> NearestEnemy<'t> {
     /// alternate unless empty, `0x0050E470`) through CellClass `vt+0x48`,
     /// ground height included (`0x004FD680..0x004FD6A2`); the empty
     /// coordinate (`0x00A8EFF8`, zero) without one (`0x004FD66D`). In RA2
-    /// mode, game.exe's centre coordinate ([`ra2_center_coord`]).
+    /// mode, game.exe's centre coordinate ([`HouseState::ra2_center_coord`]).
     fn centre(self, house: &HouseState) -> [i32; 3] {
         if self.ra2 {
-            return ra2_center_coord(house);
+            return house.ra2_center_coord();
         }
         let (x, y) = house.base_origin();
         if (x, y) == (0, 0) {

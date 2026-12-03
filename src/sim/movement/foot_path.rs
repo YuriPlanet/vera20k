@@ -1770,6 +1770,7 @@ pub(crate) fn find_path_failure_tail(
             session.binary_frame(),
             owner,
             id,
+            rules.ra2(),
         )
     {
         crate::sim::mission::authority::leave_destination_represented(
@@ -2941,6 +2942,7 @@ mod tests {
                 twin.session.binary_frame(),
                 owner,
                 twin_id,
+                false,
             )
             .expect("a post near the base");
             let (mut sim, rules, _, id) = world();

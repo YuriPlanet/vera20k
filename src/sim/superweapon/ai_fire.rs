@@ -821,6 +821,7 @@ fn extension_target(
                 terrain,
                 owner,
                 zone,
+                rules.ra2(),
             )?;
             let cell = nearby_passable_cell(
                 playfield_bounds,
