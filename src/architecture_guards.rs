@@ -2739,7 +2739,7 @@ fn composition_root_slots_are_owner_types() {
             "GameEntity",
             "seldom",
             "the object record's seldom part is the same record stored apart \
-             (docs/sim-thread.md); its fields keep their visibility and owning modules, \
+             (docs/en/sim-thread.md); its fields keep their visibility and owning modules, \
              so the slot opens nothing that was closed",
         ),
         ("Simulation", "debug_tools", GATED),
@@ -3110,7 +3110,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     const TERRAIN: &str = "the resolved terrain grid's private cell storage (pub(super)); \
                              ResolvedTerrainGrid owns every write to its cells";
     const SHARED: &str = "generic change-tracking containers the presentation copy syncs from \
-                          (docs/sim-thread.md); every Synced, DerivedCache and ChunkedVec is a \
+                          (docs/en/sim-thread.md); every Synced, DerivedCache and ChunkedVec is a \
                           field of its owner";
     const SPARSE: &str = "a generic out-of-line holder for state most objects leave at its \
                           default; every Sparse is a field of its owner and holds an owner struct";
@@ -3205,7 +3205,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/runtime.rs",
             "resources_mut",
             "SimRuntime's bound resources for a write; SimResources is the slot's own type, \
-             shared only with a presentation copy the host drops first (docs/sim-thread.md)",
+             shared only with a presentation copy the host drops first (docs/en/sim-thread.md)",
         ),
         (
             "sim/world/frame_channel.rs",

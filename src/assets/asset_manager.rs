@@ -437,7 +437,7 @@ pub struct AssetManager {
     active_sidebar_archives: Vec<String>,
     /// Path to the RA2 installation directory.
     ra2_dir: PathBuf,
-    /// VERA: the mod folder in use (docs/modding.md), read as if its files
+    /// VERA: the mod folder in use (docs/en/modding.md), read as if its files
     /// had been copied on top of the installation directory: a file here
     /// takes the place of the installation's file of the same name. `None`
     /// is the original game.

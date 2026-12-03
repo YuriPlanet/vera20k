@@ -198,7 +198,7 @@ impl LiveService {
     }
 
     pub(super) fn send_command(&self, id: u64, operation: &'static str, payload: Value) {
-        // A launcher's watcher's bearer acts as no player (docs/spawn.md
+        // A launcher's watcher's bearer acts as no player (docs/en/spawn.md
         // "Watching"); the worker refuses its commands too.
         if self.spawned_watch.is_some() {
             return;
@@ -327,9 +327,9 @@ impl LiveService {
     /// The lobby's `finish` is `{match_id}`, with `back_to_room` when the
     /// player returns to the room it kept and `network_quality` when the match
     /// played; a spawned match adds its local result for the launcher
-    /// (docs/spawn.md), and a lobby match that ended its local result,
+    /// (docs/en/spawn.md), and a lobby match that ended its local result,
     /// `winners` and `ended_ago`, the whole seconds since its result was
-    /// decided at `now`, for the ranked ladder (docs/lobby-protocol.md).
+    /// decided at `now`, for the ranked ladder (docs/en/lobby-protocol.md).
     pub(super) fn finish_payload(&self, match_id: &str, now: Instant) -> Value {
         let mut payload = json!({"match_id":match_id});
         if self.back_to_room {

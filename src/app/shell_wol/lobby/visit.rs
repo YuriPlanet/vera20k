@@ -1,4 +1,4 @@
-//! The room's Lobby visit (docs/lobby-protocol.md "Visiting the lobby"): a
+//! The room's Lobby visit (docs/en/lobby-protocol.md "Visiting the lobby"): a
 //! player in a game room also joins the public lobby to look round it, and
 //! Back to Room returns them. The visited lobby's joins, leaves and lines
 //! settle here.
@@ -24,7 +24,7 @@ use crate::app::shell_wol::WolVisit;
 use crate::app::strings::Strings;
 use crate::ui::shell::controller::DialogController;
 
-/// VERA: the room's Lobby (docs/lobby-protocol.md "Visiting the lobby"):
+/// VERA: the room's Lobby (docs/en/lobby-protocol.md "Visiting the lobby"):
 /// this player also joins the public lobby to look round it. Their room
 /// goes on hidden, its events still reaching it, until Back to Room.
 pub(crate) fn visit_lobby(frontend: &mut FrontendState) {

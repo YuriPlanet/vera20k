@@ -1,4 +1,4 @@
-//! VERA-only, experimental (`docs/picture-model-art.md`, "Interface art"):
+//! VERA-only, experimental (`docs/en/picture-model-art.md`, "Interface art"):
 //! the picture beside an interface SHP or PCX, found by file name.
 //!
 //! No art section declares the interface art (the cursors, pips, health

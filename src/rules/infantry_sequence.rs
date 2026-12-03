@@ -204,7 +204,7 @@ const INFANTRY_ACTIONS: [InfantryActionRecord; 42] = [
 
 /// VERA's Doing for Tiberian Sun Firestorm's Struggle (Firestorm DoType 20),
 /// numbered after gamemd's 42 actions: a webbed infantryman plays it
-/// (`docs/ts-webs.md`).
+/// (`docs/en/ts-webs.md`).
 pub const DO_STRUGGLE: i32 = 42;
 
 /// Firestorm 2.0 `MasterDoControls[20]` at `0x006D20F4`, bytes `00 00 01 03`:

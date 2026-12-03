@@ -25,7 +25,7 @@ fn configured_lobby() -> Option<String> {
 }
 
 /// The name this computer signs in to without its password on this visit's
-/// lobby (docs/lobby-protocol.md "Accounts").
+/// lobby (docs/en/lobby-protocol.md "Accounts").
 pub(in crate::app::shell_wol) fn remembered_name(
     wol: Option<&WolVisit>,
     game_config: Option<&GameConfig>,

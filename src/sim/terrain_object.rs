@@ -502,7 +502,7 @@ pub struct TerrainObjectStore {
     #[serde(skip)]
     cell_grid: CellGrid,
     animations: BTreeMap<u64, TerrainAnimationState>,
-    /// Synced into the presentation copy (docs/sim-thread.md).
+    /// Synced into the presentation copy (docs/en/sim-thread.md).
     objects: crate::util::synced::Synced<BTreeMap<u64, TerrainObjectState>>,
     cells: BTreeMap<(u16, u16), u64>,
     tiberium_spawning_cells: BTreeSet<(u16, u16)>,
@@ -1357,7 +1357,7 @@ pub(crate) fn damage_terrain_object_at_cell(
 
 impl TerrainObjectStore {
     /// Bring `mirror`, the presentation copy of the world's terrain objects,
-    /// up to this store (docs/sim-thread.md).
+    /// up to this store (docs/en/sim-thread.md).
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             cell_grid,

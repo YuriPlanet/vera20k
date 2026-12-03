@@ -1,4 +1,4 @@
-//! VERA-only, experimental model art (`Model=`, `docs/picture-model-art.md`):
+//! VERA-only, experimental model art (`Model=`, `docs/en/picture-model-art.md`):
 //! the piece a voxel unit or aircraft whose type declares a model draws in
 //! place of its VXL body, turret and barrel.
 //!

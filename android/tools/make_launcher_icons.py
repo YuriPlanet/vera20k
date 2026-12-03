@@ -15,7 +15,7 @@ Run from the repository root with Pillow available:
 
   python android/tools/make_launcher_icons.py
 
-`docs/android.md` records why the icons are generated rather than shipped as a
+`docs/en/android.md` records why the icons are generated rather than shipped as a
 single drawable.
 """
 

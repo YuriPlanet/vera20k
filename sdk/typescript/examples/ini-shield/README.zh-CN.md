@@ -1,6 +1,6 @@
 # INI Shield（护盾）
 
-演示"模块注册 INI 名字"（[RFC 0001 第 6h 节](../../../../docs/rfcs/0001-wasm-extension-modules.zh-CN.md#6h-ini-注册)）：modder 只写 INI，护盾机制由模块实现。
+演示"模块注册 INI 名字"（[RFC 0001 第 6h 节](../../../../docs/en/rfcs/0001-wasm-extension-modules.zh-CN.md#6h-ini-注册)）：modder 只写 INI，护盾机制由模块实现。
 
 ## modder 写什么
 
@@ -50,6 +50,6 @@ cd sdk/typescript && npm install
 node bin/vera20k.js build examples/ini-shield
 ```
 
-得到 `build/rules.wasm`（TypeScript 写的，和 Rust 版 `sdk/examples/ini-shield` 行为相同），和 `mod.ini`、`rulesmd.ini` 一起放进 mod 文件夹（见 [docs/wasm-modules/guide.md](../../../../docs/wasm-modules/guide.md)）。
+得到 `build/rules.wasm`（TypeScript 写的，和 Rust 版 `sdk/examples/ini-shield` 行为相同），和 `mod.ini`、`rulesmd.ini` 一起放进 mod 文件夹（见 [docs/en/wasm-modules/guide.md](../../../../docs/en/wasm-modules/guide.md)）。
 
 无人操作时，模块会在玩家基地附近放几辆带护盾的坦克和步兵（美方对电脑方），让它们互相攻击，每个功能第一次生效时在日志里写一行 `DEMO-OK …`，供引擎测试 `ini_demo_mods_reach_their_marks` 检查。

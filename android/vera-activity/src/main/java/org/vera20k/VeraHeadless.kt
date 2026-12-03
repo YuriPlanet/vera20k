@@ -2,7 +2,7 @@ package org.vera20k
 
 /**
  * The engine's headless commands for a launcher that cannot run a command
- * line (docs/android.md, "Headless commands from a launcher").
+ * line (docs/en/android.md, "Headless commands from a launcher").
  *
  * Needs no Activity, Application or window; any process of the APK may call it.
  */

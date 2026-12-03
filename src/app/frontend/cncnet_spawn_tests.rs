@@ -117,7 +117,7 @@ fn spawn_colour_index_width_follows_the_phobos_capability() {
     assert_eq!(color(31).is_ok(), crate::rules::PHOBOS_ENABLED);
 }
 
-/// One participant's multiplayer file (docs/spawn.md): every human `P{s}`
+/// One participant's multiplayer file (docs/en/spawn.md): every human `P{s}`
 /// has SourceIndex `s`; this file is written by source `local`, so its
 /// `[OtherK]` lists the remaining sources in ascending order.
 fn network_spawn(count: usize, local: usize, extra: &str) -> String {

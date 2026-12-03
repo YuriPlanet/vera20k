@@ -282,7 +282,7 @@ fn apply_box(
         // scenario's rules read it, so a running match keeps what it started
         // with and every peer, save and replay plays the same rules.
         C::BuildingProductionQueue => process_assets.set_building_production_queue(on),
-        // VERA improvement (docs/vera-ai.md): a rule switch as the Building
+        // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
         // Production Queue is; the next offline scenario reads it.
         C::OriginalAi => process_assets.set_original_ai(on),
         _ => {}

@@ -1,4 +1,4 @@
-//! Android process memory at atlas build time (docs/android.md, "Memory at
+//! Android process memory at atlas build time (docs/en/android.md, "Memory at
 //! match start"): the resident size read from `/proc/self/status`, and the
 //! allocator's free pages handed back to the kernel.
 //!

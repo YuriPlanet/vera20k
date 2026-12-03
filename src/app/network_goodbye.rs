@@ -27,7 +27,7 @@ impl App {
         if state.exit.saying_goodbye() {
             return true;
         }
-        // External launches report and leave through docs/spawn.md's path.
+        // External launches report and leave through docs/en/spawn.md's path.
         if state.external_launch.is_external() {
             return false;
         }

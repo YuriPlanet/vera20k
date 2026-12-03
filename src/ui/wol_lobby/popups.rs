@@ -81,7 +81,7 @@ pub(crate) fn create_tooltip_key(control: u16) -> Option<&'static str> {
 /// VERA's online popup's Watching: whether players in the online lobby may
 /// watch the room's games, and how far behind its players. The lobby still
 /// lets everyone watch Quick Match and ranked games 2 minutes behind, and
-/// nobody a room with a password (docs/lobby-protocol.md "Watching").
+/// nobody a room with a password (docs/en/lobby-protocol.md "Watching").
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoomWatching {
     /// Everyone, 2 minutes behind the players.

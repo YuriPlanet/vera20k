@@ -361,7 +361,7 @@ impl PresentedFrameCache {
 
 impl PresentedFrameCacheState {
     /// The retained composition is a match frame at the window's pixels (the
-    /// frame's rect there, `docs/zoom-one-pass.md`) or an active-game shell's
+    /// frame's rect there, `docs/en/zoom-one-pass.md`) or an active-game shell's
     /// at frame pixels. Into a `frame` the cache's own size it is copied.
     /// Into the whole client it goes through the zoom pass: a match
     /// composition between the bars (`UpscalePass::present`), a shell's

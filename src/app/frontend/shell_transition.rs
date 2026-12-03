@@ -668,7 +668,7 @@ pub(crate) fn update_check_holds_main_menu(frontend: &FrontendState) -> bool {
         && frontend.shell_route == crate::app::shell_route::ShellRoute::MainMenu
 }
 
-/// Why an external network launch (docs/spawn.md) is at the main menu. It
+/// Why an external network launch (docs/en/spawn.md) is at the main menu. It
 /// shows the empty menu backdrop there and takes no shell input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExternalMenuWait {

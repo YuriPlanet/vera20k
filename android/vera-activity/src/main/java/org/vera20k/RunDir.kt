@@ -5,7 +5,7 @@ import java.io.IOException
 
 /**
  * The launch protocol a launcher in the same APK uses to start one match
- * (`docs/android.md`, "Launching a match from a launcher").
+ * (`docs/en/android.md`, "Launching a match from a launcher").
  *
  * The launcher prepares a run directory the way the desktop launcher does
  * (`spawn.ini`, the scenario file, `config.toml`) and starts [VeraActivity]

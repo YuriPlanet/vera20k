@@ -1100,7 +1100,7 @@ impl ObjectType {
         // only loads a custom foundation's `Foundation.X` as that width and
         // resumes at 0x0045ECED. Stock buildings draw no Tiberium pips
         // (DrawPipScalePips 0x00709B61), so the Tiberium arm shows only with
-        // Ares' storage pips (docs/ares-tiberium.md).
+        // Ares' storage pips (docs/en/ares-tiberium.md).
         if self.category == ObjectCategory::Building {
             let cap = i32::from(self.foundation.dimensions().0) * 60 / 8;
             match self.pip_scale {

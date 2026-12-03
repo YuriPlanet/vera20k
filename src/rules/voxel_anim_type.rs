@@ -96,7 +96,7 @@ pub struct VoxelAnimType {
     /// Tiberian Sun's `BounceSound=` and `ExpireSound=` (Firestorm 2.0
     /// VoxelAnimType +170/+174), which gamemd no longer reads: played where
     /// the piece bounces and where it comes down on dry ground. See
-    /// docs/ts-anim-sounds.md.
+    /// docs/en/ts-anim-sounds.md.
     #[serde(default)]
     pub bounce_sound: Option<String>,
     #[serde(default)]

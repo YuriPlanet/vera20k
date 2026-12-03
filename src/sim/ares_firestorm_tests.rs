@@ -1,5 +1,5 @@
 //! Ares firestorm walls through their production owners
-//! (`docs/ares-firestorm.md`): the House firestorm's wall updates, the
+//! (`docs/en/ares-firestorm.md`): the House firestorm's wall updates, the
 //! passability and sale gates, the burns of Feet and bullets, and the line
 //! building of a placed section.
 

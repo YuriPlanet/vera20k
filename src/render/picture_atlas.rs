@@ -1,5 +1,5 @@
 //! VERA-only, experimental picture art (`Picture=`,
-//! `docs/picture-model-art.md`): a declared picture's frames as the SHP
+//! `docs/en/picture-model-art.md`): a declared picture's frames as the SHP
 //! blitters' RGBA source pages.
 //!
 //! Each frame is shrunk to game pixels (`PictureSize=`) on the CPU, for what
@@ -736,7 +736,7 @@ fn shrink_frame(
 }
 
 /// A mask pixel's class: red at 128 or more marks house colour, else green at
-/// 128 or more marks an unlit pixel (`docs/picture-model-art.md`).
+/// 128 or more marks an unlit pixel (`docs/en/picture-model-art.md`).
 fn mask_class(pixel: &[u8]) -> MaskClass {
     if pixel[0] >= 128 {
         MaskClass::House
@@ -869,7 +869,7 @@ pub(crate) struct PictureSource {
 impl PictureSource {
     /// The picture `name` names beside this section's `Picture=`: `NAME.png`,
     /// on the same `PictureSize=` canvas (a building's `Buildup=` and
-    /// `BibShape=`, `docs/picture-model-art.md`).
+    /// `BibShape=`, `docs/en/picture-model-art.md`).
     pub(crate) fn named(&self, name: &str) -> Self {
         Self {
             section: self.section.clone(),
@@ -1511,7 +1511,7 @@ pub(crate) fn pack_picture_pages(
     };
     // A page's CPU copy, its mip chain and the upload's staging copy are
     // each page-sized: on a phone the bound is the page, so keep it small
-    // (docs/android.md, "Memory at match start").
+    // (docs/en/android.md, "Memory at match start").
     #[cfg(target_os = "android")]
     let max_side = max_side.min(ANDROID_PICTURE_PAGE_SIDE);
     let mut by_scale: std::collections::BTreeMap<u32, Vec<(PictureFrameId, PictureFrame)>> =

@@ -1,4 +1,4 @@
-//! Ares tiberium, ore and harvester keys (`docs/ares-tiberium.md`).
+//! Ares tiberium, ore and harvester keys (`docs/en/ares-tiberium.md`).
 //!
 //! - TiberiumExt, one per `[Tiberiums]` type: allocator `ExtMap.FindOrAllocate
 //!   @ 10050700`, reader `ExtMap.LoadFromINI @ 100508D0`, reached from the

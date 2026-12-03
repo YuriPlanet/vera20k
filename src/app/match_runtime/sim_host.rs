@@ -1,4 +1,4 @@
-//! The client's owner of the simulation (docs/sim-thread.md, phase 1).
+//! The client's owner of the simulation (docs/en/sim-thread.md, phase 1).
 //!
 //! The host lives as long as the process, like the simulation thread it is
 //! meant to become. It holds the installed scenario's [`SimRuntime`], if
@@ -668,7 +668,7 @@ impl SimHost {
 
 /// A question about the live world a draw asks every frame (a cursor's
 /// preview, a hover): answered while the world is home and the answer kept
-/// in `kept`, which the draws beside a lent tick read (docs/sim-thread.md).
+/// in `kept`, which the draws beside a lent tick read (docs/en/sim-thread.md).
 /// Each one is also asked before a tick leaves
 /// (`cursor::answer_kept_questions`), so a kept answer is one tick old at
 /// most even when every frame is lent. `kept` is a cell because the draws
@@ -726,7 +726,7 @@ impl SnapshotCosts {
 }
 
 /// The threaded browser build, whose main thread may never wait for the
-/// simulation thread (docs/sim-thread.md, "The browser").
+/// simulation thread (docs/en/sim-thread.md, "The browser").
 const BROWSER_THREADS: bool = cfg!(all(
     feature = "wasm-threads",
     target_arch = "wasm32",
@@ -954,7 +954,7 @@ pub(crate) fn sim_thread_always() -> bool {
     sim_thread_available() && browser_sim_thread() == Some("always")
 }
 
-// docs/sim-thread.md moves the host onto its own thread; it must stay Send.
+// docs/en/sim-thread.md moves the host onto its own thread; it must stay Send.
 const _: () = {
     const fn assert_send<T: Send>() {}
     assert_send::<SimHost>();

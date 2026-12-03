@@ -1,5 +1,5 @@
 {
-  "about": "Each Game Speed a room can select (`launch.options.game_speed`) with the rate a match at that speed runs at, which the lobby signs as the ordering certificate's `tick_hz`, and the map transfer's chunk size (docs/lobby-protocol.md). The game's test in src/app/shell_wol/live_service/maps.rs writes this file.",
+  "about": "Each Game Speed a room can select (`launch.options.game_speed`) with the rate a match at that speed runs at, which the lobby signs as the ordering certificate's `tick_hz`, and the map transfer's chunk size (docs/en/lobby-protocol.md). The game's test in src/app/shell_wol/live_service/maps.rs writes this file.",
   "game_speeds": [
     {
       "game_speed": 0,

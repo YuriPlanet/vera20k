@@ -243,7 +243,7 @@ mod table {
 /// retained [`MainRngDraws`]. A scenario's simulation owns its Main as a plain
 /// [`SimRng`] drawn through `&mut`, seeded from this cell at install
 /// ([`crate::sim::world::Simulation::install_fresh_process_main`]), so the
-/// simulation thread and the app share no RNG (docs/sim-thread.md). Main
+/// simulation thread and the app share no RNG (docs/en/sim-thread.md). Main
 /// remains outside Scenario saves and the deterministic world hash. A clone
 /// shares this one cell.
 #[derive(Debug, Clone)]

@@ -1,4 +1,4 @@
-//! Ares refinery storage (`docs/ares-tiberium.md`): `Refinery.UseStorage`
+//! Ares refinery storage (`docs/en/ares-tiberium.md`): `Refinery.UseStorage`
 //! refineries put raw tiberium into their House's silos instead of cash,
 //! restored from TS by Ares 3.0.
 //!

@@ -1,6 +1,6 @@
 # AI Takeover（接管电脑玩家）
 
-演示"驱动所属方"（[RFC 0001 第 6i 节](../../../../docs/rfcs/0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)）：模块接管电脑所属方，用一个很小的脚本 AI 来玩。全部通过命令（`order`），不凭空造单位。
+演示"驱动所属方"（[RFC 0001 第 6i 节](../../../../docs/en/rfcs/0001-wasm-extension-modules.zh-CN.md#6i-驱动所属方)）：模块接管电脑所属方，用一个很小的脚本 AI 来玩。全部通过命令（`order`），不凭空造单位。
 
 ## 它做什么
 
@@ -20,7 +20,7 @@ cd sdk/typescript && npm install
 node bin/vera20k.js build examples/ai-takeover
 ```
 
-得到 `build/rules.wasm`（TypeScript 写的，和 Rust 版 `sdk/examples/ai-takeover` 行为相同），和 `mod.ini`、`rulesmd.ini` 一起放进 mod 文件夹（见 [docs/wasm-modules/guide.md](../../../../docs/wasm-modules/guide.md)）。mod 的 `rulesmd.ini` 会整个替换原版，所以要把 `[VeraWasm]` 一节加进一份完整副本里。
+得到 `build/rules.wasm`（TypeScript 写的，和 Rust 版 `sdk/examples/ai-takeover` 行为相同），和 `mod.ini`、`rulesmd.ini` 一起放进 mod 文件夹（见 [docs/en/wasm-modules/guide.md](../../../../docs/en/wasm-modules/guide.md)）。mod 的 `rulesmd.ini` 会整个替换原版，所以要把 `[VeraWasm]` 一节加进一份完整副本里。
 
 ## 怎么玩
 

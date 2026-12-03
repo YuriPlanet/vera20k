@@ -1,4 +1,4 @@
-//! VERA AI at a match's launch (docs/vera-ai.md): which computer houses play
+//! VERA AI at a match's launch (docs/en/vera-ai.md): which computer houses play
 //! it, and the values they then hold in place of retail's.
 
 use super::{HouseDifficulty, NormalizedSkirmishSlot, populate_launch_houses};

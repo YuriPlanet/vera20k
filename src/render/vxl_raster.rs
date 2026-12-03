@@ -397,7 +397,7 @@ fn voxel_params_draw_rotation(params: &VxlRenderParams, step: u8) -> Mat4 {
     }
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the camera-space
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the camera-space
 /// draw matrix a body drawn through `params` takes, every locomotor arm
 /// included, for a declared model's parts.
 pub(crate) fn body_draw_matrix(params: &VxlRenderParams) -> Mat4 {
@@ -589,7 +589,7 @@ fn building_gun_translations(
     [turret, barrel]
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): the camera-space
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): the camera-space
 /// draw matrices of a building's B8 turret and C0 barrel (Building draw
 /// `43DA80`) for a declared model, each part's translation included: the
 /// turret turns by the facing, the barrel turns and pitches as its VXL draws
@@ -749,7 +749,7 @@ pub struct VxlSprite {
     pub hd: Option<std::sync::Arc<VxlHd>>,
 }
 
-/// VERA's HD voxels, VERA-only, experimental (`docs/zoom-one-pass.md`): no
+/// VERA's HD voxels, VERA-only, experimental (`docs/en/zoom-one-pass.md`): no
 /// gamemd counterpart. A draw's stores placed at twice the resolution, each
 /// covering two by two pixels at the half pixel its cursor reached
 /// ([`native::PaintWrite::half`]), so a model with more voxels than its

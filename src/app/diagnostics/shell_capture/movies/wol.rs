@@ -145,12 +145,12 @@ pub enum WolTarget {
     /// C9 Back: Leave, then the channel-left event rejoins the chat lobby.
     GuestBack,
     /// C9's host leaves VERA's lobby room and the guest's game takes it
-    /// over (docs/lobby-protocol.md "Host handover").
+    /// over (docs/en/lobby-protocol.md "Host handover").
     HostHandover,
     /// VERA's online room: the host's Lobby shows the public lobby while the
     /// room goes on hidden, seating who comes and letting go of who leaves,
     /// and Back to Room shows it as it is now; a second visit outlives the
-    /// room's close (docs/lobby-protocol.md "Visiting the lobby").
+    /// room's close (docs/en/lobby-protocol.md "Visiting the lobby").
     LobbyVisit,
     /// A started WOL match left through FF/B6: the chat lobby rejoined.
     AbortReturn,

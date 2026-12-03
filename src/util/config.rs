@@ -102,7 +102,7 @@ impl PathsConfig {
         self.settings_dir.join("Maps")
     }
 
-    /// VERA's folder of mods, one subfolder each (docs/modding.md).
+    /// VERA's folder of mods, one subfolder each (docs/en/modding.md).
     pub fn mods_dir(&self) -> PathBuf {
         // The browser build keeps mods apart from the saved profile: its page
         // imports the one a launch plays (web.rs `import_mod_file`) and

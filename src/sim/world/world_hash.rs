@@ -1052,7 +1052,7 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
             house.player_control().hash(hasher);
         }
         (house.difficulty() as i32).hash(hasher);
-        // VERA AI (docs/vera-ai.md): tagged only off Original AI, so a world
+        // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
         // without it hashes as before.
         if house.ai_profile() != crate::rules::vera_ai::AiProfile::Original {
             b"house-vera-ai-v1".hash(hasher);

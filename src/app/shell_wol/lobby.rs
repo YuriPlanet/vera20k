@@ -176,7 +176,7 @@ impl WolLobbyGlobals {
     /// VERA: a `ladder` event from VERA20K Online's `season` (`None` when
     /// none runs). A season other than the one the tables were filled in
     /// empties both, so the season before's ranks and badges go; true then,
-    /// for the listed players to be asked again (docs/lobby-protocol.md).
+    /// for the listed players to be asked again (docs/en/lobby-protocol.md).
     pub(crate) fn ladder_season(&mut self, season: Option<u32>) -> bool {
         let changed = self.ladder_season.is_some_and(|held| held != season);
         self.ladder_season = Some(season);
@@ -484,7 +484,7 @@ pub(crate) struct WolLobby {
 }
 
 /// VERA: the room of a running match this player waits to join once the
-/// match ends (docs/Networking.md, the game list). The player stays in the
+/// match ends (docs/en/Networking.md, the game list). The player stays in the
 /// chat lobby meanwhile; [`join_next_room`] joins.
 #[derive(Debug)]
 struct NextRoom {
@@ -520,7 +520,7 @@ impl NextRoom {
     }
 }
 
-/// VERA: the public lobby a game room's member visits (docs/lobby-protocol.md
+/// VERA: the public lobby a game room's member visits (docs/en/lobby-protocol.md
 /// "Visiting the lobby"). The runner's channel and members stay the room's,
 /// which goes on hidden; the lobby page shows these.
 #[derive(Debug)]
@@ -1764,7 +1764,7 @@ fn pass_room(members: &mut Vec<WolMember>, name: &str) -> Option<String> {
 }
 
 /// VERA: the host left, and the lobby made `name` the room's host, renaming
-/// a room it named for the old host (`host_changed`, docs/lobby-protocol.md
+/// a room it named for the old host (`host_changed`, docs/en/lobby-protocol.md
 /// "Host handover"); the old host's `member_left` follows. The room opens
 /// again as after a match: the new host's game from its own room settings,
 /// seating everyone still here, and the others' games enter it as after a
@@ -3111,7 +3111,7 @@ fn check_next_room(
 }
 
 /// VERA: Join on a watch row sends the lobby's `watch` for its match
-/// behind the wait box (docs/lobby-protocol.md "Watching"). The player
+/// behind the wait box (docs/en/lobby-protocol.md "Watching"). The player
 /// stays in the chat lobby meanwhile.
 fn begin_watch(
     frontend: &mut FrontendState,

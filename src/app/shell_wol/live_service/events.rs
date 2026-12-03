@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::net::SocketAddrV4;
 
-/// Whether a spawn.ini `[Relay] Ticket` is a watch ticket (docs/spawn.md
+/// Whether a spawn.ini `[Relay] Ticket` is a watch ticket (docs/en/spawn.md
 /// "Watching"): the relay protocol's own parser decides, not a version byte
 /// copied here.
 pub(crate) fn relay_ticket_is_watch(ticket: &str) -> bool {
@@ -56,7 +56,7 @@ pub(super) fn apply_event(
     kind: &str,
     payload: Value,
 ) -> Result<()> {
-    // A launcher's watcher hears only its renewals (docs/spawn.md "Watching").
+    // A launcher's watcher hears only its renewals (docs/en/spawn.md "Watching").
     if service.spawned_watch.is_some() && kind != "watch_renewed" {
         return Ok(());
     }
@@ -160,7 +160,7 @@ pub(super) fn apply_event(
             service.relay_granted(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32);
         }
         // The public lobby this player visits from a game room, whose state
-        // stays as it is (docs/lobby-protocol.md "Visiting the lobby").
+        // stays as it is (docs/en/lobby-protocol.md "Visiting the lobby").
         "joined" if payload["visit"].as_bool() == Some(true) => {
             let joined: wire::Joined = decode(payload)?;
             let members = joined
@@ -253,7 +253,7 @@ pub(super) fn apply_event(
             );
         }
         // The room's host left and the lobby made another player its host
-        // (docs/lobby-protocol.md "Host handover"): what this game agreed
+        // (docs/en/lobby-protocol.md "Host handover"): what this game agreed
         // with the old host is gone, and the room opens again.
         "host_changed" => {
             #[derive(Deserialize)]
@@ -449,7 +449,7 @@ pub(super) fn apply_event(
                 },
             );
         }
-        // The lobby's answer to the host's `/balance` (docs/lobby-protocol.md).
+        // The lobby's answer to the host's `/balance` (docs/en/lobby-protocol.md).
         "balance" => {
             #[derive(Deserialize)]
             struct Team {

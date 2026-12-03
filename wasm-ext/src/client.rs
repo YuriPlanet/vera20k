@@ -1,5 +1,5 @@
 //! The client world: `ui.wasm` modules under `vera:client@1.0`
-//! ([RFC 0001 section 10](../../docs/rfcs/0001-wasm-extension-modules.md),
+//! ([RFC 0001 section 10](../../docs/en/rfcs/0001-wasm-extension-modules.md),
 //! appendix section 2).
 //!
 //! A client module runs on the presentation side only: once per render
