@@ -15,8 +15,8 @@ lang: zh-CN
 
 本库从 vera20k 抽离出来，用保留式节点树描述界面，覆盖当前引擎的全部界面功能。它与两处已有设计保持一致：
 
-- `docs/interface-layout.md`：模组作者使用的 `veraui.ini` 格式，键名长期稳定；
-- `docs/rfcs/0001-wasm-extension-modules*.md`：客户端 WASM 模块的 UI 树、节点种类和 `client_*` 接口。
+- `docs/en/interface-layout.md`：模组作者使用的 `veraui.ini` 格式，键名长期稳定；
+- `docs/en/rfcs/0001-wasm-extension-modules*.md`：客户端 WASM 模块的 UI 树、节点种类和 `client_*` 接口。
 
 ## 0. 证据与约定
 

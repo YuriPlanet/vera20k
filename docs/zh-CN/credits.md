@@ -16,7 +16,7 @@ Kratos 支持已移植的部分按 Kratos 源码的行为翻译，保留其署�
 
 ## Ares
 
-技术细节：[Ares 扩展支持](../ares.md)
+技术细节：[Ares 扩展支持](../en/ares.md)
 
 This product includes software developed by the Ares Contributors.
 
@@ -39,7 +39,7 @@ Ares 官方没有按 INI key 公布单个功能的作者，因此这里只署名
 
 ## Phobos
 
-技术细节：[Phobos 扩展支持](../phobos.md)
+技术细节：[Phobos 扩展支持](../en/phobos.md)
 
 This product includes software developed by the Phobos Developers.
 
@@ -98,7 +98,7 @@ VERA20K 已移植功能对应的原作者：
 完整贡献者名单见
 [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md)。
 VERA 的 include/inheritance 遍历还改编自 baixiong443 的 ra2-mono `IniFile`，
-见 [INI 指令文档](../ini-directives.md#source-mapping)。
+见 [INI 指令文档](../en/ini-directives.md#source-mapping)。
 
 ## Kratos PP
 
@@ -161,7 +161,7 @@ GitHub 用户名标注每个链条对应的合并 PR 作者：
 
 ## VeraX 与自有功能
 
-技术细节：[VeraX 扩展](../verax.md)
+技术细节：[VeraX 扩展](../en/verax.md)
 
 VeraX 当前仅编译遭遇战地图热重载。下面的半透明
 迷雾与寻路步骤显示是相关自有功能，不属于 `verax` 特性。
@@ -184,7 +184,7 @@ VeraX 当前仅编译遭遇战地图热重载。下面的半透明
 
 ## NPatch / NPSE
 
-技术细节：[NPatch 扩展支持](../npatch.md)
+技术细节：[NPatch 扩展支持](../en/npatch.md)
 
 NPatch（NewPatch）是由前 RockPatch 开发者 **CnCVK（VK）** 制作的、基于
 RockPatch 的尤里复仇扩展平台，有多个版本：

@@ -8,7 +8,7 @@ lang: zh-CN
 
 本文档说明 VERA20k 原生行为与规则引擎（Behavior & Rule Engine）的整体结构、配置语法、与现有 Phobos `AttachEffect` 及原版地图触发器的关系，以及从 `main` 分阶段落地的开发计划（`Phase 0 – Phase 6`，步骤 `B01–B20`）。这套系统解决两个问题：让单位身上的持续效果、事件触发、历史记录与数值改写能通过 INI 自由组合，同时把触发宿主从单一单位扩展到全局、阵营、空间区域与对象组。
 
-当前 `main` 主干上的相关代码分布在两处：Phobos `AttachEffect` 位于 [rules/attach_effect.rs](../../src/rules/attach_effect.rs)（`1,644` 行）、[sim/attach_effect.rs](../../src/sim/attach_effect.rs)（`6,087` 行）和 [game_entity/attach_effect.rs](../../src/sim/game_entity/attach_effect.rs)（`1,095` 行），全仓共有 `59` 个文件引用它（其中生产代码 `43` 个）；原版与 Ares 地图触发器位于 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs)（`6,508` 行）。开发约束参见 [项目规则](../../AGENTS.md)、[联机规范](../Networking.md)、[Wasm 构建说明](../wasm.md)、[扩展开关说明](../capabilities.md) 与 [依赖检查守卫](../../src/architecture_guards.rs)。
+当前 `main` 主干上的相关代码分布在两处：Phobos `AttachEffect` 位于 [rules/attach_effect.rs](../../src/rules/attach_effect.rs)（`1,644` 行）、[sim/attach_effect.rs](../../src/sim/attach_effect.rs)（`6,087` 行）和 [game_entity/attach_effect.rs](../../src/sim/game_entity/attach_effect.rs)（`1,095` 行），全仓共有 `59` 个文件引用它（其中生产代码 `43` 个）；原版与 Ares 地图触发器位于 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs)（`6,508` 行）。开发约束参见 [项目规则](../../AGENTS.md)、[联机规范](../en/Networking.md)、[Wasm 构建说明](../en/wasm.md)、[扩展开关说明](../en/capabilities.md) 与 [依赖检查守卫](../../src/architecture_guards.rs)。
 
 ---
 
@@ -288,7 +288,7 @@ flowchart TD
   1. `ShowButton` 状态随 `LiveBehavior` 存在模拟层，界面根据这个状态画出技能按钮和冷却读条。
   2. 玩家点击按钮后，客户端往帧包写入 **`VERA_BEHAVIOR_BUTTON_OPCODE`**（分配 **`>= 0x34`**，避开主干占用的 `0x33 TARGET_HOUSE_OPCODE`），带上宿主标识、按钮 ID 和目标坐标/实体。
   3. 同一模拟帧全房所有端解码该命令，经过 `ControlAuthority`（[world_commands.rs](../../src/sim/world/world_commands.rs)）的三段鉴权检查（同时受 `NoCommand` 状态限制）。按钮在 `ControlAuthority` 的穷尽 `CommandCapability` 映射中按类别归入 `UnitsOnly`（单位战术技能）或 `FullControl`（阵营/经济技能），不靠 `_ => false` 吞命令；再检查金钱余额、冷却与前置条件，全部通过才派发 `OnButtonClick`。
-  4. 该操作码同步记入 `MultiplayerAgreement` 与 [联机规范](../Networking.md)，老版本客户端进房时能直接拿到清晰的拒绝提示或禁用按钮，不会半局掉步。
+  4. 该操作码同步记入 `MultiplayerAgreement` 与 [联机规范](../en/Networking.md)，老版本客户端进房时能直接拿到清晰的拒绝提示或禁用按钮，不会半局掉步。
 
 ### 3.4 防死循环与存档布局
 
@@ -593,7 +593,7 @@ flowchart LR
 | **B12** | 实现静态绑定的 `OperatorPipeline`（`Inbound` / `Outbound`、`ParamSlot` 与定点线性计算），验证示例 1 和示例 2。 | `sim::behavior_engine::operator` | `B11` | 禁止运行期按字符串匹配 INI 文本行。 | 示例 1（刷兵列表覆写）与示例 2（记录受伤总量反伤 + 114）完整跑通。 |
 | **B13** | 打通只读 `PresentationEffect`（`Paintball`、`AttachAnimation`、`PlayAudio`、本地 `OnSelect`、`Info`、`ShowCSF`）到表现层和 [added_parts.rs](../../src/ui/added_parts.rs)。 | `app::presentation`、[added_parts.rs](../../src/ui/added_parts.rs) | `B12` | `PresentationEffect` 和 `OnSelect` 不许改写世界状态。 | 切换选区/语言不改变 `state_hash()`；给 `OnSelect` 绑扣血动作加载即拒。 |
 | **B14** | 上线 `ShowButton` 投影、按钮锁步指令 `VERA_BEHAVIOR_BUTTON_OPCODE`（`>= 0x34` 避开 `0x33 TARGET_HOUSE_OPCODE`）、`ControlAuthority` 鉴权与 `OnButtonClick`。 | [command.rs](../../src/sim/command.rs)、[world_commands.rs](../../src/sim/world/world_commands.rs)、`app/input/` | `B13` | 不允许绕过权限校验触发其他玩家按钮。 | 双端锁步测试：非法发包被拒，合法点击同一帧扣减 `Credits` 并触发一致后效。 |
-| **B15** | 把新操作码与能力协商写入 `MultiplayerAgreement` 与 [联机规范](../Networking.md)，验证混版本与回滚提示。 | `net`、[Networking.md](../Networking.md) | `B14` | 不允许改了协议不测混版本表现。 | 新老客户端组房给出清晰本地化提示，不卡死、不掉步。 |
+| **B15** | 把新操作码与能力协商写入 `MultiplayerAgreement` 与 [联机规范](../en/Networking.md)，验证混版本与回滚提示。 | `net`、[Networking.md](../en/Networking.md) | `B14` | 不允许改了协议不测混版本表现。 | 新老客户端组房给出清晰本地化提示，不卡死、不掉步。 |
 | **B16** | 实现 `rules::phobos_ae_compiler`，覆盖 18 项 `DiscardOn`、`ExpireWeapon`、`RevengeWeapon`、`ReflectDamage`、`ArmorMultiplier` 条件动画与武器门控。 | `rules::phobos_ae_compiler` | `B15` | 不修改 Phobos INI 原本容错语法。 | 全部现有 Phobos AE 单元测试在新内核上对照双跑通过。 |
 | **B17** | 切换全部战斗与实体消费点到 `BehaviorWorld`，删除旧 `src/sim/attach_effect.rs`（`6,087` 行）及 `game_entity/attach_effect.rs` 重复状态机。 | `sim::behavior_engine`、[world_receiver.rs](../../src/sim/combat/world_receiver.rs) | `B16` | 全仓不留两套并存的 AE 实现。 | 所有旧引用清理干净，[snapshot-layout.rs](../../src/bin/snapshot-layout.rs) 正常，回归全绿。 |
 | **B18** | 移除遗留在 AE 上的 `#[cfg(feature = "phobos")]`，改由 [phobos_switch.rs](../../src/rules/phobos_switch.rs) 数据探测打开；更新 [phobos-attach-effect.md](phobos-attach-effect.md)。 | [ruleset.rs](../../src/rules/ruleset.rs)、[phobos_switch.rs](../../src/rules/phobos_switch.rs) | `B17` | 原版数据不得误开启 Phobos AE。 | 不带 `--features phobos` 的默认构建跑通全量 AE 测试。 |
@@ -624,7 +624,7 @@ flowchart LR
 3. 靠变更事件驱动和空间网格运行，不加全图按帧轮询。
 4. 遵守 `LAYER_RULES` 并只保留一套行为/AE 状态机，不在全仓同时维护两份逻辑。
 5. 权威状态全进 `save_codec` 二进制存档和 `world_hash`，派生索引全部 `#[serde(skip)]` 并在读档后重算核对。
-6. `OnSelect` 只允许本地表现；`OnButtonClick` 必走 `VERA_BEHAVIOR_BUTTON_OPCODE` 与 `ControlAuthority` 校验并写进 [联机规范](../Networking.md)。
+6. `OnSelect` 只允许本地表现；`OnButtonClick` 必走 `VERA_BEHAVIOR_BUTTON_OPCODE` 与 `ControlAuthority` 校验并写进 [联机规范](../en/Networking.md)。
 7. 保持 Linux / macOS / Windows 与 [.github/workflows/wasm.yml](../../.github/workflows/wasm.yml) 正常编译。
 
 ### 7.3 开发与检查流程

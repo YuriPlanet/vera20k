@@ -148,7 +148,7 @@ lang: zh-CN
 
 ### 浏览器
 
-默认浏览器包没有线程，内联 tick。多线程包（`tools/wasm/build.py --threads`，[Wasm 指南](../wasm.md#multi-threaded-build-experimental)）像桌面一样借出 tick，但浏览器主线程一旦等待另一个线程就会陷入陷阱，因此有两点不同：
+默认浏览器包没有线程，内联 tick。多线程包（`tools/wasm/build.py --threads`，[Wasm 指南](../en/wasm.md#multi-threaded-build-experimental)）像桌面一样借出 tick，但浏览器主线程一旦等待另一个线程就会陷入陷阱，因此有两点不同：
 
 - **线程是 Web Worker**（`web::sim_worker`）：共享引擎内存的模块 worker，以 wasm-bindgen-rayon 启动池 worker 的方式启动，但使用主线程的 8 MiB 栈。池 worker 拿到 wasm-bindgen 的 2 MiB，以及一个溢出时会写到堆上的 Wasm 栈。场景的第一次传递才启动它，且仅当页面跨源隔离并且 `initThreadPool` 启动了池：没有池时，rayon 在主线程上跑自己的工作，worker 的并行工作会白等。worker 运行之前，帧内联 tick。它是实验性的，页面不打开就关闭：`set_simulation_thread` 取 `1` 打开，`always` 借出它能接的每一帧，或 `0`。此后借出遵循桌面规则。
 - **没有任何东西唤醒循环。** 下一个动画帧询问 tick 是否结束。tick 在外时，每个窗口事件都等待，指针移动也是；没有路由覆盖的写入（调试工具、拆卸）会自旋直到 tick 结束，并算作提前返回。其他路由不碰借出的 tick：离场、EXIT 检查与雷达排空；网络帧把 Queue_AI 交还主线程，因此 WebSocket 会话从不离开主线程。

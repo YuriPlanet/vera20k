@@ -239,7 +239,7 @@ BACK 永远交给游戏；活动绝不因它结束任务。对局把它当作 Es
 
 开启[触摸控制](#touch-controls)时，点 **Chat**、输入一行、点 **Send**。关闭时，长按消息栏打开其编辑框，点栏发送。该编辑框的文本经 `util::android_ime` 来自平台输入法：winit 0.30 的 Android 后端不投递 `WindowEvent::Ime`，因此桥每帧读取平台文本状态，用聚焦的编辑框播种，并把变化交给该屏幕自己的输入路径。正在进行的组合由 GUI 库绘制：`GuiStyle::ime`（默认 `true`）为页面聚焦的 `Edit` 绘制，涵盖选择器的搜索行与设置房间的聊天。只有对局内消息栏——GUI 树之外的唯一编辑框——仍自绘。库的 `ImeEvent`（`Preedit`/`Commit`/`Enabled`、`focus_rect`）已规定但引擎尚未使用，待其所有者接线后将取代本桥。
 
-这些编辑框属于 GUI 库（`gui/`、`docs/gui-library-api.md`）：每个外壳页面把自己的 `Edit` 节点保存在 `vera20k_gui` 树中——外壳唯一的 `DialogController`、WOL 大厅自己的树、设置页与已存种子浏览器、已存游戏浏览器——因此桥向当前页面拥有的树询问聚焦编辑框，并从中取用于播种平台缓冲的文本与光标、候选窗口所需的节点矩形，以及输入法密码标志所需的 `Prop::Password`。完成的文本与每次退格回到该屏幕自己的按键入口（`handle_wol_key`、`shell_lan::key_press`、`multiplayer_setup::key_press`、`choose_map_search_text`、已存游戏浏览器的），即桌面端键入字符所走的路径。没有屏幕自持 IME 状态；对局内消息栏是 GUI 树之外的唯一编辑框，保留它一直有的桥。
+这些编辑框属于 GUI 库（`gui/`、`docs/en/gui-library-api.md`）：每个外壳页面把自己的 `Edit` 节点保存在 `vera20k_gui` 树中——外壳唯一的 `DialogController`、WOL 大厅自己的树、设置页与已存种子浏览器、已存游戏浏览器——因此桥向当前页面拥有的树询问聚焦编辑框，并从中取用于播种平台缓冲的文本与光标、候选窗口所需的节点矩形，以及输入法密码标志所需的 `Prop::Password`。完成的文本与每次退格回到该屏幕自己的按键入口（`handle_wol_key`、`shell_lan::key_press`、`multiplayer_setup::key_press`、`choose_map_search_text`、已存游戏浏览器的），即桌面端键入字符所走的路径。没有屏幕自持 IME 状态；对局内消息栏是 GUI 树之外的唯一编辑框，保留它一直有的桥。
 
 键盘为玩家点按的编辑框升起。落在 GUI `Edit` 上的按压会武装它（`util::android_ime::arm`，由外壳对话框控制器记录），因为页面打开时就给编辑框聚焦：没有这次点按，进入局域网大厅、设置房间或选择地图会把键盘压在页面上。WOL 大厅与存档命名提示无需点按就请求键盘。
 
@@ -259,7 +259,7 @@ BACK 永远交给游戏；活动绝不因它结束任务。对局把它当作 Es
 
 Android 上战场填满窗口，因此屏幕的挖孔与圆角弧覆盖游戏绘制的左上角。`VeraActivity` 在 `updateDisplayInsets` 中记录挖孔的安全内边距与左上圆角半径；Android crate 经 JNI 读取（`android/lib_main/src/lib.rs::display_insets`），`util::display_insets::get` 以屏幕像素返回，`frame_offset` 通过窗口与渲染尺寸换算成渲染帧单位。消息栏据此内移，对局内性能面板从消息栏所在行开始（其 x 是战场局部坐标，因此随缩放），菜单与载入画面的面板使用外壳缩放加同样的内边距，一个面板在两处读起来尺寸一致。其他地方钩子不安装，内边距为零。
 
-关闭触摸控制时，战场其他位置的长按是触摸映射器的右键（`app::input::touch`，400 ms），因此会取消右键能取消的一切——包括待放置。在消息栏上长按则打开聊天，离线遭遇战中它以普通 Enter 所选的 `ChatTarget::Skirmish` 打开，从而取消待定的 `/…` 刷兵组（`docs/skirmish-cheats.md`）。点按栏即发送，如同 Enter。
+关闭触摸控制时，战场其他位置的长按是触摸映射器的右键（`app::input::touch`，400 ms），因此会取消右键能取消的一切——包括待放置。在消息栏上长按则打开聊天，离线遭遇战中它以普通 Enter 所选的 `ChatTarget::Skirmish` 打开，从而取消待定的 `/…` 刷兵组（`docs/en/skirmish-cheats.md`）。点按栏即发送，如同 Enter。
 
 残留：
 
@@ -272,7 +272,7 @@ Android 上战场填满窗口，因此屏幕的挖孔与圆角弧覆盖游戏绘
 
 <a id="touch-controls"></a>
 
-选项页的 **触摸控制** 框（`VERA.INI` 中的 `[VERA] TouchControls=`，默认开启；控制页，或扩展下的 VERA20k 列表）用触摸按钮代替侧边栏与命令栏进行对战。游戏在每场战斗开始时读取该框（`loading::transitions::install_world_presentation` 调用 `touch_hud::set_enabled`），因此战斗中改动从下一场生效。关闭时，战斗保留原版侧边栏与命令栏以及上面的触摸映射器。覆盖层是活动之上的 `TouchHud.kt`；它显示什么、按钮做什么，由浏览器的触摸 HUD 决定（`app::mobile_hud`，[wasm.md](../wasm.md#touch-hud-experiment)）。
+选项页的 **触摸控制** 框（`VERA.INI` 中的 `[VERA] TouchControls=`，默认开启；控制页，或扩展下的 VERA20k 列表）用触摸按钮代替侧边栏与命令栏进行对战。游戏在每场战斗开始时读取该框（`loading::transitions::install_world_presentation` 调用 `touch_hud::set_enabled`），因此战斗中改动从下一场生效。关闭时，战斗保留原版侧边栏与命令栏以及上面的触摸映射器。覆盖层是活动之上的 `TouchHud.kt`；它显示什么、按钮做什么，由浏览器的触摸 HUD 决定（`app::mobile_hud`，[wasm.md](../en/wasm.md#touch-hud-experiment)）。
 
 开启后战场填满窗口，雷达浮在角落。点 **Build** 打开或关闭生产抽屉。点卡片排队，按住则像右键那样暂停或取消。建筑或超武就绪时，点目标位置再点 **Confirm**。放置建筑或瞄准超级武器时，Confirm/Cancel 行会跟随目标，而不是停在底部：它位于目标 SHP 之上（超级武器则为其瞄准光标图标），高度取自该 SHP 的顶边，并避开小地图、角落按钮与目标本身。引擎在瞄准期间每 40 ms 把该矩形作为 `aimAt` 发布到覆盖层状态，覆盖层每 33 ms 轮询一次，因此快速拖动也能跟上；没有目标矩形时，该行仍在底部居中。
 

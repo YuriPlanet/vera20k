@@ -35,4 +35,4 @@ Nur der Gesundheitsstreifen folgt dem Modus. Die PIPBRD-Klammer bleibt nur ausge
 ## Reste
 
 - Die Anzahl der sichtbaren Objekte multipliziert mit der Pip-Anzahl (17 für Mobilgeräte, 8 für Infanterie) ist die zusätzliche Instanzlast in den Modi 1 und 2. Es wurde noch keine Frame-Time-Messung mit 20.000 Einheiten aufgezeichnet.
-- `docs/ini-commander-personalities.md` und andere Produkterweiterungen behalten ihre eigenen Präsentationsschalter; diese Option ist unabhängig davon.
+- `docs/en/ini-commander-personalities.md` und andere Produkterweiterungen behalten ihre eigenen Präsentationsschalter; diese Option ist unabhängig davon.

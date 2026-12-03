@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Dieser Artikel beschreibt die API und das Verhalten, die derzeit von `gui/` (Crate `vera20k-gui`) bereitgestellt werden. Siehe `docs/gui-library-api.md` für den Designentwurf (v6); in diesem Artikel werden die implementierten Teile und tatsächlichen Unterschiede aufgeführt. Die nicht implementierten Teile des Entwurfs sind in §9 aufgeführt.
+Dieser Artikel beschreibt die API und das Verhalten, die derzeit von `gui/` (Crate `vera20k-gui`) bereitgestellt werden. Siehe `docs/en/gui-library-api.md` für den Designentwurf (v6); in diesem Artikel werden die implementierten Teile und tatsächlichen Unterschiede aufgeführt. Die nicht implementierten Teile des Entwurfs sind in §9 aufgeführt.
 
 Die Bibliothek ist nur für den Knotenbaum, das Eingaberouting, den Dialogstapel und den Steuerungsstatus verantwortlich. **Das Zeichnen erfolgt vollständig durch den Host**: Der Host liest den Baum (Eigenschaften, `list_view`, `combo_drop_down`, `caret_visible` usw.) und zeichnet ihn mit seinem eigenen Renderer. Gui hat keine `Renderer`, `Theme`, Ressourcen oder wörtlichen Maße.
 

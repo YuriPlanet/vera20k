@@ -6,7 +6,7 @@ lang: zh-CN
 
 # vera20k-gui：保留式界面库（现状）
 
-本文描述 `gui/`（crate `vera20k-gui`）当前实际提供的 API 与行为。设计草案（v6）见 `docs/gui-library-api.md`；本文记录其已实现部分与实际差异，草案中尚未实现的部分列在 §9。
+本文描述 `gui/`（crate `vera20k-gui`）当前实际提供的 API 与行为。设计草案（v6）见 `docs/en/gui-library-api.md`；本文记录其已实现部分与实际差异，草案中尚未实现的部分列在 §9。
 
 库只负责节点树、输入路由、对话框栈和控件状态。**绘制全部由宿主完成**：宿主读取树（属性、`list_view`、`combo_drop_down`、`caret_visible` 等）并用自己的渲染器画出来。库里没有 `Renderer`、`Theme`、资源或文字测量。
 

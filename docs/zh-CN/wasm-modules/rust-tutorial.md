@@ -6,7 +6,7 @@ lang: zh-CN
 
 # Wasm 模块 Mod 开发教程
 
-[English](../../wasm-modules/rust-tutorial.md) | [简体中文](rust-tutorial.md)
+[English](../../en/wasm-modules/rust-tutorial.md) | [简体中文](rust-tutorial.md)
 
 这份教程带你从零开始，用 Rust 给 VERA20K 写一个 Wasm 模块，并放进游戏里试玩。读完后你会做出一个“击杀悬赏”mod：谁打死美国大兵或动员兵，谁就拿 200 块赏金。
 
@@ -403,7 +403,7 @@ vera20k_sdk::on_rules!(rules);
 
 只用原版动作和模块里已有的函数时，可以直接在 mod 的 `rulesmd.ini` 里声明触发器，不用改代码。
 
-**先准备好 mod 的 `rulesmd.ini`**：mod 里的 `rulesmd.ini` 会整个替换原版的，所以要从完整副本开始改。在游戏里点 **Options → Mods → New Mod** 可以新建一个带原版文件的 mod，详见 [docs/modding.md](../../modding.md)。
+**先准备好 mod 的 `rulesmd.ini`**：mod 里的 `rulesmd.ini` 会整个替换原版的，所以要从完整副本开始改。在游戏里点 **Options → Mods → New Mod** 可以新建一个带原版文件的 mod，详见 [docs/en/modding.md](../../en/modding.md)。
 
 例子：美国大兵血量掉到 30% 以下时，自动回 50 血，每个大兵只触发一次。
 
@@ -532,7 +532,7 @@ MapBudget=100000  ; 地图模块每帧可用的运算量（默认 100000，最�
 - [Rust SDK 参考](rust-sdk.md)：SDK 的每个函数、事件、动作
 - [客户端模块教程](rust-ui-tutorial.md)：做一个界面按钮（`ui.wasm`）
 - [RFC 0001](../rfcs/0001-wasm-extension-modules.md)：设计说明，[附录](../rfcs/0001-wasm-extension-modules-api.md)：全部接口、事件、动作、属性
-- [开发进度](../../wasm-modules/status.md)：当前版本实现了哪些、还缺什么
+- [开发进度](../../en/wasm-modules/status.md)：当前版本实现了哪些、还缺什么
 - 示例模块（`sdk/examples/`）：
 
   | 示例 | 演示 |

@@ -57,7 +57,7 @@ Place 钩子（`0x445F80` / `100100B0`，位于 `Simulation::grand_opening` 入�
 
 残留：
 
-- RequirementsMet 的 Unbuildable（`Prerequisite.RequiredTheaters`）、`Prerequisite.Negative`（Forbidden）与 `Prerequisite.StolenTechs`（Incomplete）答案已移植（`docs/ares-prerequisites.md`）；逆向工程复查现在会在记录之后询问 RequirementsMet，并在低于 Incomplete 时跳过 House+1FC，与 `10022360` 一致。
+- RequirementsMet 的 Unbuildable（`Prerequisite.RequiredTheaters`）、`Prerequisite.Negative`（Forbidden）与 `Prerequisite.StolenTechs`（Incomplete）答案已移植（`docs/en/ares-prerequisites.md`）；逆向工程复查现在会在记录之后询问 RequirementsMet，并在低于 Incomplete 时跳过 House+1FC，与 `10022360` 一致。
 - UpdateSecretLab 的三行调试日志未移植。
 - `ReverseEngineered` 以类别与 Rules ID 保存类型标识；Ares 保存的是类型指针。在同一个 Rules 注册表内等价。
 - UpdateSecretLab 是本链唯一一次 RNG 抽取（见上）；没有分支会解除附着。ProduceCash 计时器是本链的计时器写入，粉碎机的 Tag 事件还可能执行触发动作。

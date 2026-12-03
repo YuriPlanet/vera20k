@@ -14,7 +14,7 @@ Installed Ares 3.0 verfügt über keinen Live-Strahlungsmechanismus. Die wiederh
 - `WeaponTypeExt::ExtData::LoadFromINIFile` (`10055520`) liest keinen `RadType` Schlüssel; `Rad_Type` (+0xAC) wird vom Konstruktor `100548B0` gelöscht und nur serialisiert.
 - Jeder RadSite-Verbraucher von `Rad_Type` in `Ext/WeaponType/Hooks.RadSite.cpp` (`4691D5`, `65B593`, `65B5CE`, `65B63E`, `65B6A0`, `65B6CA`, `65B6F2`, `65B73A`, `65B843`, `65B8B9`, `487CB0`) ist auskommentiert und fehlt in der 3,0 Hakentisch.
 
-Ein Spiel, das Ares spielt, behält also die Retail-Strahlungsbesitzer (`sim::radiation`, Regeln `Rad*` Tasten) und liest weder `[RadiationTypes]` noch Waffe `RadType=`. Ein `phobos`-Build behält den Phobos-Besitzer (`rules::phobos_radiation`, `docs/phobos-custom-radiation.md`) genauso darin wie in jedem anderen Spiel; es gibt keinen zweiten Katalog zum Zusammenführen.
+Ein Spiel, das Ares spielt, behält also die Retail-Strahlungsbesitzer (`sim::radiation`, Regeln `Rad*` Tasten) und liest weder `[RadiationTypes]` noch Waffe `RadType=`. Ein `phobos`-Build behält den Phobos-Besitzer (`rules::phobos_radiation`, `docs/en/phobos-custom-radiation.md`) genauso darin wie in jedem anderen Spiel; es gibt keinen zweiten Katalog zum Zusammenführen.
 
 | gamemd-Hook | Ares.dll | Name | Disposition |
 | --- | --- | --- | --- |

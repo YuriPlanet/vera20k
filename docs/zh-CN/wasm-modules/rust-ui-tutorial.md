@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 教程：客户端模块（`ui.wasm`）
 
-[English](../../wasm-modules/rust-ui-tutorial.md) | [简体中文](rust-ui-tutorial.md)
+[English](../../en/wasm-modules/rust-ui-tutorial.md) | [简体中文](rust-ui-tutorial.md)
 
 这份教程在对局画面上做一个按钮：“Reinforcements: Rhino tank, $2000”（增援：犀牛坦克，2000 块）。
 点一下就买一辆犀牛坦克，每个玩家只能买一次；买完按钮消失，EVA 播报增援已到达。它要两个模块配合完成：
@@ -15,7 +15,7 @@ lang: zh-CN
 
 - 写给谁：做过[模拟模块教程](rust-tutorial.md)，或者 Rust 熟到能看懂它。
 - 参考资料：[Rust SDK 参考](rust-sdk.md)、[模块指南](guide.md)；
-  用界面布局摆放按钮见[界面布局](../../interface-layout.md)。
+  用界面布局摆放按钮见[界面布局](../../en/interface-layout.md)。
 - 预览版提醒：名字和数值在第 1 版之前可能还会变。
 
 ## 1. 为什么要两个模块
@@ -270,7 +270,7 @@ About=A button that buys a Rhino tank.
 
 ## 6. 用界面布局摆放按钮
 
-mod 可以用自己的界面布局来摆放按钮，而不是让模块去创建。在 mod 的 `veraui.ini`（见[界面布局](../../interface-layout.md)）里，
+mod 可以用自己的界面布局来摆放按钮，而不是让模块去创建。在 mod 的 `veraui.ini`（见[界面布局](../../en/interface-layout.md)）里，
 给战场的部件加一个不带 `Command` 的按钮：
 
 ```ini
@@ -287,7 +287,7 @@ Y=60
 
 这样 `Ui::find("BuyReinforcements")` 就能找到这个部件（名字是去掉界面布局前缀后的部分），
 模块只需要改它的文字和可见性。不带 `Command` 的按钮本身什么都不做：点击只会通知模块。
-地图也可以用同样的方法，在 `[VeraUI]` 里给自己的客户端模块加部件（见[地图自己的部件](../../interface-layout.md#a-maps-own-parts)）。
+地图也可以用同样的方法，在 `[VeraUI]` 里给自己的客户端模块加部件（见[地图自己的部件](../../en/interface-layout.md#a-maps-own-parts)）。
 
 ## 7. 客户端模块还能做什么
 

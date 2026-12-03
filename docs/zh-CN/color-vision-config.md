@@ -8,7 +8,7 @@ lang: zh-CN
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-> 最终范围，已实施。这既是规范，也是功能文档（由 `docs/index.md` 链接）。早期的草案记录了替代方案和悬而未决的问题；它们在这里得到解决。已发布的形态见“实施情况”，仍需验证的内容见“残留”。
+> 最终范围，已实施。这既是规范，也是功能文档（由 `docs/en/index.md` 链接）。早期的草案记录了替代方案和悬而未决的问题；它们在这里得到解决。已发布的形态见“实施情况”，仍需验证的内容见“残留”。
 
 所有这些都是 VERA 专用的表现层扩展。gamemd 没有对应物，因此没有可引用的原生函数或地址，针对 gamemd 派生数值内核的原生 Oracle 规则也不适用。它不触及 `sim/`、网络、存档或回放；两个客户端即使表现不同，也不会不同步。
 
@@ -160,7 +160,7 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 - 新增：`src/render/color_vision.rs`（编译期矩阵、该通道、四项测试）和 `src/render/color_vision.wgsl`（一个全屏三角形，接收 `palette_light.wgsl` 提供的共享 sRGB 助手）。
 - 过滤器位于 `GpuContext`（`src/render/gpu.rs`）上，它是每个帧输出路径共享的唯一所有者。`app/frame.rs` 在 `render_frame` 开头发布模式，并在 `submit` 之前编码；四个同步的加载/启动呈现路径编码同一个已发布矩阵。
-- 设置：`ColorVisionMode` 枚举 + Display 页面上的 `Setting::List`、`[VERA] ColorVisionMode=`、启动器事件链、`app/state.rs` 中的每帧访问器，以及全部 10 个语言文件中的 7 个新 `VERA:ColorVision*` 键。`docs/index.md` 把本文件作为功能文档链接。
+- 设置：`ColorVisionMode` 枚举 + Display 页面上的 `Setting::List`、`[VERA] ColorVisionMode=`、启动器事件链、`app/state.rs` 中的每帧访问器，以及全部 10 个语言文件中的 7 个新 `VERA:ColorVision*` 键。`docs/en/index.md` 把本文件作为功能文档链接。
 - 地图加载重绘绕过帧循环，因此所有五个呈现路径现在共享 `GpuContext::encode_color_vision`，并由源代码防护固定。
 
 建议验证：`cargo check`；上面列出的四项集中测试；`cargo test -p vera20k --lib` 检查其他地方的回归；用 `--profile fast` 做一次原生构建以目视检查。游戏截图和捕获回读在过滤器之前编码，保持未校正，所以请比较屏幕本身。

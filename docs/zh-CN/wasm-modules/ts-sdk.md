@@ -6,7 +6,7 @@ lang: zh-CN
 
 # TypeScript SDK 参考
 
-[English](../../wasm-modules/ts-sdk.md) | [简体中文](ts-sdk.md)
+[English](../../en/wasm-modules/ts-sdk.md) | [简体中文](ts-sdk.md)
 
 Wasm 模块的 TypeScript SDK `@vera20k/sdk`（VERA20K 源码里的 `sdk/typescript`）的每个命名空间、类和函数，以及它的 `vera20k` 命令。第一部分讲模拟模块（`rules.wasm`），第二部分讲客户端模块（`ui.wasm`）。模块放在哪、有哪些限制见[模块指南](guide.md)；一步步的做法见[模拟模块教程](ts-tutorial.md)和[客户端模块教程](ts-ui-tutorial.md)。
 

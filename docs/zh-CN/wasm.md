@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 浏览器 WebAssembly 预览版
 
-[English](../wasm.md) | [简体中文](wasm.md)
+[English](../en/wasm.md) | [简体中文](wasm.md)
 
 Wasm 是与 macOS、Windows 和 Linux 并列的第四个可选构建目标，复用现有客户端、规则、模拟、菜单和加载模块。默认浏览器包为单机版；可选联机传输使用独立的 `wasm-net` feature。构建成功不代表已经完成浏览器实机游玩验证。
 
@@ -55,7 +55,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory target/wasm-dist
 
 ## 多线程构建（实验性）
 
-`--threads` 让每个 tick 在绘制旁边的模拟 Web Worker 上运行，tick 内的并行工作运行在由 Web Worker 组成的 Rayon 线程池上，可以和 `--network`、`--lan` 同时使用。它需要固定版本的 nightly，因为标准库要带 Wasm atomics 重新编译。桌面版和默认浏览器包仍使用 stable。这个选项不计入[构建校验](../Networking.md#build-check)：多线程包可以和不带它构建的同一个包联机。
+`--threads` 让每个 tick 在绘制旁边的模拟 Web Worker 上运行，tick 内的并行工作运行在由 Web Worker 组成的 Rayon 线程池上，可以和 `--network`、`--lan` 同时使用。它需要固定版本的 nightly，因为标准库要带 Wasm atomics 重新编译。桌面版和默认浏览器包仍使用 stable。这个选项不计入[构建校验](../en/Networking.md#build-check)：多线程包可以和不带它构建的同一个包联机。
 
 ```sh
 rustup toolchain install nightly-2026-10-15 --profile minimal --component rust-src --target wasm32-unknown-unknown
@@ -65,7 +65,7 @@ python3 tools/wasm/serve.py
 
 共享内存要求跨源隔离，所以页面必须带上 `Cross-Origin-Opener-Policy: same-origin` 和 `Cross-Origin-Embedder-Policy: require-corp` 响应头。`serve.py` 会发送这两个头；普通的 `http.server` 不会，此时宿主页面会提示缺少响应头。其他宿主同样要发送它们，并在 `init()` 之后等待 `initThreadPool(workers)` 完成；不调用时，这个包会在主线程上串行执行模拟工作。
 
-渲染、音频、输入和网络会话留在主线程，主线程从不等待其他线程，因为在主线程等待会 trap。页面还可以让 tick 在绘制旁边的模拟 Worker 上运行，和桌面版的模拟线程一样（[浏览器](../sim-thread.md#the-browser)）。它默认关闭：在 `start_game` 或 `start_spawn` 之前调用 `set_simulation_thread("1")`（自带宿主页面用 `?simulation-thread=1`）。之后 tick 的开销超过发布一帧时，这一帧交给 Worker；`"always"` 把 Worker 能接的每一帧都交给它，`"0"` 保持关闭。tick 运行期间，页面绘制最近发布的帧，并把窗口事件留到 tick 回来后再处理。仍在主线程 tick 的帧（关闭 Worker 时是全部帧；否则是后面还有一轮的追帧、回放、网络恢复）在线程池工作期间自旋等待，不运行引擎代码。结果不依赖线程池大小，也不依赖 tick 在哪个线程运行。模拟 Worker 上的 panic 或 trap，或线程池 Worker 在它的 tick 中的 panic，会在下一帧以 `engine-error` 上报；线程池 Worker 在主线程 tick 中的 panic 仍会让主线程一直自旋，页面会卡死。
+渲染、音频、输入和网络会话留在主线程，主线程从不等待其他线程，因为在主线程等待会 trap。页面还可以让 tick 在绘制旁边的模拟 Worker 上运行，和桌面版的模拟线程一样（[浏览器](../en/sim-thread.md#the-browser)）。它默认关闭：在 `start_game` 或 `start_spawn` 之前调用 `set_simulation_thread("1")`（自带宿主页面用 `?simulation-thread=1`）。之后 tick 的开销超过发布一帧时，这一帧交给 Worker；`"always"` 把 Worker 能接的每一帧都交给它，`"0"` 保持关闭。tick 运行期间，页面绘制最近发布的帧，并把窗口事件留到 tick 回来后再处理。仍在主线程 tick 的帧（关闭 Worker 时是全部帧；否则是后面还有一轮的追帧、回放、网络恢复）在线程池工作期间自旋等待，不运行引擎代码。结果不依赖线程池大小，也不依赖 tick 在哪个线程运行。模拟 Worker 上的 panic 或 trap，或线程池 Worker 在它的 tick 中的 panic，会在下一帧以 `engine-error` 上报；线程池 Worker 在主线程 tick 中的 panic 仍会让主线程一直自旋，页面会卡死。
 
 ## 兼容边界
 
@@ -80,7 +80,7 @@ python3 tools/wasm/serve.py
 
 只有同时启用 `wasm-net` 和浏览器目标，才会启用 Fetch、WS socket 和延后的联机加载等待。桌面构建（包括启用 `wasm-net` 的构建）仍使用原生 UDP、阻塞 HTTPS 和线程调度。仅启用 `wasm` 的单机包仍会在网络入口明确返回不支持错误。浏览器不支持 LAN 发现和直接 UDP 连接。
 
-浏览器版也不支持在独立线程上生成地图的“生成地图”对话框，以及同步 GPU 截图／捕获。选择地图的“在线地图”行和在线登录页的玩家人数同样不可用：游戏在独立线程上从大厅读取它们（`src/app/worker.rs`）。页面改用 `generate_map(input)` 生成随机地图文件（[随机地图](../spawn.md#random-maps)）：多线程包也在页面线程上生成，因为只有这个线程读取零售文件（[游戏文件](#游戏文件)）。非美式键盘布局中需要 Shift 的标点快捷键尚未完全映射。聊天框通过引擎在激活时加到页面上的隐藏 textarea 接收输入法文字（`src/web/ime.rs`），宿主页面无需为此添加标记。大型图集工作和同步存档准备仍可能阻塞浏览器事件循环；运行和性能验证尚待完成。
+浏览器版也不支持在独立线程上生成地图的“生成地图”对话框，以及同步 GPU 截图／捕获。选择地图的“在线地图”行和在线登录页的玩家人数同样不可用：游戏在独立线程上从大厅读取它们（`src/app/worker.rs`）。页面改用 `generate_map(input)` 生成随机地图文件（[随机地图](../en/spawn.md#random-maps)）：多线程包也在页面线程上生成，因为只有这个线程读取零售文件（[游戏文件](#游戏文件)）。非美式键盘布局中需要 Shift 的标点快捷键尚未完全映射。聊天框通过引擎在激活时加到页面上的隐藏 textarea 接收输入法文字（`src/web/ime.rs`），宿主页面无需为此添加标记。大型图集工作和同步存档准备仍可能阻塞浏览器事件循环；运行和性能验证尚待完成。
 
 ## 检查
 
@@ -130,7 +130,7 @@ finish/leave 收尾完成后发送 `match-ended`，随即请求退出引擎，�
 `engine-exited`。普通菜单启动仍保留结算和返回菜单流程。未开始对局的启动
 失败不生成虚假的对局结束事件。
 
-旧的 `spawn:finished:<json>` 状态通知保留一次。因 `ExpectedRulesDigest` 不符而被拒的启动，会在该报告中加上 `"failure": "rules_mismatch"` 和本游戏的 `rules_parts`（[规则分项](../spawn.md#rules-parts)）。
+旧的 `spawn:finished:<json>` 状态通知保留一次。因 `ExpectedRulesDigest` 不符而被拒的启动，会在该报告中加上 `"failure": "rules_mismatch"` 和本游戏的 `rules_parts`（[规则分项](../en/spawn.md#rules-parts)）。
 
 `engine-exited` 回调返回后，同一页面可以再次调用 `start_spawn`：先用
 `import_spawn_file` 导入下一局的文件，调用 `prepare_audio`，并传入新的画布。
@@ -152,7 +152,7 @@ finish/leave 收尾完成后发送 `match-ended`，随即请求退出引擎，�
 
 ### Mod 和分块导入
 
-浏览器构建和桌面一样使用 Mod（`app::mods`、docs/modding.md）：Mod 的文件像复制到游戏目录上一样被读取。页面没有玩家自己的 Mods 文件夹，由页面导入一局要用的 Mod：
+浏览器构建和桌面一样使用 Mod（`app::mods`、docs/en/modding.md）：Mod 的文件像复制到游戏目录上一样被读取。页面没有玩家自己的 Mods 文件夹，由页面导入一局要用的 Mod：
 
 - `import_mod_file(folder, name, bytes)` 把 Mod 的一个文件放到 `/mods/<folder>/<name>`，和 `import_spawn_file` 一样只能在两局之间调用。
 - `set_mod(folder)` 指定下一次 `start_spawn`、`start_game` 或 `probe` 用哪个 Mod（`null` 为不用）。它相当于桌面 config.toml 的 `[paths] mod`：文件夹不存在或 `Needs=` 高于当前版本时，按原版开局并说明原因。`probe` 会报告该 Mod 的规则摘要和战役。
@@ -168,4 +168,4 @@ finish/leave 收尾完成后发送 `match-ended`，随即请求退出引擎，�
 可在保存完成后返回自己的大厅。重新加载会关闭已挂载的零售文件。引擎退出也
 会暂停 WebAudio。桌面原生启动、结算、退出码和结果文件逻辑保持不变。
 
-完整字段和接入示例见 [英文说明](../wasm.md#lifecycle-callbacks)。
+完整字段和接入示例见 [英文说明](../en/wasm.md#lifecycle-callbacks)。

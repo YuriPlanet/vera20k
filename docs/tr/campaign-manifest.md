@@ -107,7 +107,7 @@ Seriyi oyun klasöründe veya etkin modda `campaigns/<seri>/` altına koyun. Her
 2. Bir görev ve zorluk seçin. Görev roller listeliyorsa **Rol** sütununda her oyuncuya bir rol atayın. İki farklı rol aynı fraksiyonu kullanabilir. Rol listesi olmayan görev `[Basic] Player` kullanır ve tek oyuncu yeri alır.
 3. Oda hazır olduğunda başlatın. Eksik rol, uyuşmayan dosyalar veya görev sınırları dışındaki oyuncu sayısı maçın başlamasını engeller.
 
-İnternet odaları, `campaign_rooms` duyuran ve harekât seçeneklerini kabulde, başlangıçta ve izleyicilere ileten bir WOL lobisi gerektirir. İnternet lobisi harekât odalarının kullanılamadığını bildirirse LAN kullanın. [Ağ başvurusu](../Networking.md#multiplayer-campaign-rooms)
+İnternet odaları, `campaign_rooms` duyuran ve harekât seçeneklerini kabulde, başlangıçta ve izleyicilere ileten bir WOL lobisi gerektirir. İnternet lobisi harekât odalarının kullanılamadığını bildirirse LAN kullanın. [Ağ başvurusu](../en/Networking.md#multiplayer-campaign-rooms)
 
 Bir rol, diğer fraksiyonlar üzerinde taktik yetki kazanabilir. Yazar, oyundaki **Diplomasi** düğmesine salt okunur bir brifing ve rol özeti ekleyebilir. **Rol** sütunu oyuncular içindir. Bağlantı düzeyindeki izleyicilerin rolü yoktur ve görev kapasitesine sayılmaz. Sunucu olağan lobi satırlarına seyirci yerleştirdiyse harekâtı başlatmadan önce bu satırları temizleyin. Lobide varsa **İzle** eylemini kullanın.
 
@@ -122,4 +122,4 @@ vera20k --replay replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 vera20k --replay-verify replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 ```
 
-İlk komut oynatmayı açar. İkincisi, pencere veya lobi bağlantısı olmadan doğrular ve son durum özetini yazdırır. Başsız doğrulayıcı orijinal oyunun kurallarını kullanır. Oyun uyumsuz bir sürüm bildirirse yeni bir tanılama kaydı oluşturun. [Tanılama oynatma biçimi](../Networking.md#diagnostic-replays)
+İlk komut oynatmayı açar. İkincisi, pencere veya lobi bağlantısı olmadan doğrular ve son durum özetini yazdırır. Başsız doğrulayıcı orijinal oyunun kurallarını kullanır. Oyun uyumsuz bir sürüm bildirirse yeni bir tanılama kaydı oluşturun. [Tanılama oynatma biçimi](../en/Networking.md#diagnostic-replays)

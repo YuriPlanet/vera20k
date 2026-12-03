@@ -136,4 +136,4 @@ Ares 由 **pd** 于 2007 年创建，由 [The Ares Contributors](https://ares-de
 
 Ares 没有为这里移植的功能逐键公布作者，因此本页归功于项目及其开发者，而不是虚构个人所有者。官方 [Ares credits](https://ares-developers.github.io/Ares-docs/credits.html) 列出了其余的测试人员和社区成员。
 
-English: [Ares compatibility](../ares.md)。
+English: [Ares compatibility](../en/ares.md)。

@@ -35,4 +35,4 @@ lang: zh-CN
 ## 残留
 
 - 模式 1、2 的额外实例开销等于可见对象数乘以格数（机动单位 17，步兵 8）。20,000 单位下的帧时间测量尚未记录。
-- `docs/ini-commander-personalities.md` 等其他产品扩展保留各自的显示开关；本选项与它们相互独立。
+- `docs/en/ini-commander-personalities.md` 等其他产品扩展保留各自的显示开关；本选项与它们相互独立。

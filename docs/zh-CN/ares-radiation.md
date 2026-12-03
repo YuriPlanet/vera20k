@@ -12,7 +12,7 @@ lang: zh-CN
 - `WeaponTypeExt::ExtData::LoadFromINIFile`（`10055520`）不读取任何 `RadType` 键；`Rad_Type`（+0xAC）由构造函数 `100548B0` 清零，且只参与序列化。
 - `Ext/WeaponType/Hooks.RadSite.cpp` 中所有使用 `Rad_Type` 的 RadSite 代码（`4691D5`、`65B593`、`65B5CE`、`65B63E`、`65B6A0`、`65B6CA`、`65B6F2`、`65B73A`、`65B843`、`65B8B9`、`487CB0`）都被注释掉，也不在 3.0 的钩子表里。
 
-因此，玩 Ares 的对局保留原版辐射归属（`sim::radiation`，规则里的 `Rad*` 键），既不读 `[RadiationTypes]`，也不读武器上的 `RadType=`。`phobos` 构建则保留 Phobos 的实现（`rules::phobos_radiation`，见 `docs/phobos-custom-radiation.md`），与其他任何构建完全一致；不存在需要合并的第二套类型表。
+因此，玩 Ares 的对局保留原版辐射归属（`sim::radiation`，规则里的 `Rad*` 键），既不读 `[RadiationTypes]`，也不读武器上的 `RadType=`。`phobos` 构建则保留 Phobos 的实现（`rules::phobos_radiation`，见 `docs/en/phobos-custom-radiation.md`），与其他任何构建完全一致；不存在需要合并的第二套类型表。
 
 | gamemd 钩子 | Ares.dll | 名称 | 处置 |
 | --- | --- | --- | --- |

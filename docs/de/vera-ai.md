@@ -44,7 +44,7 @@ Jeder Schlüssel unten ist ein Regelschlüssel, den die Original-KI bereits lies
 | `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Prozentchance, dass eine seiner Einheiten einen Mirage-Panzer durchschaut, der gerade gefeuert hat. |
 | `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | Frames, die seine bewachende Infanterie wartet, bevor sie sich aufstellt. |
 
-VERA-KI liest außerdem `MinimumAIDefensiveTeams=` und `MaximumAIDefensiveTeams=` aus ihrer Datei, die sie auf den Werten der Partie belässt: Die Retail-Werte 1 und 2 schnitten im direkten Vergleich besser ab als weniger oder mehr Teams zu Hause. Die Basisverteidigungszahlen ersetzen auch `AI.BaseDefenseCounts=` einer Seite in Ares. Das `TeamDelayPercent=` einer Kommandantenpersönlichkeit ([Kommandantenpersönlichkeiten](ini-commander-personalities.md)) skaliert die `TeamDelays=` der VERA-KI, und `AIMassTeamPhase=` ([Massenteamphase](../ai-mass-team-phase.md)) umschließt ihre Phase wie die des Originals.
+VERA-KI liest außerdem `MinimumAIDefensiveTeams=` und `MaximumAIDefensiveTeams=` aus ihrer Datei, die sie auf den Werten der Partie belässt: Die Retail-Werte 1 und 2 schnitten im direkten Vergleich besser ab als weniger oder mehr Teams zu Hause. Die Basisverteidigungszahlen ersetzen auch `AI.BaseDefenseCounts=` einer Seite in Ares. Das `TeamDelayPercent=` einer Kommandantenpersönlichkeit ([Kommandantenpersönlichkeiten](ini-commander-personalities.md)) skaliert die `TeamDelays=` der VERA-KI, und `AIMassTeamPhase=` ([Massenteamphase](../en/ai-mass-team-phase.md)) umschließt ihre Phase wie die des Originals.
 
 ### Mehr Kriegsfabriken
 

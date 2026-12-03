@@ -6,7 +6,7 @@ lang: zh-CN
 
 # Wasm 模块 Mod 开发教程（TypeScript 版）
 
-[English](../../wasm-modules/ts-tutorial.md) | [简体中文](ts-tutorial.md)
+[English](../../en/wasm-modules/ts-tutorial.md) | [简体中文](ts-tutorial.md)
 
 这份教程带你从零开始，用 TypeScript 给 VERA20K 写一个 Wasm 模块，并放进游戏里试玩。读完后你会做出一个“击杀悬赏”mod：谁打死美国大兵或动员兵，谁就拿 200 块赏金。
 
@@ -585,7 +585,7 @@ function misc(): void {
 
 只需要原版动作和模块里已有的处理函数时，可以直接在 mod 的 `rulesmd.ini` 里声明触发器，不用改代码。
 
-**先准备好 mod 的 `rulesmd.ini`**：mod 里的 `rulesmd.ini` 会整个替换原版的，所以要从一份完整的副本开始。在游戏里用 **Options → Mods → New Mod** 新建的 mod 自带原版文件，见 [modding](../../modding.md)。
+**先准备好 mod 的 `rulesmd.ini`**：mod 里的 `rulesmd.ini` 会整个替换原版的，所以要从一份完整的副本开始。在游戏里用 **Options → Mods → New Mod** 新建的 mod 自带原版文件，见 [modding](../../en/modding.md)。
 
 例子：美国大兵血量低于 30% 时回 50 血，每个大兵只触发一次。
 

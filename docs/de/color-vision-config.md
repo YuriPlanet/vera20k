@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-> Endgültiger Umfang, umgesetzt. Dies ist sowohl die Spezifikation als auch das Feature-Dokument (verlinkt von `docs/index.md`). In früheren Entwürfen wurden Alternativen und offene Fragen erfasst; Sie werden hier gelöst. Siehe „Implementierungsstatus“ für die ausgelieferte Form und „Residuen“ für was noch einer Validierung bedarf.
+> Endgültiger Umfang, umgesetzt. Dies ist sowohl die Spezifikation als auch das Feature-Dokument (verlinkt von `docs/en/index.md`). In früheren Entwürfen wurden Alternativen und offene Fragen erfasst; Sie werden hier gelöst. Siehe „Implementierungsstatus“ für die ausgelieferte Form und „Residuen“ für was noch einer Validierung bedarf.
 
 All dies ist eine reine VERA-Präsentationserweiterung. gamemd hat kein Äquivalent, daher gibt es keine native Funktion/Adresse, die zitiert werden könnte, und die nativen Oracle-Regeln für von gamemd abgeleitete numerische Kernel gelten nicht. Nichts erreicht `sim/`, das Netzwerk, einen Speichervorgang oder eine Wiedergabe; Zwei Clients können sich unterscheiden, ohne dass es zu einer Desynchronisierung kommt.
 
@@ -160,7 +160,7 @@ Alles davon ist reiner VERA-Präsentationscode:
 
 - Neu: `src/render/color_vision.rs` (Kompilierungszeit-Matrizen, das Bestehen, vier Tests) und `src/render/color_vision.wgsl` (ein Vollbild-Dreieck, gespeist mit den gemeinsamen sRGB-Helfern von `palette_light.wgsl`).
 - Der Filter lebt von `GpuContext` (`src/render/gpu.rs`), dem einzigen Besitzer, den jeder Frame-Ausgabepfad teilt. `app/frame.rs` veröffentlicht den Modus oben in `render_frame` und codiert ihn vor `submit`; die vier synchronen Lade-/Splash-Present-Pfade kodieren dieselbe veröffentlichte Matrix.
-- Einstellungen: `ColorVisionMode` enum + `Setting::List` auf der Anzeigeseite, `[VERA] ColorVisionMode=`, die Launcher-Ereigniskette, ein Frame-Accessor in `app/state.rs` und 7 neue `VERA:ColorVision*` Schlüssel in allen 10 Sprachdateien. `docs/index.md` verlinkt diese Datei als Feature-Dokument.
+- Einstellungen: `ColorVisionMode` enum + `Setting::List` auf der Anzeigeseite, `[VERA] ColorVisionMode=`, die Launcher-Ereigniskette, ein Frame-Accessor in `app/state.rs` und 7 neue `VERA:ColorVision*` Schlüssel in allen 10 Sprachdateien. `docs/en/index.md` verlinkt diese Datei als Feature-Dokument.
 - Map-Load-Repaints umgehen die Frame-Schleife, sodass alle fünf vorhandenen Pfade jetzt `GpuContext::encode_color_vision` gemeinsam nutzen, das von einem Quellwächter fixiert wird.
 
 Vorgeschlagene Validierung: `cargo check`; die vier oben aufgeführten Schwerpunkttests; `cargo test -p vera20k --lib` für Regressionen anderswo; ein `--profile fast` nativer Build zur visuellen Überprüfung. Spiel-Screenshots und Capture-Readbacks werden vor dem Filter codiert und bleiben unkorrigiert. Vergleichen Sie daher den Bildschirm selbst.

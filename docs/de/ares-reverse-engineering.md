@@ -57,7 +57,7 @@ Die Original-Startup-Ziehung (`68C050`, Post_Map_Init) ist nicht gebunden und ü
 
 Restbestände:
 
-- Die Antworten Unbuildable (`Prerequisite.RequiredTheaters`), `Prerequisite.Negative` (Verboten) und `Prerequisite.StolenTechs` (Unvollständig) von RequirementsMet werden portiert (`docs/ares-prerequisites.md`); die erneute Reverse-Engineering-Überprüfung fragt nun „RequirementsMet“ nach dem Datensatz und überspringt „Haus+1FC“ unter „Unvollständig“, wie es `10022360` tut.
+- Die Antworten Unbuildable (`Prerequisite.RequiredTheaters`), `Prerequisite.Negative` (Verboten) und `Prerequisite.StolenTechs` (Unvollständig) von RequirementsMet werden portiert (`docs/en/ares-prerequisites.md`); die erneute Reverse-Engineering-Überprüfung fragt nun „RequirementsMet“ nach dem Datensatz und überspringt „Haus+1FC“ unter „Unvollständig“, wie es `10022360` tut.
 - Die drei Debug-Protokollzeilen von UpdateSecretLab werden nicht portiert.
 - `ReverseEngineered` enthält Typidentitäten als Kategorie und Regel-ID; Ares enthält Typzeiger. Äquivalent innerhalb eines Regelregisters.
 - UpdateSecretLab ist die einzige RNG-Ziehung der Kette (oben); kein Zweig löst sich. Die ProduceCash-Timer sind die Timer-Schreibvorgänge der Kette, und die Tag-Ereignisse der Mühle können Triggeraktionen ausführen.

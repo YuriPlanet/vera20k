@@ -6,7 +6,7 @@ lang: zh-CN
 
 # Rust SDK 参考
 
-[English](../../wasm-modules/rust-sdk.md) | [简体中文](rust-sdk.md)
+[English](../../en/wasm-modules/rust-sdk.md) | [简体中文](rust-sdk.md)
 
 这里列出 Wasm 模块 Rust SDK `vera20k-sdk`（在 VERA20K 源码的 `sdk/rust/vera20k-sdk`）的全部类型、函数和宏。第一部分讲模拟模块（`rules.wasm`），第二部分讲客户端模块（`ui.wasm`）。模块放在哪、有哪些限制，见[模块指南](guide.md)；两份教程分别手把手带你写一个[模拟模块](rust-tutorial.md)和一个[客户端模块](rust-ui-tutorial.md)。
 
@@ -603,7 +603,7 @@ vera20k_sdk::on_client_event!(ClientEvent::Click => on_click);
 - **能建多少。** 每个模块最多占用界面允许其他来源创建的节点数的一半；超出时创建为 `Refused`。
 - 后创建的节点画在先创建的节点上面。
 
-[界面布局](../../interface-layout.md#parts-for-interface-modules)指南介绍了给模块准备的布局部件（没有 `Command` 的按钮、`Image`、`Bar`、`List`）。
+[界面布局](../../en/interface-layout.md#parts-for-interface-modules)指南介绍了给模块准备的布局部件（没有 `Command` 的按钮、`Image`、`Bar`、`List`）。
 
 ## 玩家、镜头与光标
 

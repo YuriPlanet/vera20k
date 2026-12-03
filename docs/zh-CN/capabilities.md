@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 可选能力
 
-引擎提供若干可选功能开关，默认构建与发布构建都不会编译它们：诊断构建（`debug-tools`、`telemetry-dashboard`、`perf`）与回放导出视频工具（`video`，[replay-video.md](../replay-video.md)）。它们彼此正交、可以混用（`--features debug-tools,perf`）；已实现的能力必须在其他能力同在时照常工作，不能假设它们不存在。Ares 与 NPatch 不在此列：每个构建都包含两者，由对局数据分别开启（[Ares](ares.md)、[NPatch](npatch.md)）；NPatch 还承载 NPExt 的缺陷修复链。Phobos 与 VeraX 同样不在此列：没有构建会编译仍留在 `cfg(feature = "phobos")` 或 `cfg(feature = "verax")` 之后、等待移植的代码（[Phobos](phobos.md)、[VeraX](verax.md)）。一个谁都不编译的标志，就是等着第一个尝试者撞上的断裂——这个缺口记在 #2798，#2789（`telemetry-dashboard` 曾有一天无法从 `main` 构建）正是它的代价。
+引擎提供若干可选功能开关，默认构建与发布构建都不会编译它们：诊断构建（`debug-tools`、`telemetry-dashboard`、`perf`）与回放导出视频工具（`video`，[replay-video.md](../en/replay-video.md)）。它们彼此正交、可以混用（`--features debug-tools,perf`）；已实现的能力必须在其他能力同在时照常工作，不能假设它们不存在。Ares 与 NPatch 不在此列：每个构建都包含两者，由对局数据分别开启（[Ares](ares.md)、[NPatch](npatch.md)）；NPatch 还承载 NPExt 的缺陷修复链。Phobos 与 VeraX 同样不在此列：没有构建会编译仍留在 `cfg(feature = "phobos")` 或 `cfg(feature = "verax")` 之后、等待移植的代码（[Phobos](phobos.md)、[VeraX](verax.md)）。一个谁都不编译的标志，就是等着第一个尝试者撞上的断裂——这个缺口记在 #2798，#2789（`telemetry-dashboard` 曾有一天无法从 `main` 构建）正是它的代价。
 
 ## 唯一的一份清单
 

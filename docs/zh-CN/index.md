@@ -6,7 +6,7 @@ lang: zh-CN
 
 # VERA20k
 
-[English](../) · **简体中文** · [Deutsch](../de/) · [العربية](../ar/) · [Русский](../ru/) · [Svenska](../sv/) · [ไทย](../th/) · [Türkçe](../tr/)
+[English](../en/) · **简体中文** · [Deutsch](../de/) · [العربية](../ar/) · [Русский](../ru/) · [Svenska](../sv/) · [ไทย](../th/) · [Türkçe](../tr/)
 
 《红色警戒2：尤里的复仇》——用 Rust 从零重写。
 
@@ -50,17 +50,17 @@ lang: zh-CN
 
 ## 功能文档
 
-- [回放导出视频](../replay-video.md)：用真实渲染器与 ffmpeg 把录像渲染成 MP4。
+- [回放导出视频](../en/replay-video.md)：用真实渲染器与 ffmpeg 把录像渲染成 MP4。
 - [战役清单](campaign-manifest.md)：关卡、角色、结转、本地检查与房间设置。
 - [自动修复](auto-repair.md)：在选项中开启后，受损建筑会自行修复。
-- [战役游戏速度](../campaign-game-speed.md)：游戏控制栏在每场战役任务中显示游戏速度，重新开始与下一关沿用你玩过的速度。
-- [自动存档](../autosave.md)：`[VERA] AutosaveMinutes=` 每隔几分钟保存一场离线对局。
-- [存档压缩](../save-compression.md)：`[VERA] SaveCompression=` 压缩新存档，而读取页仍能读出其文件头。
-- [影片字幕](../movie-subtitles.md)：修复后的 CJK 字形裁切、`[VERA] MovieSubtitleOutline=` 选项，以及离线 `subtitle-preview` 渲染器。
+- [战役游戏速度](../en/campaign-game-speed.md)：游戏控制栏在每场战役任务中显示游戏速度，重新开始与下一关沿用你玩过的速度。
+- [自动存档](../en/autosave.md)：`[VERA] AutosaveMinutes=` 每隔几分钟保存一场离线对局。
+- [存档压缩](../en/save-compression.md)：`[VERA] SaveCompression=` 压缩新存档，而读取页仍能读出其文件头。
+- [影片字幕](../en/movie-subtitles.md)：修复后的 CJK 字形裁切、`[VERA] MovieSubtitleOutline=` 选项，以及离线 `subtitle-preview` 渲染器。
 - [色觉滤镜](color-vision-config.md)：`[VERA] ColorVisionMode=` 全视口色盲校正选项。
-- [宽屏图片](../widescreen.md)：mod 或玩家自备的图片，用于 `[VERA] WideMainMenu=` 菜单、计分页与载入画面。
-- [高清素材](../hd-art.md)：`[VERA] HdArt=` 开关、滚轮缩放的战场上叠加 AI 放大素材，以及高清侧边栏（Page Up 切换）。
-- [Opus 音效与音乐](../opus-audio.md)：用 `<name>.opus` 文件替代某个音效、音乐或嘲讽语音播放。
+- [宽屏图片](../en/widescreen.md)：mod 或玩家自备的图片，用于 `[VERA] WideMainMenu=` 菜单、计分页与载入画面。
+- [高清素材](../en/hd-art.md)：`[VERA] HdArt=` 开关、滚轮缩放的战场上叠加 AI 放大素材，以及高清侧边栏（Page Up 切换）。
+- [Opus 音效与音乐](../en/opus-audio.md)：用 `<name>.opus` 文件替代某个音效、音乐或嘲讽语音播放。
 - [游戏结束画面](ini-end-game-screens.md)：判定卡、其主题与计分页自绘。
 - [轮渡命令](ferry.md)：按 J 并点落点，让运输单位把人送过去，再回来接。
 - [阵型线](formation-line.md)：按住 F 并用左键拖拽，把一队单位沿所画直线排开。
@@ -85,11 +85,11 @@ lang: zh-CN
 - [遭遇战作弊码](skirmish-cheats.md)：在离线对局中给钱、开图与刷车。
 - [地形变形](terrain-deformation.md)：遭遇战“游戏选项”里的开关，让爆炸压出凹痕、核弹留下弹坑。
 - [超级武器限制](superweapon-limit.md)：遭遇战“游戏选项”的滑块，每类超级武器最多 20 个、各自充能，以及 `SuperWeaponPerBuilding=` 键。
-- [禁止自动攻击矿车](../no-harvester-auto-attack.md)：游戏选项里的复选框，让单位不再自行把矿车选为目标，而矿车仍会受伤。
+- [禁止自动攻击矿车](../en/no-harvester-auto-attack.md)：游戏选项里的复选框，让单位不再自行把矿车选为目标，而矿车仍会受伤。
 - [泰伯利亚之日冰面](ts-ice.md)：Ice Lake、雪地图自带的冰块，以及 Firestorm 的冰机制。
 - [原版保留但未启用的规则](dormant-stock-rules.md)：`Assaulter=`、`CanDetonateTimeBomb=` 等只有 mod 或地图才会开启的 gamemd 键。
 - [泰伯利亚之日离子炮](ts-ion-cannon.md)：`Type=IonCannon`，向格子发射离子炮的泰伯利亚之日超级武器，由 mod 或地图列出后开启。
-- [闪电风暴并发](../lightning-storm-concurrency.md)：`[General] LightningStormMaxConcurrent=` 让 mod 或地图同时运行多场风暴；不写该键则维持原版单风暴玩法。
+- [闪电风暴并发](../en/lightning-storm-concurrency.md)：`[General] LightningStormMaxConcurrent=` 让 mod 或地图同时运行多场风暴；不写该键则维持原版单风暴玩法。
 - [泰伯利亚之日附着雷](ts-limpets.md)：`LimpetFactor=`、`AV=`、`IsLimpetMine=` 与 `IsLimpetDrone=`，Firestorm 的附着雷会拖慢载具，并让攻击者能看穿它。
 - [泰伯利亚之日碎片音效](ts-anim-sounds.md)：尤里的复仇丢弃的 `BounceSound=` 与 `ExpireSound=` 键，用于弹跳碎片与 `[VoxelAnims]`。
 - [泰伯利亚之日网](ts-webs.md)：Firestorm 的 `Webby=` 弹头把步兵钉在原地，配合 `IsWebImmune=` 与 `Struggle` 序列。

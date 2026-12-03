@@ -6,12 +6,12 @@ lang: zh-CN
 
 # 教程：用 TypeScript 写客户端模块（`ui.wasm`）
 
-[English](../../wasm-modules/ts-ui-tutorial.md) | [简体中文](ts-ui-tutorial.md)
+[English](../../en/wasm-modules/ts-ui-tutorial.md) | [简体中文](ts-ui-tutorial.md)
 
 这份教程在对局画面上做一个按钮：“Reinforcements: Rhino tank, $2000”（增援：犀牛坦克，2000 块）。点一下就买一辆犀牛坦克，每个玩家只能买一次；买完按钮消失，EVA 播报增援已到达。它要两个模块配合完成：客户端模块（`ui.wasm`）负责按钮，模拟模块（`rules.wasm`）负责坦克。完整代码在 VERA20K 源码的 `sdk/typescript/examples/ui-reinforcements` 里。
 
 - 写给谁：做过[模拟模块教程](ts-tutorial.md)，并且按它的第 2 节装好了 Node.js 和 SDK。
-- 参考资料：[TypeScript SDK 参考](ts-sdk.md#客户端模块)、[模块指南](guide.md)；用界面布局摆放按钮见[界面布局](../../interface-layout.md)。
+- 参考资料：[TypeScript SDK 参考](ts-sdk.md#客户端模块)、[模块指南](guide.md)；用界面布局摆放按钮见[界面布局](../../en/interface-layout.md)。
 - 更习惯 Rust？[Rust 版客户端教程](rust-ui-tutorial.md)做的是同一个按钮。
 - 预览版提醒：名字和数值在第 1 版之前可能还会变。
 
@@ -273,7 +273,7 @@ About=A button that buys a Rhino tank.
 
 ## 6. 用界面布局摆放按钮
 
-mod 可以用自己的界面布局摆放这个按钮，不让模块去创建。在 mod 的 `veraui.ini`（见[界面布局](../../interface-layout.md)）里，给战场的部件加一个没有 `Command` 的按钮：
+mod 可以用自己的界面布局摆放这个按钮，不让模块去创建。在 mod 的 `veraui.ini`（见[界面布局](../../en/interface-layout.md)）里，给战场的部件加一个没有 `Command` 的按钮：
 
 ```ini
 [Mine.Field]
@@ -287,7 +287,7 @@ X=10
 Y=60
 ```
 
-现在 `Ui.find("BuyReinforcements")` 会找到这个部件（名字是布局前缀后面的部分），模块只改它的文字和是否显示。没有 `Command` 的按钮自己什么也不做：点击只会通知模块。地图也可以用同样的方法，在 `[VeraUI]` 里给自己的客户端模块加部件（[地图自己的部件](../../interface-layout.md#a-maps-own-parts)）。
+现在 `Ui.find("BuyReinforcements")` 会找到这个部件（名字是布局前缀后面的部分），模块只改它的文字和是否显示。没有 `Command` 的按钮自己什么也不做：点击只会通知模块。地图也可以用同样的方法，在 `[VeraUI]` 里给自己的客户端模块加部件（[地图自己的部件](../../en/interface-layout.md#a-maps-own-parts)）。
 
 ## 7. 客户端模块还能做什么
 

@@ -107,7 +107,7 @@ Lägg serien under `campaigns/<serie>/` i spelmappen eller den aktiva moden. Var
 2. Välj ett uppdrag och en svårighetsgrad. Om uppdraget listar roller tilldelar du en per spelare i kolumnen **Roll**. Två olika roller kan använda samma fraktion. Ett uppdrag utan rollistan använder `[Basic] Player` och har en spelplats.
 3. Starta när rummet är redo. En saknad roll, avvikande filer eller ett spelarantal utanför uppdragets gränser hindrar matchen från att starta.
 
-Internetrum kräver en WOL-lobby som annonserar `campaign_rooms` och vidarebefordrar kampanjalternativen vid inträde, vid start och till skådare. Använd LAN om internetlobbyn rapporterar att kampanjrum inte är tillgängliga. [Nätverksöversikt](../Networking.md#multiplayer-campaign-rooms)
+Internetrum kräver en WOL-lobby som annonserar `campaign_rooms` och vidarebefordrar kampanjalternativen vid inträde, vid start och till skådare. Använd LAN om internetlobbyn rapporterar att kampanjrum inte är tillgängliga. [Nätverksöversikt](../en/Networking.md#multiplayer-campaign-rooms)
 
 En roll kan få taktisk behörighet över andra fraktioner. En författare kan lägga en skrivskyddad briefing och rollöversikt på knappen **Diplomati** i spelet. Kolumnen **Roll** är för spelare. Skådare på anslutningsnivå har ingen roll och räknas inte mot uppdragets kapacitet. Om värden har placerat åskådare i de vanliga lobbyraderna rensar du dessa rader före kampanjstart. Använd lobbyns åtgärd **Bevaka** där den finns.
 
@@ -122,4 +122,4 @@ vera20k --replay replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 vera20k --replay-verify replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 ```
 
-Det första kommandot öppnar uppspelningen. Det andra verifierar den utan fönster eller lobbyanslutning och skriver ut det slutliga tillståndets hash. Den huvudlösa verifieraren använder originalets regler. Skapa en ny diagnostisk inspelning om spelet rapporterar en inkompatibel version. [Format för diagnostisk uppspelning](../Networking.md#diagnostic-replays)
+Det första kommandot öppnar uppspelningen. Det andra verifierar den utan fönster eller lobbyanslutning och skriver ut det slutliga tillståndets hash. Den huvudlösa verifieraren använder originalets regler. Skapa en ny diagnostisk inspelning om spelet rapporterar en inkompatibel version. [Format för diagnostisk uppspelning](../en/Networking.md#diagnostic-replays)

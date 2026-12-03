@@ -107,7 +107,7 @@ Support=Americans
 2. 选择关卡与难度。关卡列出角色时，在 **角色** 列为每位玩家分配一个。两个不同角色可以共用同一阵营。没有角色列表的关卡使用 `[Basic] Player`，只坐一名玩家。
 3. 房间就绪后开始。缺少角色、文件不一致，或人数超出关卡限制，都会让对局无法开始。
 
-互联网房间需要 WOL 大厅公告 `campaign_rooms`，并在准入、开局与向观战者转发时带上战役选项。大厅提示战役房间不可用时，改用 LAN。[联机参考](../Networking.md#multiplayer-campaign-rooms)
+互联网房间需要 WOL 大厅公告 `campaign_rooms`，并在准入、开局与向观战者转发时带上战役选项。大厅提示战役房间不可用时，改用 LAN。[联机参考](../en/Networking.md#multiplayer-campaign-rooms)
 
 角色可以获得对其他阵营的战术权限。作者可以把只读简报与角色概览加到游戏内的 **外交** 按钮。**角色** 列只给玩家用；连接级观战者没有角色，也不占关卡名额。若房主在普通大厅行里安排了旁观者，开局前先清空这些行；有 **观战** 动作时从那里加入。
 
@@ -123,4 +123,4 @@ vera20k --replay replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 vera20k --replay-verify replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 ```
 
-第一条命令打开回放。第二条不需要窗口或大厅连接即可核验，并打印终局状态哈希。无头核验器使用原版规则。游戏提示版本不兼容时，重新录一份诊断录像。[诊断回放格式](../Networking.md#diagnostic-replays)
+第一条命令打开回放。第二条不需要窗口或大厅连接即可核验，并打印终局状态哈希。无头核验器使用原版规则。游戏提示版本不兼容时，重新录一份诊断录像。[诊断回放格式](../en/Networking.md#diagnostic-replays)

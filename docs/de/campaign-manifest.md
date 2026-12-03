@@ -107,7 +107,7 @@ Lege die Serie unter `campaigns/<Serie>/` im Spielordner oder im aktiven Mod ab.
 2. Wähle eine Mission und einen Schwierigkeitsgrad. Listet die Mission Rollen, weise in der Spalte **Rolle** jedem Spieler eine zu. Zwei verschiedene Rollen können dieselbe Fraktion verwenden. Eine Mission ohne Rollenliste verwendet `[Basic] Player` und belegt einen Spielerplatz.
 3. Starte, wenn der Raum bereit ist. Eine fehlende Rolle, abweichende Dateien oder eine Spielerzahl außerhalb der Missionsgrenzen verhindern den Start.
 
-Interneträume brauchen eine WOL-Lobby, die `campaign_rooms` bewirbt und die Kampagnenoptionen bei der Aufnahme, beim Start und an Zuschauer weitergibt. Verwende LAN, wenn die Internetlobby meldet, dass Kampagnenräume nicht verfügbar sind. [Netzwerk-Referenz](../Networking.md#multiplayer-campaign-rooms)
+Interneträume brauchen eine WOL-Lobby, die `campaign_rooms` bewirbt und die Kampagnenoptionen bei der Aufnahme, beim Start und an Zuschauer weitergibt. Verwende LAN, wenn die Internetlobby meldet, dass Kampagnenräume nicht verfügbar sind. [Netzwerk-Referenz](../en/Networking.md#multiplayer-campaign-rooms)
 
 Eine Rolle kann taktische Befugnis über andere Fraktionen erwerben. Ein Autor kann der Schaltfläche **Diplomatie** im Spiel ein schreibgeschütztes Briefing und eine Rollenübersicht hinzufügen. Die Spalte **Rolle** ist für Spieler. Zuschauer auf Verbindungsebene haben keine Rolle und zählen nicht gegen die Missionskapazität. Hat der Host Zuschauer in den normalen Lobbyzeilen platziert, räume diese Zeilen vor dem Start der Kampagne. Verwende die Aktion **Beobachten** der Lobby, wo sie verfügbar ist.
 
@@ -123,4 +123,4 @@ vera20k --replay replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 vera20k --replay-verify replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
 ```
 
-Der erste Befehl öffnet die Wiedergabe. Der zweite prüft sie ohne Fenster oder Lobbyverbindung und gibt den finalen Zustands-Hash aus. Der Headless-Prüfer verwendet Retail-Regeln. Lege eine neue Diagnoseaufzeichnung an, wenn das Spiel eine inkompatible Version meldet. [Diagnose-Wiedergabeformat](../Networking.md#diagnostic-replays)
+Der erste Befehl öffnet die Wiedergabe. Der zweite prüft sie ohne Fenster oder Lobbyverbindung und gibt den finalen Zustands-Hash aus. Der Headless-Prüfer verwendet Retail-Regeln. Lege eine neue Diagnoseaufzeichnung an, wenn das Spiel eine inkompatible Version meldet. [Diagnose-Wiedergabeformat](../en/Networking.md#diagnostic-replays)

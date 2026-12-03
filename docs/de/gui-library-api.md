@@ -14,8 +14,8 @@ Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../../gui/src/lib.
 
 Diese Bibliothek wird aus vera20k extrahiert und verwendet einen beibehaltenen Knotenbaum zur Beschreibung der Schnittstelle, der alle Schnittstellenfunktionen der aktuellen Engine abdeckt. Sie steht im Einklang mit zwei bestehenden Designs:
 
-- `docs/interface-layout.md`: Das vom Modulautor verwendete `veraui.ini`-Format, die Schlüsselnamen bleiben lange stabil;
-- `docs/rfcs/0001-wasm-extension-modules*.md`: UI-Baum, Knotentyp und `client_*` Schnittstelle des Client-WASM-Moduls.
+- `docs/en/interface-layout.md`: Das vom Modulautor verwendete `veraui.ini`-Format, die Schlüsselnamen bleiben lange stabil;
+- `docs/en/rfcs/0001-wasm-extension-modules*.md`: UI-Baum, Knotentyp und `client_*` Schnittstelle des Client-WASM-Moduls.
 
 ## 0. Beweise und Zustimmung
 

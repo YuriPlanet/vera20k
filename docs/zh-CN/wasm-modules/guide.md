@@ -6,18 +6,18 @@ lang: zh-CN
 
 # 给 mod 和地图用的 Wasm 模块
 
-[English](../../wasm-modules/guide.md) | [简体中文](guide.md)
+[English](../../en/wasm-modules/guide.md) | [简体中文](guide.md)
 
 mod 或地图可以带上小程序，也就是 WebAssembly 模块，用来实现 INI 键写不出来的东西：受伤就慌乱逃跑的单位、首杀奖励、每两分钟一波进攻、有自己打法的电脑对手、屏幕上的商店按钮。这份指南讲模块能做什么、放在哪、怎么编译和发布，以及有哪些限制。
 
 | 文档 | 用途 |
 | --- | --- |
 | 本指南 | 模块是什么、放在哪、INI 触发器、限制、调试 |
-| [教程：模拟模块](rust-tutorial.md)（[English](../../wasm-modules/rust-tutorial.md)） | 一步步做出第一个 `rules.wasm`，从安装 Rust 到在遭遇战里玩上悬赏 mod |
-| [教程：客户端模块](rust-ui-tutorial.md)（[English](../../wasm-modules/rust-ui-tutorial.md)） | 第一个 `ui.wasm`：一个购买援军的按钮 |
-| [Rust SDK 参考](rust-sdk.md)（[English](../../wasm-modules/rust-sdk.md)） | Rust SDK 的每个函数、事件、动作和限制 |
+| [教程：模拟模块](rust-tutorial.md)（[English](../../en/wasm-modules/rust-tutorial.md)） | 一步步做出第一个 `rules.wasm`，从安装 Rust 到在遭遇战里玩上悬赏 mod |
+| [教程：客户端模块](rust-ui-tutorial.md)（[English](../../en/wasm-modules/rust-ui-tutorial.md)） | 第一个 `ui.wasm`：一个购买援军的按钮 |
+| [Rust SDK 参考](rust-sdk.md)（[English](../../en/wasm-modules/rust-sdk.md)） | Rust SDK 的每个函数、事件、动作和限制 |
 | [RFC 0001](../rfcs/0001-wasm-extension-modules.md) 及其[附录](../rfcs/0001-wasm-extension-modules-api.md) | 设计说明，以及每个导入、事件、动作、属性和枚举及其编号 |
-| [开发状态](../../wasm-modules/status.md) | 当前版本实现了什么，写给贡献者 |
+| [开发状态](../../en/wasm-modules/status.md) | 当前版本实现了什么，写给贡献者 |
 
 这是预览版。在接口 1.0 版之前，名字和编号还可能变；模块需要更新的接口时，游戏会告诉你。可以使用 [Rust SDK](rust-sdk.md) 或 [TypeScript SDK](ts-sdk.md) 编写模块。
 
@@ -63,14 +63,14 @@ SeatBudget=500000  ; 每个 "mod AI" 座位给 mod 预算增加的运算量
 - 玩家可以在 `VERA.INI` 里用 `[VERA] WasmBudget=` 调低 mod 的预算；联机时以房主的值为准。
 - 大厅会比对每个玩家的 `rulesmd.ini`，所以这些键对所有人都一样。
 
-mod 的 `rulesmd.ini` 会替换游戏的整个文件。只加模块的 mod 不需要它；需要 `[VeraWasm]` 或 INI 触发器的 mod 要从一份完整的副本开始改（见 [modding](../../modding.md)）。
+mod 的 `rulesmd.ini` 会替换游戏的整个文件。只加模块的 mod 不需要它；需要 `[VeraWasm]` 或 INI 触发器的 mod 要从一份完整的副本开始改（见 [modding](../../en/modding.md)）。
 
 ### 地图
 
 - `asset wasm-embed <map> rules.wasm <out map>` 把模块写进地图的一份副本，同时写入 `[VeraWasm] Api=` 和 `RulesSize=`。
 - 把 `[Basic] VeraMinVersion=` 设成你做地图时用的 VERA20K 版本。比它旧的版本会拒绝这张地图并给出提示，而不是去掉模块照常游玩。
 - `[VeraWasm] StorageId=` 指定地图客户端模块的存储名（默认：地图的文件名）。
-- 地图可以在 `[VeraUI]` 里为自己的客户端模块添加界面部件（[界面布局](../../interface-layout.md#a-maps-own-parts)）。
+- 地图可以在 `[VeraUI]` 里为自己的客户端模块添加界面部件（[界面布局](../../en/interface-layout.md#a-maps-own-parts)）。
 - 地图不能把 INI 触发器绑到类型上：地图里的 `Wasm.Tags` 会被忽略，开局时会提示这一点。地图的模块要在代码里绑定触发器。
 - 地图的 `ui.wasm` 放在 `[VeraWasmUIPack]`，并配上 `[VeraWasm] UISize=`，格式和规则包一样（分块 LZO 再 base64，每行 70 个字符，行号依次编号）。游戏能读它，但 `asset wasm-embed` 只写规则模块，所以目前请把客户端模块放在 mod 里发布。
 

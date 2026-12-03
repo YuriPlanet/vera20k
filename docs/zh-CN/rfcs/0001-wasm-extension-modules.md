@@ -6,7 +6,7 @@ lang: zh-CN
 
 # RFC 0001：Wasm 扩展模块
 
-[English](../../rfcs/0001-wasm-extension-modules.md)
+[English](../../en/rfcs/0001-wasm-extension-modules.md)
 
 | | |
 | --- | --- |
@@ -850,7 +850,7 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 
 作者分两部分编写界面：
 
-- **静态布局写在 INI 里**，不需要预编译，没有动态部分的界面不需要模块。mod 使用 [`veraui.ini`](../../interface-layout.md)，沿用它现有的位置、阵营选择、玩家覆盖层和比对规则；模块不得依赖某个部件存在。地图在自身文件中写 `[VeraUI]`（`Parts=` 列出顶层部件）和 `[VeraUI.<部件名>]`（键与 `veraui.ini` 的新增部件相同）：对所有阵营相同，只新增属于地图的部件，顶层部件放在覆盖层。`MapUI=no` 时忽略这些节；`MapUI=full` 只扩大地图模块代码的权限，不让地图 INI 替换 mod 的布局。玩家布局不改动地图的部件。
+- **静态布局写在 INI 里**，不需要预编译，没有动态部分的界面不需要模块。mod 使用 [`veraui.ini`](../../en/interface-layout.md)，沿用它现有的位置、阵营选择、玩家覆盖层和比对规则；模块不得依赖某个部件存在。地图在自身文件中写 `[VeraUI]`（`Parts=` 列出顶层部件）和 `[VeraUI.<部件名>]`（键与 `veraui.ini` 的新增部件相同）：对所有阵营相同，只新增属于地图的部件，顶层部件放在覆盖层。`MapUI=no` 时忽略这些节；`MapUI=full` 只扩大地图模块代码的权限，不让地图 INI 替换 mod 的布局。玩家布局不改动地图的部件。
   - 两者都新增 `Image`、`Bar`、`List` 三种 `Type`。`Button` 可以只有 `Label` 或 `Art` 而没有 `Command`（只产生 `Click`）；`Text` 可以用 `Label` 代替 `Value`。版本 1 中行和列不能嵌套。
   - 按名查找时，先在模块自己来源的节点中找，再按引擎、mod、地图的顺序找；同一组内同名时取先创建的。
 - **动态部分写在模块代码里**：按名字找到节点后修改，或新建节点。
@@ -958,7 +958,7 @@ onMessage((sender: House, data: Uint8Array): void => {
 - 存档和回放记录游戏版本、模块哈希和 API 版本。模块与当前安装的 mod 或地图不一致的存档或回放会被拒绝，并提示是哪些模块；旧版本会拒绝新版本生成的存档和回放，并给出提示。
 - 房间要求所有玩家运行同一版本，所以混合版本的房间不会开局。
 - 离线时，支持模块之前的版本会不带模块地运行模块地图：它忽略 `[VeraWasm*]` 节，其触发器中的模块动作什么也不做。已发布的版本无法再修改，所以这是一个明确记录的遗留问题。为了涵盖之后的版本，支持模块之前的那个版本增加一个地图键 `[Basic] VeraMinVersion=`（名字未定），对需要更新版本的地图拒绝运行并给出指明版本的提示。模块地图设置这个键。
-- 这项改动要更新 [Networking](../../Networking.md)，说明已发布的游戏、混合版本的房间以及回退版本分别如何处理模块。
+- 这项改动要更新 [Networking](../../en/Networking.md)，说明已发布的游戏、混合版本的房间以及回退版本分别如何处理模块。
 
 ### 12. 版本与 ABI
 
@@ -999,12 +999,12 @@ onMessage((sender: House, data: Uint8Array): void => {
 - 扩展模块功能（不要与浏览器版的 `wasm`、`wasm-net` 和 `wasm-threads` 构建 feature 混淆）存在于每个构建中，当 mod 或地图提供模块，或使用它的任何键（`Wasm.Tags`、筛选子句、INI 原子动作、`[VeraWasm]`）时，在运行时开启。从不放在构建 feature 后面。只要它开启，修饰器的 owner 就可用（第 6c 节）。
 - Wasm 运行时按平台选择，放在平台构建 feature 后面，项目契约允许平台 feature 这样做：桌面上用原生引擎（Wasmtime，关闭其 fuel 和 NaN 规范化），浏览器版用浏览器自己的 WebAssembly 引擎（待定问题 1），独立的 WASI 工具用 wasmi 解释器；三者运行同样改写后的字节（第 3、4 节）。模拟通过同一个接口访问运行时，所以 `vera20k-core` 和 `sim/` 仍能为浏览器编译。浏览器中的模块实例属于主线程，所以带模块的浏览器对局把模拟帧留在主线程。
 - 每次模块调用都通过状态现有的 owner 访问状态。属性写入、修饰器和变量都只有一个 owner；API 不引入竞争状态。
-- 功能在 `docs/` 下为 modder 编写文档。`docs/modding.md` 目前写着 mod 只是数据、VERA20k 不会运行 mod 里的程序；这段要改成：模块只在沙箱中运行，无法访问文件和网络，模拟模块也无法访问时钟。Mods 菜单和地图列表要标出带模块的 mod 和地图。
+- 功能在 `docs/` 下为 modder 编写文档。`docs/en/modding.md` 目前写着 mod 只是数据、VERA20k 不会运行 mod 里的程序；这段要改成：模块只在沙箱中运行，无法访问文件和网络，模拟模块也无法访问时钟。Mods 菜单和地图列表要标出带模块的 mod 和地图。
 - 模块出错在游戏中报告，从不只写进日志。
 
 ### 15. 性能
 
-以 2 万单位、30 个所属方为性能基线（[模拟线程预算](../../sim-thread.md)）。热路径用初始化时缓存的 ID 或引用；名字只用于初始化及低频规则修改。批量读取、分页和事件投递使用模块的缓冲区。搜索不分配内存，排序成本随结果数增长；抛射体逐帧数据直接写入模块结果区。SDK 原地读取事件，逐对象和逐事件均不分配包装对象。
+以 2 万单位、30 个所属方为性能基线（[模拟线程预算](../../en/sim-thread.md)）。热路径用初始化时缓存的 ID 或引用；名字只用于初始化及低频规则修改。批量读取、分页和事件投递使用模块的缓冲区。搜索不分配内存，排序成本随结果数增长；抛射体逐帧数据直接写入模块结果区。SDK 原地读取事件，逐对象和逐事件均不分配包装对象。
 
 #### 15.1 实现要求
 
@@ -1145,7 +1145,7 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 ## 修订记录
 
 - **0.3.0**（2026-11-30）：所属方生产控制。所属方可以加修饰器：`BuildTimeMultiplier`（231）缩放它的建造时间。新所属方属性 `IgnorePrerequisites`（232）为该所属方解除科技等级、国家和前提条件检查，`InstantProduction`（233）是立即完成生产的工厂种类掩码。`ProductionAllowed` 回答 2 为一个类型放行这些检查。TechnoType 新视点属性 `ProductionQueued`（234）。对局中 `rules_set` 可写 `[General] BuildSpeed=` 和 `BuildTimeMultiplier=`。客户端模块每个输入事件可以不经 `AutomationAllowed` 发出一条指令。新本地动作 `BeginPlacement`（9）和客户端事件 `PlacementEnded`（8）。开发者训练器的瞬间建造和科技全开走同一条完成生产和 CanBuild 路径；这部分共用代码在每个构建中都有，训练器本身仍是 `debug-tools` 工具。示例 `sdk/examples/house-control`。
-- **0.2.0**（2026-11-27）：战场视觉。可修饰属性 `TintColor`（覆盖 `0xRRGGBB`）和 `TintIntensity`（相加）成为 preview，和 Phobos 染色一起给对象染色，所有观看者一样。`AttachAnim` 支持帧数（负数：直到新动作 `DetachAnim`，1046）。写 `DoorOpen` 可以让战车工厂或大门的门一直画成开或关，门本身照常运行。新增对象属性 `ImageOverride`（230，preview），把单个对象画成同类别的另一个 TechnoType，建筑除外。客户端节点 `Decoration`（8）和 `MapMarker`（9）成为 preview；标记支持 `Items`（线经过的格子）、`Width`（地面圆）和 `Hold`（战场、雷达或两者）；`Palette` 和 `Anim` 仍为 `later`。新增客户端导入 `client_status`（21），以及 `veraui.ini` 和地图里的 `[VeraStatus]` 段，用来注册战场状态模板（[状态模板](../../wasm-modules/status-templates.md)）；其 `HideNative=` 可以为 mod 和 `MapUI=full` 的地图隐藏原版的血条、点、标记和编组数字。
+- **0.2.0**（2026-11-27）：战场视觉。可修饰属性 `TintColor`（覆盖 `0xRRGGBB`）和 `TintIntensity`（相加）成为 preview，和 Phobos 染色一起给对象染色，所有观看者一样。`AttachAnim` 支持帧数（负数：直到新动作 `DetachAnim`，1046）。写 `DoorOpen` 可以让战车工厂或大门的门一直画成开或关，门本身照常运行。新增对象属性 `ImageOverride`（230，preview），把单个对象画成同类别的另一个 TechnoType，建筑除外。客户端节点 `Decoration`（8）和 `MapMarker`（9）成为 preview；标记支持 `Items`（线经过的格子）、`Width`（地面圆）和 `Hold`（战场、雷达或两者）；`Palette` 和 `Anim` 仍为 `later`。新增客户端导入 `client_status`（21），以及 `veraui.ini` 和地图里的 `[VeraStatus]` 段，用来注册战场状态模板（[状态模板](../../en/wasm-modules/status-templates.md)）；其 `HideNative=` 可以为 mod 和 `MapUI=full` 的地图隐藏原版的血条、点、标记和编组数字。
 - **0.1.0**（2026-11-26）：第 1 阶段、控制点和第 2 阶段都已合入，本文据此与引擎对齐：两者不一致之处改为以代码为准，尚未实现的设计保留并标为“0.1.0 未实现”。新的事件和动作种类从 1000 起编号（草案的 100000 + n 即 1000 + n，地图动作 `Module` 为 1036）；类型绑定键为 `Wasm.Tags`；附录列出属性 ID、客户端事件、动作和节点种类的编号，以及所属方和超级武器引用的实际编码；第 15.4 节给出引擎实际执行的上限（其中每个模块 256 个触发器、每帧 1,024 条记录、每帧 256 次连锁触发、8,192 个加权栈槽、每个模块 8 MiB）。标为未实现的有：`[VeraVars]`、地图动作 1036、批量内存的限制、`TargetArmor`、若干加载时形状上限、修饰器层数上限、拒绝缺少 `VeraMinVersion` 的模块地图、`ui.wasm` 的 `asset` 命令，以及大厅的 `Api=` 检查和第 6i 节的选项。待定问题 1（浏览器自己的 WebAssembly 引擎）和 5（编号）已定。Rust 示例改用实际的 SDK，并注明 TypeScript SDK 正在实现中。
 - **0.0.22**（2026-11-25）：新增单位控制点事件（附录 4.3、4.5）：只可决定的 `FireAllowed`、`Retaliate`、`DestinationSet`、`CrushAllowed`、`HarvestCell`、`DeployAllowed`（preview），投递的 `Deployed`、`Promoted`、`ExperienceGained`、`Cloaked`、`Decloaked`（v1）和 `MissionChanged`（later），从 100044 起编号。`TargetChanged`、`Detonated`、`Crushed`、`SpiedBy`、`ThievedBy` 升为 v1。`Birth` 覆盖部署、幸存者和乘员，进驻的乘客事件覆盖离开，`FatalDamage` 覆盖没有伤害提交的死亡。`SpeedMultiplier` 也作用于飞行、喷气背包和火箭的移动。
 - **0.0.25**（2026-11-25）：客户端节点的外观（附录 7.10）：模块节点和地图部件的图片按钮把 `Label` 画在图片上，禁用、悬停、按下时图片分别变暗、变亮、变暗；新增文字属性 `Backdrop`（属性 229），为 0 时战场上的文字不垫黑底。

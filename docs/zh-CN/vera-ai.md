@@ -44,7 +44,7 @@ VeraAI=no   ; 默认 yes
 | `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | 其单位看穿刚开过火的幻影坦克的百分比几率。 |
 | `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | 其守卫步兵在部署前等待的帧数。 |
 
-VERA AI 还从其文件读取 `MinimumAIDefensiveTeams=` 与 `MaximumAIDefensiveTeams=`，并把它们保持在对局的值上：原版的 1 与 2 在正面对抗中，比留更少或更多队伍守家表现更好。基地防御数量也会取代一方在 Ares 中的 `AI.BaseDefenseCounts=`。指挥官个性的 `TeamDelayPercent=`（[指挥官个性](ini-commander-personalities.md)）会缩放 VERA AI 的 `TeamDelays=`，`AIMassTeamPhase=`（[大队列阶段](../ai-mass-team-phase.md)）则像包裹原版那样包裹它的阶段。
+VERA AI 还从其文件读取 `MinimumAIDefensiveTeams=` 与 `MaximumAIDefensiveTeams=`，并把它们保持在对局的值上：原版的 1 与 2 在正面对抗中，比留更少或更多队伍守家表现更好。基地防御数量也会取代一方在 Ares 中的 `AI.BaseDefenseCounts=`。指挥官个性的 `TeamDelayPercent=`（[指挥官个性](ini-commander-personalities.md)）会缩放 VERA AI 的 `TeamDelays=`，`AIMassTeamPhase=`（[大队列阶段](../en/ai-mass-team-phase.md)）则像包裹原版那样包裹它的阶段。
 
 ### 更多战车工厂
 
