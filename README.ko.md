@@ -1,20 +1,20 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K 대표 이미지" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <strong>한국어</strong> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <strong>한국어</strong> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Discord 참여" height="23" align="middle"></a>
   <img src="https://img.shields.io/badge/VERA20K_QQ-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ 그룹 (VERA20K)" height="23" align="middle">
   <img src="https://img.shields.io/badge/RA20K.com_QQ-319832195-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ 그룹 (RA20K.com)" height="23" align="middle">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-00A1D6?style=flat&amp;logo=bilibili&amp;logoColor=white" alt="Bilibili의 VERA20K" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Bilibili의 VERA20K" height="23" align="middle"></a>
 </p>
 
 <!-- Keep all translated READMEs in sync when changing the text below. -->
 
 # VERA20K
 
-VERA20K는 레드얼럿 2: 유리의 복수(Red Alert 2: Yuri's Revenge)를 위한 새로운 엔진입니다. 원작의 유닛, 맵, 그래픽을 그대로 사용해 원작처럼 플레이할 수 있으며 Windows, macOS, Linux에서 실행됩니다. 하나의 맵에서 최대 20,000개의 유닛이 등장하는 전투를 지원합니다. 오프라인 스커미시에서는 최대 120개의 플레이어 슬롯을, LAN 및 온라인 대전에서는 최대 30개를 지원합니다.
+VERA20K는 원작 엔진 `gamemd.exe`를 커뮤니티 주도로 다시 작성하는 프로젝트입니다. 개발이나 플레이를 시작하려면 레드얼럿 2: 유리의 복수(Red Alert 2: Yuri's Revenge)를 직접 준비해 주세요.
 
 VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이며, 나아갈 방향을 최종적으로 결정하는 것도 게이머입니다.
 
