@@ -52,9 +52,17 @@ Normal oyun, tanılama amaçlı tekrar kaydı için tüm durumun hash'ini 15 kar
 
 ## Özellik belgeleri
 
+- [Tekrarı videoya aktarma](../replay-video.md): kaydedilmiş bir maçı gerçek işleyici ve ffmpeg ile MP4'e işleyin.
 - [Harekât bildirimleri](campaign-manifest.md) — aşamalar, roller, aktarılan durum, yerel denetimler ve oda kurulumu.
 - [Otomatik onarım](../auto-repair.md): Seçenekler'de işaretleyin, hasarlı binalarınız kendi kendine onarılsın.
+- [Kampanya oyun hızı](../campaign-game-speed.md): Oyun Denetimleri her kampanya görevinde Oyun Hızı'nı gösterir; Yeniden Başlat ve sonraki görev, oynadığınız hızı korur.
+- [Otomatik kayıt](../autosave.md): `[VERA] AutosaveMinutes=` çevrimdışı bir maçı birkaç dakikada bir kaydeder.
+- [Kayıt sıkıştırma](../save-compression.md): `[VERA] SaveCompression=` yeni kayıtları sıkıştırır, Yükle sayfası yine de başlıklarını okur.
+- [Film altyazıları](../movie-subtitles.md): düzeltilen CJK glif kırpılması, `[VERA] MovieSubtitleOutline=` seçeneği ve çevrimdışı `subtitle-preview` işleyicisi.
 - [Renk görüşü filtresi](../color-vision-config.md): tüm görünüm alanını daltonize eden `[VERA] ColorVisionMode=` istemci seçeneği.
+- [Geniş ekran resimleri](../widescreen.md): bir modun ya da oyuncunun `[VERA] WideMainMenu=` menüleri, puan sayfaları ve yükleme ekranları için kendi resimleri.
+- [HD görseller](../hd-art.md): `[VERA] HdArt=` anahtarı, tekerlekle yakınlaştırılan savaş alanının üzerinde yapay zekâyla büyütülmüş görseller ve HD yan panel (Page Up değiştirir).
+- [Opus sesleri ve müziği](../opus-audio.md): bir ses, müzik parçası ya da alay yerine `<name>.opus` dosyası çalınır.
 - [Oyun sonu ekranları](../ini-end-game-screens.md): sonuç kartı, teması ve puan ekranının kendi görselleri.
 - [Feribot emri](../ferry.md): J'ye basıp bir bırakma noktasına tıklayın; taşıyıcı birimleri oraya götürsün ve daha fazlası için geri dönsün.
 - [Düzen çizgisi](../formation-line.md): F'yi basılı tutup sol düğmeyle sürükleyin, grup çizilen çizgi boyunca dizilsin.
@@ -78,9 +86,11 @@ Normal oyun, tanılama amaçlı tekrar kaydı için tüm durumun hash'ini 15 kar
 - [Skirmish hile kodları](../skirmish-cheats.md) çevrimdışı bir maçta kredi verir, haritayı açar ve araç oluşturur.
 - [Arazi deformasyonu](../terrain-deformation.md): skirmish oyun seçeneklerindeki, patlamaların zemini çökertmesini ve nükleer saldırıların krater bırakmasını sağlayan kutu.
 - [Süper silah sınırı](../superweapon-limit.md): skirmish oyun seçeneklerindeki, her süper silahtan 20'ye kadar izin veren ve her birinin kendi atışını doldurduğu kaydırıcı ile `SuperWeaponPerBuilding=` anahtarı.
+- [Biçerdöverlere otomatik saldırı yok](../no-harvester-auto-attack.md): birimlerin biçerdöverleri kendiliğinden hedef seçmesini durduran Oyun Seçenekleri kutusu; biçerdöverler yine de hasar alır.
 - [Tiberian Sun buzu](../ts-ice.md): Ice Lake, kar haritaları için paketlenmiş buz döşemeleri ve Firestorm'un buz mekaniği.
 - [Retail'in kapalı bıraktığı stok kuralları](../dormant-stock-rules.md): `Assaulter=`, `CanDetonateTimeBomb=` ve yalnızca bir modun ya da haritanın açtığı diğer gamemd anahtarları.
 - [Tiberian Sun iyon topu](../ts-ion-cannon.md): `Type=IonCannon`, bir kareye iyon patlaması atan Tiberian Sun süper silahı; bir mod ya da harita bunu listeye ekleyerek açar.
+- [Eşzamanlı yıldırım fırtınaları](../lightning-storm-concurrency.md): `[General] LightningStormMaxConcurrent=` bir modun ya da haritanın aynı anda birkaç fırtına çalıştırmasını sağlar; bu olmadan orijinal tek fırtınalı oyun sürer.
 - [Tiberian Sun limpetleri](../ts-limpets.md): `LimpetFactor=`, `AV=`, `IsLimpetMine=` ve `IsLimpetDrone=`, bir aracı yavaşlatan ve saldırganın onun içinden görmesini sağlayan Firestorm limpet mayınları.
 - [Tiberian Sun enkaz sesleri](../ts-anim-sounds.md): Yuri's Revenge'in kaldırdığı `BounceSound=` ve `ExpireSound=` anahtarları; zıplayan enkaz ve `[VoxelAnims]` için.
 - [Tiberian Sun ağları](../ts-webs.md): piyadeyi yerine çivileyen Firestorm'un `Webby=` savaş başlıkları, `IsWebImmune=` ve `Struggle` dizisiyle.

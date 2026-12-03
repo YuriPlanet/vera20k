@@ -18,6 +18,15 @@
 | 含零宽字符的文件 | 0（共 0 处） |
 | 锚点失效的文件 | 0（共 0 处） |
 
+## 上游同步（2026-12-03）
+
+- 合并 `upstream/main`（`68a6cc47aa`，5,219 个上游提交）进 `feature/docs-trilingual`，合并提交 `f4ea431d58`。35 处冲突按类处理：15 篇英文根页取上游最新（其中 `render-interpolation-prototype.md` 上游已删除，随删），26 篇译文保留本分支（覆盖面更全、经 167 轮审计）。
+- 文档树：英文根页 148 → 189（上游新增 41 篇）；译文仍为 306 篇（`de` 148、`zh-CN` 143、`ar`/`ru`/`sv`/`th`/`tr` 各 3）。
+- 索引补全：七语 `index.md` 各补 10 条上游新增特性（回放导出、战役速度、自动存档、存档压缩、影片字幕、宽屏图片、高清素材、Opus 音频、矿车自动攻击、闪电风暴并发），42 条顺序与英文完全一致；`de`/`zh-CN` 的这 10 条暂无译文，链到英文页，其余五语沿用 `../` 英文链。
+- 译文新鲜度（301 篇可比）：26 篇英文源未变；175 篇改动 ≤10 行；54 篇 ≤40 行；22 篇 ≤150 行；9 篇大改 —— `android` 572 行、`rfcs/0001-wasm-extension-modules-api` 541、`npatch` 468、`rfcs/0001-wasm-extension-modules` 421、`Networking` 273、`wasm` 160（`de`/`zh-CN` 各半）。
+- 未译：41 篇上游新增英文页，含 `replay-video`、`autosave`、`hd-art`、`lightning-storm-concurrency` 等。
+- 同步后校验：`bad links 0 / bad anchors 0 / duplicate ids 0`。
+
 ## 修复进展（2026-12-02）
 
 修复落在 `feature/docs-trilingual` 分支（工作树 `G:\20k\vera20k-docs-i18n`），提交 `bdb9ed5edf`、`1815b1b803` 及其后的收尾：

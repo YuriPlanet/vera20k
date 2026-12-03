@@ -51,9 +51,17 @@ Gleicher Zustand, gleiche Eingaben und gleicher Zufalls-Seed müssen auf jeder P
 Im normalen Spiel wird der gesamte Zustand alle 15 Frames für das Diagnose-Replay-Log gehasht; Tests und Benchmarks können jeden Frame hashen. Der Mehrspielermodus hat eine eigene Synchronisations-Prüfsumme pro Frame; Berechnung, Austausch und Vergleich übernehmen die Zuständigen für Simulation, Sitzung und Netzwerkbefehl.
 ## Funktionsübersicht
 
+- [Wiedergabe als Video](../replay-video.md): eine aufgezeichnete Partie mit dem echten Renderer und ffmpeg als MP4 rendern.
 - [Kampagnenserien](campaign-manifest.md) beschreibt Etappen, Rollen, Übertragung, lokale Prüfung und Raumeinrichtung.
 - [Automatische Reparatur](auto-repair.md): In den Optionen aktivieren, dann reparieren sich beschädigte Gebäude selbst.
+- [Kampagnengeschwindigkeit](../campaign-game-speed.md): Die Spielsteuerung zeigt in jeder Kampagnenmission die Spielgeschwindigkeit, und Neustart und die nächste Mission behalten die gespielte Geschwindigkeit.
+- [Automatisches Speichern](../autosave.md): `[VERA] AutosaveMinutes=` speichert eine Offline-Partie alle paar Minuten.
+- [Speicherkompression](../save-compression.md): `[VERA] SaveCompression=` komprimiert neue Spielstände, während die Ladenseite deren Kopf noch liest.
+- [Film-Untertitel](../movie-subtitles.md): der behobene CJK-Glyphenbeschnitt, die Option `[VERA] MovieSubtitleOutline=` und der Offline-Renderer `subtitle-preview`.
 - [Farbsehfilter](color-vision-config.md): die Option `[VERA] ColorVisionMode=` für Daltonisierung des gesamten Viewports.
+- [Breitbild-Grafiken](../widescreen.md): eigene Bilder eines Mods oder Spielers für die Menüs `[VERA] WideMainMenu=`, Punktetabellen und Ladebildschirme.
+- [HD-Grafik](../hd-art.md): der Schalter `[VERA] HdArt=`, KI-hochskalierte Grafik über dem mausradgezoomten Schlachtfeld und eine HD-Seitenleiste (Bild auf/ab schaltet sie um).
+- [Opus-Klänge und -Musik](../opus-audio.md): eine Datei `<name>.opus` wird anstelle eines Klangs, eines Musikstücks oder eines Spotts abgespielt.
 - [Endspielbildschirme](ini-end-game-screens.md): Urteilskarte, ihr Thema und die eigene Grafik der Punktetabelle.
 - [Fährenbefehl](ferry.md): J drücken und ein Ziel anklicken; ein Transport bringt Einheiten dorthin und kommt für mehr zurück.
 - [Formationslinie](formation-line.md): F halten und mit der linken Taste ziehen, um eine Gruppe entlang einer gezeichneten Linie auszurichten.
@@ -77,9 +85,11 @@ Im normalen Spiel wird der gesamte Zustand alle 15 Frames für das Diagnose-Repl
 - [Scharmützel-Cheats](skirmish-cheats.md): Credits geben, die Karte aufdecken und Fahrzeuge in einem Offline-Spiel erzeugen.
 - [Geländeverformung](terrain-deformation.md): die Spieloptionen im Scharmützel, die Explosionen Dellen und Nukes Krater hinterlassen lassen.
 - [Superwaffenlimit](superweapon-limit.md): der Schieberegler für bis zu 20 jeder Superwaffe, jede lädt ihren eigenen Schuss, und `SuperWeaponPerBuilding=`.
+- [Kein automatischer Angriff auf Erntefahrzeuge](../no-harvester-auto-attack.md): das Kästchen in den Spieloptionen, das Einheiten davon abhält, Erntefahrzeuge selbst als Ziel zu wählen; Erntefahrzeuge nehmen weiterhin Schaden.
 - [Tiberian-Sun-Eis](ts-ice.md): Ice Lake, die mitgelieferten Eisfliesen für Schneekarten und Firestorms Eismechanik.
 - [Regeln, die Retail ungenutzt lässt](dormant-stock-rules.md): `Assaulter=`, `CanDetonateTimeBomb=` und andere gamemd-Schlüssel, die nur ein Mod oder eine Karte einschaltet.
 - [Tiberian-Sun-Ionenkanone](ts-ion-cannon.md): `Type=IonCannon`, die Superwaffe, die einen Ionenstrahl auf eine Zelle feuert und von Mod oder Karte per Eintrag aktiviert wird.
+- [Mehrere Gewitterstürme gleichzeitig](../lightning-storm-concurrency.md): `[General] LightningStormMaxConcurrent=` lässt einen Mod oder eine Karte mehrere Stürme zugleich laufen; ohne den Schlüssel spielt das Retail-Spiel mit einem Sturm weiter.
 - [Tiberian-Sun-Limpets](ts-limpets.md): `LimpetFactor=`, `AV=`, `IsLimpetMine=` und `IsLimpetDrone=`, Firestorms Limpet-Minen, die ein Fahrzeug verlangsamen.
 - [Tiberian-Sun-Trümmergeräusche](ts-anim-sounds.md): die von Yuri’s Revenge verworfenen `BounceSound=`- und `ExpireSound=`-Schlüssel für springende Trümmer und `[VoxelAnims]`.
 - [Tiberian-Sun-Netze](ts-webs.md): Firestorms `Webby=`-Sprengköpfe, die Infanterie festhalten, mit `IsWebImmune=` und der `Struggle`-Sequenz.
