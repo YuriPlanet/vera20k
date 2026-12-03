@@ -548,6 +548,8 @@ pub enum SnapshotRestoreError {
     InvalidFrameContinuation { reason: &'static str },
     #[error("invalid saved multiplayer session: {reason}")]
     InvalidMultiplayerSession { reason: &'static str },
+    #[error("saved game speed {speed} is not one a match can run at")]
+    InvalidGameSpeed { speed: i32 },
     #[error("invalid saved control authority: {0}")]
     InvalidControlAuthority(#[from] crate::sim::control_authority::ControlGrantError),
     #[error("invalid saved factory-source Country reference: {reason}")]
