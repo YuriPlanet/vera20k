@@ -1468,11 +1468,13 @@ fn app_state_contains_only_named_owners() {
         "match_state",
         "process_assets",
         "strings",
+        "shell_rules",
         "audio",
         "persistence",
         "settings",
         "saved_games",
         "external_launch",
+        "loading",
         "random",
         "startup",
         "exit",
@@ -1482,14 +1484,16 @@ fn app_state_contains_only_named_owners() {
         "movies",
         "dialogs",
         "shell_layout",
+        "shell_art",
     ];
     assert_eq!(
         fields, expected,
         "AppState must contain exactly the owners listed here, in this order. A \
          new per-match fact belongs in MatchState (or one of its owners); a new \
          process fact belongs in the platform/config/renderer/diagnostics/frontend/\
-         process-assets/strings/audio/persistence/settings/external-launch/random/startup/exit/\
-         device-loss/maps/movie-player/movies/dialogs/shell-layout owner it is scoped to."
+         process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
+         loading/random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
+         shell-art owner it is scoped to."
     );
 }
 
@@ -1555,7 +1559,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 702;
+const KNOT_COUNT: usize = 656;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a

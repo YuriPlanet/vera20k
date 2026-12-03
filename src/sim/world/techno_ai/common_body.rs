@@ -21,6 +21,8 @@ use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::bounty::flush_bounty_display;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::capture_manager::capture_overload_aftermath;
+use crate::sim::capture_manager::capture_overload_hit;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -1609,7 +1611,27 @@ fn update_attached_managers<'sim>(
         ));
         return None;
     }
-    sim.capture_manager_update(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    // CaptureManagerClass::Update (its test composite is
+    // `Simulation::capture_manager_update`).
+    if let Some(hit) = capture_overload_hit(&mut sim.substrate, &mut sim.interner, id, rules) {
+        sim.commit_direct_damage_receiver(rules, ctx.overlay_registry, hit.event, &mut ctx.effects);
+        capture_overload_aftermath(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.map,
+            &mut sim.alpha_shapes,
+            id,
+            hit,
+            rules,
+        );
+    }
     sim.substrate.entities.get(id)
 }
 

@@ -95,6 +95,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::passenger::add_cargo_members;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::superweapon::SuperWeapons;
@@ -853,10 +854,15 @@ fn board_passengers<'k>(
         if !sim.substrate.entities.contains(plane) {
             return;
         }
-        let _ = sim.add_cargo_members(
+        // AddPassenger (`0x004733A0`) Limbos the passenger first.
+        let _ = sim.techno_limbo_with_context(
+            passenger,
+            crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+        );
+        let _ = add_cargo_members(
+            &mut sim.substrate.entities,
             plane,
             &[(passenger, object.size)],
-            crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
         );
     }
 }

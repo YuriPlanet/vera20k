@@ -2,6 +2,7 @@
 //! mutates the simulation, fabricates a peer command, or advances a frame.
 
 use super::*;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::entity_pick::ScreenPickSource;
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyResolution};
 use crate::app::input::{commands, dispatch, keyboard};
@@ -277,11 +278,35 @@ impl BattleOpening {
             "Battle input role differs from admitted Session"
         );
         self.observe_fighters(&state.match_state)?;
-        self.observe_commands(&state.frontend, &state.match_state, frame)?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
+        self.observe_commands(&state.match_state, rules, frame)?;
         self.observe_due_orders(&state.match_state.sim_runtime, frame)?;
-        self.observe_repair(&state.frontend, &state.match_state, frame)?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
+        self.observe_repair(&state.match_state, rules, frame)?;
         if self.sale_enabled {
-            self.observe_sale(&state.frontend, &state.match_state, frame)?;
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            self.observe_sale(&state.match_state, rules, frame)?;
         }
         self.observe_infantry(&state.match_state, frame, actions)?;
         self.observe_hit(&state.match_state.sim_runtime, frame, actions)?;
@@ -322,21 +347,27 @@ impl BattleOpening {
                 {
                     self.yard = Some(id);
                     self.starting_credits = Some(credits(&state.match_state)?);
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -350,21 +381,27 @@ impl BattleOpening {
                     && factory.progress >= 2
                 {
                     self.first_product = factory.id;
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -398,21 +435,27 @@ impl BattleOpening {
                     "held Factory changed progress or identity"
                 );
                 if frame >= held_at + 30 {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -428,21 +471,27 @@ impl BattleOpening {
                         factory.id == self.first_product,
                         "resume replaced the paid product"
                     );
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -454,21 +503,27 @@ impl BattleOpening {
                 if let Some(factory) = factory(&state.match_state, ProductionCategory::Building)?
                     && !factory.running
                 {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         true,
                     )?;
@@ -484,21 +539,27 @@ impl BattleOpening {
                         Some(credits(&state.match_state)?) == self.starting_credits,
                         "Abandon did not refund the paid production cost"
                     );
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -515,21 +576,27 @@ impl BattleOpening {
                         "cancelled product was reused"
                     );
                     self.placed_product = factory.id;
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPOWR",
                         false,
                     )?;
@@ -541,19 +608,37 @@ impl BattleOpening {
                             .is_some(),
                         "completed cameo did not enter manual placement"
                     );
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let cursor = placement_cursor(
-                        &state.frontend,
                         &state.match_state,
+                        rules,
+                        crate::app::shell_rules::active_overlays(
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         self.yard.context("yard")?,
                         "GAPOWR",
                     )?;
                     let mut sounds = UiSounds::default();
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     commands::place_ready_building_at_cell(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.strings,
                         &mut sounds,
                         &state.settings,
@@ -561,9 +646,15 @@ impl BattleOpening {
                         cursor,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -583,21 +674,27 @@ impl BattleOpening {
                         Some(id) == self.placed_product,
                         "PLACE replaced the paid product identity"
                     );
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPILE",
                         false,
                     )?;
@@ -622,21 +719,27 @@ impl BattleOpening {
                         factory.id == self.barracks_product,
                         "GAPILE completion replaced its paid identity"
                     );
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "GAPILE",
                         false,
                     )?;
@@ -648,19 +751,37 @@ impl BattleOpening {
                             .is_some(),
                         "ready GAPILE did not enter placement"
                     );
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let cursor = placement_cursor(
-                        &state.frontend,
                         &state.match_state,
+                        rules,
+                        crate::app::shell_rules::active_overlays(
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         self.yard.context("yard")?,
                         "GAPILE",
                     )?;
                     let mut sounds = UiSounds::default();
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     commands::place_ready_building_at_cell(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.strings,
                         &mut sounds,
                         &state.settings,
@@ -668,9 +789,15 @@ impl BattleOpening {
                         cursor,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -690,8 +817,16 @@ impl BattleOpening {
                         Some(id) == self.barracks_product,
                         "GAPILE PLACE replaced its paid identity"
                     );
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let (clicked, prepared) =
-                        rally_click(&state.config, &state.frontend, &state.match_state, id)?;
+                        rally_click(&state.config, &state.match_state, rules, id)?;
                     let eva_requests_added = planning_rally_with_mouse(state, id, clicked)?;
                     ensure!(
                         simulation(&state.match_state.sim_runtime)?
@@ -722,9 +857,15 @@ impl BattleOpening {
                     && self.rally_planning_commits[index].is_some()
                 {
                     let sim = simulation(&state.match_state.sim_runtime)?;
-                    let rules =
-                        crate::app::state::active_rules(&state.frontend, &state.match_state)
-                            .context("retail rules")?;
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    )
+                    .context("retail rules")?;
                     let owner = sim
                         .interner()
                         .get(&local_owner(&state.match_state.session)?)
@@ -732,21 +873,27 @@ impl BattleOpening {
                     self.gi_cost =
                         Some(sim.cost_of(owner, rules.object("E1").context("retail E1")?, rules));
                     self.gi_wallet = Some(wallet(&state.match_state)?);
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -763,21 +910,27 @@ impl BattleOpening {
                         self.gi_products.len() == 1 && factory.id == Some(self.gi_products[0].id),
                         "first E1 was not retained before queueing successor"
                     );
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -829,8 +982,15 @@ impl BattleOpening {
                         Some(id) == self.gi_products.first().map(|product| product.id),
                         "encounter actor is not the first original local paid GI"
                     );
-                    let cell =
-                        legal_move_cell(&state.frontend, &state.match_state, id, desired[index])?;
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
+                    let cell = legal_move_cell(&state.match_state, rules, id, desired[index])?;
                     ground_order_with_mouse(state, id, cell)?;
                     self.step = Step::Rendezvous;
                     action = Some("paid E1 delivery stable; tactical Move to encounter staging");
@@ -856,8 +1016,15 @@ impl BattleOpening {
                         .context("opposing paid GI")?;
                     let target_cell = (target.position.rx(), target.position.ry());
                     let approach = offset_toward(target_cell, host_cell, 3);
-                    let approach =
-                        legal_move_cell(&state.frontend, &state.match_state, ids[0], approach)?;
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
+                    let approach = legal_move_cell(&state.match_state, rules, ids[0], approach)?;
                     ground_order_with_mouse(state, ids[0], approach)?;
                     self.step = Step::Approaching;
                     action = Some("both paid GIs staged; Host approaches through tactical Move");
@@ -865,7 +1032,15 @@ impl BattleOpening {
             }
             Step::Approaching if host => {
                 let [actor, target] = self.fighter_ids()?;
-                if mouse_can_pick(&state.config, &state.frontend, &state.match_state, target)? {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                if mouse_can_pick(&state.config, &state.match_state, rules, target)? {
                     select_entity(state, actor)?;
                     click_entity(state, target)?;
                     self.attack_input_frame = Some(frame);
@@ -897,7 +1072,15 @@ impl BattleOpening {
                 } else {
                     offset_toward(staging[1], staging[0], -6)
                 };
-                let cell = legal_move_cell(&state.frontend, &state.match_state, id, cell)?;
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                let cell = legal_move_cell(&state.match_state, rules, id, cell)?;
                 if !host {
                     select_entity(state, id)?;
                     chat_key(state, KeyCode::KeyS, &Key::Character("s".into()), Some("s"));
@@ -934,7 +1117,15 @@ impl BattleOpening {
                         (gi.position.rx(), gi.position.ry()),
                         4,
                     );
-                    let goal = legal_move_cell(&state.frontend, &state.match_state, id, desired)?;
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
+                    let goal = legal_move_cell(&state.match_state, rules, id, desired)?;
                     ground_order_with_mouse(state, id, goal)?;
                     self.step = Step::RepairReturning;
                     action =
@@ -963,8 +1154,15 @@ impl BattleOpening {
             }
             Step::RepairDamaging => {
                 let index = usize::from(!host);
-                let rules = crate::app::state::active_rules(&state.frontend, &state.match_state)
-                    .context("retail repair rules")?;
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                )
+                .context("retail repair rules")?;
                 let strength = rules.object("GAPILE").context("retail GAPILE")?.strength;
                 let damaged = simulation(&state.match_state.sim_runtime)?
                     .entities()
@@ -983,7 +1181,15 @@ impl BattleOpening {
             }
             Step::RepairStopping => {
                 let observation = &self.repair[usize::from(!host)];
-                let period = repair_period(&state.frontend, &state.match_state)?;
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                let period = repair_period(rules)?;
                 if observation.stop_execution.is_some()
                     && let Some(stop) = observation.stop
                     && frame >= u32::try_from(stop.frame)? + 1 + 2 * period
@@ -1010,21 +1216,27 @@ impl BattleOpening {
             Step::RepairFinishing if self.repair[usize::from(!host)].full.is_some() => {
                 if self.sale_enabled {
                     repair_mode_key(state, false)?;
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cameo(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         "E1",
                         false,
                     )?;
@@ -1042,21 +1254,27 @@ impl BattleOpening {
             }
             Step::SaleStarting if self.sale[usize::from(!host)].first_charge.is_some() => {
                 let producer = self.barracks_product.context("original paid sale GAPILE")?;
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 cameo(
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     "E1",
                     false,
                 )?;
@@ -1074,7 +1292,7 @@ impl BattleOpening {
                 select_entity(state, producer)?;
                 self.sale_local_input = Some(json!({"native_frame":frame,"producer":producer,
                     "sell_mode_after_click":true,"sell_mode_after_key_release":false,
-                    "selected_before_execution":projected_selection(&state.frontend, &state.match_state)==[producer]}));
+                    "selected_before_execution":projected_selection(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, &state.match_state.sim_runtime))==[producer]}));
                 self.step = Step::SalePending;
                 action = Some(
                     "real E1 successor then Sell key/GAPILE click; leave mode and select pending seller",
@@ -1088,9 +1306,15 @@ impl BattleOpening {
                 {
                     let id = self.fighter_ids()?[index];
                     let sim = simulation(&state.match_state.sim_runtime)?;
-                    let rules =
-                        crate::app::state::active_rules(&state.frontend, &state.match_state)
-                            .context("retail reentry rules")?;
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    )
+                    .context("retail reentry rules")?;
                     let owner = sim.entities().get(id).context("paid reentry GI")?.owner();
                     let goal = sale
                         .cells
@@ -1357,16 +1581,15 @@ impl BattleOpening {
     /// the preceding snapshot must already have its repair byte enabled.
     fn observe_repair(
         &mut self,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         frame: u32,
     ) -> Result<()> {
         let sim = simulation(&match_state.sim_runtime)?;
-        let rules = crate::app::state::active_rules(frontend, match_state)
-            .context("retail repair rules")?;
+        let rules = rules.context("retail repair rules")?;
         let object = rules.object("GAPILE").context("retail GAPILE")?;
         let cost = crate::sim::production::repair_step_cost(rules, object);
-        let period = repair_period(frontend, match_state)?;
+        let period = repair_period(Some(rules))?;
         for index in 0..2 {
             let observation = &mut self.repair[index];
             if observation.full.is_some() {
@@ -1547,13 +1770,12 @@ impl BattleOpening {
 
     fn observe_sale(
         &mut self,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         frame: u32,
     ) -> Result<()> {
         let sim = simulation(&match_state.sim_runtime)?;
-        let rules =
-            crate::app::state::active_rules(frontend, match_state).context("retail sale rules")?;
+        let rules = rules.context("retail sale rules")?;
         let object = rules.object("GAPILE").context("retail GAPILE")?;
         let crew_type = rules
             .general
@@ -1591,8 +1813,8 @@ impl BattleOpening {
                 );
             }
             let current = sale_snapshot(
-                frontend,
                 match_state,
+                Some(rules),
                 index,
                 producer,
                 &observation.cells,
@@ -1968,7 +2190,7 @@ impl BattleOpening {
                         .iter()
                         .any(|cameo| cameo.id == CameoId::Object(e1));
                     ensure!(
-                        !projected_selection(frontend, match_state).contains(&producer)
+                        !projected_selection(match_state, Some(rules)).contains(&producer)
                             && !input.selection_order.contains(&producer)
                             && !linked
                             && !match_state
@@ -1982,7 +2204,7 @@ impl BattleOpening {
                     if !cameo_present {
                         self.sale_local_cleanup = Some(
                             json!({"native_frame":frame,"producer":producer,
-                            "selected":projected_selection(frontend, match_state),"selection_ledger":input.selection_order,
+                            "selected":projected_selection(match_state, Some(rules)),"selection_ledger":input.selection_order,
                             "cameo_factory":linked,"cameo_present":cameo_present,"sell_mode":false}),
                         );
                     }
@@ -2070,8 +2292,8 @@ impl BattleOpening {
 
     fn observe_commands(
         &mut self,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         frame: u32,
     ) -> Result<()> {
         let Some(log) = &match_state.match_diagnostics.replay_log else {
@@ -2081,8 +2303,7 @@ impl BattleOpening {
             log.ticks.len() >= self.replay_cursor,
             "Battle diagnostic replay timeline replaced"
         );
-        let rules =
-            crate::app::state::active_rules(frontend, match_state).context("retail rules")?;
+        let rules = rules.context("retail rules")?;
         let gi = ProductionSelection::for_type(rules, rules.object("E1").context("retail E1")?)
             .context("E1 production selector")?;
         for tick in &log.ticks[self.replay_cursor..] {
@@ -2728,8 +2949,8 @@ impl BattleOpening {
 
     pub(super) fn receipt(
         &self,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Result<Value> {
         let sim = simulation(&match_state.sim_runtime)?;
         let mut receipt = json!({"phase":self.phase(),"mcv":self.mcv,"yard":self.yard,
@@ -2748,7 +2969,7 @@ impl BattleOpening {
                 "attack_input_frame":self.attack_input_frame,"attack":self.attack_observation,
                 "hit":self.hit_observation,"stop":self.stop_observation,"native_events":self.combat_events,
                 "final":combat_snapshot(&match_state.sim_runtime,self.fighter_ids()?,sim.session().binary_frame())?},
-            "repair":{"period":repair_period(frontend, match_state)?,"episodes":self.repair.iter().map(|observation|
+            "repair":{"period":repair_period(rules)?,"episodes":self.repair.iter().map(|observation|
                 json!({"native_events":observation.events,"attack":observation.attack_execution,
                     "damage":observation.damage,"stop":observation.stop_execution,
                     "executions":observation.executions,"payments":observation.payments,
@@ -2793,9 +3014,8 @@ fn wallet(match_state: &MatchState) -> Result<(i32, i32)> {
     Ok((economy.credits(), economy.spent_credits()))
 }
 
-fn repair_period(frontend: &FrontendState, match_state: &MatchState) -> Result<u32> {
-    let rules =
-        crate::app::state::active_rules(frontend, match_state).context("retail repair rules")?;
+fn repair_period(rules: Option<&crate::rules::ruleset::RuleSet>) -> Result<u32> {
+    let rules = rules.context("retail repair rules")?;
     let period = u32::try_from(crate::sim::combat::veterancy::self_heal_interval_frames(
         rules.general.repair_rate_minutes,
     ))?;
@@ -2837,16 +3057,15 @@ fn human_index_for_house(match_state: &MatchState, house: i8) -> Result<usize> {
 }
 
 fn sale_snapshot(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     index: usize,
     producer: u64,
     cells: &[(u16, u16)],
     frame: u32,
 ) -> Result<SaleSnapshot> {
     let sim = simulation(&match_state.sim_runtime)?;
-    let rules =
-        crate::app::state::active_rules(frontend, match_state).context("retail sale rules")?;
+    let rules = rules.context("retail sale rules")?;
     let owner = battle_owners(&match_state.session, sim)?[index];
     let name = sim.interner().resolve(owner);
     let house = sim.houses().get(&owner).context("sale House")?;
@@ -3073,8 +3292,8 @@ fn rally_eva_requests(match_audio: &MatchAudioState) -> usize {
 
 fn rally_click(
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     producer: u64,
 ) -> Result<((u16, u16), (u16, u16))> {
     let sim = simulation(&match_state.sim_runtime)?;
@@ -3087,7 +3306,7 @@ fn rally_click(
         "diagnostic attempted a remote House's rally input query"
     );
     let origin = (source.position.rx(), source.position.ry());
-    let rules = crate::app::state::active_rules(frontend, match_state).context("retail rules")?;
+    let rules = rules.context("retail rules")?;
     for (dx, dy) in [
         (6, 0),
         (0, 6),
@@ -3112,7 +3331,7 @@ fn rally_click(
         };
         let world = crate::app::input::camera::cell_centre_world_point(x, y, cell.level);
         if crate::app::input::entity_pick::hover_object_at_point(
-            crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
+            crate::app::input::entity_pick::presented(config, match_state, Some(rules), sim),
             world.0,
             world.1,
             &local_owner(&match_state.session)?,
@@ -3185,8 +3404,8 @@ fn staging_centres(match_state: &MatchState) -> Result<[(u16, u16); 2]> {
 }
 
 fn legal_move_cell(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     actor: u64,
     desired: (u16, u16),
 ) -> Result<(u16, u16)> {
@@ -3196,7 +3415,7 @@ fn legal_move_cell(
         sim.session().current_house() == Some(owner),
         "diagnostic attempted a remote House's local Move query"
     );
-    let rules = crate::app::state::active_rules(frontend, match_state).context("retail rules")?;
+    let rules = rules.context("retail rules")?;
     for (dx, dy) in [
         (0, 0),
         (2, 0),
@@ -3226,13 +3445,13 @@ fn legal_move_cell(
 
 fn mouse_can_pick(
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     id: u64,
 ) -> Result<bool> {
     let sim = simulation(&match_state.sim_runtime)?;
     let entity = sim.entities().get(id).context("opposing GI")?;
-    let presented = crate::app::input::entity_pick::presented(config, frontend, match_state, sim);
+    let presented = crate::app::input::entity_pick::presented(config, match_state, rules, sim);
     let world = presented.screen_position(entity);
     Ok(crate::app::input::entity_pick::hover_object_at_point(
         presented,
@@ -3377,8 +3596,16 @@ pub(super) fn latency_move_with_mouse(
     origin: (u16, u16),
     direction: usize,
 ) -> Result<((u16, u16), LatencyInput)> {
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     ensure!(
-        projected_selection(&state.frontend, &state.match_state) == [actor],
+        projected_selection(&state.match_state, rules) == [actor],
         "latency actor selection changed"
     );
     let sim = simulation(&state.match_state.sim_runtime)?;
@@ -3408,7 +3635,15 @@ pub(super) fn latency_move_with_mouse(
             // Offsets from the partially stopped actor made this route drift
             // out of view. The prepared origin keeps every waypoint bounded.
             let desired = latency_waypoint(origin, (dx, dy))?;
-            legal_move_cell(&state.frontend, &state.match_state, actor, desired)
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            legal_move_cell(&state.match_state, rules, actor, desired)
                 .ok()
                 .filter(|cell| *cell != from)
                 .filter(|cell| {
@@ -3426,8 +3661,8 @@ pub(super) fn latency_move_with_mouse(
                                 && empty_ground_point(
                                     crate::app::input::entity_pick::presented(
                                         &state.config,
-                                        &state.frontend,
                                         &state.match_state,
+                                        rules,
                                         sim,
                                     ),
                                     world,
@@ -3509,16 +3744,27 @@ pub(super) fn mobile_move_with_mouse(
                 u16::try_from(i32::from(from.0) + dx).ok()?,
                 u16::try_from(i32::from(from.1) + dy).ok()?,
             );
-            legal_move_cell(&state.frontend, &state.match_state, id, desired)
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            legal_move_cell(&state.match_state, rules, id, desired)
                 .ok()
                 .filter(|cell| {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     *cell != from
-                        && clicks_own_cell(
-                            &state.config,
-                            &state.frontend,
-                            &state.match_state,
-                            *cell,
-                        )
+                        && clicks_own_cell(&state.config, &state.match_state, rules, *cell)
                 })
         })
         .context("reachable tactical Move target")?;
@@ -3531,8 +3777,8 @@ pub(super) fn mobile_move_with_mouse(
 /// behind a cliff.
 fn clicks_own_cell(
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     cell: (u16, u16),
 ) -> bool {
     let (Ok(world), Ok(sim), Ok(owner)) = (
@@ -3548,7 +3794,7 @@ fn clicks_own_cell(
         crate::app::match_runtime::sim_tick::tactical_cells(sim),
     ) == cell
         && empty_ground_point(
-            crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
+            crate::app::input::entity_pick::presented(config, match_state, rules, sim),
             world,
             &owner,
         )
@@ -3564,8 +3810,16 @@ pub(super) fn selected_stop_with_keyboard(state: &mut AppState) -> Result<()> {
 }
 
 pub(super) fn latency_stop_with_keyboard(state: &mut AppState, actor: u64) -> Result<LatencyInput> {
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     ensure!(
-        projected_selection(&state.frontend, &state.match_state) == [actor],
+        projected_selection(&state.match_state, rules) == [actor],
         "latency actor selection changed"
     );
     let before = simulation(&state.match_state.sim_runtime)?.pending_local_command_count();
@@ -3648,8 +3902,15 @@ pub(super) fn selected_move_with_mouse(
             ) else {
                 continue;
             };
-            let Ok(cell) = legal_move_cell(&state.frontend, &state.match_state, actor, (x, y))
-            else {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
+            let Ok(cell) = legal_move_cell(&state.match_state, rules, actor, (x, y)) else {
                 continue;
             };
             let Some(terrain) = state
@@ -3661,11 +3922,19 @@ pub(super) fn selected_move_with_mouse(
             };
             let world =
                 crate::app::input::camera::cell_centre_world_point(cell.0, cell.1, terrain.level);
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             if empty_ground_point(
                 crate::app::input::entity_pick::presented(
                     &state.config,
-                    &state.frontend,
                     &state.match_state,
+                    rules,
                     sim,
                 ),
                 world,
@@ -3745,8 +4014,16 @@ fn repair_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
         "real Repair key did not set the expected cursor mode"
     );
     if enabled {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         ensure!(
-            projected_selection(&state.frontend, &state.match_state).is_empty(),
+            projected_selection(&state.match_state, rules).is_empty(),
             "Repair cursor did not clear projected selection"
         );
     }
@@ -3784,8 +4061,16 @@ fn sell_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
         "real Sell key did not set the expected cursor mode"
     );
     if enabled {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         ensure!(
-            projected_selection(&state.frontend, &state.match_state).is_empty(),
+            projected_selection(&state.match_state, rules).is_empty(),
             "Sell cursor did not clear projected selection"
         );
     }
@@ -3947,7 +4232,18 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
     // Preserve the actual
     // input selection, including its pending frame-ingress projection, which
     // is also what the following Move/Attack/Stop input consumes.
-    if projected_selection(&state.frontend, &state.match_state) != [id] {
+    let selected = projected_selection(
+        &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+    );
+    if selected != [id] {
         // The prior command may have left a building selected; clear it through
         // the tactical cancel ladder before a GI click can mean Building Rally.
         // Point first: a right-click over the last E1 cameo is production input.
@@ -3955,19 +4251,35 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
         for edge in [ElementState::Pressed, ElementState::Released] {
             dispatch::handle_mouse_input(state, MouseButton::Right, edge);
         }
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         ensure!(
-            projected_selection(&state.frontend, &state.match_state).is_empty(),
+            projected_selection(&state.match_state, rules).is_empty(),
             "tactical cancel did not clear selection before object{id}: projected={:?}, pending={}, targeting={:?}",
-            projected_selection(&state.frontend, &state.match_state),
+            projected_selection(&state.match_state, rules),
             state.match_state.input.selection_order_pending,
             state.match_state.input.targeting_mode
         );
         click_entity(state, id)?;
     }
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     ensure!(
-        projected_selection(&state.frontend, &state.match_state) == [id],
+        projected_selection(&state.match_state, rules) == [id],
         "tactical input did not retain object{id}: projected={:?}, pending={}, position={:?}",
-        projected_selection(&state.frontend, &state.match_state),
+        projected_selection(&state.match_state, rules),
         state.match_state.input.selection_order_pending,
         simulation(&state.match_state.sim_runtime)?
             .entities()
@@ -3977,13 +4289,16 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn projected_selection(frontend: &FrontendState, match_state: &MatchState) -> Vec<u64> {
+pub(super) fn projected_selection(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Vec<u64> {
     dispatch::selected_stable_ids_in_order(
         match_state
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     )
@@ -4045,16 +4360,18 @@ fn cameo(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     type_id: &str,
     right: bool,
 ) -> Result<()> {
@@ -4080,16 +4397,18 @@ fn cameo(
         config,
         renderer,
         diag,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
         persistence,
         settings,
-        startup,
         SidebarAction::CameoPress {
             type_id: type_id.into(),
             right,
@@ -4102,10 +4421,18 @@ fn cameo(
 
 fn click_entity(state: &mut AppState, id: u64) -> Result<()> {
     let picked = point_at_entity(state, id)?;
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     ensure!(
         picked == Some(id),
         "tactical pointer missed object{id}: picked={picked:?}, projected={:?}, pending={}, position={:?}",
-        projected_selection(&state.frontend, &state.match_state),
+        projected_selection(&state.match_state, rules),
         state.match_state.input.selection_order_pending,
         simulation(&state.match_state.sim_runtime)?
             .entities()
@@ -4122,10 +4449,18 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
         .get(id)
         .context("mouse actor")?;
     let cell = (entity.position.rx(), entity.position.ry());
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let world = crate::app::input::entity_pick::presented(
         &state.config,
-        &state.frontend,
         &state.match_state,
+        rules,
         simulation(&state.match_state.sim_runtime)?,
     )
     .screen_position(entity);
@@ -4140,13 +4475,16 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
     );
     point_at_world(state, world);
     let sim = simulation(&state.match_state.sim_runtime)?;
-    Ok(crate::app::input::entity_pick::hover_object_at_point(
-        crate::app::input::entity_pick::presented(
-            &state.config,
-            &state.frontend,
-            &state.match_state,
-            sim,
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
         ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
+    Ok(crate::app::input::entity_pick::hover_object_at_point(
+        crate::app::input::entity_pick::presented(&state.config, &state.match_state, rules, sim),
         world.0,
         world.1,
         &local_owner(&state.match_state.session)?,
@@ -4156,13 +4494,14 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
 }
 
 fn placement_cursor(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     yard: u64,
     type_id: &str,
 ) -> Result<(u16, u16)> {
     let sim = simulation(&match_state.sim_runtime)?;
-    let rules = crate::app::state::active_rules(frontend, match_state).context("loaded rules")?;
+    let rules = rules.context("loaded rules")?;
     let yard = sim.entities().get(yard).context("yard")?;
     let owner = local_owner(&match_state.session)?;
     let object = rules
@@ -4183,7 +4522,7 @@ fn placement_cursor(
                 type_id,
                 origin.0,
                 origin.1,
-                crate::app::state::active_overlay_registry(frontend, match_state),
+                overlay_registry,
             );
             if preview.is_some_and(|preview| {
                 preview.valid && preview.in_build_area && preview.foundation_visible

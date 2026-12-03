@@ -6,6 +6,7 @@ use super::in_game_shell::{
 };
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::network_failure::{labels, vera_body};
@@ -21,12 +22,15 @@ use crate::ui::shell::controller::DialogController;
 pub(crate) fn render_network_failure<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -53,14 +57,14 @@ pub(crate) fn render_network_failure<R>(
     let mut art = Vec::new();
     let mut controls = Vec::new();
     let mut texts = Vec::new();
-    let frame_art = if frontend.skirmish_shell_chrome.is_some() {
+    let frame_art = if shell_art.skirmish_chrome().is_some() {
         ShellFrameArt::Launcher
     } else {
         // A failed optional art load must still expose the blocking message
         // and its working button through the shared text compositor.
         ShellFrameArt::Clear
     };
-    let atlas = frontend.skirmish_shell_chrome.as_ref();
+    let atlas = shell_art.skirmish_chrome();
     if let Some(atlas) = atlas {
         // Original5D3514 -> DrawEmptyBackdrop52FEC0 ->72E820. Reuse the
         // existing generic shell/right-panel owner with every slot closed.
@@ -81,9 +85,9 @@ pub(crate) fn render_network_failure<R>(
     super::shell_box::push_skirmish_box(
         &platform.ime,
         &renderer.bit_font,
-        frontend,
+        shell_art,
         dialogs,
-        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         atlas,
         tree,
@@ -97,11 +101,14 @@ pub(crate) fn render_network_failure<R>(
     render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::TargetKind;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
@@ -50,6 +51,8 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
+use crate::sim::world::building_after_destruction::BuildingRubble;
+use crate::sim::world::building_after_destruction::RubbleCell;
 use crate::sim::world::building_after_destruction::building_after_destruction;
 use crate::sim::world::client_world;
 use crate::sim::world::damage_consequences::commit_work_pending;
@@ -229,14 +232,43 @@ impl Simulation {
                     )
                 {
                     if let Some(foundation) = after.rubble {
-                        self.leave_building_rubble(
+                        // The rubble arm (`0x00441F8A..0x004421A4`): each
+                        // foundation cell that takes the rubble, then that
+                        // cell's detach sweep (`0x0070D4A0`); last, the
+                        // origin cell records the type.
+                        let rubble = BuildingRubble::begin(
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.map,
                             rules,
-                            after.registry,
-                            type_id,
                             foundation,
                             origin,
-                            uninit_context.effects(),
                         );
+                        for &cell in &rubble.cells {
+                            match rubble.rubble_cell(
+                                self.playfield_bounds(),
+                                &self.substrate.entities,
+                                &self.interner,
+                                &mut self.dirty_cells,
+                                &mut self.map,
+                                rules,
+                                after.registry,
+                                cell,
+                            ) {
+                                RubbleCell::Stop => break,
+                                RubbleCell::Skip => {}
+                                RubbleCell::Detach => {
+                                    self.stop_all_targeting_target(
+                                        TargetKind::Cell(cell.0, cell.1),
+                                        rules,
+                                        uninit_context.effects(),
+                                    );
+                                }
+                            }
+                        }
+                        if let Some(grid) = self.map.overlay_grid.as_mut() {
+                            grid.set_rubble_building_type(origin.0, origin.1, type_id);
+                        }
                     }
                     super::building_after_destruction::place_crate_beneath(
                         self.playfield_bounds(),
@@ -1157,8 +1189,11 @@ impl Simulation {
                 // then dirty this radar cell, in old-TMP row order.
                 for &coord in &mutation.original_footprint {
                     // Map5814D4/581BE6:70D4A0 then radar, per old footprint cell.
-                    let _receipt =
-                        self.stop_all_targeting_cell(coord.0, coord.1, rules, frame_effects);
+                    let _receipt = self.stop_all_targeting_target(
+                        TargetKind::Cell(coord.0, coord.1),
+                        rules,
+                        frame_effects,
+                    );
                     #[cfg(any(test, feature = "test-support"))]
                     effects.cell_target_detaches.extend(_receipt.cell_detaches);
                     self.dirty_cells.mark_radar([coord]);

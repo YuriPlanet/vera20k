@@ -102,8 +102,8 @@ impl FailureCapture {
 
     pub(super) fn arm(
         &mut self,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         strings: &Strings,
     ) -> Result<()> {
         let live = match_state
@@ -120,13 +120,9 @@ impl FailureCapture {
         let source = network_match::house_source(&match_state.session, sim, house)
             .context("failure peer source")?;
         let owner = sim.houses().order()[house as usize];
-        self.peer_name = crate::app::presentation::house_ui::house_ui_name(
-            frontend,
-            match_state,
-            strings,
-            owner,
-        )
-        .context("failure peer UI name")?;
+        self.peer_name =
+            crate::app::presentation::house_ui::house_ui_name(match_state, rules, strings, owner)
+                .context("failure peer UI name")?;
         self.peer_house = Some(house);
         self.peer_source = Some(source);
         self.sent_before = live.sent_commands();
@@ -161,15 +157,22 @@ impl FailureCapture {
                 &state.renderer,
                 &state.frontend,
                 &mut state.dialogs,
+                &state.loading,
                 &mut state.match_state,
                 &mut sounds,
                 render,
                 route,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -180,6 +183,7 @@ impl FailureCapture {
             return self.observe_return(
                 &state.frontend,
                 &state.shell_layout,
+                &state.loading,
                 &state.match_state,
                 render,
                 route,
@@ -294,6 +298,14 @@ impl FailureCapture {
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
                         &state.settings,
                     )
                     .map(|shell| {
@@ -526,6 +538,7 @@ impl FailureCapture {
         renderer: &RendererState,
         frontend: &FrontendState,
         dialogs: &mut crate::ui::shell::controller::DialogController,
+        loading: &LoadingScreen,
         match_state: &mut MatchState,
         sounds: &mut UiSounds,
         render: u32,
@@ -656,7 +669,7 @@ impl FailureCapture {
                 && match_state.network_failure.is_none()
                 && dialogs.top_id() != Some(network_failure::DIALOG)
                 && match_state.session.network_setup().is_none()
-                && frontend.loading_session.is_none()
+                && !loading.is_loading()
                 && match_state.scenario_exit.is_none()
                 && !match_state
                     .sim_runtime
@@ -679,6 +692,7 @@ impl FailureCapture {
         &mut self,
         frontend: &FrontendState,
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+        loading: &LoadingScreen,
         match_state: &MatchState,
         render: u32,
         route: &mut Vec<Value>,
@@ -733,8 +747,7 @@ impl FailureCapture {
             "EA Quit dropped the portable LAN service"
         );
         ensure!(
-            (room || match_state.session.network_setup().is_none())
-                && frontend.loading_session.is_none(),
+            (room || match_state.session.network_setup().is_none()) && !loading.is_loading(),
             "EA Quit retained setup/loading"
         );
         self.returned = Some(

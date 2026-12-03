@@ -167,14 +167,24 @@ impl AbortReturnInput {
         match self.phase {
             AbortInputPhase::AwaitMenu => unreachable!("menu wait returned above"),
             AbortInputPhase::Menu => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     state.match_state.match_presentation.in_game_menu == InGameMenuState::Menu
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
-                            &state.settings
+                            rules,
+                            &state.settings,
                         ),
                     "the in-game menu did not present with its required loaded artwork"
                 );
@@ -200,11 +210,20 @@ impl AbortReturnInput {
                 route.push(
                     json!({"frame": frame, "action": "pause menu presented", "dialog": dialog}),
                 );
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let mut layout = crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("B5 has no loaded hit geometry")?;
@@ -226,11 +245,20 @@ impl AbortReturnInput {
                                 .get(row)
                                 .with_context(|| format!("FF has no {step} button"))?;
                             let point = click_in_game(state, rect);
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            );
                             layout = crate::app::input::pause_menu::current_layout(
                                 &state.platform,
                                 &state.renderer,
                                 &state.frontend,
                                 &state.match_state,
+                                rules,
                                 &state.settings,
                             )
                             .context("FF has no loaded hit geometry")?;
@@ -319,23 +347,42 @@ impl AbortReturnInput {
                 self.phase = AbortInputPhase::Modal;
             }
             AbortInputPhase::Modal => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     state.match_state.match_presentation.in_game_menu
                         == InGameMenuState::AbortConfirm
                         && crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
-                            &state.settings
+                            rules,
+                            &state.settings,
                         ),
                     "B6 did not present with its required loaded artwork"
+                );
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
                 );
                 let layout = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("B6 has no loaded geometry")?;
@@ -374,7 +421,7 @@ impl AbortReturnInput {
             AbortInputPhase::SurrenderBox => {
                 ensure!(
                     state.match_state.match_presentation.in_game_menu == InGameMenuState::Surrender
-                        && state.frontend.skirmish_shell_chrome.is_some(),
+                        && state.shell_art.skirmish_chrome().is_some(),
                     "the Surrender box did not present with its loaded artwork"
                 );
                 let layout =
@@ -450,11 +497,20 @@ impl AbortReturnInput {
                         ),
                     "B6 secondary capture changed before its presented press/release"
                 );
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let secondary = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("B6 has no loaded geometry")?
@@ -535,11 +591,20 @@ impl AbortReturnInput {
                         )),
                     "an EXIT was already queued before physical Leave release"
                 );
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let destructs = crate::app::input::abort::current_abort_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                 )
                 .context("B6 has no loaded geometry")?

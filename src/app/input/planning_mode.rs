@@ -263,6 +263,8 @@ pub(crate) fn key_edge(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     resolution: HotkeyResolution,
@@ -286,6 +288,8 @@ pub(crate) fn key_edge(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         active,
@@ -302,6 +306,8 @@ pub(crate) fn toggle(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     button: bool,
@@ -313,6 +319,8 @@ pub(crate) fn toggle(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         active,
@@ -370,6 +378,8 @@ pub(crate) fn refuse(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     action: PlanningRefusal,
@@ -386,12 +396,15 @@ pub(crate) fn refuse(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         csf_key,
     );
-    let sound = crate::app::state::active_rules(frontend, match_state)
-        .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
+    let sound =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
     ui_sound(&mut match_state.match_audio, sound);
 }
 
@@ -406,6 +419,8 @@ pub(crate) fn refuse_clicked_event(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     action: PlanningRefusal,
@@ -422,13 +437,16 @@ pub(crate) fn refuse_clicked_event(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             csf_key,
         );
     }
-    let sound = crate::app::state::active_rules(frontend, match_state)
-        .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
+    let sound =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
     for _ in 0..scolds {
         ui_sound(&mut match_state.match_audio, sound.clone());
     }
@@ -442,6 +460,8 @@ pub(crate) fn append_output(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     local: bool,
@@ -460,6 +480,8 @@ pub(crate) fn append_output(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             PlanningRefusal::Append(message),
@@ -482,11 +504,17 @@ pub(crate) fn frame_pass(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
-    let empty = selected_planning_actors(frontend, match_state).is_empty();
+    let empty = selected_planning_actors(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .is_empty();
     if let Some(message) = match_state.input.planning.begin_frame_pass(empty) {
         crate::app::input::dispatch::unselect_all(
             platform,
@@ -494,6 +522,8 @@ pub(crate) fn frame_pass(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -504,6 +534,8 @@ pub(crate) fn frame_pass(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             PlanningRefusal::Append(message),
@@ -520,6 +552,8 @@ fn post_help(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     csf_key: Option<&str>,
@@ -531,6 +565,8 @@ fn post_help(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             csf_key,
@@ -547,6 +583,8 @@ pub(crate) fn release_on_focus_change(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
@@ -557,6 +595,8 @@ pub(crate) fn release_on_focus_change(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         false,
@@ -580,6 +620,8 @@ fn set_active(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     active: bool,
@@ -596,7 +638,7 @@ fn set_active(
         rt.as_ref().map(|rt| rt.simulation.client_world()),
         rt.as_ref()
             .map(|rt| &rt.resources.rules)
-            .or(frontend.frontend_rules.as_ref()),
+            .or(shell_rules.rules()),
         &mut match_state.input.selection_state,
         &mut match_state.match_audio.sound_events,
     );
@@ -613,6 +655,8 @@ fn set_active(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             message,
@@ -629,6 +673,8 @@ pub(crate) fn queue_orders(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     selected: &[u64],
@@ -650,6 +696,8 @@ pub(crate) fn queue_orders(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 settings,
                 refusal,
@@ -716,8 +764,11 @@ fn queue_orders_in_sim(
     Ok(added)
 }
 
-fn selected_planning_actors(frontend: &FrontendState, match_state: &MatchState) -> Vec<u64> {
-    let mut selected = selected_in_order(frontend, match_state);
+fn selected_planning_actors(
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> Vec<u64> {
+    let mut selected = selected_in_order(match_state, rules);
     if let Some(rt) = match_state.sim_runtime.runtime()
         && rt.simulation.session().has_custom_control_grants()
     {
@@ -736,6 +787,7 @@ pub(crate) fn hover_node(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
     if let Some(held) = match_state.input.planning.right_hover {
@@ -743,7 +795,7 @@ pub(crate) fn hover_node(
         let sim = &match_state.sim_runtime.runtime()?.simulation;
         return held.filter(|&node| sim.planning_node_exists(node));
     }
-    live_hover_node(platform, renderer, frontend, match_state, settings)
+    live_hover_node(platform, renderer, frontend, match_state, rules, settings)
 }
 
 fn live_hover_node(
@@ -751,12 +803,13 @@ fn live_hover_node(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
     crate::app::match_runtime::sim_host::home_answer(
         &match_state.sim_runtime,
         &match_state.input.planning.hover_seen,
-        || find_hover_node(platform, renderer, frontend, match_state, settings),
+        || find_hover_node(platform, renderer, frontend, match_state, rules, settings),
     )
 }
 
@@ -765,6 +818,7 @@ fn find_hover_node(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
     let point = hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)?;
@@ -773,11 +827,7 @@ fn find_hover_node(
     // Only a node under the cursor reads the selection, which walks every
     // object: the cursor asks this at every draw.
     sim.planning_input_node_at_screen(owner, None, point)?;
-    sim.planning_hover_node(
-        owner,
-        &selected_planning_actors(frontend, match_state),
-        point,
-    )
+    sim.planning_hover_node(owner, &selected_planning_actors(match_state, rules), point)
 }
 
 /// Planning__UpdateNodeHoverCursor 0x0063AB60 answers the planning cursor
@@ -787,12 +837,13 @@ pub(crate) fn node_at_cursor(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<u64> {
     if match_state.input.planning.right_hover.is_some() {
         return None;
     }
-    live_hover_node(platform, renderer, frontend, match_state, settings)
+    live_hover_node(platform, renderer, frontend, match_state, rules, settings)
 }
 
 /// ScrollClass's left press runs PlanMgr 0x0063A5A0 (0x00693187) before it
@@ -805,6 +856,8 @@ pub(crate) fn refuse_press_at_cursor(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> bool {
@@ -813,7 +866,10 @@ pub(crate) fn refuse_press_at_cursor(
     else {
         return false;
     };
-    let selected = selected_planning_actors(frontend, match_state);
+    let selected = selected_planning_actors(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     let Some(refusal) = match_state
         .sim_runtime
         .runtime()
@@ -827,6 +883,8 @@ pub(crate) fn refuse_press_at_cursor(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         PlanningRefusal::Press(refusal),
@@ -892,11 +950,23 @@ pub(crate) fn connect_at_cursor(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    let selected = selected_planning_actors(frontend, match_state);
-    let Some(node) = live_hover_node(platform, renderer, frontend, match_state, settings) else {
+    let selected = selected_planning_actors(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
+    let Some(node) = live_hover_node(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) else {
         return hover_native_screen(platform, renderer, &frontend.screen, match_state, settings)
             .is_some_and(|point| {
                 match_state
@@ -913,6 +983,8 @@ pub(crate) fn connect_at_cursor(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             message,
@@ -942,6 +1014,8 @@ pub(crate) fn connect_at_cursor(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             Some("MSG:PlanningModeLoopHelp"),
@@ -991,18 +1065,39 @@ pub(crate) fn right_press(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
-    let hover = hover_node(platform, renderer, frontend, match_state, settings);
-    let empty = selected_planning_actors(frontend, match_state).is_empty();
+    let hover = hover_node(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    );
+    let empty = selected_planning_actors(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .is_empty();
     let point = tactical_point(&match_state.input);
     match_state.input.planning.right_press(hover, empty, point);
 }
 
 /// 0x0063AB00, called on every tactical right release (0x0069338A) before
 /// the capture test.
-pub(crate) fn right_release(frontend: &FrontendState, match_state: &mut MatchState) {
-    let empty = selected_planning_actors(frontend, match_state).is_empty();
+pub(crate) fn right_release(
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+) {
+    let empty = selected_planning_actors(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .is_empty();
     let point = tactical_point(&match_state.input);
     match_state.input.planning.right_release(empty, point);
 }

@@ -700,18 +700,25 @@ fn building_contact_constructor_matches_original_slots_before_hello() {
             .stable_id();
         let pads = expected["count"].as_u64().unwrap() as u32;
         for pad in 0..pads {
-            let aircraft = authored
-                .construct_object_limbo_at_height(
-                    "ORCA",
-                    "Americans",
-                    0,
-                    0,
-                    0,
-                    0,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            let aircraft = construct_object_limbo_at_height(
+                &mut authored.substrate,
+                &mut authored.interner,
+                &authored.session,
+                &authored.object_placement_scope,
+                &mut authored.scenario_rng,
+                &mut authored.native_unique_ids,
+                &mut authored.houses,
+                &mut authored.planning,
+                "ORCA",
+                "Americans",
+                0,
+                0,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
             let rng = authored.scenario_rng.logical_state();
             assert_eq!(
                 crate::sim::radio::transmit(

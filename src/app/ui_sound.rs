@@ -2,13 +2,11 @@
 //! GenericClick, IncomingMessage, ...), returned as data. Pages, in-game input
 //! and the match's message posts push a [`UiSound`] into the [`UiSounds`] sink
 //! their caller handed them, in the order they used to play; the caller that
-//! holds the sound player and the rules' owners plays the sink with
+//! holds the sound player plays the sink under the active rules with
 //! [`play_ui_sounds`] right after the call that filled it returns, so the
 //! sounds of one event play in that event, in order.
 
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::process_assets::ProcessAssets;
+use crate::app::process_assets::ProcessAudioCatalog;
 use crate::audio::sfx::SfxPlayer;
 use crate::rules::ruleset::RuleSet;
 use crate::ui::shell::page::PageCue;
@@ -145,21 +143,16 @@ impl Extend<UiSound> for UiSounds {
     }
 }
 
-/// Plays `sounds` in order under the active rules: each the sound its key
-/// names. Nothing plays for a key left unset, nor while there are no rules,
-/// no sound player or no audio catalog.
+/// Plays `sounds` in order under the active `rules`: each the sound its key
+/// names from the process audio `catalog`. Nothing plays for a key left
+/// unset, nor while there are no rules, no sound player or no audio catalog.
 pub(crate) fn play_ui_sounds(
-    frontend: &FrontendState,
-    match_state: &MatchState,
-    process_assets: &ProcessAssets,
+    rules: Option<&RuleSet>,
+    catalog: Option<&ProcessAudioCatalog>,
     sfx_player: &mut Option<SfxPlayer>,
     sounds: UiSounds,
 ) {
-    let (Some(rules), Some(sfx), Some(catalog)) = (
-        crate::app::state::active_rules(frontend, match_state),
-        sfx_player.as_mut(),
-        process_assets.audio_catalog(),
-    ) else {
+    let (Some(rules), Some(sfx), Some(catalog)) = (rules, sfx_player.as_mut(), catalog) else {
         return;
     };
     for sound in sounds.0 {

@@ -17,6 +17,7 @@ use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass, software_cursor,
@@ -79,9 +80,11 @@ pub(crate) fn presented_wol_page(wol: &Option<WolVisit>) -> PresentedShell {
 pub(crate) fn page_dialogs_paint(
     ime: &ImeState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> Option<(RectPx, WolLobbyPaint)> {
     use crate::app::frontend::skirmish_shell_render::{
@@ -95,9 +98,11 @@ pub(crate) fn page_dialogs_paint(
             paint_wol_page_dialog(
                 ime,
                 &renderer.bit_font,
+                shell_art,
                 frontend,
                 dialogs,
                 match_state,
+                rules,
                 strings,
                 dialog,
                 &layout,
@@ -111,9 +116,11 @@ pub(crate) fn page_dialogs_paint(
         paint_wol_page_received(
             ime,
             &renderer.bit_font,
+            shell_art,
             frontend,
             dialogs,
             match_state,
+            rules,
             strings,
             received,
             &layout,
@@ -214,6 +221,7 @@ impl Painted {
 /// The visit's page with its art loaded and its widgets placed; `None` for
 /// the empty backdrop (a dialog has closed, under a box or the wait box).
 fn painted(
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -283,7 +291,7 @@ fn painted(
                 return None;
             }
             let spec = lobby_ui.map_or(&wol_lobby::PAGE, |lobby| lobby.ui.page_spec());
-            lobby::sync(frontend, strings, renderer);
+            lobby::sync(shell_art, frontend, strings, renderer);
             let layout = lobby::layout(frontend.wol.as_ref(), &renderer.gpu);
             painted(
                 layout.page.clone(),
@@ -372,6 +380,7 @@ fn painted(
 pub(crate) fn render_wol_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -379,6 +388,8 @@ pub(crate) fn render_wol_page<R>(
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -387,7 +398,7 @@ pub(crate) fn render_wol_page<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if frontend.main_menu_shell_chrome.is_none() || frontend.wol.is_none() {
+    if shell_art.main_menu_chrome().is_none() || frontend.wol.is_none() {
         return Ok(false);
     }
     crate::app::shell_network_setup::verify_sync(
@@ -397,6 +408,7 @@ pub(crate) fn render_wol_page<R>(
         match_state,
     );
     let painted = painted(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -452,7 +464,7 @@ pub(crate) fn render_wol_page<R>(
             .and_then(|visit| visit.lobby())
             .is_none_or(|lobby| crate::ui::wol_lobby::keeps_top_panel(lobby.ui.page_spec()));
     let monitor_frame = if page_statics && !top_panel {
-        crate::app::frontend::menu_page_render::paint_shell_monitor(frontend)
+        crate::app::frontend::menu_page_render::paint_shell_monitor(shell_art, frontend)
     } else {
         None
     };
@@ -499,10 +511,7 @@ pub(crate) fn render_wol_page<R>(
         (None, None)
     };
 
-    let chrome = frontend
-        .main_menu_shell_chrome
-        .as_ref()
-        .expect("checked before render");
+    let chrome = shell_art.main_menu_chrome().expect("checked before render");
     // 0xFE and 0x122 load no art of their own.
     let art = painted
         .as_ref()
@@ -511,7 +520,7 @@ pub(crate) fn render_wol_page<R>(
     // VERA: a wide page's picture, or its blurred background, takes the
     // place of the background below.
     let wide_page = painted.as_ref().map_or(WidePage::OnlineWait, Painted::wide_page);
-    let wide = main_menu::wide_still_draws(renderer, frontend, &page, wide_page);
+    let wide = main_menu::wide_still_draws(renderer, shell_art, frontend, &page, wide_page);
     let is_wide = wide.is_some();
     let ground = (painted.as_ref())
         .filter(|_| is_wide && page_statics)
@@ -597,9 +606,13 @@ pub(crate) fn render_wol_page<R>(
                 let mut paint = paint_gui_ids(
                     &platform.ime,
                     &renderer.bit_font,
-                    frontend,
+                    shell_art,
                     dialogs,
-                    match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     strings,
                     gui,
                     root,
@@ -629,9 +642,13 @@ pub(crate) fn render_wol_page<R>(
         let mut welcome = paint_gui_styled(
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             controller.gui(),
             root,
@@ -649,9 +666,13 @@ pub(crate) fn render_wol_page<R>(
             crate::app::frontend::skirmish_shell_render::paint_wol_buddy_children(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 &dialog.ui,
                 layout,
@@ -666,9 +687,15 @@ pub(crate) fn render_wol_page<R>(
             crate::app::frontend::skirmish_shell_render::paint_wol_add_buddy(
                 &platform.ime,
                 &renderer.bit_font,
+                shell_art,
                 frontend,
                 dialogs,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 &crate::ui::shell::modal::wol_add_buddy_layout(screen_w, screen_h),
             )
@@ -684,10 +711,14 @@ pub(crate) fn render_wol_page<R>(
     let widget_children = match (&painted, shown) {
         (Some(painted), Some(Body::MyInfo | Body::Widgets)) => {
             Some(crate::app::shell_wol::leaf::paint(
-                frontend,
+                shell_art,
                 dialogs,
                 &platform.ime,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 &renderer.bit_font,
                 painted.dialog,
@@ -702,9 +733,14 @@ pub(crate) fn render_wol_page<R>(
             crate::app::frontend::skirmish_shell_render::paint_wol_login_children(
                 &platform.ime,
                 &renderer.bit_font,
+                shell_art,
                 frontend,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 login,
                 layout,
@@ -722,9 +758,13 @@ pub(crate) fn render_wol_page<R>(
                         crate::app::frontend::skirmish_shell_render::paint_wol_account_form(
                             &platform.ime,
                             &renderer.bit_font,
-                            frontend,
+                            shell_art,
                             dialogs,
-                            match_state,
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                shell_rules,
+                                &match_state.sim_runtime,
+                            ),
                             strings,
                             form,
                             &rects,
@@ -745,9 +785,13 @@ pub(crate) fn render_wol_page<R>(
                 crate::app::frontend::skirmish_shell_render::paint_wol_lobby_children(
                     &platform.ime,
                     &renderer.bit_font,
-                    frontend,
+                    shell_art,
                     dialogs,
-                    match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     strings,
                     &lobby.ui,
                     layout,
@@ -768,9 +812,14 @@ pub(crate) fn render_wol_page<R>(
                     crate::app::frontend::skirmish_shell_render::paint_wol_player_card(
                         &platform.ime,
                         &renderer.bit_font,
+                        shell_art,
                         frontend,
                         dialogs,
-                        match_state,
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
                         strings,
                         &view,
                         scale,
@@ -781,9 +830,14 @@ pub(crate) fn render_wol_page<R>(
                             crate::app::frontend::skirmish_shell_render::paint_wol_card_countries(
                                 &platform.ime,
                                 &renderer.bit_font,
+                                shell_art,
                                 frontend,
                                 dialogs,
-                                match_state,
+                                crate::app::shell_rules::active_rules(
+                                    rules_source,
+                                    shell_rules,
+                                    &match_state.sim_runtime,
+                                ),
                                 strings,
                                 scale,
                             ),
@@ -805,9 +859,13 @@ pub(crate) fn render_wol_page<R>(
             crate::app::frontend::skirmish_shell_render::paint_wol_lobby_popup(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 &lobby.ui,
                 screen_w,
@@ -824,9 +882,13 @@ pub(crate) fn render_wol_page<R>(
             crate::app::frontend::skirmish_shell_render::paint_wol_quick_match_children(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 &dialog.ui,
                 layout,
@@ -844,9 +906,15 @@ pub(crate) fn render_wol_page<R>(
             crate::app::frontend::skirmish_shell_render::paint_wol_verify(
                 &platform.ime,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 verify,
                 &crate::app::shell_network_setup::verify_layout(
@@ -861,9 +929,11 @@ pub(crate) fn render_wol_page<R>(
     let page_dialogs = page_dialogs_paint(
         &platform.ime,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
     );
 
@@ -919,16 +989,20 @@ pub(crate) fn render_wol_page<R>(
                     None => (controller.control(painted.dialog, id))
                         .map(|node| (controller.gui(), node)),
                 };
-                let atlas = frontend.skirmish_shell_chrome.as_ref();
+                let atlas = shell_art.skirmish_chrome();
                 if let (Some((gui, node)), Some(atlas)) = (node, atlas) {
                     let atlas = Some(atlas);
                     paint_gui_into(
                         &mut buttons,
                         &platform.ime,
                         &renderer.bit_font,
-                        frontend,
+                        shell_art,
                         dialogs,
-                        match_state,
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
                         strings,
                         atlas,
                         gui,
@@ -951,9 +1025,10 @@ pub(crate) fn render_wol_page<R>(
     let mut text = paint_panel_statics(
         &platform.ime,
         &renderer.bit_font,
+        shell_art,
         frontend,
         dialogs,
-        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         [title, status],
         scale,
@@ -966,7 +1041,7 @@ pub(crate) fn render_wol_page<R>(
     if let (Some(shell_box), Some(parts), Some(atlas)) = (
         open.as_ref(),
         box_parts.as_ref(),
-        frontend.skirmish_shell_chrome.as_ref(),
+        shell_art.skirmish_chrome(),
     ) {
         box_dialog = Some(parts.dialog);
         let held = crate::app::App::wol_held(dialogs);
@@ -975,9 +1050,13 @@ pub(crate) fn render_wol_page<R>(
         let draw = paint_shell_box(
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             Some(atlas),
             tree,
@@ -993,7 +1072,7 @@ pub(crate) fn render_wol_page<R>(
     // Draw order is paint order: the dialog background, the backdrop and
     // chrome, the icons, the buttons, the login's controls, then the boxes.
     let mut draws = wide.unwrap_or_default();
-    draws.extend(ground.and_then(|ground| main_menu::wide_grounds(frontend, &[ground])));
+    draws.extend(ground.and_then(|ground| main_menu::wide_grounds(shell_art, &[ground])));
     if let Some(art) = art {
         draws.push(TexturedDraw {
             texture: &art.texture,
@@ -1004,7 +1083,7 @@ pub(crate) fn render_wol_page<R>(
         texture: &chrome.texture,
         instances: sprites,
     });
-    if let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() {
+    if let Some(atlas) = shell_art.skirmish_chrome() {
         draws.push(TexturedDraw {
             texture: &atlas.texture,
             instances: group_boxes,
@@ -1016,7 +1095,7 @@ pub(crate) fn render_wol_page<R>(
             instances: icon_sprites,
         });
     }
-    if let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() {
+    if let Some(atlas) = shell_art.skirmish_chrome() {
         draws.push(TexturedDraw {
             texture: &atlas.texture,
             instances: buttons.take_lane(Material::Controls),
@@ -1069,7 +1148,7 @@ pub(crate) fn render_wol_page<R>(
         cover(countries),
         cover(page_dialogs),
     ];
-    let controls_atlas = frontend.skirmish_shell_chrome.as_ref();
+    let controls_atlas = shell_art.skirmish_chrome();
     for (cover, own, paint) in layers {
         let (Some(atlas), Some(mut paint)) = (controls_atlas, paint) else {
             continue;
@@ -1092,7 +1171,7 @@ pub(crate) fn render_wol_page<R>(
         }
         text.extend(paint.texts);
     }
-    if let (Some(atlas), Some(_)) = (frontend.skirmish_shell_chrome.as_ref(), box_dialog) {
+    if let (Some(atlas), Some(_)) = (shell_art.skirmish_chrome(), box_dialog) {
         draws.push(TexturedDraw {
             texture: &atlas.texture,
             instances: box_sprites,
@@ -1109,11 +1188,14 @@ pub(crate) fn render_wol_page<R>(
             cursor: software_cursor(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
                 shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 settings,
                 saved_games,
                 CURSOR_DEPTH,

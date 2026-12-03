@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::{CatalogRemap, Maps};
@@ -26,6 +27,7 @@ pub(crate) fn poll(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -49,6 +51,7 @@ pub(crate) fn poll(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             maps,
             process_assets,
@@ -67,19 +70,15 @@ pub(crate) fn poll(
 /// A new picture replaces the map's own preview on the screen showing it.
 pub(crate) fn poll_pictures(
     platform: &crate::app::PlatformState,
-    frontend: &mut FrontendState,
+    shell_art: &mut ShellArt,
+    frontend: &FrontendState,
     maps: &mut Maps,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> Option<Instant> {
     let menus_shown = frontend.screen == GameScreen::MainMenu;
     let (next, drawn) = maps.poll_pictures(platform, settings, menus_shown);
-    if drawn
-        && frontend
-            .skirmish_preview_texture
-            .as_ref()
-            .is_some_and(|texture| texture.hd_setting && texture.hd_picture.is_none())
-    {
-        frontend.skirmish_preview_texture = None;
+    if drawn {
+        shell_art.map_picture_drawn();
     }
     next
 }
@@ -198,6 +197,7 @@ fn finish_download(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -223,6 +223,7 @@ fn finish_download(
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 maps,
                 process_assets,
@@ -250,6 +251,7 @@ fn keep_download(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -266,6 +268,7 @@ fn keep_download(
         platform,
         config,
         renderer,
+        shell_art,
         frontend,
         maps,
         process_assets,
@@ -284,6 +287,7 @@ pub(crate) fn keep_map(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -294,6 +298,7 @@ pub(crate) fn keep_map(
         platform,
         config,
         renderer,
+        shell_art,
         frontend,
         maps,
         process_assets,
@@ -307,6 +312,7 @@ fn keep_and_list(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -355,7 +361,7 @@ fn keep_and_list(
     if kept.online.is_some() {
         // The same slot now has local briefing/preview data, or subsequent
         // slots shifted. The enlarged preview shares this index-keyed texture.
-        frontend.skirmish_preview_texture = None;
+        shell_art.clear_map_preview();
     }
     if kept.stars_moved {
         save_favorites(config, frontend, maps);

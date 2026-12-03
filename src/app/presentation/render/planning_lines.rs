@@ -27,6 +27,7 @@ pub(super) fn build(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     view: TacticalViewport,
     wall_ms: u32,
@@ -64,6 +65,7 @@ pub(super) fn build(
         renderer,
         frontend,
         match_state,
+        rules,
         settings,
     ));
     let highlighted = node(match_state.input.planning.highlighted_node());

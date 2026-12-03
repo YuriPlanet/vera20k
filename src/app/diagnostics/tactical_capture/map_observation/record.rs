@@ -2,12 +2,13 @@
 //! draw records, fingerprint, render readiness and the published run.
 
 use super::*;
+use crate::app::frontend::shell_art::ShellArt;
 
 impl TacticalCaptureSession {
     pub(super) fn record_map_frame(
         &mut self,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         sfx_player: Option<&crate::audio::sfx::SfxPlayer>,
     ) -> Result<()> {
         let profile = &self
@@ -202,8 +203,7 @@ impl TacticalCaptureSession {
                 // timer or inferring a phase from the rendered pixels. Signed
                 // +224 progress is what the native visual query consumes.
                 let cloak = if let Some(cloak) = entity.cloak() {
-                    let rules = crate::app::state::active_rules(frontend, match_state)
-                        .context("cloak observation rules absent")?;
+                    let rules = rules.context("cloak observation rules absent")?;
                     let object = rules
                         .object(type_name)
                         .context("cloak observation type absent")?;
@@ -256,8 +256,7 @@ impl TacticalCaptureSession {
                     "radio": {"contacts": contacts, "dock_entered_with": entity.seldom.tether.partner()},
                 });
                 if profile.observe_disguise_inputs == Some(true) {
-                    observation["disguise_inputs"] =
-                        disguise_inputs(frontend, match_state, entity)?;
+                    observation["disguise_inputs"] = disguise_inputs(match_state, rules, entity)?;
                 }
                 if profile.observe_lasers == Some(true)
                     || profile.observe_electric_bolts == Some(true)
@@ -289,8 +288,7 @@ impl TacticalCaptureSession {
                     {
                         Value::Null
                     } else {
-                        let rules = crate::app::state::active_rules(frontend, match_state)
-                            .context("action-line observation rules absent")?;
+                        let rules = rules.context("action-line observation rules absent")?;
                         let object = rules
                             .object(type_name)
                             .context("action-line observation type absent")?;
@@ -474,11 +472,7 @@ impl TacticalCaptureSession {
                 .gestures
                 .as_ref()
                 .map(|_| {
-                    MapInputObservation::capture(
-                        frontend,
-                        match_state,
-                        profile.observes_local_input(),
-                    )
+                    MapInputObservation::capture(match_state, rules, profile.observes_local_input())
                 })
                 .transpose()?,
         };
@@ -661,13 +655,24 @@ impl TacticalCaptureSession {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         settings: &RetailOptionsProfile,
         output: &GameRenderOutput,
     ) -> Result<(bool, Value)> {
-        validate_loaded_resources(frontend, match_state, process_assets)?;
+        validate_loaded_resources(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets,
+        )?;
         let unit_atlas = unit_atlas_statistics(match_state.match_presentation.unit_atlas.as_ref())?;
         let sidebar_drawn = output
             .drawn_sidebar_view(&match_state.match_presentation)
@@ -684,8 +689,11 @@ impl TacticalCaptureSession {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
         );
         let camera_input_idle = crate::app::input::camera::camera_input_idle(
@@ -703,8 +711,22 @@ impl TacticalCaptureSession {
                 renderer,
                 frontend,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime
+                ),
+                crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
                 settings,
-                &crate::app::input::cursor::CursorTargets::read(config, frontend, match_state),
+                &crate::app::input::cursor::CursorTargets::read(
+                    config,
+                    match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime
+                    )
+                ),
             )
         );
         let profile = &self

@@ -6,9 +6,8 @@
 
 use super::gui_paint::{GuiStyle, paint_gui_ids};
 use super::wol_lobby::WolLobbyPaint;
-use crate::app::frontend::state::FrontendState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::ui::shell::controller::DialogController;
@@ -19,9 +18,9 @@ use crate::ui::wol_quick_match::{
 pub(crate) fn paint_wol_quick_match_children(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     ui: &WolQuickMatchPage,
     layout: &WolQuickMatchLayout,
@@ -57,9 +56,9 @@ pub(crate) fn paint_wol_quick_match_children(
     let mut paint = paint_gui_ids(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
-        match_state,
+        rules,
         strings,
         gui,
         root,

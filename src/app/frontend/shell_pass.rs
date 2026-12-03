@@ -4,6 +4,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -33,11 +34,14 @@ pub(crate) fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectP
 pub(crate) fn software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
     match_state: &'a mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &'a crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     depth: f32,
@@ -46,10 +50,12 @@ pub(crate) fn software_cursor<'a, R>(
     if modal_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         settings,
         saved_games,
     ) == Some(ModalPage::ShellMessageBox)
@@ -59,11 +65,14 @@ pub(crate) fn software_cursor<'a, R>(
     top_software_cursor(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         depth,
@@ -77,11 +86,14 @@ pub(crate) fn software_cursor<'a, R>(
 pub(crate) fn top_software_cursor<'a, R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     shell_layout: &ShellLayout,
     match_state: &'a mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &'a crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     depth: f32,
@@ -114,11 +126,13 @@ pub(crate) fn top_software_cursor<'a, R>(
     let scale = crate::app::frontend::shell_layout::menu_cursor_scale(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         shell_layout,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         settings,
         saved_games,
     );

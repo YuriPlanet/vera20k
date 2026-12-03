@@ -13,7 +13,6 @@
 //! too, with the time counter, in the place of the player it last followed,
 //! who stays listed ([`shows_observer_sidebar`]).
 
-use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::assets::csf_file::{CsfArg, format_csf};
@@ -98,19 +97,19 @@ pub(crate) fn observer_houses(sim: &Simulation, local: InternedId) -> Option<Vec
 /// only online and VERA keeps no ladder rank, so it is always
 /// `TXT_UNRANKED`.
 pub(crate) fn observer_entries(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     sim: &Simulation,
     houses: &[ObserverHouse],
 ) -> Vec<ObserverEntry> {
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) = rules else {
         return Vec::new();
     };
     let computer = strings.text("TXT_COMPUTER");
     let sources = crate::app::presentation::house_ui::HouseUiSources::from_state(
-        frontend,
         match_state,
+        Some(rules),
         strings.table(),
         &computer,
     );
@@ -141,8 +140,7 @@ pub(crate) fn observer_entries(
                     .map_or(-1, |index| i32::from(index.0)),
                 name: sources.ui_name(sim, listed.house, country, |country| {
                     crate::app::presentation::house_ui::country_display_name(
-                        frontend,
-                        match_state,
+                        Some(rules),
                         strings.table(),
                         sim,
                         country,

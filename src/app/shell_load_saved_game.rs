@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::App;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_layout::load_saved_game_layout;
 use crate::app::frontend::state::FrontendState;
@@ -35,6 +36,7 @@ impl App {
     #[must_use]
     pub(super) fn open_load_saved_game_page(
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
@@ -47,7 +49,7 @@ impl App {
     ) -> Vec<BrowserInputResult<PathBuf>> {
         Self::destroy_current_shell_dialog(frontend, dialogs);
         // The error message box paints from the skirmish chrome atlas.
-        let _ = Self::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, settings);
+        let _ = Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         let rows = super::shell_saved_seeds::saved_browser_rows(
             &load_saved_game_layout(&renderer.gpu, saved_games, shell_layout).browser,
         );

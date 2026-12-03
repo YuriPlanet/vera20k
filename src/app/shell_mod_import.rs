@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::ShellMessageBoxPurpose;
 use crate::app::mod_import_picker;
 use crate::i18n::{tr, tr_fill};
@@ -621,6 +622,7 @@ impl App {
     pub(super) fn open_add_mod(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -629,6 +631,7 @@ impl App {
         Self::show_import_selection(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -644,6 +647,7 @@ impl App {
     pub(super) fn open_append_import(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -655,6 +659,7 @@ impl App {
         Self::show_import_selection(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -670,6 +675,7 @@ impl App {
     fn drain_picked_part(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -703,6 +709,7 @@ impl App {
         Self::show_import_selection(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -714,6 +721,7 @@ impl App {
     fn show_import_selection(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -724,6 +732,7 @@ impl App {
         Self::show_import_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -739,6 +748,7 @@ impl App {
     fn show_import_box(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -753,6 +763,7 @@ impl App {
         Self::open_shell_message_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -765,6 +776,7 @@ impl App {
     pub(super) fn mod_import_drop(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -795,6 +807,7 @@ impl App {
             Self::open_shell_message_box(
                 window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -810,6 +823,7 @@ impl App {
     pub(super) fn activate_mod_import_button(
         platform: &mut PlatformState,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -841,6 +855,7 @@ impl App {
             Self::browse_mod_parts(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -853,6 +868,7 @@ impl App {
             Self::show_import_selection(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -868,6 +884,7 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -909,6 +926,7 @@ impl App {
                     platform,
                     config,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -925,6 +943,7 @@ impl App {
             0 if selection.can_browse => Self::browse_mod_parts(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -936,6 +955,7 @@ impl App {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -945,6 +965,7 @@ impl App {
             2 if selection.choosing_kind() => Self::browse_mod_parts(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -957,6 +978,7 @@ impl App {
                 Self::show_import_selection(
                     &platform.window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -971,6 +993,7 @@ impl App {
     fn browse_mod_parts(
         platform: &mut PlatformState,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1017,6 +1040,7 @@ impl App {
         Self::show_import_selection(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1029,6 +1053,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1042,6 +1067,7 @@ impl App {
             Self::mod_import_failed(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -1069,6 +1095,7 @@ impl App {
             Self::mod_import_failed(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -1082,6 +1109,7 @@ impl App {
         Self::show_import_box(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1096,10 +1124,12 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
         dialogs: &mut DialogController,
         match_state: &mut MatchState,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
@@ -1111,6 +1141,7 @@ impl App {
         Self::drain_picked_part(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1156,6 +1187,7 @@ impl App {
                 Self::mod_import_notice(
                     &platform.window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -1172,10 +1204,12 @@ impl App {
                 config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
                 movies,
                 dialogs,
                 match_state,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,
@@ -1188,6 +1222,7 @@ impl App {
             Err(error) => Self::mod_import_failed(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -1204,10 +1239,12 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
         dialogs: &mut DialogController,
         match_state: &mut MatchState,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
@@ -1237,9 +1274,11 @@ impl App {
                 config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
                 dialogs,
                 match_state,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,
@@ -1268,6 +1307,7 @@ impl App {
         Self::mod_import_notice(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1280,6 +1320,7 @@ impl App {
     fn mod_import_failed(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1291,6 +1332,7 @@ impl App {
         Self::mod_import_notice(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1303,6 +1345,7 @@ impl App {
     fn mod_import_notice(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1314,6 +1357,7 @@ impl App {
         Self::show_import_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,

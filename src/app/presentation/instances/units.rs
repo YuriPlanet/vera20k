@@ -177,14 +177,13 @@ pub(crate) struct DepthTestedImages<'a> {
 impl<'a> DepthTestedImages<'a> {
     pub(super) fn of(
         vxl_pose_frame_cache: &'a std::cell::RefCell<VxlPoseFrameCache>,
-        frontend: &'a FrontendState,
-        match_state: &'a MatchState,
+        rules: Option<&'a crate::rules::ruleset::RuleSet>,
         process_assets: &'a ProcessAssets,
     ) -> Option<Self> {
         Some(Self {
             pose_cache: vxl_pose_frame_cache,
             assets: process_assets.manager()?,
-            rules: crate::app::state::active_rules(frontend, match_state),
+            rules,
         })
     }
 
@@ -651,6 +650,7 @@ pub(crate) fn build_unit_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     objects: &mut PlannedObjects,
@@ -664,6 +664,7 @@ pub(crate) fn build_unit_instances(
         renderer,
         frontend,
         match_state,
+        rules,
         process_assets,
         settings,
         display_order,
@@ -684,6 +685,7 @@ pub(crate) fn unit_visitor<'a>(
     renderer: &'a RendererState,
     frontend: &'a FrontendState,
     match_state: &'a MatchState,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     process_assets: &'a ProcessAssets,
     settings: &'a RetailOptionsProfile,
     display_order: &'a NativeDisplayOrder,
@@ -723,12 +725,10 @@ pub(crate) fn unit_visitor<'a>(
     let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility;
-    let art_reg: Option<&crate::rules::art_data::ArtRegistry> =
-        crate::app::state::active_rules(frontend, match_state).map(|rules| rules.art());
+    let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
     // VERA-only, experimental (docs/picture-model-art.md): the rules when a
     // type declares a model, else None and no draw looks for one.
-    let model_art = crate::app::state::active_rules(frontend, match_state)
-        .filter(|rules| rules.declares_models());
+    let model_art = rules.filter(|rules| rules.declares_models());
     // VERA-only: HD art's pictures of voxel units, when the pack has any.
     let hd_voxels = match_state
         .match_presentation
@@ -822,7 +822,6 @@ pub(crate) fn unit_visitor<'a>(
                         return None;
                     }
                 }
-                let rules = crate::app::state::active_rules(frontend, match_state);
                 let object_type =
                     rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules));
                 let geometry = VehicleGeometry::read(
@@ -867,7 +866,7 @@ pub(crate) fn unit_visitor<'a>(
                 let Some((type_name, mut body)) = unit_body_draw(
                     entity,
                     sim.interner(),
-                    crate::app::state::active_rules(frontend, match_state),
+                    rules,
                     band,
                     sim.session().binary_frame(),
                     observer,
@@ -887,7 +886,7 @@ pub(crate) fn unit_visitor<'a>(
                 // (`0x0073C3B9..0x0073C41B`). Trigger: any tote. Effect: no dark
                 // shape behind the carried vehicle, which mostly covers it.
                 let no_shadow = carried.is_some()
-                    || crate::app::state::active_rules(frontend, match_state)
+                    || rules
                         .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
                         .is_some_and(|object| object.no_shadow);
                 let type_str = type_name.as_ref();
@@ -897,12 +896,7 @@ pub(crate) fn unit_visitor<'a>(
                     .and_then(|rules| super::model_units::declared_model_of(rules, type_str));
                 // The drawn model's record, once for its turret index and
                 // gun parts below.
-                let model_object = drawn_model_object(
-                    entity,
-                    type_str,
-                    sim.interner(),
-                    crate::app::state::active_rules(frontend, match_state),
-                );
+                let model_object = drawn_model_object(entity, type_str, sim.interner(), rules);
                 observer.drawn_voxel = Some(true);
                 let remap_owner = entity
                     .disguise
@@ -997,7 +991,7 @@ pub(crate) fn unit_visitor<'a>(
                         tint,
                         palette_light,
                         sim,
-                        crate::app::state::active_rules(frontend, match_state),
+                        rules,
                         crate::app::presentation::lighting::TechnoDraw::Voxel,
                     );
                 let (body_tint, body_light) =
@@ -1005,7 +999,7 @@ pub(crate) fn unit_visitor<'a>(
                         entity,
                         body_tint,
                         body_light,
-                        crate::app::state::active_rules(frontend, match_state),
+                        rules,
                         sim,
                         sim.session().binary_frame(),
                     );
@@ -1050,10 +1044,7 @@ pub(crate) fn unit_visitor<'a>(
                         let turret_offset = art_reg
                             .and_then(|art| art.get(type_str))
                             .map_or(0, |entry| entry.turret_offset);
-                        let voxel = hd_voxels.and_then(|_| {
-                            crate::app::state::active_rules(frontend, match_state)?
-                                .loaded_voxel_model(type_str)
-                        });
+                        let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
                         ModelFacts {
                             body_frames: body_frame_count(type_str, &atlas.frame_counts),
                             turret_offset,
@@ -1083,17 +1074,10 @@ pub(crate) fn unit_visitor<'a>(
                 let alpha: f32 = 1.0;
                 // 0x73B140's split is inside the same native parent draw call.
                 // Ground units, including those below bridges, keep LayerClass order.
-                let drawer_type = super::helpers::unit_draw_type_ref(
-                    entity,
-                    sim.interner(),
-                    crate::app::state::active_rules(frontend, match_state),
-                );
-                let drawer = *drawers.entry(drawer_type).or_insert_with(|| {
-                    VoxelDrawer::of(
-                        crate::app::state::active_rules(frontend, match_state),
-                        sim.interner().resolve(drawer_type),
-                    )
-                });
+                let drawer_type = super::helpers::unit_draw_type_ref(entity, sim.interner(), rules);
+                let drawer = *drawers
+                    .entry(drawer_type)
+                    .or_insert_with(|| VoxelDrawer::of(rules, sim.interner().resolve(drawer_type)));
                 // Aircraft4148A0 draws the unmasked ground shadow before its body
                 // at4149D7. Unlike Unit's masked suffix, the body's later pixels
                 // cover its own stencil when parked or low above the ground.
@@ -1142,7 +1126,7 @@ pub(crate) fn unit_visitor<'a>(
                     };
                     let shadow = model_shadow_draw(
                         match_state,
-                        crate::app::state::active_rules(frontend, match_state),
+                        rules,
                         entity,
                         [type_str, sim.interner().resolve(entity.type_ref())],
                         no_shadow,
@@ -1159,6 +1143,7 @@ pub(crate) fn unit_visitor<'a>(
                             renderer,
                             frontend,
                             match_state,
+                            rules,
                             settings,
                         },
                         declared,
@@ -1235,6 +1220,7 @@ pub(crate) fn unit_visitor<'a>(
                         renderer,
                         frontend,
                         match_state,
+                        rules,
                         process_assets,
                         settings,
                         &geometry,
@@ -1282,6 +1268,7 @@ pub(crate) fn unit_visitor<'a>(
                         renderer,
                         frontend,
                         match_state,
+                        rules,
                         process_assets,
                         settings,
                         interp_z,
@@ -1321,8 +1308,8 @@ pub(crate) fn unit_visitor<'a>(
                     );
                     if let Some((entry, texture_source)) = voxel_part_entry(
                         renderer.unit_frame.poses(),
-                        frontend,
                         match_state,
+                        rules,
                         process_assets,
                         atlas,
                         drawer,
@@ -1464,8 +1451,8 @@ pub(crate) fn unit_visitor<'a>(
                 if declared_model.is_none() {
                     emit_lifted_unit_shadow(
                         renderer.unit_frame.poses(),
-                        frontend,
                         match_state,
+                        rules,
                         atlas,
                         drawer,
                         entity,
@@ -1483,11 +1470,7 @@ pub(crate) fn unit_visitor<'a>(
                 // OREGATH is an SHP sprite from sprite_atlas, but remains an owned piece
                 // of its harvester's Ground slot so atlas identity cannot re-sort it.
                 if carried.is_none()
-                    && let Some(overlay) = harvest_overlay(
-                        crate::app::state::active_rules(frontend, match_state),
-                        sim,
-                        entity,
-                    )
+                    && let Some(overlay) = harvest_overlay(rules, sim, entity)
                     && let Some((page, instance)) = emit_harvest_overlay(
                         match_state,
                         entity,
@@ -1597,7 +1580,7 @@ pub(crate) fn unit_visitor<'a>(
                     );
                     let planned =
                         objects.object(parent, cargo_pieces.drain(..).chain(pieces.drain(..)));
-                    if let Some(rules) = crate::app::state::active_rules(frontend, match_state) {
+                    if let Some(rules) = rules {
                         planned.tail_draws =
                             crate::app::presentation::target_lines::target_laser_draws(
                                 Some(&match_state.match_presentation.unit_motion),
@@ -2133,6 +2116,7 @@ fn emit_pose_sprite(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     geometry: &VehicleGeometry,
@@ -2150,12 +2134,8 @@ fn emit_pose_sprite(
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
     use crate::render::unit_pose_cache::LivePage;
-    let Some(live) = DepthTestedImages::of(
-        renderer.unit_frame.poses(),
-        frontend,
-        match_state,
-        process_assets,
-    ) else {
+    let Some(live) = DepthTestedImages::of(renderer.unit_frame.poses(), rules, process_assets)
+    else {
         return;
     };
     let mut images = match_state.match_presentation.voxel_images.borrow_mut();
@@ -2167,7 +2147,7 @@ fn emit_pose_sprite(
     );
     let Some(clean) = renderer.unit_frame.poses().borrow_mut().render(
         live.assets,
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
         key,
         tilt,
         depth_tested,
@@ -2395,8 +2375,8 @@ fn slope_blend_for_render_state(
 /// uncached), else the stable image through its cache record `image`.
 fn voxel_part_entry(
     vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
@@ -2406,12 +2386,11 @@ fn voxel_part_entry(
 ) -> Option<(UnitSpriteEntry, UnitTextureSource)> {
     let mut images = match_state.match_presentation.voxel_images.borrow_mut();
     if let Some(pose) = ground_pose {
-        let live =
-            DepthTestedImages::of(vxl_pose_frame_cache, frontend, match_state, process_assets)?;
+        let live = DepthTestedImages::of(vxl_pose_frame_cache, rules, process_assets)?;
         let tilt = crate::render::unit_atlas::PoseTilt::Ground(pose);
         let clean = vxl_pose_frame_cache.borrow_mut().render(
             live.assets,
-            crate::app::state::active_rules(frontend, match_state),
+            rules,
             key,
             tilt,
             images.part_style(drawer.use_buffer),
@@ -2431,7 +2410,7 @@ fn voxel_part_entry(
     cached_part_entry(
         &mut images,
         atlas,
-        DepthTestedImages::of(vxl_pose_frame_cache, frontend, match_state, process_assets).as_ref(),
+        DepthTestedImages::of(vxl_pose_frame_cache, rules, process_assets).as_ref(),
         drawer,
         image,
         key,
@@ -2740,8 +2719,8 @@ fn lifted_unit_shadow_pose(
 /// unmasked, and positive low flight uses the existing frame-local pages.
 fn emit_lifted_unit_shadow(
     vxl_pose_frame_cache: &std::cell::RefCell<VxlPoseFrameCache>,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -2778,7 +2757,7 @@ fn emit_lifted_unit_shadow(
     // Track/Wheel type keys its grounded mask apart and its low flight -1;
     // any other type (stock SCHP, SHAD, HIND, the Hover types) keeps its
     // plain key.
-    let keyed_by_mask = crate::app::state::active_rules(frontend, match_state)
+    let keyed_by_mask = rules
         .and_then(|rules| view.interner().object_type(entity.type_ref(), rules))
         .is_some_and(|object| {
             object.balloon_hover
@@ -3254,6 +3233,7 @@ fn emit_turret_unit_sprites(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     z: u8,
@@ -3373,8 +3353,8 @@ fn emit_turret_unit_sprites(
         .then(|| VoxelImageKey::new(VoxelCache::Body, body_key.clone()));
     let body_entry_opt = voxel_part_entry(
         renderer.unit_frame.poses(),
-        frontend,
         match_state,
+        rules,
         process_assets,
         atlas,
         drawer,
@@ -3408,8 +3388,8 @@ fn emit_turret_unit_sprites(
     .map(|(key, image, offset)| {
         voxel_part_entry(
             renderer.unit_frame.poses(),
-            frontend,
             match_state,
+            rules,
             process_assets,
             atlas,
             drawer,

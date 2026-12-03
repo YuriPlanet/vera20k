@@ -5,6 +5,7 @@ use super::*;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -42,6 +43,7 @@ pub(crate) fn places(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> CommandBarPlaces {
     let layout = crate::app::presentation::sidebar_build::command_bar::layout_and_slots(
@@ -49,6 +51,7 @@ pub(crate) fn places(
         renderer,
         frontend,
         match_state,
+        rules,
         settings,
     );
     let closed = match_state
@@ -169,17 +172,19 @@ pub(super) fn apply(
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &mut Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &mut Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     id: u16,
     right: bool,
 ) -> bool {
@@ -206,9 +211,12 @@ pub(super) fn apply(
             UiSound::GuiClose
         };
         play_ui_sounds(
-            frontend,
-            match_state,
-            process_assets,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            process_assets.audio_catalog(),
             &mut audio.sfx_player,
             sound.into(),
         );
@@ -228,17 +236,19 @@ pub(super) fn apply(
         config,
         renderer,
         diag,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
         maps,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
         strings,
         audio,
         persistence,
         settings,
-        startup,
         (id - 0xD6) as usize,
         right,
     );

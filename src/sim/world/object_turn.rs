@@ -15,6 +15,7 @@ use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_firestorm::ares_foot_firestorm;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
+use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -632,7 +633,7 @@ impl Simulation {
             // `0x007193C7`: the detach sweep (`0x0070D4A0`) with the owner,
             // so every Techno aiming at it restores its mission and takes the
             // class NULL target setter.
-            sim.stop_all_targeting_on_detach(stable_id, rules, &mut ctx.effects);
+            sim.stop_all_targeting_target(TargetKind::Entity(stable_id), rules, &mut ctx.effects);
             // 7193CC..7193F4: walk the Bullet array backwards before WarpOut,
             // Mark(UP), or relocation changes the target's original pose.
             lose_projectile_targets(

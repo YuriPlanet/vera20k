@@ -17,6 +17,7 @@
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -296,6 +297,7 @@ pub(crate) enum ShellExitStart {
 /// the showing dialog, returns its result at once.
 pub(crate) fn begin_shell_exit<R>(
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -308,8 +310,14 @@ pub(crate) fn begin_shell_exit<R>(
     if frontend.shell_exit.is_some() {
         return ShellExitStart::AlreadyLeaving;
     }
-    if current_shell_slide_target(frontend, movie_player, movies, shell_layout, match_state)
-        != Some(kind)
+    if current_shell_slide_target(
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+    ) != Some(kind)
         || frontend.shell_slide_active_shell != Some(kind)
         || frontend.shell_first_paint_slide.is_some()
     {
@@ -345,6 +353,7 @@ impl ShellExit {
 /// result with it.
 pub(crate) fn advance_shell_exit<R>(
     platform: &PlatformState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -354,8 +363,14 @@ pub(crate) fn advance_shell_exit<R>(
     now: Instant,
 ) -> Option<ShellExitThen> {
     let kind = frontend.shell_exit.as_ref()?.kind;
-    if current_shell_slide_target(frontend, movie_player, movies, shell_layout, match_state)
-        != Some(kind)
+    if current_shell_slide_target(
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+    ) != Some(kind)
     {
         frontend.shell_exit = None;
         return None;
@@ -431,6 +446,7 @@ pub(crate) fn invalidate_main_menu_dialog_instance(
 /// dialog. Returns the dialog whose slide-in completed.
 pub(crate) fn drive_shell_entry<R>(
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
@@ -438,14 +454,21 @@ pub(crate) fn drive_shell_entry<R>(
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     now: Instant,
 ) -> Option<ShellSlideKind> {
-    let target =
-        current_shell_slide_target(frontend, movie_player, movies, shell_layout, match_state);
+    let target = current_shell_slide_target(
+        shell_art,
+        frontend,
+        movie_player,
+        movies,
+        shell_layout,
+        match_state,
+    );
     let previous = frontend.shell_slide_active_shell;
     if target != previous {
         frontend.shell_slide_active_shell = target;
@@ -463,9 +486,8 @@ pub(crate) fn drive_shell_entry<R>(
             // shell dialog's controls-reveal slide; silent while the key is
             // empty or unset.
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                rules,
+                process_assets.audio_catalog(),
                 sfx_player,
                 UiSound::GuiMoveIn.into(),
             );
@@ -484,9 +506,8 @@ pub(crate) fn drive_shell_entry<R>(
     // (`0x00607F46..0x00607F9B`); a slide-out ends with `0x4ED` and no
     // sound. Stock rules leave the key empty, so this is silent there.
     play_ui_sounds(
-        frontend,
-        match_state,
-        process_assets,
+        rules,
+        process_assets.audio_catalog(),
         sfx_player,
         UiSound::ShellButtonSlide.into(),
     );
@@ -497,6 +518,7 @@ pub(crate) fn drive_shell_entry<R>(
         shell_layout,
         maps,
         match_state,
+        rules,
         saved_games,
         process_assets,
         strings,
@@ -516,6 +538,7 @@ fn show_completion(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     saved_games: &SavedGamesPage,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
@@ -535,6 +558,7 @@ fn show_completion(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
             );
@@ -577,7 +601,7 @@ fn show_completion(
                 .as_ref()
                 .and_then(|art| art.scra.as_ref())
                 .map_or(0, |strip| strip.frames.len());
-            let sound = crate::app::state::active_rules(frontend, match_state)
+            let sound = rules
                 .filter(|_| kind == ShellSlideKind::CampaignScore)
                 .and_then(|rules| rules.general.score_anim_sound())
                 .map(str::to_owned);
@@ -680,6 +704,7 @@ pub(crate) fn external_menu_wait(
 /// slide. Returns the score dialog on the result screen and `None` off the
 /// shell screens.
 pub(crate) fn current_shell_slide_target<R>(
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
@@ -689,10 +714,10 @@ pub(crate) fn current_shell_slide_target<R>(
     use crate::ui::game_screen::GameScreen;
     // The score dialog runs after the game, before the shell resumes.
     if matches!(frontend.screen, GameScreen::MissionResult { .. }) {
-        if crate::app::App::score_shell_active(frontend) {
+        if crate::app::App::score_shell_active(shell_art, frontend) {
             return Some(ShellSlideKind::Score);
         }
-        if crate::app::App::campaign_score_shell_active(frontend) {
+        if crate::app::App::campaign_score_shell_active(shell_art, frontend) {
             return Some(ShellSlideKind::campaign_score(
                 frontend
                     .campaign_score_page
@@ -730,7 +755,7 @@ pub(crate) fn current_shell_slide_target<R>(
     }
     // Only the native page slides; the assetless fallback does not.
     if frontend.options_dialog.is_some() {
-        return crate::app::App::native_launcher_options_active(frontend)
+        return crate::app::App::native_launcher_options_active(shell_art, frontend)
             .then_some(ShellSlideKind::Options);
     }
     use crate::app::shell_route::ShellRoute;

@@ -13,6 +13,7 @@ use super::dialog_page::InGameDialog;
 use crate::app::App;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -88,16 +89,18 @@ pub(crate) fn open(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     request: DiplomacyRequest,
 ) {
     let mode = match_state.session_mode();
@@ -115,16 +118,18 @@ pub(crate) fn open(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
             persistence,
             settings,
-            startup,
         )
     {
         return;
@@ -136,16 +141,18 @@ pub(crate) fn open(
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,
                 persistence,
                 settings,
-                startup,
                 InGameMenuState::Diplomacy,
             );
         }
@@ -153,16 +160,18 @@ pub(crate) fn open(
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
             persistence,
             settings,
-            startup,
         ),
     }
 }
@@ -350,6 +359,7 @@ pub(crate) fn view(
     frontend: &FrontendState,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> DiplomacyView {
     let mut view = DiplomacyView::default();
@@ -359,7 +369,7 @@ pub(crate) fn view(
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
     ) else {
         return view;
     };
@@ -381,11 +391,10 @@ pub(crate) fn view(
         sim,
         rules,
         switches,
-        &HouseUiSources::from_state(frontend, match_state, strings.table(), &computer),
+        &HouseUiSources::from_state(match_state, Some(rules), strings.table(), &computer),
         |country| {
             crate::app::presentation::house_ui::country_display_name(
-                frontend,
-                match_state,
+                Some(rules),
                 strings.table(),
                 sim,
                 country,
@@ -441,6 +450,7 @@ pub(crate) fn layout(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<DiplomacyLayout> {
     super::dialog_page::layout(
@@ -448,6 +458,7 @@ pub(crate) fn layout(
         renderer,
         frontend,
         match_state,
+        rules,
         settings,
         diplomacy_layout,
     )
@@ -462,11 +473,26 @@ pub(crate) fn sync(
     frontend: &FrontendState,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Option<(DiplomacyLayout, DiplomacyView)> {
-    let layout = layout(platform, renderer, frontend, match_state, settings)?;
-    let view = view(frontend, maps, match_state, strings);
+    let layout = layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    )?;
+    let view = view(
+        frontend,
+        maps,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+    );
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
     DIALOG.sync(
@@ -484,23 +510,38 @@ pub(super) fn pointer(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
-    let Some(layout) = layout(platform, renderer, frontend, match_state, settings) else {
+    let Some(layout) = layout(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    ) else {
         return;
     };
-    let view = view(frontend, maps, match_state, strings);
+    let view = view(
+        frontend,
+        maps,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+    );
     let rect = |id| view.rect(&layout, id);
     let sync = |gui: &mut vera20k_gui::Gui, root| view.sync(&layout, gui, root);
     let mut sounds = UiSounds::default();
@@ -517,9 +558,8 @@ pub(super) fn pointer(
         sync,
     );
     play_ui_sounds(
-        frontend,
-        match_state,
-        process_assets,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
     );
@@ -534,16 +574,18 @@ pub(super) fn pointer(
                     platform,
                     config,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     shell_layout,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
                     strings,
                     audio,
                     persistence,
                     settings,
-                    startup,
                     InGameMenuState::Closed,
                 );
             }
@@ -559,9 +601,12 @@ pub(super) fn pointer(
                 let mut sounds = UiSounds::default();
                 toggle_chat_box(match_state, &mut sounds, &view, row);
                 play_ui_sounds(
-                    frontend,
-                    match_state,
-                    process_assets,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                    process_assets.audio_catalog(),
                     &mut audio.sfx_player,
                     sounds,
                 );
@@ -570,9 +615,12 @@ pub(super) fn pointer(
                 let mut sounds = UiSounds::default();
                 press_allies_box(match_state, &mut sounds, &view, row);
                 play_ui_sounds(
-                    frontend,
-                    match_state,
-                    process_assets,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                    process_assets.audio_catalog(),
                     &mut audio.sfx_player,
                     sounds,
                 );
@@ -581,9 +629,12 @@ pub(super) fn pointer(
                 let mut sounds = UiSounds::default();
                 toggle_taunts_box(frontend, match_state, &mut sounds);
                 play_ui_sounds(
-                    frontend,
-                    match_state,
-                    process_assets,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
+                    process_assets.audio_catalog(),
                     &mut audio.sfx_player,
                     sounds,
                 );
@@ -668,13 +719,17 @@ fn alliance_change_allowed(
 /// `AllianceCommandClass::Execute 0x00536F20` → `0x007318F0`: toggle the
 /// alliance with the owner of the first selected object, when the player is
 /// not defeated and that owner is another human House; then `Ally`'s gates.
-pub(crate) fn toggle_alliance_hotkey(frontend: &FrontendState, match_state: &mut MatchState) {
+pub(crate) fn toggle_alliance_hotkey(
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+) {
     let first = crate::app::input::dispatch::selected_stable_ids_in_order(
         match_state
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     )

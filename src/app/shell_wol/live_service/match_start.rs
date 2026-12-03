@@ -9,6 +9,7 @@ use super::{
 };
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
@@ -203,6 +204,8 @@ pub(super) fn prepare_watch(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -254,6 +257,8 @@ pub(super) fn prepare_watch(
             shell_layout,
             maps,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             true,
@@ -359,6 +364,7 @@ pub(super) fn poll_watch(state: &mut AppState, service: &mut LiveService) -> Res
 /// A watch that could not begin: the lobby frees its place, the setup and
 /// any relay route close, and the lobby says why.
 pub(super) fn fail_watch(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -369,11 +375,20 @@ pub(super) fn fail_watch(
     service: &mut LiveService,
     key: &str,
 ) {
-    cancel_watch_start(frontend, shell_layout, maps, window, match_state, service);
+    cancel_watch_start(
+        shell_art,
+        frontend,
+        shell_layout,
+        maps,
+        window,
+        match_state,
+        service,
+    );
     super::lobby::watch_failed(frontend, dialogs, strings, key);
 }
 
 pub(super) fn cancel_watch_start(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     maps: &Maps,
@@ -385,6 +400,7 @@ pub(super) fn cancel_watch_start(
     end_room(frontend, window, match_state, service);
     if match_state.session.network_setup().is_some() || frontend.network_setup_protocol.is_some() {
         crate::app::shell_network_setup::abandon_for_wol_runner(
+            shell_art,
             frontend,
             shell_layout,
             maps,
@@ -619,6 +635,8 @@ pub(super) fn poll_spawned_exit(
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -657,6 +675,8 @@ pub(super) fn poll_spawned_exit(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -689,6 +709,7 @@ fn enter_restored_start(
         Err(error) => {
             log::warn!("Could not start the watched match: {error:#}");
             fail_watch(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,

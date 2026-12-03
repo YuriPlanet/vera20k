@@ -45,10 +45,11 @@ fn sync(
     frontend: &FrontendState,
     dialogs: &mut DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     layout: &CoopScoreLayout,
 ) {
-    let view = crate::app::cooperative_round::view(frontend, match_state, strings);
+    let view = crate::app::cooperative_round::view(frontend, match_state, rules, strings);
     let page = frontend.coop_score_page.as_ref();
     let can_continue = page.is_some_and(|page| page.model.can_continue);
     let enabled = [CONTINUE, QUIT].map(|id| (id, enabled_in(view.as_ref(), page, id)));
@@ -160,17 +161,32 @@ pub(crate) fn update_geometry(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) {
     if active(frontend) {
         let layout = layout(&renderer.gpu, shell_layout.wide());
-        sync(renderer, frontend, dialogs, match_state, strings, &layout);
+        sync(
+            renderer,
+            frontend,
+            dialogs,
+            match_state,
+            rules,
+            strings,
+            &layout,
+        );
     }
 }
 
 /// Whether control `id` takes input now (`0x0046FB50`, `0x0046DE20`).
-fn enabled(frontend: &FrontendState, match_state: &MatchState, strings: &Strings, id: u16) -> bool {
-    let view = crate::app::cooperative_round::view(frontend, match_state, strings);
+fn enabled(
+    frontend: &FrontendState,
+    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    id: u16,
+) -> bool {
+    let view = crate::app::cooperative_round::view(frontend, match_state, rules, strings);
     enabled_in(view.as_ref(), frontend.coop_score_page.as_ref(), id)
 }
 
@@ -213,11 +229,20 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
         return;
     }
     let layout = layout(&state.renderer.gpu, state.shell_layout.wide());
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     sync(
         &state.renderer,
         &state.frontend,
         &mut state.dialogs,
         &state.match_state,
+        rules,
         &state.strings,
         &layout,
     );
@@ -239,12 +264,21 @@ fn pointer(
     frontend: &FrontendState,
     dialogs: &mut DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     sounds: &mut UiSounds,
     layout: &CoopScoreLayout,
     down: Option<bool>,
 ) -> Option<u16> {
-    sync(renderer, frontend, dialogs, match_state, strings, layout);
+    sync(
+        renderer,
+        frontend,
+        dialogs,
+        match_state,
+        rules,
+        strings,
+        layout,
+    );
     let (x, y) = match_state.input.cursor_px();
     let event = crate::app::input::dialog_page::event_at(x, y, down);
     dialogs.on_input(event);
@@ -261,6 +295,7 @@ pub(crate) fn cursor_moved(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     sounds: &mut UiSounds,
 ) {
@@ -270,6 +305,7 @@ pub(crate) fn cursor_moved(
         frontend,
         dialogs,
         match_state,
+        rules,
         strings,
         sounds,
         &layout,
@@ -283,31 +319,75 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     {
         return;
     }
-    if crate::app::cooperative_round::view(&state.frontend, &state.match_state, &state.strings)
-        .is_none()
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
+    if crate::app::cooperative_round::view(
+        &state.frontend,
+        &state.match_state,
+        rules,
+        &state.strings,
+    )
+    .is_none()
         || state.frontend.coop_score_page.is_none()
     {
         return;
     }
     let layout = layout(&state.renderer.gpu, state.shell_layout.wide());
     let controller = &state.dialogs;
-    let over = crate::ui::shell::menu_page::hovered_id(controller, COOP_SCORE_DIALOG)
-        .filter(|id| enabled(&state.frontend, &state.match_state, &state.strings, *id));
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
+    let over =
+        crate::ui::shell::menu_page::hovered_id(controller, COOP_SCORE_DIALOG).filter(|id| {
+            enabled(
+                &state.frontend,
+                &state.match_state,
+                rules,
+                &state.strings,
+                *id,
+            )
+        });
     let mut sounds = UiSounds::default();
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let pressed = pointer(
         &state.renderer,
         &state.frontend,
         &mut state.dialogs,
         &state.match_state,
+        rules,
         &state.strings,
         &mut sounds,
         &layout,
         Some(pressed),
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );

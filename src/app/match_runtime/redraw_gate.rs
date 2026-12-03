@@ -43,6 +43,7 @@ use super::frame_pacer::{FRAME_BUCKET, SERVICE_WAKE};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::ScreenPage;
 use crate::app::match_runtime::state::MatchState;
@@ -135,10 +136,12 @@ pub(crate) fn still_frame<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     persistence: &PersistenceState,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -149,10 +152,12 @@ pub(crate) fn still_frame<R>(
     let (modal, page) = crate::app::input::precedence::presented(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         match_state,
+        rules,
         settings,
         saved_games,
     );
@@ -226,8 +231,8 @@ pub(crate) fn still_frame<R>(
                 || detail.threshold_wraps()
                 // Ares' FPS counter line shows each new sample's average.
                 || (presentation.ares_fps_counter
-                    && crate::app::state::active_rules(frontend, match_state).is_some_and(crate::rules::ruleset::RuleSet::ares))
-                || (crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, settings) && input.software_cursor_step_due())
+                    && rules.is_some_and(crate::rules::ruleset::RuleSet::ares))
+                || (crate::app::state::use_software_cursor(platform, renderer, shell_art, frontend, match_state, rules, settings) && input.software_cursor_step_due())
                 || crate::app::presentation::super_timers::blink_due(diag, match_state);
             (!moving).then(|| StillFrame::Battlefield {
                 revision,
@@ -266,10 +271,12 @@ pub(crate) struct DrawLimits {
 pub(crate) fn draw_limits<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     status_step: bool,
@@ -277,10 +284,12 @@ pub(crate) fn draw_limits<R>(
     let (_, page) = crate::app::input::precedence::presented(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         match_state,
+        rules,
         settings,
         saved_games,
     );

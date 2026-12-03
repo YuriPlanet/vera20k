@@ -8,6 +8,14 @@ impl WolCapture {
     /// The host's Lobby and Back to Room (docs/lobby-protocol.md "Visiting
     /// the lobby"); this plays the lobby's answers and the room's events.
     pub(super) fn lobby_visit(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         crate::app::shell_lan::append_chat(
             &state.renderer,
             &mut state.frontend,
@@ -15,6 +23,7 @@ impl WolCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             crate::ui::lan_shell::LanChatLine {
@@ -317,6 +326,14 @@ impl WolCapture {
                     .iter()
                     .map(|human| (human.name.clone(), human.raw_slot_index))
                     .collect();
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = setup_view(
                     &state.renderer,
                     &state.frontend,
@@ -324,6 +341,7 @@ impl WolCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 )?;
@@ -338,6 +356,14 @@ impl WolCapture {
             WolTarget::GuestAccept => {
                 setup_button(state, setup_ui::ACCEPT)?;
                 let requests = setup_requests(&mut state.frontend.network_setup_protocol);
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     requests.contains(&NetworkSetupRequest::Ready(true))
                         && !setup_view(
@@ -347,6 +373,7 @@ impl WolCapture {
                             &state.shell_layout,
                             &state.maps,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                         )?
@@ -359,6 +386,14 @@ impl WolCapture {
                 // VERA's lobby gives the room to the player in it longest when
                 // its host leaves: `host_changed`, then the old host's
                 // `member_left`. This guest's game hosts it on, chat and all.
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 crate::app::shell_lan::append_chat(
                     &state.renderer,
                     &mut state.frontend,
@@ -366,6 +401,7 @@ impl WolCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     crate::ui::lan_shell::LanChatLine {
@@ -615,6 +651,14 @@ impl WolCapture {
     /// C2 chat: a page through the CSF command, then an emote.
     fn setup_chat(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let page = state.strings.label("TXT_PAGE_COMMAND", "TXT_PAGE_COMMAND");
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
             &state.frontend,
@@ -622,6 +666,7 @@ impl WolCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         );
@@ -712,6 +757,14 @@ impl WolCapture {
             accepted: true,
         };
         setup::service_event(state, ready())?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
             &state.frontend,
@@ -719,6 +772,7 @@ impl WolCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         );

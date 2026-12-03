@@ -23,6 +23,7 @@
 //! ([`crate::app::shell_network_setup`]). Quick Co-op (mode 2) runs the
 //! same runner; [`mode_active`] names where the two differ.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::util::time::{Duration, Instant};
 
 use super::WolPage;
@@ -335,6 +336,7 @@ fn line(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -348,6 +350,7 @@ fn line(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         LanChatLine {
@@ -363,6 +366,7 @@ fn csf_line(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -376,6 +380,7 @@ fn csf_line(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -390,6 +395,7 @@ fn csf_name_line(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -407,6 +413,7 @@ fn csf_name_line(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -426,6 +433,7 @@ fn nickname(account: &WolAccountGlobals) -> String {
 /// RESIDUAL: `Network__InitUdpSession` `0x0052F3F0` (the UDP port the
 /// request's PRT names) belongs to the transport.
 pub(super) fn run(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     session: &mut MatchSession,
@@ -452,6 +460,7 @@ pub(super) fn run(
     globals.lobby = None;
     globals.search = None;
     lobby::open_runner(
+        shell_art,
         frontend,
         dialogs,
         session,
@@ -567,6 +576,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
         globals.lobby = Some(found);
     }
     open_dialog(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
@@ -583,6 +593,7 @@ pub(super) fn lobbies_listed(state: &mut AppState) {
 /// `0x0079FE44..0x0079FE8B`: the art, then `0x117` created, its slide
 /// (`0x4A9`) and shown.
 fn open_dialog(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -599,7 +610,7 @@ fn open_dialog(
         help: None,
     }));
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
 }
@@ -621,13 +632,20 @@ pub(super) fn advance(state: &mut AppState) {
     else {
         return;
     };
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     let step = lobby::quick_match_join(
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
         &state.platform.window,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &state.renderer,
@@ -639,6 +657,14 @@ pub(super) fn advance(state: &mut AppState) {
         App::apply_step(state, step);
     }
     set_stage(state.frontend.wol.as_mut(), stage::IN_LOBBY, Some(20));
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     runner_request(
         &mut state.frontend,
         &mut state.dialogs,
@@ -646,6 +672,7 @@ pub(super) fn advance(state: &mut AppState) {
         &state.maps,
         state.config.game_config(),
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
         &state.renderer,
@@ -667,6 +694,7 @@ fn runner_request(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -686,6 +714,7 @@ fn runner_request(
             maps,
             game_config,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -703,6 +732,7 @@ pub(super) fn lobby_users_listed(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -715,6 +745,7 @@ pub(super) fn lobby_users_listed(
         maps,
         game_config,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -805,6 +836,7 @@ fn request(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -860,6 +892,7 @@ fn request(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -893,6 +926,7 @@ pub(super) fn ansi_message(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -915,6 +949,7 @@ pub(super) fn ansi_message(
         maps,
         game_config,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -939,6 +974,7 @@ fn matchbot_text(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -967,6 +1003,7 @@ fn matchbot_text(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -983,6 +1020,7 @@ fn matchbot_text(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1009,6 +1047,7 @@ fn matchbot_text(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1024,6 +1063,7 @@ fn matchbot_text(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1039,6 +1079,7 @@ fn matchbot_text(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1060,6 +1101,7 @@ fn matchbot_text(
             maps,
             game_config,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1081,6 +1123,7 @@ fn matchbot_text(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1137,6 +1180,7 @@ fn start(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -1153,6 +1197,7 @@ fn start(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -1164,6 +1209,7 @@ fn start(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -1191,6 +1237,7 @@ fn start(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -1203,6 +1250,7 @@ fn start(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -1227,6 +1275,7 @@ fn start(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -1241,6 +1290,7 @@ fn start(
                 maps,
                 game_config,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -1302,7 +1352,7 @@ pub(super) fn online_start_options(
     frontend: &FrontendState,
     maps: &Maps,
     game_config: Option<&GameConfig>,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     pairing: MatchStart,
 ) -> Option<Box<crate::app::shell_network_setup::HostOptions>> {
@@ -1310,7 +1360,7 @@ pub(super) fn online_start_options(
         frontend,
         maps,
         game_config,
-        match_state,
+        rules,
         process_assets,
         &pairing,
         MatchMap::OfficialDuel,
@@ -1333,7 +1383,7 @@ pub(crate) fn host_options(
     frontend: &FrontendState,
     maps: &Maps,
     game_config: Option<&GameConfig>,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     pairing: &MatchStart,
     map: MatchMap<'_>,
@@ -1349,7 +1399,7 @@ pub(crate) fn host_options(
     }
     .ok_or_else(|| anyhow::anyhow!("no mode"))?;
     // My Information's countries (0x4E3A00).
-    let countries: Vec<_> = crate::app::state::active_rules(frontend, match_state)
+    let countries: Vec<_> = rules
         .map(crate::ui::skirmish_shell::country_choices)
         .unwrap_or_default()
         .into_iter()
@@ -1556,6 +1606,7 @@ fn found_with(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -1570,6 +1621,7 @@ fn found_with(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -1583,6 +1635,7 @@ fn found_with(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -1598,12 +1651,21 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
         let opponent = globals(state.frontend.wol.as_ref())
             .and_then(|globals| globals.opponent.clone())
             .unwrap_or_default();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         csf_name_line(
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             &state.renderer,
@@ -1612,12 +1674,21 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
             u32::MAX,
         );
     } else {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         csf_line(
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             &state.renderer,
@@ -1671,13 +1742,20 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
         if let Some(globals) = globals_mut(state.frontend.wol.as_mut()) {
             globals.search = None;
         }
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         return lobby::quick_match_join_game(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.shell_layout,
             &state.maps,
             &state.platform.window,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &state.renderer,
@@ -1697,12 +1775,21 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
         globals.search = None;
     }
     let host = search.name.trim_end_matches("'s_game").to_owned();
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     csf_name_line(
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
         &state.renderer,
@@ -1724,6 +1811,7 @@ pub(super) fn game_joined(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -1736,6 +1824,7 @@ pub(super) fn game_joined(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1750,6 +1839,7 @@ pub(super) fn game_joined(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1770,6 +1860,7 @@ pub(super) fn game_refused(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -1781,6 +1872,7 @@ pub(super) fn game_refused(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         renderer,
@@ -1793,6 +1885,7 @@ pub(super) fn game_refused(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1952,6 +2045,7 @@ pub(super) fn exit(state: &mut AppState) {
     // A game channel's nodes go with it.
     if state.frontend.network_setup_protocol.is_some() {
         crate::app::shell_network_setup::abandon_for_wol_runner(
+            &mut state.shell_art,
             &mut state.frontend,
             &state.shell_layout,
             &state.maps,
@@ -1972,6 +2066,7 @@ pub(super) fn cancel(
     maps: &Maps,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -1989,6 +2084,7 @@ pub(super) fn cancel(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -2004,6 +2100,7 @@ pub(super) fn cancel(
                 maps,
                 game_config,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 renderer,
@@ -2035,12 +2132,21 @@ fn pump(state: &mut AppState) {
             event_5(&mut state.frontend, &mut state.dialogs, &state.strings);
         }
         _ => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             csf_line(
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
@@ -2066,6 +2172,7 @@ fn pump(state: &mut AppState) {
             // takes the game channel and its nodes (0x00785740).
             if state.frontend.network_setup_protocol.is_some() {
                 crate::app::shell_network_setup::abandon_for_wol_runner(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &state.shell_layout,
                     &state.maps,
@@ -2163,6 +2270,7 @@ pub(super) fn mouse(
     window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -2192,6 +2300,7 @@ pub(super) fn mouse(
             maps,
             game_config,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -2218,6 +2327,7 @@ pub(super) fn postmatch(state: &mut AppState) {
     let local = nickname(&state.frontend.wol_account);
     if !disconnected && ask && state.frontend.wol_buddies.valid_new(&opponent, &local) {
         super::persona::open_add_buddy_query(
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.dialogs,
             &state.process_assets,

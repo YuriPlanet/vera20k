@@ -18,9 +18,10 @@ pub(crate) fn layout_and_slots(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
 ) -> Option<(CommandBarLayout, Vec<Option<usize>>)> {
-    let art = &current_sidebar_chrome(frontend, match_state)?.command_bar;
+    let art = &current_sidebar_chrome(match_state, rules)?.command_bar;
     let layout = layout_on_frame(
         art,
         crate::app::state::sidebar_frame(

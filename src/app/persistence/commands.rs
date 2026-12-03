@@ -543,15 +543,22 @@ pub(crate) fn request_saved_game_load(
 pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     let mut pending = state.persistence.pending_load.take()?;
     let Some(path) = pending.advance(|| {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         match crate::app::loading::pump::present_saved_game_loading(
             &mut state.platform,
             &mut state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &state.movie_player,
             &state.movies,
             &state.dialogs,
             &state.shell_layout,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &state.settings,
@@ -588,21 +595,27 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             result,
         );
     } else if from_browser {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::App::finish_saved_game_load(
             &mut state.platform,
             &state.config,
             &state.renderer,
+            &mut state.shell_art,
             &mut state.frontend,
             &mut state.saved_games,
             &mut state.dialogs,
             &state.shell_layout,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             path,
             result,
         );
@@ -623,15 +636,22 @@ pub(crate) fn try_load_save_file(
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), crate::app::persistence::PreparedLoadError> {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     if let Err(error) = crate::app::loading::pump::present_saved_game_loading(
         &mut state.platform,
         &mut state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &state.movie_player,
         &state.movies,
         &state.dialogs,
         &state.shell_layout,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &state.settings,

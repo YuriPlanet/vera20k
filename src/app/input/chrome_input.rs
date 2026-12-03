@@ -42,6 +42,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use vera20k_gui::{
     DialogId, Gui, InputEvent, InputResult, MouseButton as GuiButton, NodeId, NodeKind, Prop, Rect,
@@ -500,6 +501,7 @@ fn places(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     view: &SidebarView,
 ) -> Places {
@@ -542,6 +544,7 @@ fn places(
                 renderer,
                 frontend,
                 match_state,
+                rules,
                 settings,
             ),
         )
@@ -566,7 +569,14 @@ fn places(
             .iter()
             .map(|item| rect_px(frame, item.rect))
             .collect(),
-        command_bar: command_bar::places(platform, renderer, frontend, match_state, settings),
+        command_bar: command_bar::places(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules,
+            settings,
+        ),
         timer: timer_rect(
             platform,
             renderer,
@@ -612,6 +622,7 @@ fn layout_rects(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> Vec<Option<Rect>> {
@@ -620,6 +631,7 @@ fn layout_rects(
         renderer,
         frontend,
         match_state,
+        rules,
         strings,
         settings,
     )
@@ -701,6 +713,7 @@ fn sync_key(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> SyncKey {
@@ -724,7 +737,15 @@ fn sync_key(
             &match_state.match_presentation,
             settings,
         ),
-        layout: layout_rects(platform, renderer, frontend, match_state, strings, settings),
+        layout: layout_rects(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules,
+            strings,
+            settings,
+        ),
         layout_parts: layout_parts(&match_state.match_presentation),
     }
 }
@@ -737,6 +758,8 @@ fn sync(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     force: bool,
@@ -749,10 +772,30 @@ fn sync(
         .in_game_chrome
         .nodes(presentation.dialog_ui.gui())
         .is_some();
-    let key = sync_key(platform, renderer, frontend, match_state, strings, settings);
+    let key = sync_key(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        strings,
+        settings,
+    );
     let changed = !built || presentation.in_game_chrome.key.as_ref() != Some(&key);
     if changed || force {
-        let places = places(platform, renderer, frontend, match_state, settings, view);
+        let places = places(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            settings,
+            view,
+        );
         let presentation = &mut match_state.match_presentation;
         let gui = presentation.dialog_ui.gui_mut();
         let Some(nodes) = ensure(&mut presentation.in_game_chrome, gui) else {
@@ -986,11 +1029,17 @@ pub(crate) fn mouse_button(
     {
         return ChromeRoute::Consumed;
     }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     if !sync(
         &state.platform,
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.strings,
         &state.settings,
         true,
@@ -1037,14 +1086,18 @@ pub(crate) fn mouse_button(
             &state.config,
             &state.renderer,
             &state.diag,
+            &mut state.shell_art,
             &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             node,
             right,
         )
@@ -1065,6 +1118,8 @@ pub(crate) fn refresh(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> bool {
@@ -1073,6 +1128,8 @@ pub(crate) fn refresh(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         true,
@@ -1085,6 +1142,8 @@ pub(crate) fn refresh_pointer(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) {
@@ -1094,6 +1153,8 @@ pub(crate) fn refresh_pointer(
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             false,
@@ -1200,22 +1261,28 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
 /// identically (study §2.2: `key & ~0x4000`). The retained sidebar view the
 /// press ran on is read before the action that may change it.
 fn apply_result(state: &mut AppState, id: u16, right: bool) {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     if command_bar::apply(
         &mut state.platform,
         &state.config,
         &mut state.renderer,
         &state.diag,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &mut state.maps,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &mut state.strings,
         &mut state.audio,
         &state.persistence,
         &mut state.settings,
-        &state.startup,
         id,
         right,
     ) {
@@ -1257,121 +1324,169 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         }
         _ if (ID_TAB_BASE..ID_TAB_BASE + 4).contains(&id) => {
             let tab = SidebarTab::all()[(id - ID_TAB_BASE) as usize];
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::SelectTab(tab),
             );
             // [AudioVisual] GUITabSound, on every consumed tab click, the
             // active tab's included (Sidebar Action `0x006A7A66`).
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 UiSound::GuiTab.into(),
             );
         }
         ID_DIPLOMACY => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::OpenDiplomacy,
             );
         }
         ID_OPTIONS => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::OpenPauseMenu,
             );
         }
         ID_REPAIR => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::ToggleRepairMode,
             );
             // [AudioVisual] GUIMainButtonSound: the Repair/Sell toggle clicks
             // as the main-menu shell buttons do.
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 UiSound::GuiMainButton.into(),
             );
         }
         ID_SELL => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::dispatch::apply_sidebar_action(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::ToggleSellMode,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 UiSound::GuiMainButton.into(),
             );
@@ -1394,9 +1509,15 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 UiSound::Scold
             };
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sound.into(),
             );
@@ -1413,21 +1534,27 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 .and_then(|view| view.items.get(slot))
                 .map(|item| crate::ui::sidebar::hit_test_item(item, right, shift));
             if let Some(action) = action {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::dispatch::apply_sidebar_action(
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     action,
                 );
             }
@@ -1446,14 +1573,18 @@ fn apply_sw(
     config: &crate::app::config::Config,
     renderer: &RendererState,
     diag: &crate::app::diagnostics::state::DiagnosticsState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
+    dialogs: &mut crate::ui::shell::controller::DialogController,
+    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     node: NodeId,
     right: bool,
 ) -> bool {
@@ -1464,9 +1595,12 @@ fn apply_sw(
         if !right {
             crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation);
             play_ui_sounds(
-                frontend,
-                match_state,
-                process_assets,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                process_assets.audio_catalog(),
                 &mut audio.sfx_player,
                 UiSound::GuiMainButton.into(),
             );
@@ -1488,14 +1622,18 @@ fn apply_sw(
             config,
             renderer,
             diag,
+            shell_art,
             frontend,
+            dialogs,
+            shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
             persistence,
             settings,
-            startup,
             SidebarAction::SuperWeaponPress { section, right },
         );
     }
@@ -1508,14 +1646,18 @@ fn apply_sw(
     _: &crate::app::config::Config,
     _: &RendererState,
     _: &crate::app::diagnostics::state::DiagnosticsState,
+    _: &mut ShellArt,
     _: &mut FrontendState,
+    _: &mut crate::ui::shell::controller::DialogController,
+    _: &crate::app::frontend::shell_layout::ShellLayout,
     _: &mut MatchState,
+    _: crate::app::shell_rules::RulesSource,
+    _: &crate::app::shell_rules::ShellRules,
     _: &ProcessAssets,
     _: &Strings,
     _: &mut crate::app::audio_runtime::AppAudioRuntime,
     _: &PersistenceState,
     _: &mut RetailOptionsProfile,
-    _: &crate::app::startup::Startup,
     _: NodeId,
     _: bool,
 ) -> bool {

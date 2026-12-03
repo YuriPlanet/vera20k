@@ -8,6 +8,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::world::lifecycle::discovery::record_techno_discovery;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 
 fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, InternedId, u64) {
     let registry = match category {
@@ -42,18 +43,25 @@ fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, 
         sim.houses.register(house);
     }
     sim.session.set_current_house_for_test(Some(other));
-    let id = sim
-        .construct_object_limbo_at_height(
-            "ALT",
-            "H0",
-            10,
-            10,
-            0,
-            0,
-            &rules,
-            &mut FrameEffects::default(),
-        )
-        .unwrap_or_else(|| panic!("ALT constructor for category={category}, declared={declared}"));
+    let id = construct_object_limbo_at_height(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.houses,
+        &mut sim.planning,
+        "ALT",
+        "H0",
+        10,
+        10,
+        0,
+        0,
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap_or_else(|| panic!("ALT constructor for category={category}, declared={declared}"));
     assert!(
         !sim.houses[&owner].tech_recheck_pending(),
         "construction has no Ares refresh hook"

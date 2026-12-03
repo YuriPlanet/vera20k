@@ -135,13 +135,23 @@ pub(crate) fn handle_mouse_input(
 ) {
     // The window path routes these pages in its own handler from the same
     // decision (`input::precedence`); captures enter here directly.
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     if modal_page(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
         &state.match_state,
+        rules,
         &state.settings,
         &state.saved_games,
     ) == Some(ModalPage::NetworkFailure)
@@ -158,9 +168,15 @@ pub(crate) fn handle_mouse_input(
             btn_state.is_pressed(),
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -178,13 +194,23 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         .input
         .tactical_mouse
         .record_physical_button(button, pressed);
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     match modal_page(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
         &state.match_state,
+        rules,
         &state.settings,
         &state.saved_games,
     ) {
@@ -195,11 +221,17 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
             }
             let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::connection::mouse(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
@@ -207,9 +239,15 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 pressed,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -228,6 +266,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if crate::app::input::layout_edit::active(&state.match_state.match_presentation)
         && !state.match_state.paused()
     {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::input::layout_edit::mouse(
             &state.platform,
             &state.config,
@@ -235,6 +277,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,
@@ -270,22 +314,28 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 }
             }
             menu if button == MouseButton::Left => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::dialog_page::in_game_pointer(
                     &mut state.platform,
                     &state.config,
                     &mut state.renderer,
                     &state.diag,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
                     &mut state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &mut state.process_assets,
                     &mut state.strings,
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     menu,
                     Some(pressed),
                 );
@@ -330,6 +380,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
         ChromeRoute::Tactical => {
             let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             tactical_mouse(
                 &state.platform,
                 &state.config,
@@ -338,6 +392,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &state.frontend,
                 &state.dialogs,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
@@ -345,15 +401,25 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 btn_state,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
         }
         ChromeRoute::Minimap => {
             let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             minimap_mouse(
                 &state.platform,
                 &state.config,
@@ -362,6 +428,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &state.frontend,
                 &state.dialogs,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
@@ -369,9 +437,15 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 btn_state,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -381,12 +455,18 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         // in-game surface is on the chrome).
         ChromeRoute::Consumed | ChromeRoute::NotConsumed => {}
     }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -472,6 +552,8 @@ pub(crate) fn tactical_mouse(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -490,6 +572,8 @@ pub(crate) fn tactical_mouse(
                     diag,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     strings,
                     settings,
                 ) {
@@ -505,6 +589,11 @@ pub(crate) fn tactical_mouse(
                     renderer,
                     frontend,
                     match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     settings,
                 )
                 .is_some();
@@ -553,7 +642,7 @@ pub(crate) fn tactical_mouse(
                 }
                 // VERA formation line: with its key held and a group
                 // selected, the drag draws a line and no band box.
-                if begin_formation_line(frontend, match_state) {
+                if begin_formation_line(match_state, rules_source, shell_rules) {
                     return;
                 }
                 match_state
@@ -582,6 +671,8 @@ pub(crate) fn tactical_mouse(
                         diag,
                         frontend,
                         match_state,
+                        rules_source,
+                        shell_rules,
                         strings,
                         sounds,
                         settings,
@@ -601,6 +692,8 @@ pub(crate) fn tactical_mouse(
                     frontend,
                     dialogs,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     strings,
                     sounds,
                     settings,
@@ -616,6 +709,8 @@ pub(crate) fn tactical_mouse(
                     renderer,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     settings,
                 );
                 // Otherwise the native right press has no game effect: it
@@ -631,7 +726,11 @@ pub(crate) fn tactical_mouse(
             } else {
                 // 0x0069338A: PlanMgr's release 0x0063AB00 precedes the
                 // capture test.
-                crate::app::input::planning_mode::right_release(frontend, match_state);
+                crate::app::input::planning_mode::right_release(
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                );
                 if let Some(is_click) = match_state.input.tactical_mouse.end_right_press() {
                     // Dispatch a click only when the drag threshold was never
                     // crossed. A right drag that panned the map ends silently;
@@ -644,6 +743,8 @@ pub(crate) fn tactical_mouse(
                             diag,
                             frontend,
                             match_state,
+                            rules_source,
+                            shell_rules,
                             strings,
                             sounds,
                             settings,
@@ -664,11 +765,18 @@ pub(crate) fn tactical_mouse(
 /// when its key is held and at least two units that take a point are
 /// selected ([`crate::app::input::context_order::formation_unit_count`]). Fewer leave
 /// the press to the band box, so the key alone never blocks selecting.
-fn begin_formation_line(frontend: &FrontendState, match_state: &mut MatchState) -> bool {
+fn begin_formation_line(
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+) -> bool {
     if !match_state.input.formation_line.key_held() {
         return false;
     }
-    let selected = crate::app::input::context_order::formation_unit_count(frontend, match_state);
+    let selected = crate::app::input::context_order::formation_unit_count(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     if selected < 2 {
         return false;
     }
@@ -715,6 +823,8 @@ pub(crate) fn band_box_left_up(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -728,6 +838,8 @@ pub(crate) fn band_box_left_up(
         frontend,
         dialogs,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -745,6 +857,8 @@ fn left_up_branches(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -767,6 +881,8 @@ fn left_up_branches(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -789,6 +905,8 @@ fn left_up_branches(
             frontend,
             dialogs,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -804,6 +922,8 @@ fn left_up_branches(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -833,6 +953,8 @@ fn left_up_branches(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -846,8 +968,9 @@ fn left_up_branches(
             .map(str::to_owned)
     {
         crate::app::input::commands::launch_super_weapon_at_cell(
-            frontend,
             match_state,
+            rules_source,
+            shell_rules,
             &armed,
             action,
             target.cell,
@@ -865,6 +988,8 @@ fn tactical_left_up(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -876,7 +1001,7 @@ fn tactical_left_up(
     // remains.
     let selection_empty = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     )
@@ -893,6 +1018,8 @@ fn tactical_left_up(
                 renderer,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 settings,
                 &section,
             );
@@ -906,6 +1033,8 @@ fn tactical_left_up(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -920,6 +1049,8 @@ fn tactical_left_up(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -947,6 +1078,8 @@ fn tactical_left_up(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
     ) {
@@ -967,6 +1100,8 @@ fn tactical_left_up(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1038,8 +1173,12 @@ fn tactical_left_up(
             );
         if band_caught_drawn_object(
             config,
-            frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             &order,
             min_x,
             min_y,
@@ -1065,6 +1204,8 @@ fn tactical_left_up(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -1091,6 +1232,8 @@ fn tactical_left_up(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -1133,6 +1276,11 @@ fn tactical_left_up(
                 renderer,
                 frontend,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 settings,
                 sx,
                 sy,
@@ -1144,6 +1292,8 @@ fn tactical_left_up(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -1167,7 +1317,11 @@ fn tactical_left_up(
             );
         let current_selection = selected_stable_ids_in_order(
             match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-            crate::app::state::active_rules(frontend, match_state),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             &match_state.input.selection_order,
             match_state.input.selection_order_pending,
         );
@@ -1187,7 +1341,11 @@ fn tactical_left_up(
                 let click_order =
                     crate::app::presentation::instances::tactical_entity_encounter_order(
                         sim,
-                        crate::app::state::active_rules(frontend, match_state),
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
                     );
                 let world_x: f32 = sx / match_state.input.zoom_level + match_state.input.camera_x;
                 let world_y: f32 = sy / match_state.input.zoom_level + match_state.input.camera_y;
@@ -1200,8 +1358,12 @@ fn tactical_left_up(
                     let picked = pick_entity_at_point(
                         crate::app::input::entity_pick::presented(
                             config,
-                            frontend,
                             match_state,
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                shell_rules,
+                                &match_state.sim_runtime,
+                            ),
                             sim,
                         ),
                         &click_order,
@@ -1220,7 +1382,11 @@ fn tactical_left_up(
                             clicked_id,
                             pick_toggles,
                             preferred_local_owner_name(match_state).as_deref(),
-                            crate::app::state::active_rules(frontend, match_state),
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                shell_rules,
+                                &match_state.sim_runtime,
+                            ),
                             Some(sim.interner()),
                             sim.playfield_bounds().is_some(),
                         ))
@@ -1228,8 +1394,12 @@ fn tactical_left_up(
                         compute_click_selection_snapshot_with_playfield(
                             crate::app::input::entity_pick::presented(
                                 config,
-                                frontend,
                                 match_state,
+                                crate::app::shell_rules::active_rules(
+                                    rules_source,
+                                    shell_rules,
+                                    &match_state.sim_runtime,
+                                ),
                                 sim,
                             ),
                             &click_order,
@@ -1239,7 +1409,11 @@ fn tactical_left_up(
                             world_x,
                             world_y,
                             pick_toggles,
-                            crate::app::state::active_rules(frontend, match_state),
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                shell_rules,
+                                &match_state.sim_runtime,
+                            ),
                             Some(sim.interner()),
                             sim.playfield_bounds().is_some(),
                             sim.resolved_terrain(),
@@ -1250,8 +1424,12 @@ fn tactical_left_up(
                     queued_selection = compute_click_selection_snapshot_with_playfield(
                         crate::app::input::entity_pick::presented(
                             config,
-                            frontend,
                             match_state,
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                shell_rules,
+                                &match_state.sim_runtime,
+                            ),
                             sim,
                         ),
                         &click_order,
@@ -1261,7 +1439,11 @@ fn tactical_left_up(
                         world_x,
                         world_y,
                         pick_toggles,
-                        crate::app::state::active_rules(frontend, match_state),
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
                         Some(sim.interner()),
                         sim.playfield_bounds().is_some(),
                         sim.resolved_terrain(),
@@ -1285,8 +1467,12 @@ fn tactical_left_up(
                     queued_selection = Some(compute_type_select_box_mutation_with_playfield(
                         crate::app::input::entity_pick::presented(
                             config,
-                            frontend,
                             match_state,
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                shell_rules,
+                                &match_state.sim_runtime,
+                            ),
                             sim,
                         ),
                         &screen_order,
@@ -1299,7 +1485,11 @@ fn tactical_left_up(
                         max_x,
                         max_y,
                         shift,
-                        crate::app::state::active_rules(frontend, match_state),
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
                         Some(sim.interner()),
                         sim.playfield_bounds().is_some(),
                     ));
@@ -1311,8 +1501,12 @@ fn tactical_left_up(
                     queued_selection = compute_box_selection_snapshot_with_playfield(
                         crate::app::input::entity_pick::presented(
                             config,
-                            frontend,
                             match_state,
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                shell_rules,
+                                &match_state.sim_runtime,
+                            ),
                             sim,
                         ),
                         preflight_order,
@@ -1325,7 +1519,11 @@ fn tactical_left_up(
                         max_x,
                         max_y,
                         shift,
-                        crate::app::state::active_rules(frontend, match_state),
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
                         Some(sim.houses()),
                         Some(sim.interner()),
                         sim.playfield_bounds().is_some(),
@@ -1344,6 +1542,8 @@ fn tactical_left_up(
                     diag,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     strings,
                     sounds,
                     settings,
@@ -1359,6 +1559,8 @@ fn tactical_left_up(
                     diag,
                     frontend,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     strings,
                     sounds,
                     settings,
@@ -1374,6 +1576,8 @@ fn tactical_left_up(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -1399,6 +1603,7 @@ fn double_click_type_select(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     sx: f32,
     sy: f32,
@@ -1409,10 +1614,8 @@ fn double_click_type_select(
     if !selection_navigation::selection_navigation_allowed(sim) {
         return None;
     }
-    let click_order = crate::app::presentation::instances::tactical_entity_encounter_order(
-        sim,
-        crate::app::state::active_rules(frontend, match_state),
-    );
+    let click_order =
+        crate::app::presentation::instances::tactical_entity_encounter_order(sim, rules);
     let screen_order = crate::app::presentation::instances::tactical_screen_entity_encounter_order(
         platform,
         renderer,
@@ -1425,14 +1628,14 @@ fn double_click_type_select(
     let fog = (!match_state.sandbox_full_visibility)
         .then_some((sim.fog(), sim.house_alliances().as_map()));
     compute_double_click_type_select_with_playfield(
-        crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
+        crate::app::input::entity_pick::presented(config, match_state, rules, sim),
         &click_order,
         &screen_order,
         fog,
         preferred_local_owner_name(match_state).as_deref(),
         world_x,
         world_y,
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
         Some(sim.interner()),
         sim.playfield_bounds().is_some(),
         sim.resolved_terrain(),
@@ -1449,6 +1652,8 @@ fn cancel_armed_pointer_mode(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1467,6 +1672,8 @@ fn cancel_armed_pointer_mode(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1485,6 +1692,8 @@ fn handle_tactical_right_click(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1495,6 +1704,8 @@ fn handle_tactical_right_click(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1513,6 +1724,8 @@ fn handle_tactical_right_click(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1528,6 +1741,8 @@ fn handle_tactical_right_click(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1543,6 +1758,8 @@ pub(crate) fn unselect_all(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1553,6 +1770,8 @@ pub(crate) fn unselect_all(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1565,8 +1784,8 @@ pub(crate) fn unselect_all(
 /// native "is the box empty" answer out.
 fn band_caught_drawn_object(
     config: &crate::app::config::Config,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     encounter_order: &[u64],
     min_x: f32,
     min_y: f32,
@@ -1578,7 +1797,7 @@ fn band_caught_drawn_object(
     };
     let z = match_state.input.zoom_level;
     crate::app::input::entity_pick::band_rect_contains_drawn_object(
-        crate::app::input::entity_pick::presented(config, frontend, match_state, sim),
+        crate::app::input::entity_pick::presented(config, match_state, rules, sim),
         encounter_order,
         min_x / z + match_state.input.camera_x,
         min_y / z + match_state.input.camera_y,
@@ -1600,6 +1819,8 @@ pub(crate) fn minimap_mouse(
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1626,6 +1847,8 @@ pub(crate) fn minimap_mouse(
                     renderer,
                     frontend,
                     match_state,
+                    crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+                    crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
                     settings,
                 ) =>
         {
@@ -1634,6 +1857,8 @@ pub(crate) fn minimap_mouse(
                 renderer,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 settings,
             );
         }
@@ -1643,6 +1868,8 @@ pub(crate) fn minimap_mouse(
                 renderer,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 settings,
                 MouseButton::Right,
             );
@@ -1653,6 +1880,8 @@ pub(crate) fn minimap_mouse(
                 renderer,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 settings,
             );
         }
@@ -1665,6 +1894,8 @@ pub(crate) fn minimap_mouse(
                 frontend,
                 dialogs,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -1681,6 +1912,8 @@ pub(crate) fn minimap_mouse(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 sounds,
                 settings,
@@ -1695,6 +1928,8 @@ pub(crate) fn minimap_mouse(
                     frontend,
                     dialogs,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     strings,
                     sounds,
                     settings,
@@ -1724,13 +1959,23 @@ fn clamp_tactical_drag_endpoint(
 }
 
 pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     match modal_page(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
         &state.match_state,
+        rules,
         &state.settings,
         &state.saved_games,
     ) {
@@ -1745,9 +1990,15 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
                 &mut sounds,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -1755,19 +2006,31 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
         }
         Some(ModalPage::NetworkWait) => {
             let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::connection::cursor_moved(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -1782,11 +2045,17 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // The chrome's hover and its held button's pushed look follow the
     // cursor (G7, G22 rows 2/3), the layout edit mode included.
     if !state.match_state.paused() {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::input::chrome_input::refresh_pointer(
             &state.platform,
             &state.renderer,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.strings,
             &state.settings,
         );
@@ -1795,12 +2064,18 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     if crate::app::input::layout_edit::active(&state.match_state.match_presentation)
         && !state.match_state.paused()
     {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::input::layout_edit::cursor_moved(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,
@@ -1816,25 +2091,33 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
                 crate::app::App::update_saved_game_browser(state, true);
             }
-            menu => crate::app::input::dialog_page::in_game_pointer(
-                &mut state.platform,
-                &state.config,
-                &mut state.renderer,
-                &state.diag,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
-                &mut state.process_assets,
-                &mut state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                &state.startup,
-                menu,
-                None,
-            ),
+            menu => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                crate::app::input::dialog_page::in_game_pointer(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.process_assets,
+                    &mut state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    menu,
+                    None,
+                )
+            }
         }
         return;
     }

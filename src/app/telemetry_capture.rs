@@ -226,8 +226,8 @@ pub fn capture_snapshot(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<TelemetrySnapshot> {
     let runtime = match_state.sim_runtime.runtime()?;
     let mut snapshot = runtime.simulation.telemetry_snapshot();
@@ -299,8 +299,8 @@ pub fn capture_snapshot(
     });
     snapshot.debug = Some(capture_debug(
         &diag.overlays,
-        frontend,
         match_state,
+        rules,
         &runtime.simulation,
     ));
     snapshot.process = Some(capture_process(
@@ -419,8 +419,9 @@ pub fn publish_if_due(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     diag: &mut crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
     synchronize_observer(diag, match_state);
     if !diag.telemetry_observer.active() {
@@ -429,8 +430,13 @@ pub fn publish_if_due(
     if !diag.telemetry_publisher.publish_due(Instant::now()) {
         return;
     }
-    let Some(mut snapshot) = capture_snapshot(platform, renderer, diag, frontend, match_state)
-    else {
+    let Some(mut snapshot) = capture_snapshot(
+        platform,
+        renderer,
+        diag,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    ) else {
         return;
     };
     let attached = diag
@@ -525,8 +531,8 @@ fn encode_terrain_grid(
 /// The egui Terrain Debug panel's data, read from live cursor and selection.
 fn capture_debug(
     overlays: &DebugOverlays,
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     sim: &Simulation,
 ) -> DebugPanel {
     let (cursor_rx, cursor_ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
@@ -586,10 +592,10 @@ fn capture_debug(
                 TELEMETRY_MAX_NAME_BYTES,
             ),
             hp: entity.health.current(),
-            max_hp: entity_max_hp(frontend, match_state, sim, entity),
+            max_hp: entity_max_hp(rules, sim, entity),
         });
     }
-    if let Some(rules) = crate::app::state::active_rules(frontend, match_state) {
+    if let Some(rules) = rules {
         for entity in sim.entities().values() {
             if entity.category() != EntityCategory::Structure {
                 continue;
@@ -752,12 +758,11 @@ mod tests {
 
 /// Strength from the entity's object type, or 0 when the rules are not bound.
 fn entity_max_hp(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     sim: &Simulation,
     entity: &crate::sim::game_entity::GameEntity,
 ) -> i32 {
-    crate::app::state::active_rules(frontend, match_state)
+    rules
         .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
         .map_or(0, |obj| obj.strength)
 }

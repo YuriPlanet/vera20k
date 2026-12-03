@@ -20,6 +20,14 @@ impl WolCapture {
             Some((index, launch.humans[index].clone()))
         };
         let (index, human) = guest(state).context("the stand-in guest did not join")?;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup_view(
             &state.renderer,
             &state.frontend,
@@ -27,6 +35,7 @@ impl WolCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )?;
@@ -122,6 +131,14 @@ impl WolCapture {
                     },
                 );
                 let open_observer = state.match_state.session.network_free_row(true);
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 ensure!(
                     open_observer == Some(7),
                     "C2 did not open observer row 7: {:?}",
@@ -132,6 +149,7 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                     )?
@@ -193,6 +211,14 @@ impl WolCapture {
                 // The room lists the host, the seat the guest left, then the
                 // spectator, whom the host's menu seats again or kicks.
                 // Nobody adds an AI while anyone watches.
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let listed: Vec<_> = setup_view(
                     &state.renderer,
                     &state.frontend,
@@ -200,6 +226,7 @@ impl WolCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 )?
@@ -226,6 +253,14 @@ impl WolCapture {
                 );
                 // The host's Seat puts the spectator back in the free seat,
                 // as the guest's own side pick would.
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let control = row_combo(
                     &setup_view(
                         &state.renderer,
@@ -234,6 +269,7 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                     )?,
@@ -272,6 +308,14 @@ impl WolCapture {
                     "VERA:QueuedName",
                     &[("place", &1), ("name", &SERVICE_GUEST)],
                 );
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let labelled = row_combo(
                     &setup_view(
                         &state.renderer,
@@ -280,6 +324,7 @@ impl WolCapture {
                         &state.shell_layout,
                         &state.maps,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                     )?,
@@ -307,6 +352,10 @@ impl WolCapture {
                 let session = &mut state.match_state.session;
                 session.choose_network_row_kind(1, NetworkRowKind::Open)?;
                 setup_requests(&mut state.frontend.network_setup_protocol);
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::shell_network_setup::poll(
                     &state.config,
                     &state.renderer,
@@ -315,6 +364,8 @@ impl WolCapture {
                     &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                 );
@@ -352,6 +403,14 @@ impl WolCapture {
                         coop: 0,
                     }])),
                 );
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = setup_view(
                     &state.renderer,
                     &state.frontend,
@@ -359,6 +418,7 @@ impl WolCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 )?;
@@ -369,6 +429,14 @@ impl WolCapture {
                     .get(page_row)
                     .and_then(Option::as_ref)
                     .and_then(|icon| icon.badge);
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let rect = crate::app::input::multiplayer_setup::layout(
                     &state.renderer,
                     &state.frontend,
@@ -376,6 +444,7 @@ impl WolCapture {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 )
@@ -481,6 +550,14 @@ impl WolCapture {
         )?;
         setup::service_event(state, options)?;
         let requests = setup_requests(&mut state.frontend.network_setup_protocol);
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup_view(
             &state.renderer,
             &state.frontend,
@@ -488,6 +565,7 @@ impl WolCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )?;
@@ -510,6 +588,14 @@ impl WolCapture {
         let options = launch.options.clone();
         let room = session.network_room();
         let capacity = session.network_setup_capacity();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup_view(
             &state.renderer,
             &state.frontend,
@@ -517,6 +603,7 @@ impl WolCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )?;
@@ -630,6 +717,14 @@ impl WolCapture {
             .map(|human| (human.name.clone(), human.raw_slot_index))
             .collect();
         let map = launch.selected_map_file.clone();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let view = setup_view(
             &state.renderer,
             &state.frontend,
@@ -637,6 +732,7 @@ impl WolCapture {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
         )?;

@@ -849,6 +849,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 && !super::lobby::awaits_watch(state.frontend.wol.as_ref(), &watch.match_id)
         }) {
             cancel_watch_start(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.shell_layout,
                 &state.maps,
@@ -970,6 +971,14 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                         service.start_preparation = None;
                         fail_start(state, &text);
                     } else {
+                        let rules = crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        );
                         notice(
                             &mut state.frontend,
                             &mut state.dialogs,
@@ -977,6 +986,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                             &state.maps,
                             &state.platform.window,
                             &state.match_state,
+                            rules,
                             &state.process_assets,
                             &state.strings,
                             &state.renderer,
@@ -988,6 +998,14 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         }
         if service.room.choices_unanswered(Instant::now()) {
             restore_accepted_options(state, &service);
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             notice(
                 &mut state.frontend,
                 &mut state.dialogs,
@@ -995,6 +1013,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &state.maps,
                 &state.platform.window,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 &state.renderer,
@@ -1015,6 +1034,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             if service.watching.is_some() {
                 log::warn!("Could not watch the match: {error:#}");
                 fail_watch(
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.shell_layout,
@@ -1031,6 +1051,10 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 fail_start(state, &tr(line));
             }
         }
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         poll_maps(
             &mut state.frontend,
             &mut state.dialogs,
@@ -1039,6 +1063,8 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             &state.platform,
             &state.config,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &state.renderer,
@@ -1047,6 +1073,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
         if let Err(error) = poll_watch(state, &mut service) {
             log::warn!("Could not watch the match: {error:#}");
             fail_watch(
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1062,12 +1089,18 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             service.poll_renewal(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32);
         }
         if service.spawned {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             poll_spawned_exit(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &mut state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
@@ -1076,6 +1109,14 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &mut service,
             );
         }
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         show_problem_line(
             &mut state.frontend,
             &mut state.dialogs,
@@ -1083,6 +1124,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
             &state.maps,
             &state.platform.window,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             &state.renderer,
@@ -1099,6 +1141,7 @@ fn notice(
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -1111,6 +1154,7 @@ fn notice(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         crate::ui::lan_shell::LanChatLine {
@@ -1130,6 +1174,8 @@ fn poll_maps(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -1144,6 +1190,8 @@ fn poll_maps(
             platform,
             config,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -1177,6 +1225,7 @@ fn show_problem_line(
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -1206,6 +1255,7 @@ fn show_problem_line(
             maps,
             window,
             match_state,
+            rules,
             process_assets,
             strings,
             renderer,
@@ -1230,6 +1280,14 @@ fn fail_start(state: &mut AppState, text: &str) {
         // A rejected HTTP Start has not handed the setup to the lobby runner.
         // Keep the ordinary host/join screen and release its pending input.
         protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Idle);
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         notice(
             &mut state.frontend,
             &mut state.dialogs,
@@ -1237,6 +1295,7 @@ fn fail_start(state: &mut AppState, text: &str) {
             &state.maps,
             &state.platform.window,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             &state.renderer,

@@ -531,6 +531,10 @@ impl Transfers {
         // A downloaded seed can change selected-mode/RMG rules. Recompute
         // through ProcessAssets before K1/Ready acknowledges the host identity.
         super::verify_setup_agreement(state)?;
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         setup::accept_network_map_source(
             &state.renderer,
             &mut state.frontend,
@@ -538,6 +542,8 @@ impl Transfers {
             &state.shell_layout,
             &state.maps,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             source,
@@ -593,6 +599,7 @@ impl Transfers {
                     &state.platform,
                     &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.maps,
                     &mut state.match_state.session,
@@ -618,6 +625,7 @@ impl Transfers {
                     &state.platform,
                     &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.maps,
                     &mut state.match_state.session,

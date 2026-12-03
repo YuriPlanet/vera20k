@@ -48,8 +48,14 @@ pub(crate) struct PlacedLine {
 
 /// `FPSCounterCommandClass::Execute` (Ares.dll `100022F0`) flips the
 /// counter. The command exists only in a game Ares plays.
-pub(crate) fn execute_fps_counter(frontend: &FrontendState, match_state: &mut MatchState) {
-    if crate::app::state::active_rules(frontend, match_state).is_some_and(RuleSet::ares) {
+pub(crate) fn execute_fps_counter(
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+) {
+    if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        .is_some_and(RuleSet::ares)
+    {
         let presentation = &mut match_state.match_presentation;
         presentation.ares_fps_counter = !presentation.ares_fps_counter;
     }
@@ -101,10 +107,11 @@ pub(crate) fn build_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
-    if !crate::app::state::active_rules(frontend, match_state).is_some_and(RuleSet::ares)
+    if !rules.is_some_and(RuleSet::ares)
         || frontend.screen != GameScreen::InGame
         || (platform.capture.running() && platform.capture.map_picture())
     {

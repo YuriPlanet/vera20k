@@ -21,6 +21,7 @@ use vera20k_gui::{DialogId, DialogKind, Gui, InputEvent, NodeKind, Prop, UiEvent
 
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage};
@@ -92,55 +93,79 @@ impl Action {
             // A startup failure must not write defaults over the retail profile.
             Self::Quit => event_loop.exit(),
             Self::BackToMenu => App::leave_mission_result_screen(state),
-            Self::Resume => App::enter_in_game_menu_state(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                &state.startup,
-                InGameMenuState::Closed,
-            ),
-            Self::Abort => App::enter_in_game_menu_state(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                &state.startup,
-                InGameMenuState::AbortConfirm,
-            ),
-            Self::Leave => App::apply_in_game_modal_outcome(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                &state.startup,
-                ModalOutcome::LeaveMatch { destruct: false },
-            ),
+            Self::Resume => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                App::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    InGameMenuState::Closed,
+                )
+            }
+            Self::Abort => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                App::enter_in_game_menu_state(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    InGameMenuState::AbortConfirm,
+                )
+            }
+            Self::Leave => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                App::apply_in_game_modal_outcome(
+                    &mut state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    ModalOutcome::LeaveMatch { destruct: false },
+                )
+            }
             // The import dialog is self-contained: it owns the step, and the
             // picker itself belongs to the platform (`ui::asset_import`).
             Self::ImportAssets => {
@@ -193,10 +218,12 @@ impl Buttons {
     fn for_state<R>(
         platform: &crate::app::PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         movie_player: &MoviePlayer<R>,
         movies: &MoviesPage,
         match_state: &crate::app::match_runtime::state::MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         saved_games: &SavedGamesPage,
@@ -206,10 +233,12 @@ impl Buttons {
         match crate::app::input::precedence::input_layer(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
             match_state,
+            rules,
             settings,
             saved_games,
             exit,
@@ -519,10 +548,13 @@ pub(crate) enum CardEvent {
 pub(crate) fn handle_event<R>(
     platform: &crate::app::PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -533,10 +565,12 @@ pub(crate) fn handle_event<R>(
     let Some(buttons) = Buttons::for_state(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         settings,
         saved_games,

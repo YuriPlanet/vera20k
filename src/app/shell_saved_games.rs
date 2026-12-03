@@ -5,6 +5,7 @@ use super::shell_saved_seeds::saved_browser_rows;
 use super::{App, AppState};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -33,6 +34,7 @@ impl App {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         mode: SavedSeedMode,
     ) -> Option<SavedSeedLayout> {
@@ -41,6 +43,7 @@ impl App {
             renderer,
             frontend,
             match_state,
+            rules,
             settings,
         )?;
         Some(crate::ui::shell::saved_games::saved_game_layout(
@@ -56,21 +59,33 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         mode: SavedSeedMode,
     ) {
-        let Some(layout) =
-            Self::saved_game_layout(platform, renderer, frontend, match_state, settings, mode)
-        else {
+        let Some(layout) = Self::saved_game_layout(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+            settings,
+            mode,
+        ) else {
             return;
         };
         let mut browser = Self::open_saved_game_rows(
@@ -89,16 +104,18 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
             persistence,
             settings,
-            startup,
             InGameMenuState::SavedGame(mode),
         );
     }
@@ -124,6 +141,7 @@ impl App {
         frontend: &FrontendState,
         shell_layout: &ShellLayout,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
         mode: SavedSeedMode,
     ) -> usize {
@@ -135,9 +153,17 @@ impl App {
             );
             saved_browser_rows(&layout.browser)
         } else {
-            Self::saved_game_layout(platform, renderer, frontend, match_state, settings, mode)
-                .as_ref()
-                .map_or(1, saved_browser_rows)
+            Self::saved_game_layout(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                rules,
+                settings,
+                mode,
+            )
+            .as_ref()
+            .map_or(1, saved_browser_rows)
         }
     }
 
@@ -163,12 +189,21 @@ impl App {
     }
 
     fn return_to_saved_game_list(state: &mut AppState, selection: PathBuf) {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let rows = Self::saved_game_browser_rows(
             &state.platform,
             &state.renderer,
             &state.frontend,
             &state.shell_layout,
             &state.match_state,
+            rules,
             &state.settings,
             SavedSeedMode::Load,
         );
@@ -206,20 +241,26 @@ impl App {
             });
         } else {
             state.match_state.match_presentation.saved_game_browser = None;
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             Self::enter_in_game_menu_state(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 InGameMenuState::Menu,
             );
         }
@@ -359,11 +400,20 @@ impl App {
                 if let Err(error) = state.persistence.repository.delete(&file_name) {
                     log::warn!("Delete browser: {}: {error}", file_name.display());
                 }
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let layout = Self::saved_game_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.settings,
                     SavedSeedMode::Delete,
                 );
@@ -467,12 +517,21 @@ impl App {
                 }
             }
             SavedSeedOutcome::BeginConvert(source) => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let rows = Self::saved_game_browser_rows(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &state.shell_layout,
                     &state.match_state,
+                    rules,
                     &state.settings,
                     SavedSeedMode::Save,
                 );
@@ -515,17 +574,19 @@ impl App {
         platform: &mut PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         saved_games: &mut SavedGamesPage,
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
         persistence: &PersistenceState,
         settings: &mut RetailOptionsProfile,
-        startup: &crate::app::startup::Startup,
         path: &std::path::Path,
         result: Result<(), crate::app::persistence::PreparedLoadError>,
     ) {
@@ -536,16 +597,18 @@ impl App {
                     platform,
                     config,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     shell_layout,
                     match_state,
+                    rules_source,
+                    shell_rules,
                     process_assets,
                     strings,
                     audio,
                     persistence,
                     settings,
-                    startup,
                     InGameMenuState::Closed,
                 );
             }
@@ -609,9 +672,15 @@ impl App {
                 }
                 // B7/2B4/2B5's action and Back are owner-draw (0x0061376B).
                 BrowserInputResult::Cue(cue) => play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     UiSound::from(cue).into(),
                 ),
@@ -646,11 +715,20 @@ impl App {
         else {
             return;
         };
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let Some(layout) = Self::saved_game_layout(
             &state.platform,
             &state.renderer,
             &state.frontend,
             &state.match_state,
+            rules,
             &state.settings,
             mode,
         ) else {
@@ -698,11 +776,20 @@ impl App {
         else {
             return;
         };
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let Some(layout) = Self::saved_game_layout(
             &state.platform,
             &state.renderer,
             &state.frontend,
             &state.match_state,
+            rules,
             &state.settings,
             mode,
         ) else {

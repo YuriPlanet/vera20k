@@ -1,6 +1,7 @@
 //! BC/BD/C2/C9 window input adapter. The dialog produces intents;
 //! MatchSession and the setup lifecycle adapter decide admission and effects.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::{shell_layout, shell_transition};
@@ -63,6 +64,7 @@ pub(crate) fn layout(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> MultiplayerSetupLayout {
@@ -73,6 +75,7 @@ pub(crate) fn layout(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
     ) {
@@ -104,11 +107,13 @@ pub(crate) fn layout_of(
 
 pub(crate) fn update_geometry(
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
@@ -149,11 +154,13 @@ pub(crate) fn update_geometry(
     // whose row moved away closes before it paints, a box opens.
     synced(
         renderer,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         false,
@@ -200,11 +207,13 @@ pub(crate) fn park_chat(
 /// draft and view back, as the room left them, and VERA's roster its place.
 pub(crate) fn unpark_chat(
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) {
@@ -217,11 +226,13 @@ pub(crate) fn unpark_chat(
     };
     let Some((view, _)) = synced(
         renderer,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
         true,
@@ -236,11 +247,13 @@ pub(crate) fn unpark_chat(
         // Its rows' controls follow the place before they take input.
         synced(
             renderer,
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
             false,
@@ -281,6 +294,7 @@ pub(crate) fn chat_text(
 /// Whether the room's map thumbnail shows a picture with nothing over it: no
 /// combo list, box (Game Options, the missing-map offer, a notice).
 fn preview_box_shows(
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
@@ -288,7 +302,7 @@ fn preview_box_shows(
     view: &SetupView,
 ) -> bool {
     dialogs.top_id() == Some(view.page().dialog)
-        && frontend.skirmish_preview_texture.is_some()
+        && shell_art.map_preview().is_some()
         && frontend.multiplayer_setup.is_some()
         && open_list(frontend, dialogs, shell_layout, match_state).is_none()
 }
@@ -323,6 +337,7 @@ fn room_takes_keys(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> bool {
@@ -336,6 +351,7 @@ fn room_takes_keys(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
         )
@@ -351,6 +367,7 @@ pub(crate) fn leaves_escape(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
 ) -> bool {
@@ -361,6 +378,7 @@ pub(crate) fn leaves_escape(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
     ) && crate::app::shell_network_setup::view(
@@ -370,6 +388,7 @@ pub(crate) fn leaves_escape(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
     )
@@ -392,6 +411,7 @@ pub(crate) fn ime_chat_rect(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     exit: &crate::app::process_exit::ProcessExit,
@@ -407,6 +427,7 @@ pub(crate) fn ime_chat_rect(
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
         );
@@ -454,14 +475,24 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
             .is_some_and(|ui| ui.game_options || ui.map_offer.is_some());
     if boxed {
         let key = code.and_then(|code| crate::ui::shell::controller::gui_key(code, false));
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         if let Some(key) = key
             && let Some((view, _)) = synced(
                 &state.renderer,
+                &state.shell_art,
                 &state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &state.maps,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 true,
@@ -472,13 +503,23 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
         }
         return;
     }
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let Some((view, _)) = synced(
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
         true,
@@ -500,11 +541,13 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
 /// `activate`, input routed to the room makes its page the active dialog.
 fn synced(
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     activate: bool,
@@ -516,6 +559,7 @@ fn synced(
         shell_layout,
         maps,
         match_state,
+        rules,
         process_assets,
         strings,
     )?;
@@ -523,7 +567,14 @@ fn synced(
     let ui = frontend.multiplayer_setup.as_ref()?;
     sync(dialogs, ui, &view, &layout, activate)?;
     // The preview box `0x468` is there only while it shows a picture.
-    let shows = preview_box_shows(frontend, dialogs, shell_layout, match_state, &view);
+    let shows = preview_box_shows(
+        shell_art,
+        frontend,
+        dialogs,
+        shell_layout,
+        match_state,
+        &view,
+    );
     let page = view.page().dialog;
     let controller = dialogs;
     controller.set_prop(
@@ -625,9 +676,15 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
     let mut sounds = UiSounds::default();
     let events = App::shell_page_events(&mut state.dialogs, &mut sounds, false);
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );
@@ -656,9 +713,15 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
                     .and_then(|(row, header)| Some((row, view.drop_group(row, header)?)));
                 if let Some((row, group)) = group {
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         UiSound::GuiMainButton.into(),
                     );
@@ -700,6 +763,7 @@ fn handle_events(state: &mut AppState, view: &SetupView) {
 
 /// The status help of the control under the pointer at `x`, `y`.
 fn hovered_help(
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
     match_state: &MatchState,
@@ -748,7 +812,7 @@ fn hovered_help(
         })
         .unwrap_or_default();
     if over_preview {
-        crate::app::frontend::preview_zoom::box_help(&frontend.skirmish_preview_texture, help)
+        crate::app::frontend::preview_zoom::box_help(shell_art, help)
     } else {
         help
     }
@@ -772,21 +836,37 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
             &mut sounds,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
         return;
     }
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let Some((view, layout)) = synced(
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
         true,
@@ -807,6 +887,7 @@ pub(crate) fn cursor_moved(state: &mut AppState) {
             .then(|| state.strings.text("STT:EmoteButton"));
         let help = send_help.unwrap_or_else(|| {
             hovered_help(
+                &state.shell_art,
                 &state.frontend,
                 &state.dialogs,
                 &state.match_state,
@@ -847,21 +928,37 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
             pressed,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
         return;
     }
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let Some((view, layout)) = synced(
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
         true,
@@ -887,6 +984,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
         );
         if pointer_target(&state.dialogs, &state.match_state.input, &view, false).is_none()
             && preview_box_shows(
+                &state.shell_art,
                 &state.frontend,
                 &state.dialogs,
                 &state.shell_layout,
@@ -894,6 +992,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
                 &view,
             )
             && crate::app::frontend::preview_zoom::press_on_box(
+                &state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.match_state.input,
@@ -926,13 +1025,23 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     if notice_active(&state.frontend) {
         return None;
     }
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let (view, _) = synced(
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
         false,
@@ -960,13 +1069,23 @@ pub(crate) fn wheel(state: &mut AppState, lines: f32) -> bool {
     {
         return false;
     }
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     let Some((view, layout)) = synced(
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.maps,
         &state.match_state,
+        rules,
         &state.process_assets,
         &state.strings,
         true,

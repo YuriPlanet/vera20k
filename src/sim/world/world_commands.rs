@@ -123,6 +123,7 @@ pub(crate) use selection::techno_select_admits;
 pub(crate) use selection::techno_select_voice;
 #[cfg(test)]
 pub(crate) use selection::try_select_object;
+pub(crate) use wall_sale::begin_wall_sale;
 
 mod admission;
 mod records;
@@ -1469,7 +1470,15 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 };
                 // Event 0x4C6FC4 passes 0; ordinary SELL remains audible.
-                CommandRefusal::Other.unless(self.sell_wall_at_cell(
+                let sale = begin_wall_sale(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    &mut self.map,
+                    &mut self.dirty_cells,
                     command_owner,
                     granted_source,
                     *x,
@@ -1477,8 +1486,19 @@ impl Simulation {
                     false,
                     rules,
                     overlays,
-                    frame_effects,
-                ))
+                );
+                let went = sale.is_some();
+                if let Some(wall) = sale {
+                    // House4FD018 calls 70D4A0, then the sale's tail
+                    // (`sell_wall_at_cell` is the tests' composite).
+                    self.stop_all_targeting_target(
+                        combat::TargetKind::Cell(wall.rx, wall.ry),
+                        rules,
+                        frame_effects,
+                    );
+                    wall.finish(self.playfield_bounds(), &mut self.map);
+                }
+                CommandRefusal::Other.unless(went)
             }
             // Event1/Event2 (0x004C6CB0 branches 0x004C6CF0/0x004C6D4D) drive the
             // BuildingClass+0x660 power latch through GoOnline 0x00452260 /
@@ -2304,8 +2324,8 @@ impl Simulation {
 
 /// The rally click's event 0x1E for each selected factory:
 /// `BuildingClass::SetRallyPoint @ 0x00443860` queues it and
-/// [`Self::execute_archive_event`] runs it, so the factory archives the
-/// cell (its only store). Input uses [`Self::takes_rally_point`] before
+/// [`execute_archive_event`] runs it, so the factory archives the
+/// cell (its only store). Input uses [`Simulation::takes_rally_point`] before
 /// issuing it. The accepted event does not repeat ownership/admission:
 /// native4C6DAA..4C6DDE tests only the resolved actor's Alive byte. A
 /// capture between enqueue and dispatch must retain an accepted event,
@@ -2375,7 +2395,7 @@ fn prepare_detonate_event(
 /// `entity_id`: its planning tokens are cleared (`0x006386E0`, event
 /// NULL), a dead object (`+0x90`) is skipped, and otherwise
 /// `Set_ArchiveTarget @ 0x0070C610` stores `target` as the event resolves
-/// it ([`Self::resolve_event_token`]): null for an object no longer
+/// it ([`resolve_event_token`]): null for an object no longer
 /// present, while a Cell always resolves. Returns whether it archived.
 /// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
 fn execute_archive_event(
@@ -2659,7 +2679,7 @@ impl Simulation {
     /// dormant aircraft Unload retain their adapters. In native order:
     ///
     /// 1. The actor gate (`0x004C71F6..0x004C721F`,
-    ///    [`Self::order_actor_admits`]), then each object token's (target
+    ///    [`order_actor_admits`]), then each object token's (target
     ///    `0x004C7225..0x004C725D`, destination `0x004C7263..0x004C7299`,
     ///    [`Self::order_object_token_admits`]): a dead, zero-strength or
     ///    limboed object abandons the whole order before any write. An

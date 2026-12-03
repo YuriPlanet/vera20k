@@ -5,6 +5,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::world_spawn::construct_object_limbo_at_height;
 
 fn hit(sim: &mut Simulation, rules: &RuleSet, target: u64) {
     let ap = sim.interner.intern("AP");
@@ -75,18 +76,25 @@ fn retail_destroyed_shipyard_leaves_power_before_its_marked_body_retires() {
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let mut yards = Vec::new();
     for (x, y) in [(8, 8), (20, 20)] {
-        let id = sim
-            .construct_object_limbo_at_height(
-                "GAYARD",
-                "Americans",
-                x,
-                y,
-                0,
-                0,
-                &rules,
-                &mut FrameEffects::default(),
-            )
-            .unwrap();
+        let id = construct_object_limbo_at_height(
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.session,
+            &sim.object_placement_scope,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.houses,
+            &mut sim.planning,
+            "GAYARD",
+            "Americans",
+            x,
+            y,
+            0,
+            0,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
         assert!(
             sim.reveal_constructed_object_at_height(
                 id,

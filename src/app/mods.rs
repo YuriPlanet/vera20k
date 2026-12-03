@@ -34,6 +34,7 @@ use anyhow::{Context, Result, ensure};
 use crate::app::PlatformState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -836,11 +837,13 @@ pub(crate) fn start_failed_text(title: &str) -> String {
 pub(crate) fn poll<R>(
     platform: &PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &mut DialogController,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -855,10 +858,12 @@ pub(crate) fn poll<R>(
     if !crate::app::state::main_menu_at_rest(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         match_state,
+        rules,
         settings,
         saved_games,
         startup,
@@ -882,6 +887,7 @@ pub(crate) fn poll<R>(
         crate::app::App::open_shell_notice(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,

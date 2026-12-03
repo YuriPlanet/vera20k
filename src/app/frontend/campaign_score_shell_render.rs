@@ -9,6 +9,7 @@
 //! cells and the SCRA emblem `0x72B` paint from the dialog's nodes
 //! ([`CampaignScoreDialog::nodes`]).
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::util::time::Instant;
 
 use anyhow::Result;
@@ -49,12 +50,15 @@ use crate::ui::shell::menu_page::hovered_id;
 pub(crate) fn render_campaign_score_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -63,7 +67,7 @@ pub(crate) fn render_campaign_score_page<R>(
     destination: &wgpu::Texture,
 ) -> Result<bool> {
     if frontend.campaign_score_page.is_none()
-        || !family_art_ready(renderer, frontend, process_assets, settings)
+        || !family_art_ready(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
     }
@@ -127,7 +131,7 @@ pub(crate) fn render_campaign_score_page<R>(
     let mut tree = page_tree(dialogs, dialog.id(), || dialog.nodes(), rect_of, &[]);
     // `0xBC7`'s monitor `0x71C` runs the shared kind-4 timer.
     let monitor_frame = (children && dialog == CampaignScoreDialog::CampaignEnd)
-        .then(|| crate::app::frontend::menu_page_render::paint_shell_monitor(frontend))
+        .then(|| crate::app::frontend::menu_page_render::paint_shell_monitor(shell_art, frontend))
         .flatten();
     let controller = &*dialogs;
     let active = controller.top_id() == Some(dialog.id());
@@ -208,9 +212,13 @@ pub(crate) fn render_campaign_score_page<R>(
             &mut paint,
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             None,
             gui,
@@ -246,7 +254,7 @@ pub(crate) fn render_campaign_score_page<R>(
     let picture = layout.page.is_wide().then(|| {
         let page = WidePage::campaign_score(campaign_page.side);
         let background = layout.background;
-        main_menu::wide_aligned_draws(renderer, frontend, &layout.page, background, page)
+        main_menu::wide_aligned_draws(renderer, shell_art, &layout.page, background, page)
     });
     let pictured = matches!(picture, Some(Some(_)));
     frame.wide = picture.map(|picture| {
@@ -309,12 +317,15 @@ pub(crate) fn render_campaign_score_page<R>(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         saved_games,

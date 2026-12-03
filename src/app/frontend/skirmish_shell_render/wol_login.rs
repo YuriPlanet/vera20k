@@ -8,9 +8,9 @@ use vera20k_gui::NodeKind;
 
 use super::gui_paint::{self, EditFace, GuiStyle, HostRows};
 use super::wol_lobby::{POPUP_DEPTHS, WolLobbyPaint};
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
@@ -31,19 +31,18 @@ use crate::ui::wol_login::{
 pub(crate) fn paint_wol_login_children(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     login: &WolLoginState,
     layout: &WolLoginLayout,
 ) -> HudPaint {
     let ui = dialogs;
-    let (gui, Some(root), Some(atlas)) = (
-        ui.gui(),
-        ui.root_in(DIALOG),
-        frontend.skirmish_shell_chrome.as_ref(),
-    ) else {
+    let (gui, Some(root), Some(atlas)) =
+        (ui.gui(), ui.root_in(DIALOG), shell_art.skirmish_chrome())
+    else {
         return HudPaint::default();
     };
     let scale = layout.page.scale;
@@ -88,9 +87,9 @@ pub(crate) fn paint_wol_login_children(
         return gui_paint::paint_gui_styled(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            rules,
             strings,
             gui,
             root,
@@ -108,9 +107,9 @@ pub(crate) fn paint_wol_login_children(
         gui_paint::paint_gui_styled(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            rules,
             strings,
             gui,
             *panel,
@@ -132,9 +131,9 @@ pub(crate) fn paint_wol_login_children(
             &mut paint,
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            rules,
             strings,
             Some(atlas),
             gui,
@@ -152,9 +151,9 @@ pub(crate) fn paint_wol_login_children(
 pub(crate) fn paint_wol_account_form(
     ime: &ImeState,
     bit_font: &BitFont,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     form: &WolAccountForm,
     layout: &WolAccountFormLayout,
@@ -162,8 +161,7 @@ pub(crate) fn paint_wol_account_form(
 ) -> WolLobbyPaint {
     let mut paint = WolLobbyPaint::default();
     let ui = dialogs;
-    let (Some(atlas), Some(root)) = (frontend.skirmish_shell_chrome.as_ref(), ui.root_in(POPUP))
-    else {
+    let (Some(atlas), Some(root)) = (shell_art.skirmish_chrome(), ui.root_in(POPUP)) else {
         return paint;
     };
     let style = GuiStyle::popup();
@@ -203,9 +201,9 @@ pub(crate) fn paint_wol_account_form(
     let widgets = gui_paint::paint_gui_styled(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
-        match_state,
+        rules,
         strings,
         ui.gui(),
         root,

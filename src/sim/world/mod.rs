@@ -200,6 +200,7 @@ pub use techno_ai::{BuildingDelayedFire, DelayedFire};
 pub(crate) use techno_ai::{can_fire_at, weapon_at_index};
 mod command_schedule;
 mod planning;
+pub(crate) use planning::PlanningState;
 pub use planning::{
     PlanningAppendMessage, PlanningBadgeKind, PlanningDrawGraph, PlanningDrawNode,
     PlanningDrawSegment, PlanningPressRefusal, PlanningSelectionCheck,
@@ -590,6 +591,7 @@ pub(crate) use cell_content::cell_overlay;
 pub(crate) use cell_content::first_ground_cell_object;
 pub(crate) use cell_content::native_cell_content;
 pub(crate) use cell_content::next_cell_object;
+pub(crate) use cell_content::remove_exploding_overlay;
 pub(crate) use crash::ares_kill_cargo;
 pub(crate) use crash::kill_passengers;
 pub(crate) use death_frames::defer_unit_death;
@@ -751,6 +753,7 @@ pub(crate) use sim_navigation_rebuild::NavigationRequests;
 pub(crate) use sim_navigation_rebuild::StructureNavigationCells;
 pub(crate) use sim_navigation_rebuild::apply_wall_damage;
 pub(crate) use sim_navigation_rebuild::path_grid_snapshot;
+pub(crate) use sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 pub(crate) use sim_navigation_rebuild::publish_recalculated_cells;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_logic_membership;
@@ -854,6 +857,7 @@ pub(crate) use trigger_strikes::trigger_nuke_strike;
 pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
+pub(crate) use world_commands::begin_wall_sale;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]
@@ -905,8 +909,10 @@ pub(crate) use world_spawn::building_enter_idle_mode;
 pub(crate) use world_spawn::building_upgrade_host_at;
 #[cfg(test)]
 pub(crate) use world_spawn::can_undeploy_building_runtime;
+pub(crate) use world_spawn::construct_resolved_object_limbo_at_height;
 pub(crate) use world_spawn::construction_yard_redeploy_core_gate;
 pub(crate) use world_spawn::entity_object_type;
+pub(crate) use world_spawn::infantry_unlimbo_position;
 #[cfg(all(feature = "telemetry", test))]
 pub(crate) use world_spawn::insert_synthetic_techno_for_diagnostics;
 pub(crate) use world_spawn::is_evacuation_civilian;

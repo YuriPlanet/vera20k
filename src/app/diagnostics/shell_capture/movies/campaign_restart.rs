@@ -717,11 +717,20 @@ impl RestartCapture {
                         &state.match_state,
                         "menu held past deadline",
                     );
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let layout = crate::app::input::pause_menu::current_layout(
                         &state.platform,
                         &state.renderer,
                         &state.frontend,
                         &state.match_state,
+                        rules,
                         &state.settings,
                     )
                     .context("B5 layout")?;
@@ -782,7 +791,7 @@ impl RestartCapture {
             }
             Step::AwaitVictoryScore => {
                 if rendered == PresentedShell::Score
-                    && App::campaign_score_shell_active(&state.frontend)
+                    && App::campaign_score_shell_active(&state.shell_art, &state.frontend)
                     && state
                         .frontend
                         .campaign_score_page
@@ -1054,14 +1063,24 @@ impl RestartCapture {
                 };
             }
             Step::AwaitShellReturn => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 if state.frontend.screen == GameScreen::MainMenu
                     && state.frontend.shell_message_box.is_none()
                     && state.audio.theme.current_song() == state.audio.theme.from_name("INTRO")
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &state.frontend,
                         &state.match_state,
+                        rules,
                         &state.settings,
                     ))?
                 {
@@ -1080,7 +1099,7 @@ impl RestartCapture {
             }
             Step::AwaitRestartedLive => {
                 if let Some(startup) =
-                    crate::app::loading::pump::loading_campaign_startup(&state.frontend)
+                    crate::app::loading::pump::loading_campaign_startup(&state.loading)
                     && self.observed_restart_loading.is_none()
                 {
                     if let Some(win) = self.win_movie.as_mut() {
@@ -1270,6 +1289,7 @@ impl RestartCapture {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         settings: &RetailOptionsProfile,
     ) -> Result<bool> {
         Ok(match self.target {
@@ -1282,6 +1302,7 @@ impl RestartCapture {
                         renderer,
                         frontend,
                         match_state,
+                        rules,
                         settings,
                     )
                     .is_some_and(|layout| layout.secondary.is_some())

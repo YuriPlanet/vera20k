@@ -6,6 +6,7 @@
 //! `app::mods`'; the file list is `app::mod_files`'; a new mod's folder is
 //! `app::new_mod`'s.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::util::time::Instant;
 
 use super::{App, AppState};
@@ -236,7 +237,7 @@ impl App {
         // Android: the name dialog's OK and Close sit on the box template's
         // buttons, over the page.
         #[cfg(target_os = "android")]
-        let names = Self::name_dialog_parts(&state.renderer.gpu, &state.frontend);
+        let names = Self::name_dialog_parts(&state.renderer.gpu, &state.shell_art);
         let rect_of = |id| {
             #[cfg(target_os = "android")]
             if let Some(rect) = names.rect_of(id) {
@@ -258,9 +259,15 @@ impl App {
             down,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -274,6 +281,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -300,6 +308,7 @@ impl App {
                     Some(folder) => Self::ask_add_or_append(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -309,6 +318,7 @@ impl App {
                     None => Self::open_add_mod(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -334,6 +344,7 @@ impl App {
             Some(mods_shell::DELETE) => Self::ask_delete_picked_mod(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -344,6 +355,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -354,6 +366,7 @@ impl App {
             Some(mods_shell::OPEN_FOLDER) => Self::ask_export_picked_mod(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -364,6 +377,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -374,6 +388,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -392,6 +407,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.movies,
                 &mut state.dialogs,
@@ -407,6 +423,7 @@ impl App {
                     App::open_launcher_options_dialog(
                         &state.platform,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -432,6 +449,7 @@ impl App {
     fn mods_notice(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -446,6 +464,7 @@ impl App {
         Self::open_shell_message_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -460,6 +479,7 @@ impl App {
     fn ask_delete_picked_mod(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -471,6 +491,7 @@ impl App {
         Self::open_mods_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -490,6 +511,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
         dialogs: &mut DialogController,
@@ -521,6 +543,7 @@ impl App {
                         platform,
                         config,
                         renderer,
+                        shell_art,
                         frontend,
                         dialogs,
                         process_assets,
@@ -540,6 +563,7 @@ impl App {
         Self::mods_notice(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -554,6 +578,7 @@ impl App {
     fn ask_export_picked_mod(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -573,6 +598,7 @@ impl App {
         Self::open_shell_message_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -587,6 +613,7 @@ impl App {
     pub(crate) fn answer_mod_export(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -608,6 +635,7 @@ impl App {
             Self::mods_notice(
                 window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -625,6 +653,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -645,6 +674,7 @@ impl App {
             Self::mods_notice(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -661,6 +691,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -674,6 +705,7 @@ impl App {
             Self::show_folder_is_here(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -688,6 +720,7 @@ impl App {
     fn open_mods_box(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -704,6 +737,7 @@ impl App {
         Self::open_shell_message_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -717,6 +751,7 @@ impl App {
     fn open_mod_files_found(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -729,6 +764,7 @@ impl App {
         Self::open_mods_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -744,6 +780,7 @@ impl App {
     fn show_folder_is_here(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -755,6 +792,7 @@ impl App {
         Self::open_shell_notice(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -771,6 +809,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -796,6 +835,7 @@ impl App {
                 Self::open_mods_box(
                     &platform.window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -811,6 +851,7 @@ impl App {
                 Self::open_mod_files_found(
                     &platform.window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -829,6 +870,7 @@ impl App {
     pub(super) fn poll_mod_files(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -861,6 +903,7 @@ impl App {
             Self::open_mod_files_found(
                 window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -897,6 +940,7 @@ impl App {
             None => Self::open_mod_files_found(
                 window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -914,6 +958,7 @@ impl App {
                 Self::open_mods_box(
                     window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -934,6 +979,7 @@ impl App {
     pub(super) fn answer_mod_files(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -971,6 +1017,7 @@ impl App {
                 Self::open_mod_files_found(
                     window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -991,6 +1038,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
         dialogs: &mut DialogController,
@@ -1023,6 +1071,7 @@ impl App {
                 Self::open_shell_notice(
                     &platform.window,
                     renderer,
+                    shell_art,
                     frontend,
                     dialogs,
                     process_assets,
@@ -1056,6 +1105,7 @@ impl App {
         Self::mods_notice(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1069,6 +1119,7 @@ impl App {
         Self::open_mods_box(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1109,17 +1160,13 @@ impl App {
     /// template's own dialog and buttons so it sits where the Mods page's boxes
     /// do, its panel in `PUDLGBGN.SHP`'s shape.
     #[cfg(target_os = "android")]
-    fn name_dialog_parts(
-        gpu: &GpuContext,
-        frontend: &FrontendState,
-    ) -> mods_shell::NameDialogRects {
+    fn name_dialog_parts(gpu: &GpuContext, shell_art: &ShellArt) -> mods_shell::NameDialogRects {
         // Non-empty captions choose the two-button template (`0x120`), the one
         // Add Mod's and the Mods page's boxes use.
         let template = ShellBox::message(" ".into(), " ".into(), " ".into(), String::new());
         let parts = crate::app::frontend::shell_layout::shell_box_parts(gpu, &template);
-        let aspect = frontend
-            .skirmish_shell_chrome
-            .as_ref()
+        let aspect = shell_art
+            .skirmish_chrome()
             .and_then(|atlas| atlas.ra2_dialog_background)
             .map(|art| art.pixel_size[1] / art.pixel_size[0]);
         mods_shell::NameDialogRects::new(
@@ -1137,12 +1184,13 @@ impl App {
     #[cfg(target_os = "android")]
     pub(crate) fn sync_name_dialog(
         gpu: &GpuContext,
+        shell_art: &ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
     ) {
         use vera20k_gui::{Prop, Value};
         let open = frontend.mods.name_dialog.is_some();
-        let parts = Self::name_dialog_parts(gpu, frontend);
+        let parts = Self::name_dialog_parts(gpu, shell_art);
         let controller = dialogs;
         let Some(nodes) = name_dialog_nodes(controller) else {
             return;
@@ -1173,6 +1221,7 @@ impl App {
     fn ask_add_or_append(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1191,6 +1240,7 @@ impl App {
         Self::open_shell_message_box(
             window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1268,6 +1318,7 @@ impl App {
                     &state.platform,
                     &state.config,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &state.movies,
                     &mut state.dialogs,
@@ -1282,6 +1333,7 @@ impl App {
                 &state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.movies,
                 &mut state.dialogs,
@@ -1305,6 +1357,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         movies: &MoviesPage,
         dialogs: &mut DialogController,
@@ -1336,6 +1389,7 @@ impl App {
             Self::mods_notice(
                 &platform.window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -1353,6 +1407,7 @@ impl App {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -1378,12 +1433,15 @@ impl App {
     pub(crate) fn draw_name_dialog_over<R>(
         platform: &mut PlatformState,
         renderer: &RendererState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         movie_player: &crate::app::frontend::fullscreen_movie::MoviePlayer<R>,
         movies: &MoviesPage,
         dialogs: &DialogController,
         shell_layout: &ShellLayout,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         settings: &RetailOptionsProfile,
         saved_games: &SavedGamesPage,
         encoder: &mut wgpu::CommandEncoder,
@@ -1396,11 +1454,11 @@ impl App {
         let Some(dialog) = frontend.mods.name_dialog.as_ref() else {
             return;
         };
-        let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() else {
+        let Some(atlas) = shell_art.skirmish_chrome() else {
             return;
         };
         let scale = mods_layout(&renderer.gpu, shell_layout.wide()).page.scale;
-        let parts = Self::name_dialog_parts(&renderer.gpu, frontend);
+        let parts = Self::name_dialog_parts(&renderer.gpu, shell_art);
         let mut sprites = Vec::new();
         if let Some(art) = atlas.ra2_dialog_background {
             shell_paint::push_entry_sized(
@@ -1507,11 +1565,14 @@ impl App {
         let cursor = crate::app::frontend::shell_pass::top_software_cursor(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
             saved_games,
             shell_paint::CURSOR_DEPTH,
@@ -1553,6 +1614,7 @@ impl App {
     pub(super) fn answer_mod_made(
         window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1565,6 +1627,7 @@ impl App {
             Self::show_folder_is_here(
                 window,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -1591,6 +1654,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1608,6 +1672,7 @@ impl App {
                 platform,
                 config,
                 renderer,
+                shell_art,
                 frontend,
                 dialogs,
                 process_assets,
@@ -1626,6 +1691,7 @@ impl App {
         Self::open_mods_box(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1644,6 +1710,7 @@ impl App {
         platform: &PlatformState,
         config: &crate::app::config::Config,
         renderer: &RendererState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         process_assets: &ProcessAssets,
@@ -1665,6 +1732,7 @@ impl App {
         Self::open_shell_notice(
             &platform.window,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1683,9 +1751,11 @@ impl App {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &mut ShellArt,
         frontend: &mut FrontendState,
         dialogs: &mut DialogController,
         match_state: &mut MatchState,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
@@ -1701,6 +1771,7 @@ impl App {
             platform,
             config,
             renderer,
+            shell_art,
             frontend,
             dialogs,
             process_assets,
@@ -1712,6 +1783,8 @@ impl App {
             exit.ask_restart(crate::app::restart::Restart::Mod);
             // As Exit Game leaves: from the empty backdrop, the page gone.
             Self::close_mods_page(frontend, dialogs);
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
             Self::confirm_quit(
                 platform,
                 config,
@@ -1720,6 +1793,8 @@ impl App {
                 frontend,
                 dialogs,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,

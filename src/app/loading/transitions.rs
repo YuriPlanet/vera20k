@@ -2,6 +2,7 @@
 //!
 //! Extracted from app.rs for file-size limits.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_runtime::sim_host::SimWrite;
 use std::collections::{BTreeMap, HashMap};
 
@@ -138,17 +139,19 @@ pub(crate) struct MapPresentationInputs {
 /// plays in the game (`RuleSet::ares`): resolved with the incoming world and
 /// after the string table's labels change, instead of with every sidebar draw.
 pub(crate) fn resolve_status_texts(
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &crate::app::strings::Strings,
 ) {
-    let ares_status_texts = crate::app::state::active_rules(frontend, match_state)
-        .filter(|rules| rules.ares())
-        .map(|rules| {
-            crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
-                strings.text(label)
-            })
-        });
+    let ares_status_texts =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+            .filter(|rules| rules.ares())
+            .map(|rules| {
+                crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
+                    strings.text(label)
+                })
+            });
     let status_texts = crate::app::presentation::state::StatusTexts::resolve(strings);
     let presentation = &mut match_state.match_presentation;
     presentation.ares_status_texts = ares_status_texts;
@@ -159,8 +162,11 @@ pub(crate) fn install_world_presentation(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut crate::app::renderer_state::RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &mut crate::app::shell_rules::ShellRules,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &mut crate::app::strings::Strings,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -175,10 +181,12 @@ pub(crate) fn install_world_presentation(
     match_state.loaded_map_source = Some(map.source);
     match_state.loaded_map_hash = map.map_hash;
     match_state.match_presentation.terrain_grid = map.terrain_grid;
-    frontend.shell_preview_overlay_registry = match_state
-        .sim_runtime
-        .runtime()
-        .map(|runtime| runtime.resources.rules.retain_overlay_registry());
+    shell_rules.retain_preview_overlays(
+        match_state
+            .sim_runtime
+            .runtime()
+            .map(|runtime| runtime.resources.rules.retain_overlay_registry()),
+    );
 
     match_state.match_presentation.unit_motion.clear();
     match_state.match_presentation.combat_lights.clear();
@@ -248,8 +256,9 @@ pub(crate) fn install_world_presentation(
     crate::app::presentation::player_layout::install(
         platform,
         config,
-        frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         assets.match_layout_ini,
     );
@@ -273,23 +282,21 @@ pub(crate) fn install_world_presentation(
             .reset_sw_sidebar();
     }
     match_state.match_presentation.outcome_banner_side_art = assets.outcome_banner_side_art;
-    resolve_status_texts(frontend, match_state, strings);
+    resolve_status_texts(match_state, rules_source, shell_rules, strings);
     match_state.match_presentation.end_game_banner = assets.end_game_banner;
     // `Game_LoadUI_LoadSideData` resolves the dialog background pair once per
     // game load. The shell chrome atlas carries the three side slots, so a
     // changed pair drops it and the next paint rebuilds with the side's art;
     // the process-lifetime slot 0 (`PUDLGBGN`) is not part of the hook, which
     // runs only when Ares plays in the game (`RuleSet::ares`).
-    if crate::app::state::active_rules(frontend, match_state).is_some_and(|rules| rules.ares()) {
+    if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        .is_some_and(|rules| rules.ares())
+    {
         let side = match_state
             .sim_runtime
             .runtime()
             .map_or(-1, |runtime| runtime.simulation.session().scenario_side());
-        let pair = process_assets.side_dialog_background(side);
-        if frontend.shell_dialog_background != pair {
-            frontend.shell_dialog_background = pair;
-            frontend.skirmish_shell_chrome = None;
-        }
+        shell_art.use_dialog_background(process_assets.side_dialog_background(side));
     }
     // GAME.FNT is process artwork, so retain the established process fallback
     // when optional font preparation did not produce a replacement, and keep
@@ -366,8 +373,12 @@ pub(crate) fn install_world_presentation(
         .placement_preview_art
         .borrow_mut()
         .reset();
-    match_state.match_presentation.beacon_art =
-        build_beacon_art(renderer, frontend, match_state, process_assets);
+    match_state.match_presentation.beacon_art = build_beacon_art(
+        renderer,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets,
+    );
     match_state.match_presentation.shroud_buffer =
         build_shroud_buffer(config, renderer, frontend, match_state, process_assets);
 }
@@ -490,17 +501,16 @@ pub(crate) fn build_selection_overlay(
 /// The beacons' art in each House's colours; see [`build_minimap`].
 pub(crate) fn build_beacon_art(
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<crate::render::beacon_art::BeaconArt> {
     // Full_Init 687BB2 -> Init_BeaconArt 4309D0, after 68781F mounted the
     // side's MIX group; each row's ColorScheme is its House's (+0x16054),
     // whose Convert Init_Theater rebuilt from UNIT%s.PAL (534D77).
     let beacon_side =
-        crate::app::presentation::sidebar_render::current_sidebar_side(frontend, match_state);
-    let beacon_ares =
-        crate::app::state::active_rules(frontend, match_state).is_some_and(|rules| rules.ares());
+        crate::app::presentation::sidebar_render::current_sidebar_side(match_state, rules);
+    let beacon_ares = rules.is_some_and(|rules| rules.ares());
     process_assets.manager().and_then(|assets| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;
@@ -607,7 +617,7 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
         }
         crate::app::loading::pump::clear_loading_state(
             &mut state.renderer,
-            &mut state.frontend,
+            &mut state.loading,
             &mut state.process_assets,
         );
         crate::app::App::start_fullscreen_movie(
@@ -628,12 +638,18 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.match_state.match_presentation,
     );
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::radar_movie::retire(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -668,14 +684,21 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     crate::app::telemetry_capture::reset_observation(&mut state.diag, &mut state.match_state);
     crate::app::loading::pump::clear_loading_state(
         &mut state.renderer,
-        &mut state.frontend,
+        &mut state.loading,
         &mut state.process_assets,
     );
 
     // Close the outgoing diagnostic timeline before replacing its runtime.
     crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
-    let npatch = crate::app::state::active_rules(&state.frontend, &state.match_state)
-        .is_some_and(|rules| rules.npatch_fixes());
+    let npatch = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    )
+    .is_some_and(|rules| rules.npatch_fixes());
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
         &mut state.match_state,
@@ -751,12 +774,19 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .sim_runtime
         .write_sim(SimWrite::Presentation)
         .map(|runtime| runtime.simulation.take_lighting_events());
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     install_world_presentation(
         &state.platform,
         &state.config,
         &mut state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.match_state,
+        rules_source,
+        &mut state.shell_rules,
         &state.process_assets,
         &mut state.strings,
         &state.settings,
@@ -777,7 +807,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         },
         result.presentation,
     );
-    if let Some(rules) = crate::app::state::active_rules(&state.frontend, &state.match_state) {
+    if let Some(rules) = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    ) {
         state
             .match_state
             .match_presentation
@@ -889,15 +926,25 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     }
     state.match_state.match_presentation.message_list = message_list;
     let mut sounds = UiSounds::default();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::input::messages::post_layout_problem(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.strings,
         &mut sounds,
         &state.settings,
+    );
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
     );
     crate::app::input::messages::post_art_problems(
         &state.platform,
@@ -905,14 +952,22 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.strings,
         &mut sounds,
         &state.settings,
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );
@@ -1018,10 +1073,15 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 &mut state.process_assets,
             );
             if installed.is_ok() {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 install_watcher(
                     &state.platform,
-                    &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &mut state.audio.sfx_player,
                     state.external_launch.is_external(),
                 );
@@ -1083,19 +1143,26 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // the in-game menu or a network dialog opens: the menu's opening
             // (`App::enter_in_game_menu_state`) and the frame loop build it
             // again then, and the shell's return to its page builds it as
-            // every entry does (`App::ensure_skirmish_shell_chrome`).
-            state.frontend.skirmish_shell_chrome = None;
-            // The main menu's chrome atlas likewise: the first shell screen
-            // after the match builds it again
-            // (`App::ensure_main_menu_shell_chrome`).
-            state.frontend.main_menu_shell_chrome = None;
+            // every entry does (`App::ensure_skirmish_shell_chrome`). The main
+            // menu's chrome atlas likewise: the first shell screen after the
+            // match builds it again (`App::ensure_main_menu_shell_chrome`).
+            state.shell_art.release_chrome();
             // VERA: the picture behind the match's menus, which the match
             // keeps until it retires (`App::retire_finished_scenario`).
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
                 &state.renderer,
-                &mut state.frontend,
+                &mut state.shell_art,
                 &state.shell_layout,
                 &state.match_state,
+                rules,
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
             if !initial_replay_effects.is_empty() {
@@ -1123,12 +1190,18 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             log::error!("Scenario installation rejected startup: {err}");
         }
     }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -1146,8 +1219,9 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
 /// sidebar (`watching::begin_on_observers_view`).
 fn install_watcher(
     platform: &crate::app::PlatformState,
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
     external_launch: bool,
 ) {
@@ -1160,8 +1234,9 @@ fn install_watcher(
     if external_launch {
         crate::app::match_runtime::watching::begin_on_observers_view(
             platform,
-            frontend,
             match_state,
+            rules_source,
+            shell_rules,
             sfx_player,
         );
     }

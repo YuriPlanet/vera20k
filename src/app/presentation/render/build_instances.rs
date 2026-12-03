@@ -9,6 +9,7 @@
 
 use crate::app::diagnostics::debug_overlays::{self, DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_local_owner;
 use crate::app::match_runtime::state::MatchState;
@@ -225,6 +226,8 @@ pub(super) fn build_world_instances(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -313,8 +316,9 @@ pub(super) fn build_world_instances(
     let mut bodies = Vec::new();
     instances::build_overlay_instances(
         config,
-        frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
         sw,
         sh,
         &mut bodies,
@@ -337,6 +341,8 @@ pub(super) fn build_world_instances(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
         settings,
         &mut bridge_body_shadow,
     );
@@ -344,7 +350,12 @@ pub(super) fn build_world_instances(
     // Smudges: static crater/scorch decals on top of terrain, under entities.
     // Registered SmudgeType SHPs share the live OverlayAtlas and Cell light
     // grid with the ordinary ground drawing consumers.
-    let smudges = build_smudge_instances(frontend, match_state, sw, sh);
+    let smudges = build_smudge_instances(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        sw,
+        sh,
+    );
     let smudge_cuts = smudges.cuts(&terrain.walk);
     let smudge = smudges.instances;
 
@@ -367,6 +378,11 @@ pub(super) fn build_world_instances(
             renderer,
             frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
             settings,
             local_owner.as_deref(),
@@ -376,6 +392,11 @@ pub(super) fn build_world_instances(
             renderer,
             frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             process_assets,
             settings,
             display_order,
@@ -529,6 +550,11 @@ pub(super) fn build_world_instances(
             renderer,
             frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             input.tactical_admission(),
             &mut prepared_building_anims,
             display_order,
@@ -558,8 +584,12 @@ pub(super) fn build_world_instances(
         .camera;
         let mut brackets =
             crate::app::presentation::selection_brackets::build_selection_bracket_lines(
-                frontend,
                 match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 camera,
                 palette,
                 planned_objects.iter().map(|parent| parent.parent.id),
@@ -580,6 +610,7 @@ pub(super) fn build_world_instances(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         settings,
         local_owner.as_deref(),
         hovered,
@@ -615,7 +646,11 @@ pub(super) fn build_world_instances(
                 let mut status = crate::app::presentation::ui_overlays::techno_extras_for_parent(
                     sim,
                     entity,
-                    crate::app::state::active_rules(frontend, match_state),
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    ),
                     overlay,
                     hovered,
                     local_owner.as_deref(),
@@ -688,7 +723,11 @@ pub(super) fn build_world_instances(
                 // presentation::digital_display.
                 #[cfg(feature = "phobos")]
                 if match_state.match_presentation.digital_display_enabled
-                    && let Some(rules) = crate::app::state::active_rules(frontend, match_state)
+                    && let Some(rules) = crate::app::shell_rules::active_rules(
+                        rules_source,
+                        shell_rules,
+                        &match_state.sim_runtime,
+                    )
                     && let Some(offset) = digital_shift
                 {
                     let digital =
@@ -848,6 +887,7 @@ pub(super) fn build_world_instances(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         settings,
         &building_body_opportunities,
@@ -894,8 +934,13 @@ pub(super) fn build_world_instances(
     // PixelFX water/ore sparkles — per-frame 1-pixel cell dots. The draw
     // steps the cells beside the world it reads, then hands them back.
     let mut pixel_fx = std::mem::take(&mut match_state.match_presentation.pixel_fx);
-    let cell_sparkles: Vec<SpriteInstance> =
-        build_pixel_fx_sparkle_instances(frontend, match_state, &mut pixel_fx, sw, sh);
+    let cell_sparkles: Vec<SpriteInstance> = build_pixel_fx_sparkle_instances(
+        match_state,
+        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+        &mut pixel_fx,
+        sw,
+        sh,
+    );
     match_state.match_presentation.pixel_fx = pixel_fx;
 
     // One-time first-frame statistics.
@@ -928,8 +973,14 @@ pub(super) fn build_world_instances(
                 unit_motion: &match_state.match_presentation.unit_motion,
                 sim,
                 frame,
-                rules: crate::app::state::active_rules(frontend, match_state),
-                player: local_owner.as_deref().and_then(|name| sim.interner().get(name)),
+                rules: crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                player: local_owner
+                    .as_deref()
+                    .and_then(|name| sim.interner().get(name)),
                 hovered: crate::app::presentation::ui_overlays::health_hover_target(hover),
                 viewport: crate::app::presentation::ui_overlays::StatusViewport {
                     camera: [match_state.input.camera_x, match_state.input.camera_y],
@@ -977,8 +1028,8 @@ fn pixel_fx_enabled_for_detail_level(detail_level: u32) -> bool {
 }
 
 fn build_pixel_fx_sparkle_instances(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     cells: &mut crate::render::pixel_fx_sparkles::PixelFxCells,
     sw: f32,
     sh: f32,
@@ -994,8 +1045,7 @@ fn build_pixel_fx_sparkle_instances(
     let Some(resolved) = match_state.terrain_template() else {
         return Vec::new();
     };
-    let Some(overlay_registry) = crate::app::state::active_overlay_registry(frontend, match_state)
-    else {
+    let Some(overlay_registry) = overlay_registry else {
         return Vec::new();
     };
     let Some(overlays) = sim.overlay_grid() else {
@@ -1060,8 +1110,8 @@ fn build_pixel_fx_sparkle_instances(
 /// frame once on the coherent flat uniform-material route. Native recenters
 /// a separate draw from every occupied cell; unequal material remains open.
 fn build_smudge_instances(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     sw: f32,
     sh: f32,
 ) -> crate::render::smudge::VisibleSmudges {
@@ -1070,7 +1120,7 @@ fn build_smudge_instances(
             .sim_runtime
             .presentation()
             .map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        rules,
     ) {
         (Some(s), Some(r)) => (s, r),
         _ => return Default::default(),
@@ -1182,6 +1232,8 @@ pub(super) fn update_minimap(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     local_owner: &Option<String>,
 ) {
@@ -1199,8 +1251,12 @@ pub(super) fn update_minimap(
         let overlay_data = crate::app::loading::transitions::build_minimap_overlay_data(
             match_state.match_presentation.overlays.as_slice(),
             &match_state.match_presentation.terrain_objects,
-            crate::app::state::active_overlay_registry(frontend, match_state),
-            crate::app::state::active_rules(frontend, match_state),
+            crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
         );
         let runtime = match_state.sim_runtime.presentation();
         let presentation = &mut match_state.match_presentation;
@@ -1308,8 +1364,11 @@ pub(super) fn build_ui_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     wall_ms: u32,
@@ -1319,8 +1378,11 @@ pub(super) fn build_ui_instances(
         platform,
         config,
         renderer,
+        shell_art,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         cursor,
     );
@@ -1354,6 +1416,7 @@ pub(super) fn build_ui_instances(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         process_assets,
         settings,
         config.high_terrain_building_lift(),
@@ -1414,6 +1477,7 @@ pub(super) fn build_ui_instances(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         settings,
         view,
         wall_ms,
@@ -1428,7 +1492,7 @@ pub(super) fn build_ui_instances(
             .presentation()
             .map(|rt| &rt.simulation),
         match_state.sim_runtime.frame(),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         match_state
             .match_presentation
             .surface_palette(process_assets.manager()),
@@ -1450,7 +1514,11 @@ pub(super) fn build_ui_instances(
                 .presentation()
                 .map(|rt| &rt.simulation),
             match_state.sim_runtime.frame(),
-            crate::app::state::active_rules(frontend, match_state),
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             &cursor.selected,
             &match_state.match_presentation.house_color_map,
             preferred_local_owner(match_state).as_deref(),
@@ -1570,6 +1638,7 @@ fn build_placement_preview(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
@@ -1603,7 +1672,7 @@ fn build_placement_preview(
     // Phobos `0x47EFAE` selects the grid translucency from the rules global
     // plus the client switch, independently of the per-type preview gate.
     #[cfg(feature = "phobos")]
-    let alpha = crate::app::state::active_rules(frontend, match_state).map_or(1.0, |rules| {
+    let alpha = rules.map_or(1.0, |rules| {
         rules
             .placement_preview_globals()
             .effective_grid_translucency(match_state.match_presentation.show_placement_preview)
@@ -1620,8 +1689,8 @@ fn build_placement_preview(
     if let Some(preview) = current.filter(|_| cursor_in) {
         out.ghost = build_placement_ghost(
             renderer,
-            frontend,
             match_state,
+            rules,
             process_assets,
             preview,
             high_terrain,
@@ -1636,13 +1705,13 @@ fn build_placement_preview(
 #[cfg(feature = "phobos")]
 fn build_placement_ghost(
     renderer: &RendererState,
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     preview: &crate::sim::production::BuildingPlacementPreview,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) -> Vec<SpriteInstance> {
-    let Some(rules) = crate::app::state::active_rules(frontend, match_state) else {
+    let Some(rules) = rules else {
         return Vec::new();
     };
     let globals = rules.placement_preview_globals();
@@ -1716,6 +1785,8 @@ pub(super) fn build_sidebar_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> SidebarInstances {
@@ -1728,8 +1799,14 @@ pub(super) fn build_sidebar_instances(
             .sidebar_projection
             .view_revision()
     });
-    let minimap_rect =
-        active_minimap_screen_rect(platform, renderer, frontend, match_state, settings);
+    let minimap_rect = active_minimap_screen_rect(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        settings,
+    );
     let (tactical_w, tactical_h) = crate::app::input::camera::tactical_viewport_size(
         platform,
         renderer,
@@ -1770,8 +1847,13 @@ pub(super) fn build_sidebar_instances(
             let sim = match_state.sim_runtime.presentation().map(|rt| &rt.simulation);
             let frame = match_state.sim_runtime.frame();
             let player = crate::app::input::commands::preferred_local_owner_name(match_state);
-            let player = sim.and_then(|sim| player.as_deref().and_then(|name| sim.interner().get(name)));
-            let rules = crate::app::state::active_rules(frontend, match_state);
+            let player =
+                sim.and_then(|sim| player.as_deref().and_then(|name| sim.interner().get(name)));
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            );
             crate::app::ui_modules::field::radar_markers(ui, |id| {
                 let entity = frame?.object(id)?;
                 crate::app::presentation::ui_overlays::module_status_anchor(
@@ -1863,18 +1945,28 @@ pub(super) fn build_sidebar_instances(
 
     // The bottom bar draws into a surface of its own.
     let mut command_bar = if current_sidebar_view(&match_state.match_presentation).is_some() {
-        build_command_bar_instances(platform, renderer, frontend, match_state, settings)
+        build_command_bar_instances(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+        )
     } else {
         Vec::new()
     };
     // The column's chrome, drawn by its nodes on the chrome layer.
-    let mut chrome = build_sidebar_chrome_instances(frontend, match_state);
+    let mut chrome = build_sidebar_chrome_instances(match_state, rules_source, shell_rules);
     // Taken before the frame's view, which borrows the state.
     let mut huds = std::mem::take(&mut match_state.match_presentation.sidebar_huds);
     let view = current_sidebar_view(&match_state.match_presentation);
     // The smooth sidebar's chrome copy packs the pieces apart from the atlas.
-    let chrome_atlas =
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state);
+    let chrome_atlas = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     let smooth_command_bar =
         chrome_atlas.is_some_and(|atlas| atlas.retarget_to_smooth(&mut command_bar));
 
@@ -1899,13 +1991,25 @@ pub(super) fn build_sidebar_instances(
             .label_text,
     );
     let cameo_layers = view
-        .map(|v| build_sidebar_cameo_instances(renderer, frontend, match_state, v, status_labels))
+        .map(|v| {
+            build_sidebar_cameo_instances(
+                renderer,
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                v,
+                status_labels,
+            )
+        })
         .unwrap_or_default();
     #[cfg(feature = "phobos")]
     let sw_sidebar = crate::app::presentation::sw_sidebar_build::build(
         renderer,
-        frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &mut huds.sw,
         view.is_some(),
         status_labels,
@@ -1931,8 +2035,12 @@ pub(super) fn build_sidebar_instances(
     if let Some(v) = view.filter(|_| renderer.bit_font.darken_texture().is_some()) {
         crate::app::presentation::sidebar_build::draw_cameo_labels(
             &renderer.bit_font,
-            frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             v,
             status_labels,
             ready_tint,
@@ -1961,15 +2069,22 @@ pub(super) fn build_sidebar_instances(
             v,
             layout_spec,
             // The plate is as wide as its picture.
-            crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
-                .and_then(|atlas| {
-                    atlas.art(
-                        crate::ui::sidebar::SidebarPart::Credits,
-                        crate::ui::sidebar::ArtKey::Art,
-                        0,
-                    )
-                })
-                .map_or(layout_spec.sidebar_width, |plate| plate.pixel_size[0]),
+            crate::app::presentation::sidebar_render::current_sidebar_chrome(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+            )
+            .and_then(|atlas| {
+                atlas.art(
+                    crate::ui::sidebar::SidebarPart::Credits,
+                    crate::ui::sidebar::ArtKey::Art,
+                    0,
+                )
+            })
+            .map_or(layout_spec.sidebar_width, |plate| plate.pixel_size[0]),
             &strings.text("TXT_TIME_FORMAT_HOURS"),
             shown.as_deref(),
             money.align,
@@ -1992,6 +2107,7 @@ pub(super) fn build_sidebar_instances(
         renderer,
         frontend,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         settings,
     );
@@ -2009,16 +2125,22 @@ pub(super) fn build_sidebar_instances(
     // The observer's strip draws over the strip's tiles from the same atlas.
     chrome.extend_from_slice(
         crate::app::presentation::sidebar_build::draw_observer_strip(
-            frontend,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             current_sidebar_view(&match_state.match_presentation),
             &mut huds.observer,
         ),
     );
     match_state.match_presentation.sidebar_huds = huds;
-    let smooth_chrome =
-        crate::app::presentation::sidebar_render::current_sidebar_chrome(frontend, match_state)
-            .is_some_and(|atlas| atlas.retarget_to_smooth(&mut chrome));
+    let smooth_chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    )
+    .is_some_and(|atlas| atlas.retarget_to_smooth(&mut chrome));
 
     // Preserve the pixels actually drawn online for a possible pre-due loss.
     // This is display history, separate from ongoing internal minimap updates.

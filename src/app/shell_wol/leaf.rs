@@ -8,6 +8,7 @@
 use vera20k_gui::{NodeId, NodeSpec, Prop};
 
 use crate::app::App;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint;
@@ -270,10 +271,10 @@ pub(crate) fn status_key(controller: &DialogController, dialog: DialogResourceId
 
 /// The widgets under `dialog`'s root through the generic painter.
 pub(crate) fn paint(
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
     ime: &ImeState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     bit_font: &BitFont,
     dialog: DialogResourceId,
@@ -284,9 +285,9 @@ pub(crate) fn paint(
         Some(root) => gui_paint::paint_gui_children(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            rules,
             strings,
             controller.gui(),
             root,

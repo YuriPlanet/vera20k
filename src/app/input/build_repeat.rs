@@ -126,6 +126,8 @@ pub(crate) fn top_up(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -140,7 +142,10 @@ pub(crate) fn top_up(
     else {
         return;
     };
-    let queue = super::dispatch::local_queue_view(frontend, match_state);
+    let queue = super::dispatch::local_queue_view(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+    );
     let due = {
         let sim = match_state
             .sim_runtime
@@ -158,6 +163,8 @@ pub(crate) fn top_up(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,

@@ -29,6 +29,7 @@ use crate::app::strings::Strings;
 
 use crate::app::types::SIM_TICK_MS;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::assets::asset_manager::AssetManager;
 use crate::map::terrain;
 use crate::sim::production;
 use crate::sim::replay::ReplayLog;
@@ -267,9 +268,15 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // further frame runs while it waits. With `Custom End Game Movie` on, only
     // what follows here waits for the losing commander's clip: the card, the
     // teardown and the score page.
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     if crate::app::commander_feedback::owe_the_verdict_a_clip(
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.settings,
         wall_ms,
     ) {
@@ -295,12 +302,18 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // Game Movie` on, this route waited for the losing commander's clip, so
     // the verdict below is the first thing said after the loser. With the
     // switch off, this cuts a clip still playing.
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     crate::app::radar_movie::retire(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -344,6 +357,10 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     let cooperative = crate::app::cooperative_round::applies(&state.match_state);
     if cooperative {
         let mut sounds = UiSounds::default();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::cooperative_round::mission_ended(
             &state.platform,
             &state.renderer,
@@ -351,15 +368,23 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
             &mut state.frontend,
             &state.maps,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.strings,
             &mut sounds,
             &state.settings,
             elapsed_score_ticks,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -369,7 +394,15 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // and both answer to the in-game switch. This reads the banner half only;
     // the score page reads its own `Score*` half (`build_score_screen_model`).
 
-    let entry = local_end_game_entry(&state.frontend, &state.match_state, outcome);
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
+    let entry = local_end_game_entry(&state.match_state, rules, outcome);
     let banner = entry.as_ref().and_then(|entry| entry.banner_art());
     // Tactical SetScreenText (6D4DB0) precedes the wait and GameExit.
     // VERA can service both before drawing. Hold a visible skirmish on the
@@ -395,9 +428,17 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // held stream refuses a new song (`PlayFile @ 0x00407B60`). One beat later
     // the score page asks for its own `Score*` half, which is a no-op when
     // this name is already playing.
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     start_verdict_theme(
-        &state.frontend,
         &state.match_state,
+        rules,
         &state.process_assets,
         &mut state.audio,
         &state.settings,
@@ -426,9 +467,17 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
                 )
             },
             || {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 build_score_screen_model(
-                    &state.frontend,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
@@ -473,8 +522,8 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
 /// admitted: its picture and music, or `None` when the rules set names nothing
 /// for this country and half.
 fn local_end_game_entry<'a>(
-    frontend: &'a FrontendState,
     match_state: &'a MatchState,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     outcome: crate::sim::house_state::HouseOutcomeKind,
 ) -> Option<crate::rules::end_game::EndGamePresentation<'a>> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
@@ -495,9 +544,7 @@ fn local_end_game_entry<'a>(
         }
     };
     let country = sim.resolve(house.country()?);
-    crate::app::state::active_rules(frontend, match_state)?
-        .end_game_screens()
-        .presentation(country, kind)
+    rules?.end_game_screens().presentation(country, kind)
 }
 
 /// The battlefield's own theme for the result (`[EndGameScreens] *Music=`).
@@ -505,8 +552,8 @@ fn local_end_game_entry<'a>(
 /// It runs when the verdict is taken, after any clip the result waited for,
 /// one beat before the score page asks for its own `Score*` half.
 pub(crate) fn start_verdict_theme(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     audio: &mut AppAudioRuntime,
     profile: &RetailOptionsProfile,
@@ -516,7 +563,7 @@ pub(crate) fn start_verdict_theme(
     if !profile.custom_end_game_banner() {
         return;
     }
-    let theme = local_end_game_entry(frontend, match_state, outcome)
+    let theme = local_end_game_entry(match_state, rules, outcome)
         .and_then(|entry| entry.banner_music().map(str::to_owned));
     let Some(theme) = theme else {
         return;
@@ -765,8 +812,8 @@ fn score_title_key(mode: SessionMode) -> &'static str {
 /// colours, the local side, the title, elapsed wall time, and display order;
 /// the traversal itself is `sim::score`'s.
 fn build_score_screen_model(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
@@ -797,15 +844,14 @@ fn build_score_screen_model(
         sim,
         raw_snapshot,
         &crate::app::presentation::house_ui::HouseUiSources::from_state(
-            frontend,
             match_state,
+            rules,
             strings.table(),
             &computer,
         ),
         |country| {
             crate::app::presentation::house_ui::country_display_name(
-                frontend,
-                match_state,
+                rules,
                 strings.table(),
                 sim,
                 country,
@@ -869,9 +915,7 @@ fn build_score_screen_model(
                 crate::rules::end_game::EndGameKind::Victory
             };
             let country = sim.resolve(house.country()?);
-            let presentation = crate::app::state::active_rules(frontend, match_state)?
-                .end_game_screens()
-                .presentation(country, kind)?;
+            let presentation = rules?.end_game_screens().presentation(country, kind)?;
             let background = if custom_score {
                 presentation
                     .score_art()
@@ -916,16 +960,16 @@ fn build_score_screen_model(
 /// — the raw counters, no survivor bonus — because an abandoned match has no
 /// terminal edge to latch and leaving must not advance the Scenario RNG.
 pub(crate) fn build_aborted_score_screen_model(
-    frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
     elapsed_seconds: i32,
 ) -> crate::ui::score_shell::ScoreScreenModel {
     build_score_screen_model(
-        frontend,
         match_state,
+        rules,
         process_assets,
         strings,
         options_profile,
@@ -1013,6 +1057,7 @@ pub(crate) fn pump_audio_service<R>(
     movie_player: &MoviePlayer<R>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
+    loading_assets: Option<&AssetManager>,
     audio: &mut AppAudioRuntime,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     random: &crate::app::process_random::ProcessRandom,
@@ -1040,10 +1085,8 @@ pub(crate) fn pump_audio_service<R>(
     //Full-screen5BED40 acquires its own shared movie hold synchronously.
     //It does not also call the scenario/menu pause path684140.
     let paused = match_state.presentation_paused(&frontend.screen);
-    let assets = crate::app::loading::pump::audio_service_asset_manager(
-        process_assets,
-        frontend.loading_session.as_ref(),
-    );
+    let assets =
+        crate::app::loading::pump::audio_service_asset_manager(process_assets, loading_assets);
     let mut main = crate::app::state::process_main_draws(random.main());
     audio.service_audio(
         now_ms,
@@ -1397,20 +1440,32 @@ fn advance_in_game_runtime_mode(
     }
     if !replaying {
         let mut sounds = UiSounds::default();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::input::build_repeat::top_up(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.strings,
             &mut sounds,
             &state.settings,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -1475,12 +1530,18 @@ fn advance_in_game_runtime_mode(
         && !state.match_state.debug_pause
         && !crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
     if service_live {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         super::scenario_pause::poll(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,
@@ -1511,6 +1572,7 @@ fn advance_in_game_runtime_mode(
                 &state.movie_player,
                 &state.match_state,
                 &state.process_assets,
+                state.loading.leased_assets(),
                 &mut state.audio,
                 &state.settings,
                 &state.random,
@@ -1590,11 +1652,17 @@ fn advance_in_game_runtime_mode(
     };
     // Sample the gesture once, before simulation. Apply its request at the
     // native Tactical__AI/pre-follow seam, after this frame's bounds writers.
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     let mouse_scroll = crate::app::input::camera::sample_mouse_scroll(
         &state.platform,
         &state.renderer,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.settings,
         decision.scroll_input,
         scroll_steps,
@@ -1727,12 +1795,18 @@ fn advance_in_game_runtime_mode(
         // A frame sent to the simulation thread has no result yet: the pass
         // that finishes it does this ([`finish_threaded_frame`]).
         if frame_committed || !state.match_state.sim_runtime.is_lent() {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             after_frame(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
@@ -1750,6 +1824,10 @@ fn advance_in_game_runtime_mode(
             request,
         );
     }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     after_simulation_pass(
         &state.platform,
         &state.renderer,
@@ -1757,7 +1835,10 @@ fn advance_in_game_runtime_mode(
         &state.frontend,
         &state.movie_player,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
+        state.loading.leased_assets(),
         &state.strings,
         &mut state.audio,
         &state.settings,
@@ -1776,6 +1857,8 @@ fn after_frame(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
@@ -1821,6 +1904,8 @@ fn after_frame(
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 strings,
                 audio,
@@ -1848,12 +1933,18 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
     {
         return;
     }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     after_frame(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.process_assets,
         &state.strings,
         &mut state.audio,
@@ -1886,6 +1977,7 @@ pub(crate) fn finish_threaded_frame(state: &mut AppState) {
             &state.movie_player,
             &state.match_state,
             &state.process_assets,
+            state.loading.leased_assets(),
             &mut state.audio,
             &state.settings,
             &state.random,
@@ -1907,7 +1999,10 @@ pub(crate) fn service_beside_tick<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    loading_assets: Option<&AssetManager>,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
@@ -1946,6 +2041,8 @@ pub(crate) fn service_beside_tick<R>(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         decision.scroll_input,
         scroll_steps,
@@ -1973,7 +2070,10 @@ pub(crate) fn service_beside_tick<R>(
         frontend,
         movie_player,
         match_state,
+        rules_source,
+        shell_rules,
         process_assets,
+        loading_assets,
         strings,
         audio,
         settings,
@@ -2005,7 +2105,10 @@ fn after_simulation_pass<R>(
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
+    loading_assets: Option<&AssetManager>,
     strings: &Strings,
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
@@ -2042,13 +2145,15 @@ fn after_simulation_pass<R>(
         sidebar_visits,
     );
     crate::app::presentation::sidebar_render::advance_sidebar_credits(
-        frontend,
         match_state,
+        rules_source,
+        shell_rules,
         sidebar_visits,
     );
     crate::app::presentation::sidebar_gadgets::update_sidebar_gadget_state(
-        frontend,
         match_state,
+        rules_source,
+        shell_rules,
         sidebar_visits,
     );
     // Every unlocked pass republishes the complete sidebar projection,
@@ -2066,6 +2171,8 @@ fn after_simulation_pass<R>(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -2076,6 +2183,8 @@ fn after_simulation_pass<R>(
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
         );
@@ -2125,6 +2234,7 @@ fn after_simulation_pass<R>(
             movie_player,
             match_state,
             process_assets,
+            loading_assets,
             audio,
             settings,
             random,
@@ -2147,6 +2257,8 @@ fn after_simulation_pass<R>(
             renderer,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             settings,
             FoundationCentre::Tactical,
         );
@@ -2412,9 +2524,15 @@ fn advance_one_simulation_frame(
     // With `Custom End Game Movie` on, the result's own EVA line waits until
     // no commander clip is in its way. See
     // [`super::FrameClientBoundary::with_deferred_verdict`].
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     let defer_verdict_to_clip = crate::app::commander_feedback::withholds_verdict_line(
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.settings,
     );
     // Trigger definitions are runtime-bound (F07), so a live runtime is the
@@ -2631,13 +2749,27 @@ fn advance_one_simulation_frame(
         // the cursor's kept answers, which ask the live world. Answered now,
         // with the world home, they are one tick late at most however many
         // ticks in a row are lent; no draw may find the world home between.
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         update_building_placement_preview(
             &state.platform,
             &state.renderer,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.settings,
             FoundationCentre::Tactical,
+        );
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
         );
         crate::app::input::cursor::answer_kept_questions(
             &state.platform,
@@ -2645,6 +2777,11 @@ fn advance_one_simulation_frame(
             &state.renderer,
             &state.frontend,
             &state.match_state,
+            rules,
+            crate::app::shell_rules::active_overlays(
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
             &state.strings,
             &state.settings,
         );
@@ -3113,21 +3250,33 @@ fn finish_simulation_frame(
                 }
                 for message in hud_messages {
                     let mut sounds = UiSounds::default();
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::input::messages::post_hud_message(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.strings,
                         &mut sounds,
                         &state.settings,
                         message,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -3391,8 +3540,15 @@ fn finish_simulation_frame(
                 placement_armed,
             );
         }
-        let ares = crate::app::state::active_rules(&state.frontend, &state.match_state)
-            .is_some_and(crate::rules::ruleset::RuleSet::ares);
+        let ares = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        )
+        .is_some_and(crate::rules::ruleset::RuleSet::ares);
         for output in drained_lifecycle_outputs {
             if let Some(cursor_clear) = state
                 .match_state
@@ -3411,31 +3567,43 @@ fn finish_simulation_frame(
                 .input
                 .apply_lifecycle_output(&output, local_house)
             {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 update_building_placement_preview(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.settings,
                     FoundationCentre::Cursor,
                 );
             }
             match output {
                 LifecycleOutput::OptionsRequested => {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::App::enter_in_game_menu_state(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         crate::ui::pause_menu::InGameMenuState::Menu,
                     );
                 }
@@ -3457,12 +3625,18 @@ fn finish_simulation_frame(
                     );
                 }
                 LifecycleOutput::PlanningAppendRefused { owner, message } => {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::input::planning_mode::append_output(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.strings,
                         &state.settings,
                         Some(owner) == local_house,
@@ -3471,12 +3645,18 @@ fn finish_simulation_frame(
                     );
                 }
                 LifecycleOutput::PlanningFramePassQueued { owner, message } => {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::input::planning_mode::append_output(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.strings,
                         &state.settings,
                         Some(owner) == local_house,
@@ -3495,20 +3675,32 @@ fn finish_simulation_frame(
                 } => {
                     if Some(owner) == local_house {
                         let mut sounds = UiSounds::default();
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         super::beacons::local_player_defeated(
                             &state.platform,
                             &state.renderer,
                             &state.diag,
                             &state.frontend,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.strings,
                             &mut sounds,
                             &state.settings,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -3622,20 +3814,32 @@ fn finish_simulation_frame(
         // (0x0055DEA4); its input tail follows their lifecycle outputs.
         if frame_committed {
             let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::planning_mode::frame_pass(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -3664,21 +3868,33 @@ fn finish_simulation_frame(
 
         for message in hud_messages {
             let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::messages::post_hud_message(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
                 message,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -3900,11 +4116,17 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 }
             }
             TriggerEffect::HomeCamera { coord } => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::camera::apply_home_camera(
                     &state.platform,
                     &mut state.renderer,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.settings,
                     *coord,
                 );
@@ -3921,12 +4143,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 );
             }
             TriggerEffect::InputLockChanged { locked, was_locked } => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::campaign_input::apply_lock_effect(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
@@ -3966,9 +4194,15 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     csf_label,
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -3977,12 +4211,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 let text = crate::i18n::tr_fill("VERA:ModuleStopped", &[("reason", reason)]);
                 let name = crate::i18n::tr("VERA:ModuleSender");
                 let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::messages::post_chat_line(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.strings,
                     &mut sounds,
                     &state.settings,
@@ -3991,9 +4231,15 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     [1.0, 0.4, 0.4],
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -4001,12 +4247,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             TriggerEffect::ExtModuleNotice { text } => {
                 let name = crate::i18n::tr("VERA:ModuleSender");
                 let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::messages::post_chat_line(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.strings,
                     &mut sounds,
                     &state.settings,
@@ -4015,9 +4267,15 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     [1.0, 0.8, 0.4],
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -4059,12 +4317,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
     // Publish the tab and initial flash phase in this same ordered batch;
     // input events are not required to expose trigger-authored UI changes.
     if refresh_sidebar {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         crate::app::presentation::sidebar_render::refresh_sidebar_projection(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.process_assets,
             &state.strings,
             &mut state.audio,
@@ -4118,6 +4382,8 @@ pub(crate) fn update_building_placement_preview(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     centre: FoundationCentre,
 ) {
@@ -4166,7 +4432,7 @@ pub(crate) fn update_building_placement_preview(
     let (Some(owner), Some(sim), Some(rules)) = (
         owner,
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
     ) else {
         match_state.input.building_placement_preview = None;
         return;
@@ -4214,7 +4480,7 @@ pub(crate) fn update_building_placement_preview(
             || cursor_cell(match_state),
         )
         .map(|cell| foundation_str.placement_origin_at_cursor(cell));
-    let overlays = crate::app::state::active_overlay_registry(frontend, match_state);
+    let overlays = crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime);
     let preview = latch.place(origin, |(rx, ry)| {
         production::placement_preview_for_owner_with_overlays(
             sim, rules, &owner, type_id, rx, ry, overlays,

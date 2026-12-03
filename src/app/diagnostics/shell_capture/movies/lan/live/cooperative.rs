@@ -554,19 +554,34 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
         rect,
     );
     let mut sounds = UiSounds::default();
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    );
     crate::app::input::coop_score::cursor_moved(
         &state.renderer,
         &state.frontend,
         &mut state.dialogs,
         &state.shell_layout,
         &state.match_state,
+        rules,
         &state.strings,
         &mut sounds,
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );

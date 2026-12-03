@@ -977,6 +977,8 @@ pub(crate) fn recall_view_bookmark(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     slot: usize,
 ) {
@@ -997,6 +999,8 @@ pub(crate) fn recall_view_bookmark(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
     );
@@ -1537,6 +1541,8 @@ pub(crate) fn sample_mouse_scroll(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     input_poll: bool,
     steps: ScrollSteps,
@@ -1553,6 +1559,8 @@ pub(crate) fn sample_mouse_scroll(
                 renderer,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 settings,
                 now,
                 true,
@@ -1566,6 +1574,8 @@ pub(crate) fn sample_mouse_scroll(
                 renderer,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 settings,
                 unit,
                 false,
@@ -1597,6 +1607,8 @@ fn unit_mouse_step(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     unit: u32,
     fresh: bool,
@@ -1604,7 +1616,16 @@ fn unit_mouse_step(
     match match_state.input.edge_scroll.mouse_step {
         Some((sampled, step)) if sampled == unit && !fresh => step,
         _ => {
-            let step = mouse_scroll_step(platform, renderer, frontend, match_state, settings, unit);
+            let step = mouse_scroll_step(
+                platform,
+                renderer,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                settings,
+                unit,
+            );
             match_state.input.edge_scroll.mouse_step = Some((unit, step));
             step
         }
@@ -1617,6 +1638,8 @@ pub(crate) fn poll_mouse_scroll(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> (f32, f32) {
     sample_mouse_scroll(
@@ -1624,6 +1647,8 @@ pub(crate) fn poll_mouse_scroll(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         true,
         ScrollSteps::Whole,
@@ -1639,6 +1664,8 @@ fn mouse_scroll_step(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     now: u32,
 ) -> (f32, f32) {
@@ -1670,10 +1697,14 @@ fn mouse_scroll_step(
         let movement_allowed = requested_direction.is_none_or(|direction| {
             camera_scroll_direction_allowed(platform, match_state, settings, direction, sw, sh)
         });
-        let scroll_multiplier = crate::app::state::active_rules(frontend, match_state)
-            .map_or(DEFAULT_SCROLL_MULTIPLIER, |rules| {
-                rules.general.scroll_multiplier
-            });
+        let scroll_multiplier = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        )
+        .map_or(DEFAULT_SCROLL_MULTIPLIER, |rules| {
+            rules.general.scroll_multiplier
+        });
         let (dx, dy) = edge_scroll_step_with_context(
             &mut match_state.input.edge_scroll,
             (match_state.input.cursor_x, match_state.input.cursor_y),
@@ -2403,6 +2434,8 @@ pub(crate) fn apply_home_camera(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
     coord: Option<[i32; 3]>,
 ) {
@@ -2423,6 +2456,8 @@ pub(crate) fn apply_home_camera(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
     );
@@ -2438,11 +2473,13 @@ pub(crate) fn center_view_on_selection(
     renderer: &mut RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
     let ordered = crate::app::input::dispatch::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -2481,11 +2518,15 @@ pub(crate) fn center_view_on_selection(
 /// it clears the `DisplayClass` pair; only an idle camera plus a live selection
 /// latches, and it latches the FIRST object in the selection array rather than
 /// anything nearer the cursor.
-pub(crate) fn toggle_follow_target(frontend: &FrontendState, match_state: &mut MatchState) {
+pub(crate) fn toggle_follow_target(
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+) {
     let already_following = match_state.input.follow_target.is_some();
     let first_selected = crate::app::input::dispatch::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::state::active_rules(frontend, match_state),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     )

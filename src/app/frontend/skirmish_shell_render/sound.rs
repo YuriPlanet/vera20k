@@ -7,6 +7,7 @@
 use super::gui_paint::{ButtonArt, GuiStyle};
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::sound::DIALOG;
@@ -22,27 +23,40 @@ use crate::ui::shell::sound;
 pub(crate) fn render_sound_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> anyhow::Result<()> {
-    crate::app::input::sound::sync(platform, renderer, frontend, match_state, settings)
-        .expect("active B8 geometry");
+    crate::app::input::sound::sync(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        settings,
+    )
+    .expect("active B8 geometry");
     let frame = super::in_game_shell::paint_dialog(
         platform,
         renderer,
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
         match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         strings,
         settings,
         &DIALOG,
@@ -62,9 +76,13 @@ pub(crate) fn render_sound_shell<R>(
             paint.nodes(
                 ime,
                 bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 ui,
                 &sound::PAINT_ORDER,
@@ -75,11 +93,14 @@ pub(crate) fn render_sound_shell<R>(
     super::in_game_shell::render_in_game_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

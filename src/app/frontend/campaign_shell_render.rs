@@ -12,6 +12,7 @@ use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, encode_family_page, family_art_ready, page_panel_state,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::TexturedDraw;
@@ -289,12 +290,15 @@ fn wide_grounds(
 pub(crate) fn render_campaign_page<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -302,19 +306,22 @@ pub(crate) fn render_campaign_page<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if !family_art_ready(renderer, frontend, process_assets, settings) {
+    if !family_art_ready(renderer, shell_art, process_assets, settings) {
         return Ok(false);
     }
     if let Some(rows) = process_assets.client_campaigns() {
         return Ok(render_catalog(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
             dialogs,
             shell_layout,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             settings,
             saved_games,
@@ -331,6 +338,7 @@ pub(crate) fn render_campaign_page<R>(
     let page = FamilyPage::Campaign;
     let tree = page.tree(&renderer.gpu, frontend, dialogs, wide);
     let panel = page_panel_state(
+        shell_art,
         frontend,
         strings,
         ShellSlideKind::Campaign,
@@ -348,7 +356,7 @@ pub(crate) fn render_campaign_page<R>(
     let ra2_picture = if ra2_mode && layout.page.is_wide() {
         let background = layout.page.wide_content(RectPx::new(0, 0, 632, 568));
         let page = WidePage::CampaignRa2;
-        main_menu::wide_aligned_draws(renderer, frontend, &layout.page, background, page)
+        main_menu::wide_aligned_draws(renderer, shell_art, &layout.page, background, page)
     } else {
         None
     };
@@ -376,8 +384,9 @@ pub(crate) fn render_campaign_page<R>(
         true => WidePage::CampaignRa2,
         false => WidePage::Campaign,
     };
-    frame.wide = ra2_picture
-        .or_else(|| main_menu::wide_still_draws(renderer, frontend, layout.page(menu), picture));
+    frame.wide = ra2_picture.or_else(|| {
+        main_menu::wide_still_draws(renderer, shell_art, frontend, layout.page(menu), picture)
+    });
     frame.labels = campaign_labels(
         &frontend.campaign,
         process_assets,
@@ -394,7 +403,7 @@ pub(crate) fn render_campaign_page<R>(
         own_background,
     );
     if !grounds.is_empty() {
-        let draw = main_menu::wide_grounds(frontend, &grounds);
+        let draw = main_menu::wide_grounds(shell_art, &grounds);
         frame.under.extend(draw);
     }
     frame.under.push(TexturedDraw {
@@ -438,9 +447,13 @@ pub(crate) fn render_campaign_page<R>(
             &mut frame.over,
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             gui,
             root,
@@ -452,12 +465,15 @@ pub(crate) fn render_campaign_page<R>(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         saved_games,
@@ -473,12 +489,15 @@ pub(crate) fn render_campaign_page<R>(
 fn render_catalog<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -497,6 +516,7 @@ fn render_catalog<R>(
     let layout = shell_layout::campaign_catalog_layout(&renderer.gpu, shell_layout.wide());
     catalog::sync(dialogs, &layout, rows, difficulty);
     let panel = page_panel_state(
+        shell_art,
         frontend,
         strings,
         ShellSlideKind::Campaign,
@@ -513,8 +533,13 @@ fn render_catalog<R>(
     );
     let is_wide = layout.page.is_wide();
     frame.backdrop = !is_wide;
-    frame.wide =
-        main_menu::wide_still_draws(renderer, frontend, &layout.page, WidePage::Campaign);
+    frame.wide = main_menu::wide_still_draws(
+        renderer,
+        shell_art,
+        frontend,
+        &layout.page,
+        WidePage::Campaign,
+    );
     let controller = &*dialogs;
     frame.buttons = controller
         .root_in(CAMPAIGN_DIALOG)
@@ -527,7 +552,7 @@ fn render_catalog<R>(
         if is_wide {
             let difficulty = selected.is_some_and(|row| !row.no_difficulty);
             let grounds = layout.wide_grounds(difficulty);
-            let draw = main_menu::wide_grounds(frontend, &grounds);
+            let draw = main_menu::wide_grounds(shell_art, &grounds);
             frame.under.extend(draw);
         } else {
             frame.list_boxes.push((layout.list, geometry.scrollbar));
@@ -603,9 +628,13 @@ fn render_catalog<R>(
             &mut frame.over,
             &platform.ime,
             &renderer.bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             gui,
             root,
@@ -622,12 +651,15 @@ fn render_catalog<R>(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         saved_games,

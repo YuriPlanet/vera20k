@@ -4,6 +4,7 @@
 //! status help text, and start-marker number labels.
 
 use crate::app::frontend::main_menu_shell_render::shell_reveal_path_a;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::i18n::{tr, tr_count, tr_fill};
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
@@ -26,7 +27,6 @@ use super::{
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::ime::ImeState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::strings::Strings;
 use crate::assets::csf_file::CsfFile;
 use crate::render::hud_paint::HudPaint;
@@ -74,8 +74,7 @@ fn room_team_label(team: i32) -> Option<String> {
 }
 
 pub(crate) fn combo_item_label(
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     item: SkirmishComboItem,
 ) -> String {
@@ -88,7 +87,7 @@ pub(crate) fn combo_item_label(
             strings.label("GUI:RandomAsSymbols", "Random")
         }
         SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)) => {
-            country_label(frontend, match_state, strings.table(), country)
+            country_label(rules, strings.table(), country)
         }
         SkirmishComboItem::ColorSentinel(_) => {
             // The source-line immediate `0x20A` is not a string id; the
@@ -115,12 +114,11 @@ pub(crate) fn combo_item_label(
 /// the fixed CSF catalog as native4E3A00 uses it. A missing raw UIName remains
 /// empty; the country catalog decides whether that row is eligible.
 pub(super) fn country_label(
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     csf: Option<&CsfFile>,
     country: LaunchCountry,
 ) -> String {
-    if let Some(rules) = crate::app::state::active_rules(frontend, match_state) {
+    if let Some(rules) = rules {
         let Some(id) = rules.country_name(country.index()) else {
             return String::new();
         };
@@ -389,14 +387,14 @@ fn label_items(
 pub(crate) fn skirmish_labels(
     frontend: &FrontendState,
     maps: &Maps,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
 ) -> crate::ui::skirmish_shell::page::SkirmishLabels {
     let shell = &frontend.skirmish_shell_state;
     let entries = maps.catalog().shell_maps();
     let items = label_items(shell, entries)
         .into_iter()
-        .map(|item| (item, combo_item_label(frontend, match_state, strings, item)))
+        .map(|item| (item, combo_item_label(rules, strings, item)))
         .collect();
     crate::ui::skirmish_shell::page::SkirmishLabels {
         items,
@@ -452,9 +450,10 @@ pub(crate) fn skirmish_labels(
 pub(super) fn random_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
     layout: &RandomMapSetupLayout,
@@ -465,7 +464,7 @@ pub(super) fn random_map_paint(
     // DrawFill (0x00643470) uses the DarkRed scheme for the dialog outline.
     let progress_outline = {
         use crate::rules::color_scheme::{hsv_to_rgb, scheme_entry_by_name, scheme_hsv_by_entry};
-        crate::app::state::active_rules(frontend, match_state).and_then(|rules| {
+        rules.and_then(|rules| {
             let schemes = &rules.color_schemes;
             let index = scheme_entry_by_name(schemes, "DarkRed")?;
             Some(hsv_to_rgb(scheme_hsv_by_entry(schemes, index)?).map(|v| f32::from(v) / 255.0))
@@ -560,9 +559,9 @@ pub(super) fn random_map_paint(
     let mut paint = paint_gui_with(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
-        match_state,
+        rules,
         strings,
         atlas,
         gui,
@@ -586,9 +585,9 @@ pub(super) fn random_map_paint(
         let over = paint_gui_with(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            rules,
             strings,
             atlas,
             gui,
@@ -613,10 +612,11 @@ pub(super) fn random_map_paint(
 pub(super) fn choose_map_paint(
     ime: &ImeState,
     bit_font: &BitFont,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     maps: &Maps,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
     layout: &ChooseMapModalLayout,
@@ -694,9 +694,9 @@ pub(super) fn choose_map_paint(
     let mut paint = paint_gui_with(
         ime,
         bit_font,
-        frontend,
+        shell_art,
         dialogs,
-        match_state,
+        rules,
         strings,
         atlas,
         gui,

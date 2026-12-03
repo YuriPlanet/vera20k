@@ -49,6 +49,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimId;
 use crate::sim::anim_class::AnimStore;
+use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -1250,7 +1251,7 @@ fn ares_chronoport(
         sim.apply_call_follow_ups(rules, frame_effects);
     }
     if category == EntityCategory::Structure {
-        sim.stop_all_targeting_on_detach(id, rules, frame_effects);
+        sim.stop_all_targeting_target(TargetKind::Entity(id), rules, frame_effects);
         if let Some(building) = ares_begin_building_chronoshift(
             &mut sim.substrate,
             &sim.interner,
@@ -1327,7 +1328,7 @@ impl AresChronoWarps {
 
 /// The lambda's Building arm (Ares 3.0 `1006F4D0`) after the caller made the
 /// building untargetable (the detach sweep `0x0070D4A0`,
-/// [`Simulation::stop_all_targeting_on_detach`]): every Bullet aimed at it
+/// [`Simulation::stop_all_targeting_target`]): every Bullet aimed at it
 /// loses its target (`0x00468430`), it counts as warped out (`+0x270`, with
 /// BuildingExt `AboutToChronoshift`), its owner rechecks tech tree and
 /// power, and its temporal goes offline (`0x004521C0`: the online latch

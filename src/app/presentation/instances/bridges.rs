@@ -467,6 +467,8 @@ pub(crate) fn build_bridge_shadow_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     settings: &RetailOptionsProfile,
     out: &mut Vec<SpriteInstance>,
 ) {
@@ -510,7 +512,7 @@ pub(crate) fn build_bridge_shadow_instances(
                 crate::app::input::commands::preferred_local_owner_name(match_state)
                     .as_deref()
                     .and_then(|name| sim.interner().get(name)),
-                crate::app::state::active_overlay_registry(frontend, match_state),
+                overlay_registry,
                 sim.session().game_options().fog_of_war,
             )
         });
@@ -546,9 +548,8 @@ pub(crate) fn build_bridge_shadow_instances(
             &match_state.match_presentation.overlay_names,
             entries,
             sim.overlay_grid(),
-            crate::app::state::active_overlay_registry(frontend, match_state),
-            crate::app::state::active_rules(frontend, match_state)
-                .map(|rules| (rules, sim.interner())),
+            overlay_registry,
+            rules.map(|rules| (rules, sim.interner())),
             origin_y,
             world_height,
             cam_x,

@@ -9,7 +9,6 @@ use super::*;
 use crate::app::PlatformState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::ui::skirmish_shell::MenuPick;
 use crate::ui::team_tools::{SeatAction, TeamTool};
@@ -22,7 +21,7 @@ impl App {
         config: &crate::app::config::Config,
         frontend: &mut FrontendState,
         maps: &Maps,
-        match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &mut ProcessAssets,
     ) {
         let Some(pick) = frontend.skirmish_shell_state.menu_pick.take() else {
@@ -33,7 +32,7 @@ impl App {
                 Self::skirmish_team_starts(config.game_config(), frontend, maps, process_assets)
             }
             MenuPick::Team(TeamTool::Colors) => {
-                let listed = crate::app::state::active_rules(frontend, match_state)
+                let listed = rules
                     .map(crate::ui::team_tools::listed_hues)
                     .unwrap_or_default();
                 crate::ui::skirmish_shell::apply_team_colors(

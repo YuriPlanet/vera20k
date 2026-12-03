@@ -136,8 +136,15 @@ pub(super) enum ShadowDepth {
 /// while no type declares a model, so retail data allocates and walks
 /// nothing here.
 pub(crate) fn begin_model_frame(state: &mut AppState, camera_zoom: f32) {
-    if !crate::app::state::active_rules(&state.frontend, &state.match_state)
-        .is_some_and(|rules| rules.declares_models())
+    if !crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        &state.match_state.sim_runtime,
+    )
+    .is_some_and(|rules| rules.declares_models())
     {
         return;
     }
@@ -242,6 +249,8 @@ pub(super) struct ModelUnitContext<'a> {
     pub renderer: &'a crate::app::renderer_state::RendererState,
     pub frontend: &'a crate::app::frontend::state::FrontendState,
     pub match_state: &'a crate::app::match_runtime::state::MatchState,
+    /// The active rules, resolved where the draw began.
+    pub rules: Option<&'a crate::rules::ruleset::RuleSet>,
     pub settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
 }
 
@@ -254,7 +263,8 @@ pub(super) fn emit_model_unit(
     pieces: &mut Vec<ObjectPieceInstance>,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
 ) {
-    let ramp = crate::app::state::active_rules(state.frontend, state.match_state)
+    let ramp = state
+        .rules
         .and_then(|rules| super::model_art::model_ramp(rules, draw.house));
     let request = ModelPose {
         model: Arc::clone(declared),

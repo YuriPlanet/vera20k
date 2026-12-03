@@ -208,6 +208,10 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
         }
         let modifiers = state.match_state.input.hotkey_modifiers;
         if !state.match_state.session_mode().is_network() {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             if edge.logical == &Key::Named(NamedKey::Escape)
                 && skirmish_input_available(&state.match_state)
                 && cancel_skirmish_spawn(
@@ -216,6 +220,8 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.settings,
                 )
             {
@@ -224,12 +230,18 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
             if opens_skirmish_chat(edge.logical, modifiers)
                 && skirmish_input_available(&state.match_state)
             {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 return open_edit(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.strings,
                     &state.settings,
                     ChatTarget::Skirmish,
@@ -244,12 +256,18 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
                 if presentation.message_list.add_edit("", [1.0; 3], true) {
                     presentation.chat.target = ChatTarget::Skirmish;
                     presentation.chat.overflow = None;
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     cancel_skirmish_spawn(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.settings,
                     );
                     apply_input(state, EditKey::Unit(u16::from(b'/')));
@@ -264,14 +282,29 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
         };
         // 0x0055E4E2: PlayerPtr's selected beacon picks the branch.
         if beacons::own_selected(&state.match_state) {
-            return open_beacon_edit(&state.frontend, &mut state.match_state, &state.strings);
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            return open_beacon_edit(
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.strings,
+            );
         }
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         return open_edit(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
             &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
             &state.strings,
             &state.settings,
             target,
@@ -389,12 +422,18 @@ pub(crate) fn open_touch_edit(state: &mut AppState) -> bool {
     } else {
         ChatTarget::Listeners
     };
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     let opened = open_edit(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.strings,
         &state.settings,
         target,
@@ -450,6 +489,8 @@ fn open_edit(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     target: ChatTarget,
@@ -464,7 +505,16 @@ fn open_edit(
             crate::app::match_runtime::network_match::shared_house_player_name(session, source)
         })
         .or_else(|| {
-            crate::app::presentation::house_ui::house_ui_name(frontend, match_state, strings, local)
+            crate::app::presentation::house_ui::house_ui_name(
+                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                strings,
+                local,
+            )
         })
     else {
         return false;
@@ -474,13 +524,26 @@ fn open_edit(
         &template,
         &[crate::assets::csf_file::CsfArg::Str(&name)],
     );
-    let rgb = crate::app::input::messages::player_line_rgb(frontend, match_state, local);
+    let rgb = crate::app::input::messages::player_line_rgb(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        local,
+    );
     let presentation = &mut match_state.match_presentation;
     if presentation.message_list.add_edit(&prefix, rgb, true) {
         presentation.chat.target = target;
         presentation.chat.overflow = None;
         if target == ChatTarget::Skirmish {
-            cancel_skirmish_spawn(platform, renderer, diag, frontend, match_state, settings);
+            cancel_skirmish_spawn(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                settings,
+            );
         }
     }
     true
@@ -491,15 +554,20 @@ fn open_edit(
 /// (`0x0055E5CA`) and with the chat target untouched; the selected beacon's
 /// label becomes the bare cursor.
 fn open_beacon_edit(
-    frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
 ) -> bool {
     let Some(local) = local_house(&match_state.sim_runtime) else {
         return false;
     };
     let prefix = strings.text("TXT_BEACON_MESSAGE");
-    let rgb = crate::app::input::messages::player_line_rgb(frontend, match_state, local);
+    let rgb = crate::app::input::messages::player_line_rgb(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        local,
+    );
     let list = &mut match_state.match_presentation.message_list;
     if list.add_edit(&prefix, rgb, false) {
         list.hide_edit();
@@ -527,26 +595,48 @@ fn apply_input(state: &mut AppState, key: EditKey) {
     if presentation.chat.target == ChatTarget::Skirmish {
         match presentation.chat.skirmish_post(result) {
             Some(SkirmishPost::Message(text)) => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 if let Some(local) = local_house(&state.match_state.sim_runtime)
                     && let Some(name) = crate::app::presentation::house_ui::house_ui_name(
-                        &state.frontend,
                         &state.match_state,
+                        rules,
                         &state.strings,
                         local,
                     )
                 {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     let rgb = crate::app::input::messages::player_line_rgb(
-                        &state.frontend,
                         &state.match_state,
+                        rules,
                         local,
                     );
                     let mut sounds = UiSounds::default();
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::input::messages::post_chat_line(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.strings,
                         &mut sounds,
                         &state.settings,
@@ -555,9 +645,15 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         rgb,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -565,23 +661,35 @@ fn apply_input(state: &mut AppState, key: EditKey) {
             }
             Some(SkirmishPost::Command(line)) => {
                 let reply = skirmish_command(state, &line).unwrap_or_else(crate::i18n::tr);
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::messages::post_selection_navigation_text(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.settings,
                     &reply,
                 );
             }
             Some(SkirmishPost::CommandTooLong) => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::messages::post_selection_navigation_text(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.settings,
                     &crate::i18n::tr("VERA:CheatTooLong"),
                 );
@@ -646,12 +754,18 @@ fn apply_input(state: &mut AppState, key: EditKey) {
             // The line goes to its recipients like any other, so a `/pause`
             // or `/resume` line tells them who asked before it asks.
             let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             send(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
@@ -659,29 +773,47 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                 &text,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
             if let Some(want) = pause_command(&text).filter(|_| whole_line) {
                 let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 crate::app::input::pause_menu::chat_command(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.strings,
                     &mut sounds,
                     &state.settings,
                     want,
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -693,12 +825,18 @@ fn apply_input(state: &mut AppState, key: EditKey) {
             state.match_state.match_presentation.chat.overflow = Some(LineKind::Message);
             let target = state.match_state.match_presentation.chat.target;
             let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             send(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
@@ -706,9 +844,15 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                 &chunk,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -825,6 +969,8 @@ fn cancel_skirmish_spawn(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> bool {
     if match_state.input.skirmish_spawn.take().is_none() {
@@ -837,6 +983,8 @@ fn cancel_skirmish_spawn(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         &crate::i18n::tr("VERA:CheatSpawnCancelled"),
     );
@@ -868,12 +1016,18 @@ pub(crate) fn skirmish_spawn_mouse(
             {
                 state.match_state.input.tactical_mouse.begin_left_press();
             } else {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 super::messages::post_selection_navigation_text(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.settings,
                     &crate::i18n::tr("VERA:CheatPointAtMap"),
                 );
@@ -884,12 +1038,18 @@ pub(crate) fn skirmish_spawn_mouse(
             if !matches!(result, Err("VERA:CheatPointAtMap")) {
                 state.match_state.input.skirmish_spawn = None;
             }
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             super::messages::post_selection_navigation_text(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.settings,
                 &result.unwrap_or_else(crate::i18n::tr),
             );
@@ -903,12 +1063,18 @@ pub(crate) fn skirmish_spawn_mouse(
                 .begin_right_drag(cursor);
         }
         (MouseButton::Right, false) if mouse.end_right_press() == Some(true) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             cancel_skirmish_spawn(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.settings,
             );
         }
@@ -1012,6 +1178,8 @@ pub(crate) fn send_to_all(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1023,6 +1191,8 @@ pub(crate) fn send_to_all(
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1038,6 +1208,8 @@ fn send(
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1060,6 +1232,8 @@ fn send(
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             strings,
             sounds,
             settings,
@@ -1075,13 +1249,19 @@ fn send(
     let name = crate::app::match_runtime::network_match::local_source(session)
         .map(|source| crate::app::match_runtime::network_match::participant_name(session, source))
         .unwrap_or_default();
-    let rgb = crate::app::input::messages::player_line_rgb(frontend, match_state, local);
+    let rgb = crate::app::input::messages::player_line_rgb(
+        match_state,
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        local,
+    );
     crate::app::input::messages::post_chat_line(
         platform,
         renderer,
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,
@@ -1206,6 +1386,8 @@ pub(crate) fn receive_packet(
     diag: &DiagnosticsState,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
@@ -1213,13 +1395,18 @@ pub(crate) fn receive_packet(
     color: i32,
     text: &str,
 ) {
-    let rgb = crate::app::input::messages::packet_player_line_rgb(frontend, match_state, color);
+    let rgb = crate::app::input::messages::packet_player_line_rgb(
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        color,
+    );
     crate::app::input::messages::post_chat_line(
         platform,
         renderer,
         diag,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         sounds,
         settings,

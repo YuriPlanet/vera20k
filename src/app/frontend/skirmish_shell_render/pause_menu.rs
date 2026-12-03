@@ -6,6 +6,7 @@ use super::in_game_shell::{self, InGamePaint};
 use super::launcher_options;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -33,12 +34,15 @@ use crate::ui::shell::pause_menu::{
 pub(crate) fn render_pause_menu_shell<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -51,6 +55,8 @@ pub(crate) fn render_pause_menu_shell<R>(
         renderer,
         frontend,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         &buttons,
     )
@@ -66,9 +72,15 @@ pub(crate) fn render_pause_menu_shell<R>(
         let mut paint = InGamePaint::new(
             platform,
             renderer,
+            shell_art,
             frontend,
             shell_layout,
             match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             settings,
         );
         let (ime, bit_font) = (&platform.ime, &renderer.bit_font);
@@ -131,9 +143,13 @@ pub(crate) fn render_pause_menu_shell<R>(
         paint.nodes(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             ui,
             &PauseMenuButton::ALL.map(|button| template.id(button)),
@@ -142,9 +158,13 @@ pub(crate) fn render_pause_menu_shell<R>(
         paint.nodes(
             ime,
             bit_font,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             ui,
             &[TITLE, FOOTER],
@@ -162,9 +182,13 @@ pub(crate) fn render_pause_menu_shell<R>(
             let mut widgets = launcher_options::paint_page(
                 ime,
                 bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 &page.dialog,
                 page_layout.scale,
@@ -180,7 +204,7 @@ pub(crate) fn render_pause_menu_shell<R>(
         // FF's group box, then each plaque trackbar with its caption and
         // value static (60B7A0), where its page shows them and the control
         // art is there.
-        if frontend.skirmish_shell_chrome.is_some() {
+        if shell_art.skirmish_chrome().is_some() {
             let [connection, speed] = InternetSlider::ALL.map(InternetSlider::id);
             let internet = [
                 INTERNET_GROUP,
@@ -194,9 +218,13 @@ pub(crate) fn render_pause_menu_shell<R>(
             paint.nodes(
                 ime,
                 bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 ui,
                 &internet,
@@ -208,11 +236,14 @@ pub(crate) fn render_pause_menu_shell<R>(
     in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

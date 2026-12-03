@@ -202,7 +202,7 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/diagnostics/tactical_capture/map_observation/profile.rs", 1),
     ("app/diagnostics/tactical_capture/session.rs", 4),
     ("app/frame.rs", 5),
-    ("app/frontend/skirmish_shell_render.rs", 3),
+    ("app/frontend/skirmish_shell_render.rs", 2),
     ("app/frontend/status_screen.rs", 1),
     ("app/graphics_lost.rs", 2),
     ("app/graphics_recovery.rs", 7),
@@ -227,7 +227,7 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/lan_service/maps.rs", 6),
     ("app/lan_service/options.rs", 5),
     ("app/lan_service/setup_room.rs", 3),
-    ("app/loading/pump.rs", 12),
+    ("app/loading/pump.rs", 11),
     ("app/loading/transitions.rs", 2),
     ("app/match_runtime/narrative_sync.rs", 3),
     ("app/match_runtime/restore.rs", 1),
@@ -461,7 +461,6 @@ const KEPT_CELLS: &[(&str, usize, Why)] = &[
 #[rustfmt::skip]
 const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/diagnostics/performance_overlay.rs", 3, SHARED_DRAW),
-    ("app/frontend/skirmish_shell_render/preview.rs", 6, PAINT_STATE),
     ("app/frontend/state.rs", 1, PAINT_STATE),
     ("app/input/chat.rs", 3, OWNERLESS),
     ("app/input/ferry.rs", 2, KEPT_ANSWER),
@@ -471,7 +470,7 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/input/state.rs", 3, KEPT_ANSWER),
     ("app/input/tooltips.rs", 2, KEPT_ANSWER),
     ("app/match_diagnostics.rs", 1, SHARED_DRAW),
-    ("app/match_runtime/sim_host.rs", 3, SIM_HOST),
+    ("app/match_runtime/sim_host.rs", 2, SIM_HOST),
     ("app/mobile_hud.rs", 5, OWNERLESS),
     ("app/presentation/instances/fogged.rs", 1, LENT_CELL),
     ("app/presentation/instances/model_art.rs", 5, LENT_CELL),
@@ -481,7 +480,6 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/presentation/state.rs", 7, SHARED_DRAW),
     ("app/presentation/unit_motion.rs", 2, SHARED_DRAW),
     ("app/renderer_state.rs", 4, VISITOR_FRAME),
-    ("app/ui_modules/tree.rs", 3, PAINT_STATE),
     ("render/batch.rs", 2, SHARED_CAMERA),
     ("render/bit_font.rs", 11, SHARED_FONT),
     ("render/screenshot.rs", 2, SHELL_COMPOSITION),
@@ -571,9 +569,8 @@ const OWNERLESS: Why = Why(
 );
 const SIM_HOST: Why = Why(
     "SIM_HOST",
-    "the answers `home_answer` keeps and the snapshot costs are cells because draws hold the \
-     host through `&`; the presentation frame's `OnceCell`, captured on its first read after a \
-     write, stays",
+    "`home_answer` takes the answers it keeps as a `RefCell` because draws hold the host through \
+     `&`; the presentation frame's `OnceCell`, captured on its first read after a write, stays",
 );
 
 /// The kinds a client `static` is pinned by, besides `static mut` and
@@ -775,9 +772,11 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/external_launch.rs", "ExternalLaunch"),
     ("app/frontend/fullscreen_movie.rs", "MoviePlayer"),
     ("app/frontend/movies_page.rs", "MoviesPage"),
+    ("app/frontend/shell_art.rs", "ShellArt"),
     ("app/frontend/shell_layout.rs", "ShellLayout"),
     ("app/frontend/state.rs", "FrontendState"),
     ("app/input/state.rs", "MatchInputState"),
+    ("app/loading/pump/screen.rs", "LoadingScreen"),
     ("app/map_library.rs", "MapLibrary"),
     ("app/map_picture/pictures.rs", "MapPictures"),
     ("app/maps.rs", "Maps"),
@@ -794,6 +793,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/renderer_state.rs", "RendererState"),
     ("app/saved_games_page.rs", "SavedGamesPage"),
     ("app/scenario_catalog.rs", "ScenarioCatalog"),
+    ("app/shell_rules.rs", "ShellRules"),
     ("app/startup.rs", "Startup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
@@ -891,10 +891,8 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "campaign_score_page"),
     ("FrontendState", "choose_map_last_mode_row"),
     ("FrontendState", "coop_score_page"),
-    ("FrontendState", "frontend_rules"),
     ("FrontendState", "keyboard_dialog"),
     ("FrontendState", "lan"),
-    ("FrontendState", "main_menu_shell_chrome"),
     ("FrontendState", "main_menu_shell_error"),
     ("FrontendState", "main_menu_shell_state"),
     ("FrontendState", "mods"),
@@ -905,13 +903,10 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "score_art"),
     ("FrontendState", "score_page"),
     ("FrontendState", "screen"),
-    ("FrontendState", "shell_dialog_background"),
     ("FrontendState", "shell_message_box"),
     ("FrontendState", "shell_route"),
     ("FrontendState", "shell_slide_active_shell"),
     ("FrontendState", "single_player_shell_state"),
-    ("FrontendState", "skirmish_preview_texture"),
-    ("FrontendState", "skirmish_shell_chrome"),
     ("FrontendState", "skirmish_shell_state"),
     ("FrontendState", "wol"),
     ("FrontendState", "wol_account"),

@@ -4,12 +4,10 @@
 [Contributing](README.md#contributing) section and your issue, and skip the rest of this file.
 Keep each PR small: one fix, one to three regression tests that fail without it, the
 native function address cited next to the code, no native-execution corpora, and a PR
-description of about 15 lines. Leave code marked as a sim-scale deviation as it is: it
-differs from gamemd on purpose, so VERA can run 20,000 units. If it plays visibly wrong,
-open an issue. Don't put game code behind a build feature: Ares code checks the game's
-switch, `rules.ares()`. The rest is the contract for the maintainer's own agents:
-its build runner, retail-data checks, critic reviews, checkpoints and native comparisons
-don't apply to you. Where the two differ, the README wins.
+description of about 15 lines. Don't put game code behind a build feature: Ares code
+checks the game's switch, `rules.ares()`. The rest is the contract for the maintainer's
+own agents: its build runner, retail-data checks, critic reviews, checkpoints and native
+comparisons don't apply to you. Where the two differ, the README wins.
 
 VERA20k is a cross-platform Rust reimplementation of the Command & Conquer:
 Yuri's Revenge engine (`gamemd.exe`), using original retail rules and assets.
@@ -23,12 +21,10 @@ What it is for, in the order that decides when two of these pull apart:
 2. **It plays like the original.** With nothing turned on, a player sees and gets what
    `gamemd.exe` gives: native code and retail data establish what to reproduce, through
    a Rust-native architecture.
-3. **It runs big battles.** **20,000 units and 30 players**, also on older PCs. Where a
-   player cannot notice the difference, speed wins over gamemd's execution order.
-4. **It adds to the original.** Ares and Phobos features, and new ones only VERA has,
+3. **It adds to the original.** Ares and Phobos features, and new ones only VERA has,
    are wanted: extensions switch on from a mod's or map's data, VERA's own features
    from INI files or the Options screen. The original stays the default.
-5. **Playing online is easy.** A match starts from inside the game, and an older
+4. **Playing online is easy.** A match starts from inside the game, and an older
    version is told plainly when it can no longer join.
 
 ## Intent and autonomy
@@ -131,9 +127,7 @@ plays) also enters `rules_parts::agreed_ini`, with the value as VERA.INI writes 
 Prefer data-oriented design for simulation hot loops: match gamemd's results, not its
 execution strategy, and batch, vectorize or parallelize freely. Update order may differ
 from gamemd's when it stays deterministic and changes nothing a player notices; within
-one object's update, only for a hot spot a profile shows. Record each order change in
-its PR and next to its code as a sim-scale deviation. Keep them: moving one back toward
-native needs the maintainer's agreement.
+one object's update, only for a hot spot a profile shows.
 
 The live object pass is being restructured into systems, one at a time: each kind of
 work decides for all units at once from the world as its phase began, then applies in
@@ -225,10 +219,8 @@ build, capture, replay), ask which result would change your next step, and skip 
 none would; when reading the code settles the question, say so and offer to close the
 task. Batch edits into one compile, run the narrowest command that answers your
 question, don't repeat a check on unchanged code, and add no tests, harnesses or runs
-to complete a set. Run a benchmark (sim-bench, `tools.scale_bench`), a timing run or a
-profiler only when the user asks for one: find performance waste by reading the code,
-starting where existing profiles point, and fix it. Start the Release workflow (a dev
-build or release) or another CI workflow only when asked.
+to complete a set. Start the Release workflow (a dev build or release) or another CI
+workflow only when asked.
 
 In a goal, "native comparison" means reading gamemd's instructions against the Rust,
 with native execution only where this contract calls for it, and "production

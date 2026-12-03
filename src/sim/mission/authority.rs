@@ -709,12 +709,22 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), MissionAuthorityError> {
-        self.assign_destination_through(
-            RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow()),
+        let prepared = preflight_destination(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
             receiver,
             requested,
             rules,
-        )
+        )?;
+        RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow())
+            .apply_destination(self, &prepared, requested);
+        Ok(())
     }
 
     /// [`Self::assign_destination_represented`] with vt+0x480's mode 0, which
@@ -728,12 +738,23 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), MissionAuthorityError> {
-        self.assign_destination_through(
-            RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow()).keeping_queue(),
+        let prepared = preflight_destination(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
             receiver,
             requested,
             rules,
-        )
+        )?;
+        RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow())
+            .keeping_queue()
+            .apply_destination(self, &prepared, requested);
+        Ok(())
     }
 }
 
@@ -856,32 +877,40 @@ fn preflight_represented(
     )
 }
 
-impl Simulation {
-    fn assign_destination_through(
-        &mut self,
-        mut effects: RepresentedConcreteMissionEffects<'_>,
-        receiver: u64,
-        requested: Option<NavTargetRef>,
-        rules: &RuleSet,
-    ) -> Result<(), MissionAuthorityError> {
-        let prepared = preflight_represented(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            receiver,
-            ConcreteSetterRequest::Destination { requested },
-            rules,
-        )?;
-        effects.apply_destination(self, &prepared, requested);
-        Ok(())
-    }
+/// [`preflight_represented`] for a destination: the token
+/// [`Simulation::assign_destination_represented`] and
+/// [`Simulation::assign_destination_keeping_queue`] hand vt+0x480's represented
+/// setter, whose `apply_destination` call they then make.
+fn preflight_destination(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    receiver: u64,
+    requested: Option<NavTargetRef>,
+    rules: &RuleSet,
+) -> Result<RepresentedPrepared, MissionAuthorityError> {
+    preflight_represented(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        receiver,
+        ConcreteSetterRequest::Destination { requested },
+        rules,
+    )
+}
 
+impl Simulation {
     /// `Restore_Mission` (vt+0x1F8) through the represented class setters.
     ///
     /// Its callers wrap it differently: the pointer-expiry site asks whether a

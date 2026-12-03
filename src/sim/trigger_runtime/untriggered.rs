@@ -2,14 +2,11 @@
 //! module `action` import (`sim::ext_modules::actions`, RFC 0001 section 6b)
 //! runs the same executor a map trigger does, with no live trigger.
 
-use super::{
-    DefinitionReference, RuntimeAction, TagEventInput, TriggerActionContext, TriggerEffect,
-};
+use super::{DefinitionReference, RuntimeAction, TagEventInput, TriggerActionContext};
 use crate::map::actions::ActionEntry;
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::intern::InternedId;
 use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::world::{FrameEffects, Simulation};
 
 /// A TeamType, TriggerType or TagType ordinal in the map's definitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,52 +37,38 @@ pub(crate) struct StockActionCall {
     pub(crate) actor: Option<u64>,
 }
 
-impl Simulation {
-    /// Runs one stock action through `apply_live_trigger_action` with no live
-    /// trigger, then publishes its effects. Kinds that select a house through
-    /// the live trigger (`6E45E0`) or walk the trigger's tagged objects
-    /// refuse without one, as the native executor does for a null trigger.
-    /// Returns the executor's receipt.
-    pub(crate) fn run_untriggered_stock_action(
-        &mut self,
-        call: StockActionCall,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+impl StockActionCall {
+    /// The executor's action and context for this stock action with no live
+    /// trigger. The caller (`ext_modules::actions`' stock arm) runs them
+    /// through `Simulation::apply_live_trigger_action` and publishes the
+    /// effects. Kinds that select a house through the live trigger (`6E45E0`)
+    /// or walk the trigger's tagged objects refuse without one, as the native
+    /// executor does for a null trigger.
+    #[must_use = "run it through Simulation::apply_live_trigger_action and publish the effects"]
+    pub(crate) fn into_untriggered_action(self) -> (RuntimeAction, TriggerActionContext) {
         let action = RuntimeAction {
             entry: ActionEntry {
-                kind: call.kind,
-                params: call.params,
-                waypoint_index: call.waypoint,
+                kind: self.kind,
+                params: self.params,
+                waypoint_index: self.waypoint,
             },
-            reference: call.reference.map(|reference| match reference {
+            reference: self.reference.map(|reference| match reference {
                 StockReference::Team(index) => DefinitionReference::Team(index),
                 StockReference::Trigger(index) => DefinitionReference::Trigger(index),
                 StockReference::Tag(index) => DefinitionReference::Tag(index),
             }),
-            value: call.value,
-            sound: call.sound,
+            value: self.value,
+            sound: self.sound,
         };
         let context = TriggerActionContext {
             live_index: None,
-            incoming_house: call.house,
+            incoming_house: self.house,
             input: TagEventInput {
-                actor: call.actor,
+                actor: self.actor,
                 ..TagEventInput::default()
             },
         };
-        let mut effects: Vec<TriggerEffect> = Vec::new();
-        let handled = self.apply_live_trigger_action(
-            &action,
-            context,
-            &mut effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        );
-        self.publish_trigger_effects(effects);
-        handled
+        (action, context)
     }
 }
 
@@ -124,7 +107,7 @@ pub(crate) fn stock_team_type_name(triggers: &TriggerRuntime, index: usize) -> O
         .map(String::as_str)
 }
 
-/// Which definitions [`Simulation::stock_definition`] searches.
+/// Which definitions [`stock_definition`] searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StockReferenceKind {
     Team,

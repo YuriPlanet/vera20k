@@ -196,20 +196,26 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
         }
         KeyCode::F5 => {
             // Diagnostic shortcut shares the retail browser and modal owner.
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::App::open_saved_game_browser(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.process_assets,
                 &state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 crate::ui::skirmish_shell::SavedSeedMode::Load,
             );
         }
@@ -283,12 +289,18 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
         {
             let faster = matches!(code, KeyCode::Equal | KeyCode::NumpadAdd);
             let speed = state.platform.frame_pacer.change_debug_speed(faster);
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             crate::app::input::messages::post_selection_navigation_text(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &state.settings,
                 &format!("Debug speed {speed}x"),
             );

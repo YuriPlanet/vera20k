@@ -8,6 +8,7 @@ use super::in_game_shell::{
 };
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
 use crate::app::frontend::state::FrontendState;
@@ -40,9 +41,9 @@ fn box_pressed(shell_controller: &DialogController, id: i32) -> bool {
 fn paint_create_box(
     ime: &ImeState,
     renderer: &RendererState,
-    frontend: &FrontendState,
+    shell_art: &ShellArt,
     dialogs: &DialogController,
-    match_state: &MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
     overlay: &mut ShellFrameOverlay,
@@ -71,9 +72,9 @@ fn paint_create_box(
     let widgets = super::gui_paint::paint_gui_ids(
         ime,
         &renderer.bit_font,
-        frontend,
+        shell_art,
         dialogs,
-        match_state,
+        rules,
         strings,
         controller.gui(),
         root,
@@ -103,12 +104,15 @@ fn lan_notice(
 pub(crate) fn render_lan_lobby<R>(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
+    shell_art: &ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     strings: &Strings,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
@@ -148,9 +152,8 @@ pub(crate) fn render_lan_lobby<R>(
     let title = (!sliding)
         .then(|| frontend.shell_page_title.paint(now))
         .flatten();
-    let frames = frontend
-        .skirmish_shell_chrome
-        .as_ref()
+    let frames = shell_art
+        .skirmish_chrome()
         .map_or(0, |atlas| atlas.launcher_warning_frames.len());
     let monitor = if leaving {
         None
@@ -183,10 +186,7 @@ pub(crate) fn render_lan_lobby<R>(
     };
     let runtime = frontend.lan.as_ref().expect("active BB");
     let lobby = &runtime.lobby;
-    let atlas = frontend
-        .skirmish_shell_chrome
-        .as_ref()
-        .expect("BB control art");
+    let atlas = shell_art.skirmish_chrome().expect("BB control art");
     // BB's native background is precisely the ordinary MNSCRN shell family.
     let wide_panel = (layout.page.is_wide())
         .then(|| crate::ui::skirmish_shell::compute_layout_on(scale, width, height));
@@ -317,9 +317,13 @@ pub(crate) fn render_lan_lobby<R>(
             let paint = super::gui_paint::paint_gui_styled(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 gui,
                 root,
@@ -340,9 +344,13 @@ pub(crate) fn render_lan_lobby<R>(
             super::shell_box::push_skirmish_box(
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 Some(atlas),
                 tree,
@@ -359,9 +367,13 @@ pub(crate) fn render_lan_lobby<R>(
         paint_create_box(
             &platform.ime,
             renderer,
-            frontend,
+            shell_art,
             dialogs,
-            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
             strings,
             atlas,
             &mut overlay,
@@ -375,11 +387,14 @@ pub(crate) fn render_lan_lobby<R>(
     in_game_shell::render_shell_frame(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         settings,
         saved_games,
         encoder,

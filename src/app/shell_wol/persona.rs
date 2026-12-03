@@ -8,6 +8,7 @@ use std::path::Path;
 use super::leaf::{self, Pointer};
 use super::service::{self, WolServiceRequest};
 use super::{WolPage, WolProvider};
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -312,6 +313,7 @@ pub(crate) fn commit_auto_login(
 /// `0x007A2970`'s modal `0x122` (`0x006241F0`) over the empty backdrop;
 /// its init formats `WOL:AddBuddyQuery` with the opponent (`0x007A2ABC`).
 pub(super) fn open_add_buddy_query(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     process_assets: &ProcessAssets,
@@ -327,7 +329,7 @@ pub(super) fn open_add_buddy_query(
         opponent: opponent.to_owned(),
     }));
     frontend.shell_route = crate::app::shell_route::ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     dialogs.reset_to(ADD_BUDDY_DIALOG);
     let question = add_buddy_text(frontend.wol.as_ref(), strings).unwrap_or_default();
     if let Some(root) = sync(frontend, dialogs, renderer) {
@@ -452,9 +454,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         if pressed { Pointer::Down } else { Pointer::Up },
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );

@@ -32,7 +32,7 @@ use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::spawn_manager::SpawnManagerStore;
+use crate::sim::spawn_manager::{SpawnExpiryTail, SpawnManagerStore};
 use crate::sim::temporal::temporal_pointer_expired;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::wave::WaveStore;
@@ -277,8 +277,11 @@ fn removal_listener_order(
 }
 
 impl Simulation {
-    /// The detach-time targeting sweep: release every object currently shooting
-    /// at `detach_id`, which is leaving play *while still alive*.
+    /// The detach-time targeting sweep (`0x0070D4A0`): release every object
+    /// currently shooting at `target`, an object leaving play *while still
+    /// alive* (`TargetKind::Entity`) or a cell (`TargetKind::Cell`, the
+    /// CellClass pointer the area-damage, cliff, bridge, foundation and
+    /// wall-sale callers pass).
     ///
     /// This is not the pointer-expiry broadcast. The detaching object survives —
     /// it is being sold, changing owner, teleporting, or being detached by area
@@ -310,29 +313,9 @@ impl Simulation {
     ///
     /// After the Restore an aircraft now on Patrol restarts it
     /// (`0x0070D513..0x0070D532`, [`crate::sim::aircraft::restart_patrol_after_restore`]).
-    pub(crate) fn stop_all_targeting_on_detach(
-        &mut self,
-        detach_id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        self.stop_all_targeting_target(TargetKind::Entity(detach_id), rules, effects);
-    }
-
-    /// AreaDamage, cliff, bridge, foundation and wall-sale callers share the
-    /// 0x0070D4A0 sweep with a CellClass pointer. This is not PointerExpired:
-    /// Restore precedes the conditional target clear, in descending Techno order.
-    pub(crate) fn stop_all_targeting_cell(
-        &mut self,
-        rx: u16,
-        ry: u16,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> TargetingSweepReceipt {
-        self.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects)
-    }
-
-    fn stop_all_targeting_target(
+    ///
+    /// The receipt holds only the test log of a cell's detaches.
+    pub(crate) fn stop_all_targeting_target(
         &mut self,
         target: TargetKind,
         rules: &RuleSet,
@@ -414,6 +397,33 @@ impl Simulation {
             cell_detaches,
         }
     }
+
+    /// The sweep ([`Self::stop_all_targeting_target`]) for the object
+    /// `detach_id`, its receipt dropped, as the owner-change, teleport and
+    /// Chronosphere callers make it.
+    #[cfg(test)]
+    pub(crate) fn stop_all_targeting_on_detach(
+        &mut self,
+        detach_id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        self.stop_all_targeting_target(TargetKind::Entity(detach_id), rules, effects);
+    }
+
+    /// The sweep ([`Self::stop_all_targeting_target`]) for the cell
+    /// `(rx, ry)`, as the area-damage, cliff, bridge, foundation and
+    /// wall-sale callers make it.
+    #[cfg(test)]
+    pub(crate) fn stop_all_targeting_cell(
+        &mut self,
+        rx: u16,
+        ry: u16,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> TargetingSweepReceipt {
+        self.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects)
+    }
 }
 
 /// Match the retained target identity, preserving Cell/Techno distinction.
@@ -481,14 +491,29 @@ impl Simulation {
                 rules,
                 effects,
             );
-            // Techno707B24 forwards this manager independently of control.
-            crate::sim::spawn_manager::notify_pointer_expired(
-                self,
+            // Techno707B24 forwards this manager independently of control;
+            // its PointerExpired arm's tail runs here.
+            if let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(
+                &mut self.substrate,
+                &self.kamikaze,
+                self.session.binary_frame(),
                 listener_id,
                 hut_id,
-                rules,
-                effects,
-            );
+            ) {
+                if tail == SpawnExpiryTail::KillAllSpawns {
+                    crate::sim::spawn_manager::kill_all_spawns_with_context(
+                        self,
+                        listener_id,
+                        UninitContext::new(rules).with_effects(effects),
+                    );
+                }
+                crate::sim::spawn_manager::clear_all_spawn_targets(
+                    self,
+                    listener_id,
+                    rules,
+                    effects,
+                );
+            }
         }
     }
 
@@ -1738,15 +1763,29 @@ impl Simulation {
                 // test, so it runs on a cloak dive as well as on UnInit. Ares
                 // 3.0 TechnoClass_PointerGotInvalid_SpawnCloakOwner (1004A910,
                 // hook 0x707B19) skips it for the manager's own owner unless
-                // it is removed, so a cloaking carrier keeps its spawns.
+                // it is removed, so a cloaking carrier keeps its spawns. The
+                // PointerExpired arm's tail runs here.
                 if !(context.rules.ares()
                     && control == PointerExpiryControl::DetachAll
                     && expired_id == listener_id)
-                {
-                    crate::sim::spawn_manager::notify_pointer_expired(
-                        self,
+                    && let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(
+                        &mut self.substrate,
+                        &self.kamikaze,
+                        self.session.binary_frame(),
                         listener_id,
                         expired_id,
+                    )
+                {
+                    if tail == SpawnExpiryTail::KillAllSpawns {
+                        crate::sim::spawn_manager::kill_all_spawns_with_context(
+                            self,
+                            listener_id,
+                            UninitContext::new(context.rules()).with_effects(context.effects()),
+                        );
+                    }
+                    crate::sim::spawn_manager::clear_all_spawn_targets(
+                        self,
+                        listener_id,
                         context.rules(),
                         context.effects(),
                     );

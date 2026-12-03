@@ -13,6 +13,7 @@ use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::diagnostics::tactical_capture::session::TacticalCaptureSession;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::map_picture::session::MapPictureSession;
 use crate::app::match_runtime::state::MatchState;
@@ -140,8 +141,11 @@ impl HiddenRun {
         config: &crate::app::config::Config,
         renderer: &RendererState,
         diag: &DiagnosticsState,
+        shell_art: &ShellArt,
         frontend: &FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         settings: &RetailOptionsProfile,
         output: &GameRenderOutput,
@@ -152,8 +156,11 @@ impl HiddenRun {
                 config,
                 renderer,
                 diag,
+                shell_art,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 process_assets,
                 settings,
                 output,
@@ -190,6 +197,8 @@ impl HiddenRun {
         renderer: &RendererState,
         frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         process_assets: &ProcessAssets,
         settings: &RetailOptionsProfile,
         format: wgpu::TextureFormat,
@@ -203,6 +212,8 @@ impl HiddenRun {
                     renderer,
                     frontend,
                     match_state,
+                    rules,
+                    overlay_registry,
                     process_assets,
                     settings,
                     format,
@@ -211,8 +222,8 @@ impl HiddenRun {
                 .map(|()| true),
             Self::Picture(session) => session.complete_after_readback(
                 renderer,
-                frontend,
                 match_state,
+                overlay_registry,
                 process_assets,
                 format,
                 pixels,

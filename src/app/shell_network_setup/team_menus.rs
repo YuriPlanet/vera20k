@@ -252,6 +252,8 @@ pub(super) fn select(
     shell_layout: &ShellLayout,
     maps: &Maps,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &mut ProcessAssets,
     control: u16,
     value: i32,
@@ -272,7 +274,7 @@ pub(super) fn select(
                 Ok(())
             }
             TeamTool::Colors => {
-                if super::teams::team_colors(frontend, match_state)? {
+                if super::teams::team_colors(match_state, rules_source, shell_rules)? {
                     options_edited(frontend, shell_layout, match_state)?;
                 }
                 Ok(())
@@ -281,7 +283,14 @@ pub(super) fn select(
                 super::teams::balance(&mut frontend.network_setup_protocol);
                 Ok(())
             }
-            TeamTool::Preset(preset) => apply_preset(frontend, shell_layout, match_state, preset),
+            TeamTool::Preset(preset) => apply_preset(
+                frontend,
+                shell_layout,
+                match_state,
+                rules_source,
+                shell_rules,
+                preset,
+            ),
         },
         SEAT_MENU => apply_seat_action(
             frontend,
@@ -312,6 +321,8 @@ fn apply_preset(
     frontend: &mut FrontendState,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     preset: TeamPreset,
 ) -> anyhow::Result<()> {
     let launch = match_state.session.network_setup().context("no setup")?;
@@ -334,7 +345,16 @@ fn apply_preset(
         if on.is_none_or(|on| on == team) {
             continue;
         }
-        match actions::put_on_team(frontend, shell_layout, match_state, row, team, false) {
+        match actions::put_on_team(
+            frontend,
+            shell_layout,
+            match_state,
+            rules_source,
+            shell_rules,
+            row,
+            team,
+            false,
+        ) {
             Ok(moved) => {
                 change.roster |= moved.roster;
                 change.options |= moved.options;

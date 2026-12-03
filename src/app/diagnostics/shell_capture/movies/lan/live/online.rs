@@ -258,8 +258,8 @@ impl LiveRoundFlow {
     fn write_prefix(
         &mut self,
         core: &LiveLanCapture,
-        frontend: &FrontendState,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         frame: u32,
     ) -> Result<()> {
         if self.failure_prefix_written {
@@ -305,7 +305,7 @@ impl LiveRoundFlow {
             .port();
         let prefix = json!({"schema":schema,"account":account,"host":host,
             "prefix_frame":prefix_frame,"primary_port":primary_port,
-            "external_fault_pending":true,"runtime":core.observed_receipt(frontend, match_state)?});
+            "external_fault_pending":true,"runtime":core.observed_receipt(match_state, rules)?});
         write_new_file(path, &serde_json::to_vec_pretty(&prefix)?)?;
         self.failure_prefix_written = true;
         self.record(frame, "Real300-frame command/checksum prefix saved; external fault may begin after both receipts agree");
@@ -320,6 +320,7 @@ impl LiveRoundFlow {
         shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
         maps: &Maps,
         match_state: &MatchState,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
         process_assets: &ProcessAssets,
         strings: &Strings,
         rendered: PresentedShell,
@@ -379,6 +380,7 @@ impl LiveRoundFlow {
             shell_layout,
             maps,
             match_state,
+            rules,
             process_assets,
             strings,
         )
@@ -507,6 +509,14 @@ impl LiveRoundFlow {
         rendered: PresentedShell,
         frame: u32,
     ) -> Result<()> {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         self.heartbeat(
             &state.renderer,
             &state.frontend,
@@ -514,6 +524,7 @@ impl LiveRoundFlow {
             &state.shell_layout,
             &state.maps,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             rendered,
@@ -629,8 +640,17 @@ impl LiveRoundFlow {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
                             &state.settings,
                         ),
                         self.config.as_ref().is_some_and(|config| config.latency),
@@ -807,6 +827,14 @@ impl LiveRoundFlow {
                     crate::skirmish_launch::AiDifficulty::Normal => 5,
                     crate::skirmish_launch::AiDifficulty::Hard => 6,
                 };
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 let view = setup::view(
                     &state.renderer,
                     &state.frontend,
@@ -814,6 +842,7 @@ impl LiveRoundFlow {
                     &state.shell_layout,
                     &state.maps,
                     &state.match_state,
+                    rules,
                     &state.process_assets,
                     &state.strings,
                 )
@@ -1006,17 +1035,37 @@ impl LiveRoundFlow {
             RoundPhase::Running => {
                 core.observe_run(state, frame, self.players())?;
                 if core.failure.as_ref().is_some_and(|failure| failure.armed()) {
-                    self.write_prefix(core, &state.frontend, &state.match_state, frame)?;
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
+                    self.write_prefix(core, &state.match_state, rules, frame)?;
                 }
                 if core.phase == Phase::Finished {
                     if core.target == LanTarget::OnlineFailureGuest {
-                        self.write_prefix(core, &state.frontend, &state.match_state, frame)?;
+                        self.write_prefix(
+                            core,
+                            &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            frame,
+                        )?;
                         self.record(frame, "Guest remains live for external termination; no Observe or fabricated departure");
                         self.phase = RoundPhase::HoldFailureGuest;
                         return Ok(());
                     }
                     self.current_round = Some(
-                        json!({"runtime":core.round_receipt(&state.frontend, &state.match_state)?}),
+                        json!({"runtime":core.round_receipt(&state.match_state, crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, &state.match_state.sim_runtime))?}),
                     );
                     if self.latency_failure.is_none()
                         && let Some(reason) = core
@@ -1452,8 +1501,17 @@ impl LiveRoundFlow {
                         MainMenuCaptureSnapshot::from_state(
                             &state.platform,
                             &state.renderer,
+                            &state.shell_art,
                             &state.frontend,
                             &state.match_state,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
                             &state.settings,
                         ),
                         self.config.as_ref().is_some_and(|config| config.latency),

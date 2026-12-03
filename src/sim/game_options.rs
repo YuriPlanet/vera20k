@@ -25,6 +25,14 @@ pub const fn is_selectable_game_speed(speed: u8) -> bool {
     speed <= IN_GAME_OPTIONS_MAX_SPEED || speed == GAME_SPEED_90_TPS
 }
 
+/// Whether a match can run at stored `speed`: SpeedNormalize
+/// ([`GameOptions::speed_normalize`]) has a table column for it (0..=7), or it
+/// is VERA's 90-tick preset. The menus offer fewer
+/// ([`is_selectable_game_speed`]).
+pub const fn is_stored_game_speed(speed: i32) -> bool {
+    matches!(speed, 0..=7) || speed == GAME_SPEED_90_TPS as i32
+}
+
 /// Bound a raw setting for the dialog and wall-clock consumers, preserving
 /// VERA's extra preset as well as every existing selectable stored value.
 pub const fn clamp_game_speed(speed: i32) -> u8 {
@@ -204,7 +212,10 @@ impl GameOptions {
         if let Some(launch_options) = launch_options {
             *self = launch_options.clone();
         } else {
-            // Main_Tick55D767..55D796 uses two 16-ms buckets for a campaign.
+            // Main_Tick55D767..55D796 uses two 16-ms buckets for a campaign,
+            // and SessionClass::Resume 69BAE7 stores speed2 as each campaign
+            // mission starts, with -SPEEDCONTROL too. VERA's Restart and next
+            // mission bring the speed played at instead (app::match_bootstrap).
             self.game_speed = 2;
         }
         self.fog_of_war = authored_fog_of_war.unwrap_or(false);

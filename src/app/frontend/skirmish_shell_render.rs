@@ -39,9 +39,7 @@ pub(crate) use network_failure::render_network_failure;
 mod preview;
 mod text;
 
-pub(crate) use preview::{
-    SkirmishPreviewTexture, is_random_map_sentinel_entry, start_marker_picture,
-};
+pub(crate) use preview::{is_random_map_sentinel_entry, start_marker_picture};
 pub(super) use text::text_covered_by_overlay;
 
 pub(crate) use text::{
@@ -420,18 +418,6 @@ pub(crate) fn render_skirmish_shell_to_target(
     encoder: &mut wgpu::CommandEncoder,
     target: ShellRenderTarget<'_>,
 ) -> anyhow::Result<SkirmishShellAction> {
-    let chrome = state.frontend.skirmish_shell_chrome.take();
-    let result = render_skirmish_shell_with_atlas(state, encoder, target, chrome.as_ref());
-    state.frontend.skirmish_shell_chrome = chrome;
-    result
-}
-
-fn render_skirmish_shell_with_atlas(
-    state: &mut AppState,
-    encoder: &mut wgpu::CommandEncoder,
-    target: ShellRenderTarget<'_>,
-    atlas: Option<&SkirmishShellChromeAtlas>,
-) -> anyhow::Result<SkirmishShellAction> {
     // Collect whatever the generator has produced before laying anything out,
     // so each in-progress preview lands on the next frame drawn and the frame
     // that clears "Working / Please Wait" is the one showing the finished map.
@@ -549,10 +535,10 @@ fn render_skirmish_shell_with_atlas(
     }
     let action = SkirmishShellAction::None;
 
-    let Some(atlas) = atlas else {
+    if state.shell_art.skirmish_chrome().is_none() {
         clear_shell_target(encoder, target);
         return Ok(action);
-    };
+    }
 
     let exit_wave = crate::app::frontend::shell_transition::skirmish_slide_target(
         &state.frontend.skirmish_shell_state,
@@ -585,6 +571,7 @@ fn render_skirmish_shell_with_atlas(
         &state.platform,
         &state.config,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.maps,
         &state.process_assets,
@@ -595,6 +582,7 @@ fn render_skirmish_shell_with_atlas(
         &state.platform,
         &state.config,
         &state.renderer,
+        &mut state.shell_art,
         &mut state.frontend,
         &mut state.dialogs,
         &state.maps,
@@ -604,6 +592,11 @@ fn render_skirmish_shell_with_atlas(
         layout.scale,
         !sliding && !leaving && !message_box_up,
     );
+    // The preview's ensures leave the chrome checked above as it was.
+    let Some(atlas) = state.shell_art.skirmish_chrome() else {
+        clear_shell_target(encoder, target);
+        return Ok(action);
+    };
     let selected_entry = preview::preview_map_idx(&state.frontend, &state.maps)
         .and_then(|index| state.maps.catalog().shell_maps().get(index));
     // Read the picture's run here, while only the catalog is borrowed: the
@@ -642,11 +635,10 @@ fn render_skirmish_shell_with_atlas(
             .and_then(|entry| entry.preview_source_bounds.as_ref()),
     );
     let selected_preview_bounds = selected_preview_bounds.as_ref();
-    let fitted_preview_rect = state
-        .frontend
-        .skirmish_preview_texture
-        .as_ref()
-        .map(|preview| aspect_fit_rect(preview_rect, preview.width, preview.height));
+    let fitted_preview_rect = state.shell_art.map_preview().map(|preview| {
+        let (width, height) = preview.size();
+        aspect_fit_rect(preview_rect, width, height)
+    });
     let projected_start_positions = selected_preview_bounds
         .zip(fitted_preview_rect)
         .map(|(bounds, rect)| project_preview_start_positions(bounds, rect))
@@ -666,12 +658,12 @@ fn render_skirmish_shell_with_atlas(
         && !message_box_up
         && should_draw_start_marker_overlays(fitted_preview_rect, &projected_start_positions);
     let preview_instance = state
-        .frontend
-        .skirmish_preview_texture
-        .as_ref()
+        .shell_art
+        .map_preview()
         .filter(|_| !sliding && !message_box_up)
         .and_then(|preview| {
-            build_preview_surface_instance(preview_rect, preview.width, preview.height)
+            let (width, height) = preview.size();
+            build_preview_surface_instance(preview_rect, width, height)
         });
     let preview_buffer = preview_instance.as_ref().and_then(|instance| {
         state
@@ -720,12 +712,20 @@ fn render_skirmish_shell_with_atlas(
     // an open list goes over every dialog text.
     let page_root = parent_showing
         .then(|| {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             crate::app::App::sync_skirmish_page(
                 &state.renderer,
                 &state.frontend,
                 &mut state.dialogs,
                 &state.maps,
-                &state.match_state,
+                rules,
                 &state.strings,
             )
         })
@@ -750,12 +750,15 @@ fn render_skirmish_shell_with_atlas(
         let caret_of = |node| gui.focus() == Some(node);
         // VERA's Quick Team Setup and Bulk Seat Actions: a greyed item or
         // heading in the disabled colour (packed `0x0000009F`).
-        let labels = skirmish_labels(
-            &state.frontend,
-            &state.maps,
-            &state.match_state,
-            &state.strings,
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
         );
+        let labels = skirmish_labels(&state.frontend, &state.maps, rules, &state.strings);
         let menu_rows = |id: i32| {
             let rows = crate::ui::skirmish_shell::page::menu_rows(
                 &state.frontend.skirmish_shell_state,
@@ -788,12 +791,20 @@ fn render_skirmish_shell_with_atlas(
         };
         // The scrollbar (first in the tree) stands clear of the widgets; the
         // row flags (last) paint over them.
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         gui_paint::paint_gui_with(
             &state.platform.ime,
             &state.renderer.bit_font,
-            &state.frontend,
+            &state.shell_art,
             &state.dialogs,
-            &state.match_state,
+            rules,
             &state.strings,
             atlas,
             gui,
@@ -810,12 +821,20 @@ fn render_skirmish_shell_with_atlas(
         (Some(_), Some(seed_layout)) => shell.saved_seed_browser.as_ref().map(|browser| {
             let (key, fallback) = browser.mode.title_label();
             let title = state.strings.label(key, fallback);
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             saved_games::seed_browser_paint(
                 &state.platform.ime,
                 &state.renderer,
-                &state.frontend,
+                &state.shell_art,
                 &state.dialogs,
-                &state.match_state,
+                rules,
                 &state.strings,
                 atlas,
                 seed_layout,
@@ -825,41 +844,71 @@ fn render_skirmish_shell_with_atlas(
         }),
         (Some(_), None) if leaving => None,
         (Some(choose_map_layout), None) => match setup_layout {
-            Some(setup_layout) => text::random_map_paint(
-                &state.platform.ime,
-                &state.renderer.bit_font,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.match_state,
-                &state.strings,
-                atlas,
-                setup_layout,
-                sliding,
-            ),
-            None => text::choose_map_paint(
-                &state.platform.ime,
-                &state.renderer.bit_font,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.maps,
-                &state.match_state,
-                &state.strings,
-                atlas,
-                choose_map_layout,
-                sliding,
-            ),
+            Some(setup_layout) => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                text::random_map_paint(
+                    &state.platform.ime,
+                    &state.renderer.bit_font,
+                    &state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    rules,
+                    &state.strings,
+                    atlas,
+                    setup_layout,
+                    sliding,
+                )
+            }
+            None => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
+                text::choose_map_paint(
+                    &state.platform.ime,
+                    &state.renderer.bit_font,
+                    &state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.maps,
+                    rules,
+                    &state.strings,
+                    atlas,
+                    choose_map_layout,
+                    sliding,
+                )
+            }
         },
         (None, _) => setups_layout
             .as_ref()
             .zip(shell.setups_browser.as_ref())
             .map(|(setups_layout, browser)| {
                 let title = crate::i18n::tr("VERA:SetupsTitle");
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 saved_games::seed_browser_paint(
                     &state.platform.ime,
                     &state.renderer,
-                    &state.frontend,
+                    &state.shell_art,
                     &state.dialogs,
-                    &state.match_state,
+                    rules,
                     &state.strings,
                     atlas,
                     setups_layout,
@@ -885,12 +934,20 @@ fn render_skirmish_shell_with_atlas(
             .zip(validation_parts.as_ref())
             .map(|(validation, parts)| {
                 let tree = controller_tree(&state.dialogs, validation.dialog);
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 shell_box::skirmish_box(
                     &state.platform.ime,
                     &state.renderer.bit_font,
-                    &state.frontend,
+                    &state.shell_art,
                     &state.dialogs,
-                    &state.match_state,
+                    rules,
                     &state.strings,
                     Some(atlas),
                     tree,
@@ -905,13 +962,21 @@ fn render_skirmish_shell_with_atlas(
         .zip(prompt_box.as_ref())
         .zip(prompt_parts.as_ref())
         .map(|((prompt, prompt_box), parts)| {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             shell_box::choose_map_prompt_box(
                 &state.platform.ime,
                 &state.renderer.bit_font,
-                &state.frontend,
+                &state.shell_art,
                 &state.dialogs,
                 &state.maps,
-                &state.match_state,
+                rules,
                 &state.strings,
                 Some(atlas),
                 prompt,
@@ -1015,14 +1080,23 @@ fn render_skirmish_shell_with_atlas(
     let mut dropdown_text_draws = page_paint.popup_texts;
     dropdown_text_draws.append(&mut dialog_paint.popup_texts);
     if parent_showing {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         game_options::push_game_options_box(
             &mut dropdown_instances,
             &mut dropdown_text_draws,
             &state.platform.ime,
             &state.renderer.bit_font,
+            &state.shell_art,
             &state.frontend,
             &mut state.dialogs,
-            &state.match_state,
+            rules,
             &state.strings,
             atlas,
             &crate::ui::skirmish_shell::game_options::GameOptionsLayout::over(&layout),
@@ -1112,14 +1186,21 @@ fn render_skirmish_shell_with_atlas(
                 .create_instance_buffer(&state.renderer.gpu, &d.instances)
         })
         .collect();
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
     let cursor_instances: Vec<SpriteInstance> = crate::app::frontend::shell_pass::software_cursor(
         &mut state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
         &state.shell_layout,
         &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
         &state.settings,
         &state.saved_games,
         SHELL_CURSOR_DEPTH,
@@ -1189,13 +1270,12 @@ fn render_skirmish_shell_with_atlas(
         count,
         smooth_art,
     );
-    if let (Some(preview), Some((buffer, count))) = (
-        state.frontend.skirmish_preview_texture.as_ref(),
-        preview_buffer.as_ref(),
-    ) {
+    if let (Some(preview), Some((buffer, count))) =
+        (state.shell_art.map_preview(), preview_buffer.as_ref())
+    {
         state.renderer.batch_renderer.draw_with_buffer_passthrough(
             &mut pass,
-            &preview.texture,
+            preview.texture(),
             buffer,
             *count,
         );
@@ -1250,7 +1330,7 @@ fn render_skirmish_shell_with_atlas(
         draw_zoom(
             &mut pass,
             &state.renderer,
-            &state.frontend.skirmish_preview_texture,
+            state.shell_art.map_preview(),
             atlas,
             buffers,
         );

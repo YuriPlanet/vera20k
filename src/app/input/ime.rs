@@ -45,6 +45,7 @@
 use crate::app::AppState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::maps::Maps;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -148,9 +149,18 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
     }
     #[cfg(not(target_os = "android"))]
     {
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         edit_target(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.dialogs,
             &state.shell_layout,
@@ -158,6 +168,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
             &state.movie_player,
             &state.movies,
             &state.match_state,
+            rules,
             &state.process_assets,
             &state.strings,
             &state.settings,
@@ -176,6 +187,7 @@ fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
 fn edit_target<R>(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
     dialogs: &crate::ui::shell::controller::DialogController,
     shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
@@ -183,6 +195,7 @@ fn edit_target<R>(
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &crate::app::process_assets::ProcessAssets,
     strings: &crate::app::strings::Strings,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -207,10 +220,12 @@ fn edit_target<R>(
         let (target, layout) = match crate::app::input::precedence::input_layer(
             platform,
             renderer,
+            shell_art,
             frontend,
             movie_player,
             movies,
             match_state,
+            rules,
             settings,
             saved_games,
             exit,
@@ -231,6 +246,7 @@ fn edit_target<R>(
                     renderer,
                     frontend,
                     match_state,
+                    rules,
                     settings,
                     browser.mode,
                 )?,
@@ -284,6 +300,7 @@ fn edit_target<R>(
                 shell_layout,
                 maps,
                 match_state,
+                rules,
                 process_assets,
                 strings,
                 exit,
@@ -304,10 +321,12 @@ fn edit_target<R>(
             crate::app::App::choose_map_search_ime_rect(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 movie_player,
                 movies,
                 match_state,
+                rules,
                 settings,
                 saved_games,
                 exit,
@@ -466,10 +485,19 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
     match input_layer(
         &state.platform,
         &state.renderer,
+        &state.shell_art,
         &state.frontend,
         &state.movie_player,
         &state.movies,
         &state.match_state,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
         &state.settings,
         &state.saved_games,
         &state.exit,
@@ -648,6 +676,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 crate::app::App::handle_skirmish_setups_key(
                     &state.platform.window,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &state.maps,
                     &state.match_state,
@@ -657,9 +686,15 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     text,
                 );
                 crate::app::ui_sound::play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -679,9 +714,15 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                     text,
                 );
                 crate::app::ui_sound::play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -693,15 +734,25 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
             }
             _ => {
                 if let Some(text) = text {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     crate::app::App::choose_map_search_text(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.maps,
                         &state.movie_player,
                         &state.movies,
                         &state.match_state,
+                        rules,
                         &state.settings,
                         &state.saved_games,
                         &state.exit,
@@ -913,15 +964,25 @@ fn commit(state: &mut AppState, text: &str) {
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            );
             crate::app::App::choose_map_search_text(
                 &state.platform,
                 &state.renderer,
+                &state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.maps,
                 &state.movie_player,
                 &state.movies,
                 &state.match_state,
+                rules,
                 &state.settings,
                 &state.saved_games,
                 &state.exit,

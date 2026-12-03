@@ -9,6 +9,7 @@ use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::shell_pass::{ShellComposition, TexturedDraw, encode_shell_pass};
 use crate::app::frontend::shell_transition::ShellSlideKind;
@@ -76,12 +77,15 @@ fn movie_list_status_key(shell_controller: &DialogController) -> Option<&'static
 pub(crate) fn render_movie_list<R>(
     platform: &mut PlatformState,
     renderer: &RendererState,
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -89,7 +93,7 @@ pub(crate) fn render_movie_list<R>(
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if !family_art_ready(renderer, frontend, process_assets, settings) {
+    if !family_art_ready(renderer, shell_art, process_assets, settings) {
         return Ok(false);
     }
     let layout = crate::app::frontend::shell_layout::movie_list_layout(
@@ -101,7 +105,15 @@ pub(crate) fn render_movie_list<R>(
     let tree = page_tree(dialogs, dialog, movie_list_nodes, rect_of, &[]);
     let status = |_: &FrontendState| movie_list_status_key(dialogs).map(str::to_owned);
     let kind = ShellSlideKind::MovieList;
-    let panel = page_panel_state(frontend, strings, kind, true, status, page.status_help);
+    let panel = page_panel_state(
+        shell_art,
+        frontend,
+        strings,
+        kind,
+        true,
+        status,
+        page.status_help,
+    );
     // The teardown slide covers every child with the dialog's own repaint
     // (`0x00622C4F`), and nothing repaints them before the dialog is gone:
     // the list box and the prompt stay blank.
@@ -110,7 +122,8 @@ pub(crate) fn render_movie_list<R>(
     let mut frame =
         FamilyFrame::new("Movie List Shell", page, panel, title).on(dialogs, dialog, &tree);
     frame.backdrop = !page.is_wide();
-    frame.wide = main_menu::wide_still_draws(renderer, frontend, page, WidePage::MovieList);
+    frame.wide =
+        main_menu::wide_still_draws(renderer, shell_art, frontend, page, WidePage::MovieList);
     if !leaving {
         // The list over its widget, its rows the movies' captions: only the
         // rows it shows are named.
@@ -143,9 +156,13 @@ pub(crate) fn render_movie_list<R>(
                 over,
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 gui,
                 node,
@@ -155,7 +172,7 @@ pub(crate) fn render_movie_list<R>(
             );
         }
         if page.is_wide() {
-            let backing = main_menu::wide_list_backing(frontend, layout.list);
+            let backing = main_menu::wide_list_backing(shell_art, layout.list);
             frame.under.extend(backing);
         } else {
             frame.list_boxes.push((layout.list, bar));
@@ -168,9 +185,13 @@ pub(crate) fn render_movie_list<R>(
                 over,
                 &platform.ime,
                 &renderer.bit_font,
-                frontend,
+                shell_art,
                 dialogs,
-                match_state,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
                 strings,
                 gui,
                 root,
@@ -183,12 +204,15 @@ pub(crate) fn render_movie_list<R>(
     encode_family_page(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         dialogs,
         shell_layout,
         match_state,
+        rules_source,
+        shell_rules,
         strings,
         settings,
         saved_games,

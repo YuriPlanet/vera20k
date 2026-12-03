@@ -1,12 +1,12 @@
 //! Application orchestration through explicit state owners.
 //!
 //! Platform, config, renderer, diagnostics, frontend, match, process assets,
-//! strings, audio, persistence, the process's random sources, startup, exit
-//! and device loss each own their state and lifecycle. AppState coordinates
-//! these owners; match-scoped input and presentation live inside MatchState.
-//! The architecture guards keep unrelated flat fields from returning.
+//! strings, shell rules, audio, persistence, the process's random sources,
+//! startup, exit and device loss each own their state and lifecycle. AppState
+//! coordinates these owners; match-scoped input and presentation live inside
+//! MatchState. The architecture guards keep unrelated flat fields from
+//! returning.
 
-use super::OverlayTypeRegistry;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::shell_route::ShellRoute;
@@ -41,6 +41,10 @@ pub(crate) struct AppState {
     /// The game's string table in the language in use, and the language
     /// files' watch.
     pub(crate) strings: crate::app::strings::Strings,
+    /// The shell's own rules and the overlay types the last world loaded:
+    /// they answer on the network pages and while no world does
+    /// (`shell_rules::active_rules`).
+    pub(crate) shell_rules: crate::app::shell_rules::ShellRules,
     /// Process-wide audio owner (F12): players and registries.
     pub(crate) audio: crate::app::audio_runtime::AppAudioRuntime,
     /// Save repository, cached listing, and last save/load metadata.
@@ -54,6 +58,8 @@ pub(crate) struct AppState {
     /// The external launch (docs/spawn.md) and the local result of its or
     /// an online lobby match's match.
     pub(crate) external_launch: crate::app::external_launch::ExternalLaunch,
+    /// The loading screen: the loading attempt between the loader's steps.
+    pub(crate) loading: crate::app::loading::pump::LoadingScreen,
     /// The process's random sources outside the simulation.
     pub(crate) random: crate::app::process_random::ProcessRandom,
     /// The start-up splash and intro, and the status card.
@@ -82,6 +88,9 @@ pub(crate) struct AppState {
     /// The shell's layout switches: the wide menus, latched once per frame,
     /// and a native capture's retail controls.
     pub(crate) shell_layout: crate::app::frontend::shell_layout::ShellLayout,
+    /// The shell's GPU art: the chrome atlases, the pictures behind a
+    /// match's menus and the selected map's preview.
+    pub(crate) shell_art: crate::app::frontend::shell_art::ShellArt,
 }
 
 /// Drop app-owned scenario-exit runtime and failure modal after a successful world replacement.
@@ -180,10 +189,12 @@ pub(crate) fn sync_cursor_space(
 pub(crate) fn main_menu_at_rest<R>(
     platform: &PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
     movie_player: &MoviePlayer<R>,
     movies: &MoviesPage,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &crate::app::saved_games_page::SavedGamesPage,
     startup: &crate::app::startup::Startup,
@@ -193,10 +204,12 @@ pub(crate) fn main_menu_at_rest<R>(
     input_layer(
         platform,
         renderer,
+        shell_art,
         frontend,
         movie_player,
         movies,
         match_state,
+        rules,
         settings,
         saved_games,
         exit,
@@ -230,8 +243,10 @@ pub(crate) fn main_menu_not_shown(frontend: &crate::app::frontend::state::Fronte
 pub(crate) fn use_software_cursor(
     platform: &PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
+    shell_art: &crate::app::frontend::shell_art::ShellArt,
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> bool {
     platform.owns_pointer()
@@ -242,8 +257,10 @@ pub(crate) fn use_software_cursor(
             || crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
                 platform,
                 renderer,
+                shell_art,
                 frontend,
                 match_state,
+                rules,
                 settings,
             )
             || match_state
@@ -327,54 +344,6 @@ pub(crate) fn sidebar_frame_for(
     // The side's layout decides how wide the column is and where it and
     // the bar sit.
     crate::ui::sidebar::SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
-}
-
-/// The overlay registry: runtime-bound during a match, shell-retained
-/// (last loaded) otherwise — exactly the old field's lifecycle.
-pub(crate) fn active_overlay_registry<'a>(
-    frontend: &'a crate::app::frontend::state::FrontendState,
-    match_state: &'a crate::app::match_runtime::state::MatchState,
-) -> Option<&'a OverlayTypeRegistry> {
-    match_state
-        .sim_runtime
-        .runtime()
-        .map(|rt| rt.resources.rules.overlay_registry())
-        .or(frontend.shell_preview_overlay_registry.as_deref())
-}
-
-/// The active rules: runtime-bound during a match, startup-shell rules
-/// otherwise.
-pub(crate) fn active_rules<'a>(
-    frontend: &'a crate::app::frontend::state::FrontendState,
-    match_state: &'a crate::app::match_runtime::state::MatchState,
-) -> Option<&'a crate::rules::ruleset::RuleSet> {
-    let route = frontend.shell_route;
-    if frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
-        && (matches!(route, ShellRoute::Wol | ShellRoute::WolLobby)
-            || route == ShellRoute::LanLobby
-            || route == ShellRoute::NetworkSetup)
-    {
-        // Network choices must agree before loading. Keep the old world's
-        // Rules with its objects, but don't offer its map's colors or Types
-        // in the next room. PrepareSession refreshed startup's Countries.
-        return frontend.frontend_rules.as_ref();
-    }
-    match_state
-        .sim_runtime
-        .runtime()
-        .map(|rt| &rt.resources.rules)
-        .or(frontend.frontend_rules.as_ref())
-}
-
-/// The colours a lobby lists under the loaded rules; YR's eight before
-/// any rules load.
-pub(crate) fn lobby_colors(
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> crate::rules::skirmish_colors::SkirmishColorMode {
-    active_rules(frontend, match_state)
-        .map(crate::rules::ruleset::RuleSet::skirmish_colors)
-        .unwrap_or_default()
 }
 
 /// The app's Main886B88 draws: voices, the theme and the other interface

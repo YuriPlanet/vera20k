@@ -25,6 +25,7 @@ use super::{
     PhysicalSize, PlatformState, SfxPlayer, WindowEvent, WindowId,
 };
 use crate::app::frontend::movies_page::MoviesPage;
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::maps::Maps;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -101,14 +102,21 @@ impl App {
         {
             return true;
         }
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         if is_escape
             && Self::close_shell_menu_list(
                 &mut state.platform,
                 &state.config,
                 &mut state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &mut state.process_assets,
                 &mut state.strings,
                 &mut state.audio,
@@ -183,6 +191,8 @@ impl App {
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
@@ -200,6 +210,8 @@ impl App {
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -366,6 +378,8 @@ impl App {
         diag: &DiagnosticsState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
         audio: &mut AppAudioRuntime,
@@ -395,6 +409,8 @@ impl App {
             diag,
             frontend,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             audio,
@@ -460,9 +476,15 @@ impl App {
                     down,
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -472,24 +494,46 @@ impl App {
             }
             ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
             ScreenPage::Campaign if left => match down {
-                None => Self::handle_campaign_mouse_move(
-                    &state.renderer.gpu,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
-                ),
-                Some(true) => Self::handle_campaign_mouse_down(
-                    &state.renderer.gpu,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &state.match_state,
-                    &state.process_assets,
-                    &mut state.audio.sfx_player,
-                ),
+                None => {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
+                    Self::handle_campaign_mouse_move(
+                        &state.renderer.gpu,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.match_state,
+                        rules,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                    )
+                }
+                Some(true) => {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
+                    Self::handle_campaign_mouse_down(
+                        &state.renderer.gpu,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.match_state,
+                        rules,
+                        &state.process_assets,
+                        &mut state.audio.sfx_player,
+                    )
+                }
                 Some(false) => Self::handle_campaign_mouse_up(state),
             },
             ScreenPage::LoadSavedGame if left => {
@@ -530,19 +574,34 @@ impl App {
             ScreenPage::CoopScore => match edge {
                 None => {
                     let mut sounds = UiSounds::default();
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     crate::app::input::coop_score::cursor_moved(
                         &state.renderer,
                         &state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.match_state,
+                        rules,
                         &state.strings,
                         &mut sounds,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -597,13 +656,23 @@ impl App {
     fn route_to_layer(state: &mut AppState, input: Input) {
         use crate::app::frontend::preview_zoom;
         use crate::app::input::tooltips;
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         let layer = crate::app::input::precedence::input_layer(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
             &state.match_state,
+            rules,
             &state.settings,
             &state.saved_games,
             &state.exit,
@@ -654,9 +723,15 @@ impl App {
                     Input::Wheel(_) => {}
                 }
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -668,6 +743,12 @@ impl App {
             layer,
             InputLayer::Screen(ScreenPage::NetworkSetup | ScreenPage::Skirmish)
         );
+        // Resolved here for the guard below: nothing writes the route or
+        // screen before it runs.
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         match input {
             Input::Key(event)
                 if Self::window_key(
@@ -677,6 +758,8 @@ impl App {
                     &mut state.frontend,
                     &mut state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &mut state.strings,
                     &state.settings,
                     event,
@@ -701,16 +784,24 @@ impl App {
             // Shared tooltip service: every move restarts the show delay and
             // hides a visible tip, and any button edge (middle too) kills a
             // visible tip and its timer (study S1).
-            Input::Move => tooltips::on_mouse_move(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                &state.strings,
-                &state.settings,
-            ),
+            Input::Move => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                tooltips::on_mouse_move(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &state.settings,
+                )
+            }
             Input::Button(..) => tooltips::on_button_event(&state.diag, &mut state.match_state),
             Input::Key(_) | Input::Wheel(_) => {}
         }
@@ -724,19 +815,31 @@ impl App {
                     Input::Key(event) => release_held_key(&mut state.match_state.input, event),
                     Input::Move => {
                         let mut sounds = UiSounds::default();
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         crate::app::input::connection::cursor_moved(
                             &state.platform,
                             &state.renderer,
                             &state.frontend,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.strings,
                             &mut sounds,
                             &state.settings,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -790,13 +893,20 @@ impl App {
                             &mut state.dialogs,
                             &state.match_state.input,
                         );
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         Self::shell_menu_pointer(
                             &mut state.platform,
                             &state.config,
                             &mut state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &mut state.maps,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &mut state.process_assets,
                             &mut state.strings,
                             &mut state.audio,
@@ -874,6 +984,8 @@ impl App {
         frontend: &mut FrontendState,
         maps: &mut Maps,
         match_state: &mut MatchState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
         strings: &mut Strings,
         settings: &RetailOptionsProfile,
         event: &KeyEvent,
@@ -892,6 +1004,8 @@ impl App {
                 diag,
                 frontend,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 settings,
                 crate::app::input::hotkeys::HotkeyResolution::Unhandled,
@@ -955,6 +1069,8 @@ impl App {
                 frontend,
                 maps,
                 match_state,
+                rules_source,
+                shell_rules,
                 strings,
                 settings,
                 command,
@@ -1010,6 +1126,7 @@ impl App {
             Self::handle_skirmish_setups_key(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.maps,
                 &state.match_state,
@@ -1019,9 +1136,15 @@ impl App {
                 None,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -1128,10 +1251,19 @@ impl App {
         let layer = crate::app::input::precedence::input_layer(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
             &state.match_state,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
             &state.settings,
             &state.saved_games,
             &state.exit,
@@ -1195,10 +1327,19 @@ impl App {
         let layer = crate::app::input::precedence::input_layer(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
             &state.match_state,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
             &state.settings,
             &state.saved_games,
             &state.exit,
@@ -1261,6 +1402,7 @@ impl App {
                 Self::open_launcher_options_dialog(
                     &state.platform,
                     &state.renderer,
+                    &mut state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
@@ -1316,6 +1458,10 @@ impl App {
                     return;
                 }
                 let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 let step = crate::app::shell_lan::dispatch(
                     &state.platform,
                     &state.renderer,
@@ -1324,15 +1470,23 @@ impl App {
                     &state.shell_layout,
                     &state.maps,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut sounds,
                     crate::ui::lan_shell::LanLobbyAction::Back,
                 );
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -1397,22 +1551,28 @@ impl App {
     #[cfg(any(target_os = "android", target_os = "macos"))]
     fn escape_press_in_game(state: &mut AppState) {
         if Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             return Self::route_in_game_menu_escape(
                 &mut state.platform,
                 &state.config,
                 &mut state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &mut state.process_assets,
                 &mut state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
             );
         }
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
@@ -1441,6 +1601,14 @@ impl App {
             .skirmish_shell_state
             .choose_map_modal
             .is_some();
+        let rules = crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        );
         if (zoom_page
             && crate::app::frontend::preview_zoom::key(
                 &state.platform.window,
@@ -1451,6 +1619,7 @@ impl App {
             || Self::shell_menu_key(
                 &state.platform,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
@@ -1458,6 +1627,7 @@ impl App {
                 &state.movie_player,
                 &state.movies,
                 &state.match_state,
+                rules,
                 &state.process_assets,
                 &state.strings,
                 state.audio.launcher_audio_available(),
@@ -1474,6 +1644,11 @@ impl App {
             crate::app::App::name_dialog_key(state, event);
             return;
         }
+        // For Choose Map's search guard below; the guards before it only read.
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
         match screen {
             ScreenPage::CoopScore => return crate::app::input::coop_score::key(state, event),
             ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
@@ -1493,12 +1668,18 @@ impl App {
                 && Self::choose_map_search_key(
                     &state.platform,
                     &state.renderer,
+                    &state.shell_art,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.maps,
                     &state.movie_player,
                     &state.movies,
                     &state.match_state,
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
                     &state.settings,
                     &state.saved_games,
                     &state.exit,
@@ -1524,9 +1705,15 @@ impl App {
                         code,
                     );
                     play_ui_sounds(
-                        &state.frontend,
-                        &state.match_state,
-                        &state.process_assets,
+                        crate::app::shell_rules::active_rules(
+                            crate::app::shell_rules::RulesSource::of(
+                                state.frontend.shell_route,
+                                &state.frontend.screen,
+                            ),
+                            &state.shell_rules,
+                            &state.match_state.sim_runtime,
+                        ),
+                        state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
                         sounds,
                     );
@@ -1566,9 +1753,15 @@ impl App {
                             text,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -1579,6 +1772,7 @@ impl App {
                         Self::handle_skirmish_setups_key(
                             &state.platform.window,
                             &state.renderer,
+                            &mut state.shell_art,
                             &mut state.frontend,
                             &state.maps,
                             &state.match_state,
@@ -1588,9 +1782,15 @@ impl App {
                             text,
                         );
                         play_ui_sounds(
-                            &state.frontend,
-                            &state.match_state,
-                            &state.process_assets,
+                            crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.shell_route,
+                                    &state.frontend.screen,
+                                ),
+                                &state.shell_rules,
+                                &state.match_state.sim_runtime,
+                            ),
+                            state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
                             sounds,
                         );
@@ -1701,9 +1901,15 @@ impl App {
             event,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -1721,9 +1927,15 @@ impl App {
                 code,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -1750,21 +1962,27 @@ impl App {
             // 0x005D36A0: IDOK and IDCANCEL both answer result 1.
             _ if in_game && menu == InGameMenuState::Surrender => {
                 if fresh_press && enter_or_escape {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::input::surrender::key(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                     );
                 }
                 return;
@@ -1784,21 +2002,27 @@ impl App {
             // route. IDCANCEL is ignored.
             ScreenPage::InGameShell(InGameMenuState::AbortConfirm) => {
                 if fresh_press && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::input::abort::activate(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         crate::ui::shell::abort::AbortButton::Resume,
                     );
                 }
@@ -1830,22 +2054,28 @@ impl App {
         // Escape goes through the bindings below; Options opens B5 only if
         // selected, or as the native fallback.
         if is_escape && Self::in_game_menu_owns_escape(&state.match_state.match_presentation) {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
             return Self::route_in_game_menu_escape(
                 &mut state.platform,
                 &state.config,
                 &mut state.renderer,
                 &state.diag,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.shell_layout,
                 &mut state.maps,
                 &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
                 &mut state.process_assets,
                 &mut state.strings,
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
             );
         }
         let unmodified = event.key_without_modifiers();
@@ -1905,12 +2135,20 @@ impl App {
                 lines,
             ),
             ScreenPage::Skirmish => {
+                let rules = crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                );
                 Self::handle_skirmish_shell_mouse_wheel(
                     &state.renderer,
                     &mut state.frontend,
                     &mut state.dialogs,
                     &state.maps,
-                    &state.match_state,
+                    rules,
                     &state.strings,
                     lines,
                 );
@@ -1992,8 +2230,11 @@ impl App {
         }
     }
 
-    fn campaign_score_animation_deadline(frontend: &FrontendState) -> Option<Instant> {
-        if Self::campaign_score_shell_active(frontend) {
+    fn campaign_score_animation_deadline(
+        shell_art: &ShellArt,
+        frontend: &FrontendState,
+    ) -> Option<Instant> {
+        if Self::campaign_score_shell_active(shell_art, frontend) {
             frontend
                 .campaign_score_page
                 .as_ref()
@@ -2044,12 +2285,18 @@ impl App {
                 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 crate::app::persistence::startup_backend::start_finished();
                 // Resizes may have arrived while startup owned the renderer.
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 Self::follow_window_size(
                     &mut state.platform,
                     &mut state.renderer,
                     &state.diag,
                     &mut state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
@@ -2119,11 +2366,17 @@ impl App {
                     }
                 }
                 if let Some(session) = self.shell_capture.as_mut() {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     session.prepare_state(
                         &mut state.frontend,
                         &mut state.shell_layout,
                         &mut state.maps,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &mut state.strings,
                         &mut state.settings,
                     );
@@ -2309,12 +2562,18 @@ impl ApplicationHandler for App {
                 }
                 // This owner resizes depth and offscreen targets as well, even
                 // when Android changed dimensions without a resize event.
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 Self::follow_window_size(
                     &mut state.platform,
                     &mut state.renderer,
                     &state.diag,
                     &mut state.frontend,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.process_assets,
                     &state.strings,
                     &mut state.audio,
@@ -2669,6 +2928,10 @@ impl ApplicationHandler for App {
                             false,
                         );
                         let in_game = state.frontend.screen == GameScreen::InGame;
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         if code == KeyCode::Escape
                             && pressed
                             && !event.repeat
@@ -2684,8 +2947,9 @@ impl ApplicationHandler for App {
                         } else if watching
                             && crate::app::match_runtime::watching::key(
                                 &state.platform,
-                                &state.frontend,
                                 &mut state.match_state,
+                                rules_source,
+                                &state.shell_rules,
                                 &mut state.audio.sfx_player,
                                 code,
                                 pressed,
@@ -2754,11 +3018,17 @@ impl ApplicationHandler for App {
                         button_state.is_pressed(),
                     ) && watching
                     {
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         crate::app::match_runtime::watching::mouse(
                             &state.platform,
                             &mut state.renderer,
                             &state.frontend,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.settings,
                             *button,
                             button_state.is_pressed(),
@@ -2815,12 +3085,18 @@ impl ApplicationHandler for App {
                 }
                 WindowEvent::Resized(size) => {
                     if session.accepts_size(size) {
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         Self::resize_surface_for_window_size(
                             &state.platform,
                             &mut state.renderer,
                             &state.diag,
                             &mut state.frontend,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
@@ -2883,12 +3159,18 @@ impl ApplicationHandler for App {
                         ));
                         event_loop.exit();
                     } else {
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
                         Self::resize_surface_for_window_size(
                             &state.platform,
                             &mut state.renderer,
                             &state.diag,
                             &mut state.frontend,
                             &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
                             &state.process_assets,
                             &state.strings,
                             &mut state.audio,
@@ -3016,10 +3298,16 @@ impl ApplicationHandler for App {
         match crate::app::frontend::status_screen::handle_event(
             &state.platform,
             &state.renderer,
+            &state.shell_art,
             &state.frontend,
             &state.movie_player,
             &state.movies,
             &mut state.match_state,
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
             &state.process_assets,
             &state.settings,
             &state.saved_games,
@@ -3062,12 +3350,18 @@ impl ApplicationHandler for App {
                 // be configured to 0x0 and the UI-scale heuristic would read a
                 // zero viewport. The restore edge delivers the real size.
                 if !hidden {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     Self::resize_surface_for_window_size(
                         &state.platform,
                         &mut state.renderer,
                         &state.diag,
                         &mut state.frontend,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
@@ -3185,6 +3479,10 @@ impl ApplicationHandler for App {
                     }
                     Self::release_campaign_slider(&mut state.dialogs);
                 }
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
                 Self::set_window_active(
                     &mut state.platform,
                     &state.renderer,
@@ -3192,6 +3490,8 @@ impl ApplicationHandler for App {
                     &mut state.frontend,
                     &mut state.movie_player,
                     &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
                     &state.strings,
                     &state.settings,
                     &mut state.audio,
@@ -3299,6 +3599,7 @@ impl ApplicationHandler for App {
             WindowEvent::DroppedFile(path) => Self::mod_import_drop(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &mut state.dialogs,
                 &state.process_assets,
@@ -3472,6 +3773,7 @@ impl ApplicationHandler for App {
             Self::update_skirmish_setups_scroll(
                 &state.platform.window,
                 &state.renderer,
+                &mut state.shell_art,
                 &mut state.frontend,
                 &state.maps,
                 &state.match_state,
@@ -3480,9 +3782,15 @@ impl ApplicationHandler for App {
                 false,
             );
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
@@ -3513,6 +3821,10 @@ impl ApplicationHandler for App {
                 crate::app::shell_lan::poll,
                 crate::app::shell_wol::poll,
                 |state| {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     crate::app::shell_network_setup::poll(
                         &state.config,
                         &state.renderer,
@@ -3521,6 +3833,8 @@ impl ApplicationHandler for App {
                         &state.shell_layout,
                         &state.maps,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                     )
@@ -3555,6 +3869,7 @@ impl ApplicationHandler for App {
                     Self::poll_mod_files(
                         &state.platform.window,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.process_assets,
@@ -3574,10 +3889,12 @@ impl ApplicationHandler for App {
                         &state.config,
                         &state.renderer,
                         &state.diag,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &state.movies,
                         &mut state.dialogs,
                         &mut state.match_state,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &mut state.audio,
@@ -3595,30 +3912,46 @@ impl ApplicationHandler for App {
                     )
                 },
                 |state| {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     Self::poll_skirmish_opponent_scroll(
                         &state.platform,
                         &state.renderer,
+                        &state.shell_art,
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
                         &mut state.dialogs,
                         &state.match_state,
+                        rules,
                         &state.settings,
                         &state.saved_games,
                         &state.exit,
                     )
                 },
                 |state| {
+                    let rules_source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    );
                     Self::poll_language_files(
                         &state.platform,
                         &state.config,
                         &mut state.frontend,
                         &mut state.maps,
                         &mut state.match_state,
+                        rules_source,
+                        &state.shell_rules,
                         &mut state.strings,
                     )
                 },
-                |state| Self::campaign_score_animation_deadline(&state.frontend),
+                |state| Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend),
             ];
             // Captures and hidden runs replay sealed input: they never read
             // the library, the login page's counts or the map pictures, no
@@ -3629,6 +3962,7 @@ impl ApplicationHandler for App {
                         &state.platform,
                         &state.config,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.maps,
                         &state.process_assets,
@@ -3639,20 +3973,31 @@ impl ApplicationHandler for App {
                 |state| {
                     crate::app::shell_maps::poll_pictures(
                         &state.platform,
-                        &mut state.frontend,
+                        &mut state.shell_art,
+                        &state.frontend,
                         &mut state.maps,
                         &state.settings,
                     )
                 },
                 |state| {
+                    let rules = crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    );
                     crate::app::mods::poll(
                         &state.platform,
                         &state.renderer,
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &state.movie_player,
                         &state.movies,
                         &mut state.dialogs,
                         &state.match_state,
+                        rules,
                         &state.process_assets,
                         &state.strings,
                         &state.settings,
@@ -3782,7 +4127,7 @@ impl ApplicationHandler for App {
                 let mut deadline = session.next_wake_deadline();
                 self.capture_render_not_before = Some(deadline);
                 if let Some(animation_deadline) =
-                    Self::campaign_score_animation_deadline(&state.frontend)
+                    Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend)
                 {
                     deadline = deadline.min(animation_deadline);
                 }

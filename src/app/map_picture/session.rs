@@ -311,8 +311,8 @@ impl MapPictureSession {
     pub(crate) fn complete_after_readback(
         &mut self,
         renderer: &crate::app::renderer_state::RendererState,
-        frontend: &crate::app::frontend::state::FrontendState,
         match_state: &crate::app::match_runtime::state::MatchState,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         process_assets: &crate::app::process_assets::ProcessAssets,
         format: wgpu::TextureFormat,
         pixels: &[u8],
@@ -364,7 +364,7 @@ impl MapPictureSession {
                 let (place, shape) = self.preview_place(&picture, &candidates, fallback);
                 // Marked after the match, which compares the map's own
                 // preview with the battlefield as drawn.
-                picture.mark_fields(&resource_fields(frontend, match_state));
+                picture.mark_fields(&resource_fields(match_state, overlay_registry));
                 picture
                     .part(place, shape, self.request.max_size)
                     .context("the picture shows nothing of its place")?
@@ -411,8 +411,8 @@ impl MapPictureSession {
 /// Each ore and gem cell the map starts with, as the radar tells them apart,
 /// at its centre on the terrain.
 fn resource_fields(
-    frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> Vec<Field> {
     use crate::render::radar::minimap::{OverlayClassification, overlay_classification};
     let Some(view) = match_state.sim_view() else {
@@ -421,7 +421,7 @@ fn resource_fields(
     let (Some(overlays), Some(terrain)) = (view.overlay_grid(), view.resolved_terrain()) else {
         return Vec::new();
     };
-    let registry = crate::app::state::active_overlay_registry(frontend, match_state);
+    let registry = overlay_registry;
     let (sub_x, sub_y) = crate::util::lepton::subcell_lepton_offset(None);
     overlays
         .iter_occupied()

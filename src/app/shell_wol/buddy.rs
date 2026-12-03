@@ -9,6 +9,7 @@
 //! [`crate::ui::wol_buddy`]; the mirror is [`super::buddies`]. No RNG is
 //! drawn on these paths.
 
+use crate::app::frontend::shell_art::ShellArt;
 use crate::app::shell_route::ShellRoute;
 use crate::util::time::{Duration, Instant};
 
@@ -129,6 +130,7 @@ fn present(
 /// in one, since the lobby's Buddy List left its channel (API+0x24) and the
 /// welcome and `0x114` have none, so that wait is not modelled.
 pub(super) fn lobbies_listed(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -139,6 +141,7 @@ pub(super) fn lobbies_listed(
     options_profile: &RetailOptionsProfile,
 ) {
     open_dialog(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -154,6 +157,7 @@ pub(super) fn lobbies_listed(
 /// (`0x0079E62D..0x0079E7FE`): the mirror restarts and the 1000 ms timer
 /// runs. The rows wait for the buddy list.
 pub(super) fn open_dialog(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -174,7 +178,7 @@ pub(super) fn open_dialog(
         refresh_at: None,
     }));
     frontend.shell_route = ShellRoute::Wol;
-    let _ = App::ensure_skirmish_shell_chrome(renderer, frontend, process_assets, options_profile);
+    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
     super::buddies::restart(frontend);
@@ -198,6 +202,7 @@ pub(super) fn dialog_ended(frontend: &mut FrontendState, dialogs: &mut DialogCon
 /// RESIDUAL: Create's stop path shows a set `[0xB77AD0]` in a box first;
 /// no path here leaves one set.
 pub(crate) fn stopped(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -211,6 +216,7 @@ pub(crate) fn stopped(
 ) {
     if frontend.shell_route == ShellRoute::NetworkSetup {
         crate::app::shell_network_setup::abandon_for_wol_runner(
+            shell_art,
             frontend,
             shell_layout,
             maps,
@@ -220,6 +226,7 @@ pub(crate) fn stopped(
     dialog_ended(frontend, dialogs);
     super::lobby::buddy_runner_resumes(frontend.wol.as_mut());
     open_dialog(
+        shell_art,
         frontend,
         dialogs,
         shell_layout,
@@ -266,12 +273,14 @@ fn returned(
 /// runner and Join's slide are the returned step.
 #[must_use]
 pub(crate) fn commit_close(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -292,16 +301,25 @@ pub(crate) fn commit_close(
         }
         CREATE => {
             dialog_ended(frontend, dialogs);
-            super::lobby::begin_create(frontend, dialogs, strings, renderer, options_profile);
+            super::lobby::begin_create(
+                shell_art,
+                frontend,
+                dialogs,
+                strings,
+                renderer,
+                options_profile,
+            );
             None
         }
         JOIN => join_selected(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
             maps,
             window,
             match_state,
+            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -311,6 +329,7 @@ pub(crate) fn commit_close(
         _ => {
             dialog_ended(frontend, dialogs);
             open_dialog(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -329,12 +348,14 @@ pub(crate) fn commit_close(
 /// runner or the join's slide is the returned step.
 #[must_use]
 fn join_selected(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -342,11 +363,14 @@ fn join_selected(
     audio: &mut AppAudioRuntime,
 ) -> Option<ClientStep> {
     dialog_ended(frontend, dialogs);
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
     let buddies = &frontend.wol_buddies;
     let name = buddies.selected.clone();
     let status = buddies.status(&name);
     let Some(channel) = buddies.channel(&name).cloned().filter(|_| !name.is_empty()) else {
         open_dialog(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
@@ -383,12 +407,15 @@ fn join_selected(
             returned(frontend, &mut match_state.session, audio)
         }
         Some(5) => game_listed(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
             maps,
             window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -398,6 +425,7 @@ fn join_selected(
         ),
         _ => {
             open_dialog(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -418,12 +446,15 @@ fn join_selected(
 /// without a box.
 #[must_use]
 pub(super) fn game_listed(
+    shell_art: &mut ShellArt,
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     maps: &Maps,
     window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
     strings: &Strings,
     renderer: &RendererState,
@@ -437,12 +468,15 @@ pub(super) fn game_listed(
         .cloned();
     match (game, again) {
         (Some(game), _) => super::lobby::buddy_join(
+            shell_art,
             frontend,
             dialogs,
             shell_layout,
             maps,
             window,
             match_state,
+            rules_source,
+            shell_rules,
             process_assets,
             strings,
             renderer,
@@ -456,6 +490,7 @@ pub(super) fn game_listed(
         (None, true) => {
             log::debug!("WOL Buddy List Join: no game {name} (Find Channel by name failed)");
             open_dialog(
+                shell_art,
                 frontend,
                 dialogs,
                 shell_layout,
@@ -629,12 +664,14 @@ fn apply(state: &mut AppState, action: WolBuddyAction) {
                 shell_transition::ShellSlideKind::WolBuddyList,
                 move |state| {
                     let step = crate::app::shell_wol::buddy::commit_close(
+                        &mut state.shell_art,
                         &mut state.frontend,
                         &mut state.dialogs,
                         &state.shell_layout,
                         &state.maps,
                         &state.platform.window,
                         &mut state.match_state,
+                        &state.shell_rules,
                         &state.process_assets,
                         &state.strings,
                         &state.renderer,
@@ -786,9 +823,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
             at,
         );
         play_ui_sounds(
-            &state.frontend,
-            &state.match_state,
-            &state.process_assets,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
+            state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -820,9 +863,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         at,
     );
     play_ui_sounds(
-        &state.frontend,
-        &state.match_state,
-        &state.process_assets,
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+        ),
+        state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
         sounds,
     );
@@ -833,9 +882,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         let (action, doubled) = match event {
             PageEvent::Cue(cue) => {
                 play_ui_sounds(
-                    &state.frontend,
-                    &state.match_state,
-                    &state.process_assets,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
                     UiSound::from(cue).into(),
                 );
@@ -849,9 +904,15 @@ pub(super) fn mouse(state: &mut AppState, pressed: bool) {
         };
         if doubled {
             play_ui_sounds(
-                &state.frontend,
-                &state.match_state,
-                &state.process_assets,
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                ),
+                state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 UiSound::GenericClick.into(),
             );

@@ -403,7 +403,14 @@ impl WolCapture {
             &state.frontend,
             &state.maps,
             state.config.game_config(),
-            &state.match_state,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
             &state.process_assets,
             NICKNAME,
             PEER,
@@ -651,7 +658,14 @@ impl WolCapture {
             &state.frontend,
             &state.maps,
             state.config.game_config(),
-            &state.match_state,
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+            ),
             &state.process_assets,
             PEER,
             NICKNAME,
