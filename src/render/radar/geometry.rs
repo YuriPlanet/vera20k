@@ -167,6 +167,13 @@ impl NativeRadarSurfaceGeometry {
     /// Radar_Cell (`0x006565A0`): clip the two raw columns, then mark
     /// the scaled rectangle and its one-pixel fringe on the primary surface.
     pub(super) fn dirty_cell_pixels(self, cell: (u16, u16)) -> Option<[i32; 4]> {
+        let [left, top, right, bottom] = self.terrain_patch_pixels(cell)?;
+        Some([(left - 1).max(0), (top - 1).max(0), right, bottom])
+    }
+
+    /// The scaled intersection returned by GenerateTerrainSurface (0x006547C0)
+    /// for the two raw columns processed by ProcessDirtyCells (0x00655250).
+    pub(super) fn terrain_patch_pixels(self, cell: (u16, u16)) -> Option<[i32; 4]> {
         let (x, y) = self.cell_to_raw_pixel(cell);
         let left = x.max(0);
         let right = (x + 2).min(self.raw_width);
@@ -175,8 +182,8 @@ impl NativeRadarSurfaceGeometry {
         }
         let scaled = |v| native_ftol(X87Chop53::mul(X87Chop53::load_i32(v), load_f32(self.zoom)));
         Some([
-            (scaled(left) - 1).max(0),
-            (scaled(y) - 1).max(0),
+            scaled(left),
+            scaled(y),
             (scaled(right) + 1).min(self.generated_width),
             (scaled(y + 1) + 1).min(self.generated_height),
         ])

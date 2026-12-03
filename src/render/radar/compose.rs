@@ -176,7 +176,7 @@ impl SurfaceTextures {
     }
 }
 
-fn input_texture(
+pub(super) fn input_texture(
     device: &wgpu::Device,
     label: &'static str,
     [width, height]: [u32; 2],
@@ -199,7 +199,7 @@ fn input_texture(
 }
 
 /// Write whole rows of `texture`, `width` texels each, from `first_row` on.
-fn write_rows(
+pub(super) fn write_rows(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     first_row: u32,
@@ -264,6 +264,7 @@ impl Pipelines {
                 texture_entry(3, uint),
                 texture_entry(4, uint),
                 texture_entry(5, uint),
+                texture_entry(6, uint),
             ],
         });
         let composite = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -524,7 +525,7 @@ impl RadarCompositor {
                 batch,
                 terrain.geometry(),
                 scale,
-                &terrain.hd_shroud_cells(scale),
+                terrain.hd_shroud_cells(scale),
                 words,
             ))
         });
@@ -544,18 +545,39 @@ impl RadarCompositor {
     }
 
     pub fn uploaded_live_visibility(&self) -> Option<RadarVisibility<'_>> {
-        match self.params.visibility {
+        Self::previous_live_plane(&self.params, &self.plane_flags)
+    }
+
+    fn previous_live_plane<'a>(params: &Params, flags: &'a [u8]) -> Option<RadarVisibility<'a>> {
+        match params.visibility {
             0 => Some(RadarVisibility::Revealed),
             1 => Some(RadarVisibility::Plane {
-                flags: &self.plane_flags,
-                size: (
-                    self.params.plane_size[0] as u16,
-                    self.params.plane_size[1] as u16,
-                ),
-                dummy: self.params.dummy_flags as u8,
+                flags,
+                size: (params.plane_size[0] as u16, params.plane_size[1] as u16),
+                dummy: params.dummy_flags as u8,
             }),
             2 => Some(RadarVisibility::Shrouded),
             _ => None,
+        }
+    }
+
+    pub fn repaint_hd_visibility(
+        &mut self,
+        queue: &wgpu::Queue,
+        live: RadarVisibility<'_>,
+        dirty: &super::visibility_cache::DirtyRadarPixels,
+        rebuild: bool,
+        first_cache: bool,
+    ) {
+        if let Some(hd) = &mut self.hd {
+            let seed = if rebuild {
+                Some(live)
+            } else if first_cache || !hd.has_cached_visibility() {
+                Some(Self::previous_live_plane(&self.params, &self.plane_flags).unwrap_or(live))
+            } else {
+                None
+            };
+            self.pending |= hd.repaint_visibility(queue, seed, live, dirty);
         }
     }
 
@@ -695,7 +717,8 @@ impl RadarCompositor {
                 .map_or(&self.empty, HdRadar::textures)
                 .views();
             let plane = view(&self.plane);
-            let entries = [&words, &cells, &plane, &hd_words, &hd_cells];
+            let hd_flags = view(self.hd.as_ref().map_or(&self.plane, |hd| &hd.visibility));
+            let entries = [&words, &cells, &plane, &hd_words, &hd_cells, &hd_flags];
             let mut group = vec![wgpu::BindGroupEntry {
                 binding: 0,
                 resource: self.params_buffer.as_entire_binding(),

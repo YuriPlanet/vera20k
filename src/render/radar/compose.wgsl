@@ -30,6 +30,7 @@ struct Params {
 @group(0) @binding(3) var plane: texture_2d<u32>;
 @group(0) @binding(4) var hd_terrain: texture_2d<u32>;
 @group(0) @binding(5) var hd_cells: texture_2d<u32>;
+@group(0) @binding(6) var hd_flags: texture_2d<u32>;
 @group(1) @binding(0) var composite: texture_2d<u32>;
 
 // COLOR_SHROUD, opaque black.
@@ -74,13 +75,12 @@ fn shade_pixel(word: u32, fogged: bool, open: bool) -> u32 {
     return SHROUD;
 }
 
-fn cell_pixel(word: u32, cells: vec2u, primary: vec2i) -> u32 {
+fn cell_pixel(word: u32, cells: vec2u, cached: texture_2d<u32>, pixel: vec2i) -> u32 {
     if params.visibility == 0u {
         return rgb565_bytes(word);
     }
     if params.visibility == 3u {
-        let at = clamp(primary, vec2i(0), params.size - vec2i(1));
-        let flags = textureLoad(plane, at, 0).r;
+        let flags = textureLoad(cached, pixel, 0).r;
         return shade_pixel(word, (flags & params.gap_fog) != 0u, (flags & params.revealed) != 0u);
     }
     if params.visibility != 1u {
@@ -104,7 +104,7 @@ fn native_terrain(pixel: vec2i) -> u32 {
     if any(local < vec2i(0)) || any(local >= params.size) {
         return SHROUD;
     }
-    return cell_pixel(textureLoad(terrain, local, 0).r, textureLoad(cells, local, 0).rg, local);
+    return cell_pixel(textureLoad(terrain, local, 0).r, textureLoad(cells, local, 0).rg, plane, local);
 }
 
 // One triangle over the whole target.
@@ -151,8 +151,7 @@ fn fs_present(@builtin(position) position: vec4f) -> @location(0) vec4f {
     return presented(textureLoad(composite, vec2i(position.xy), 0).r);
 }
 
-// A native store covers its whole HD block. HD terrain samples its own cell
-// in live mode, or uses the block's primary visibility in retained mode.
+// A native store covers its whole HD block. Terrain retains each fine texel separately.
 @fragment
 fn fs_hd(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(position.xy);
@@ -166,5 +165,5 @@ fn fs_hd(@builtin(position) position: vec4f) -> @location(0) vec4f {
         return presented(SHROUD);
     }
     return presented(cell_pixel(textureLoad(hd_terrain, local, 0).r,
-                                textureLoad(hd_cells, local, 0).rg, native - params.offset));
+                                textureLoad(hd_cells, local, 0).rg, hd_flags, local));
 }

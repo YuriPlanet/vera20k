@@ -24,12 +24,34 @@ impl DirtyRadarPixels {
     }
 
     pub fn mark_cell(&mut self, cell: (u16, u16)) {
-        let Some([left, top, right, bottom]) = self.geometry.dirty_cell_pixels(cell) else {
-            return;
-        };
-        for row in top as usize..bottom as usize {
+        if let Some(rect) = self.geometry.dirty_cell_pixels(cell) {
+            self.mark_rect(rect);
+        }
+    }
+
+    pub fn mark_rect(&mut self, [left, top, right, bottom]: [i32; 4]) {
+        let (w, h) = self.geometry.generated_size();
+        let left = left.clamp(0, w);
+        let right = right.clamp(left, w);
+        for row in top.clamp(0, h) as usize..bottom.clamp(0, h) as usize {
             let start = row * self.width;
             self.marks[start + left as usize..start + right as usize].fill(true);
+        }
+    }
+
+    /// Radar event erase (0x00660540) invokes XSurface's pixel callback on
+    /// each of its four old edges, independent of the event's draw colour.
+    pub fn mark_outline(&mut self, corners: [(i32, i32); 4]) {
+        let (w, h) = self.geometry.generated_size();
+        for i in 0..4 {
+            let from = corners[i];
+            let to = corners[(i + 1) % 4];
+            crate::render::surface_line::visit_line_inclusive(
+                from.into(),
+                to.into(),
+                [0, 0, w, h],
+                |[x, y]| self.mark((x, y)),
+            );
         }
     }
 
@@ -50,6 +72,15 @@ impl DirtyRadarPixels {
             .is_some_and(|index| self.marks[index])
     }
 
+    pub fn marked_aperture_pixels(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let (ox, oy) = self.geometry.aperture_offset();
+        self.marks
+            .iter()
+            .enumerate()
+            .filter(|(_, marked)| **marked)
+            .map(move |(i, _)| (ox + (i % self.width) as i32, oy + (i / self.width) as i32))
+    }
+
     pub fn any(&self) -> bool {
         self.marks.contains(&true)
     }
@@ -65,7 +96,7 @@ impl DirtyRadarPixels {
 }
 
 /// The same raised Cell pair that `compose.wgsl` uses with the live plane.
-fn sample_visibility(plane: RadarVisibility<'_>, cells: [u32; 2]) -> u8 {
+pub(super) fn sample_visibility(plane: RadarVisibility<'_>, cells: [u32; 2]) -> u8 {
     let flags_of = |cell| match plane {
         RadarVisibility::Revealed => FLAG_REVEALED,
         RadarVisibility::Plane { dummy, .. } if cell == DUMMY_CELL => dummy,

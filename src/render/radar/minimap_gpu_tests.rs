@@ -246,6 +246,19 @@ fn present_with_visibility(
     presentations: &mut [Presented],
     full_visibility: bool,
 ) -> crate::app::presentation::render::minimap_transaction::MinimapPresentationCommit {
+    present_with_beacons(gpu, scene, presentations, full_visibility, None)
+}
+
+fn present_with_beacons(
+    gpu: &Gpu,
+    scene: &mut HeadlessScenario,
+    presentations: &mut [Presented],
+    full_visibility: bool,
+    beacons: Option<(
+        &crate::render::beacon_art::BeaconArt,
+        &[crate::render::beacon_art::BeaconDraw],
+    )>,
+) -> crate::app::presentation::render::minimap_transaction::MinimapPresentationCommit {
     let before = scene.sim().state_hash();
     // As a client frame does: move the simulation's marks into each
     // minimap's own backlog, then draw from the backlog.
@@ -292,7 +305,7 @@ fn present_with_visibility(
                     view.overlay_grid(),
                     &overlay_colors,
                     view.resolved_terrain(),
-                    None,
+                    beacons,
                     0,
                 ))
             },
@@ -358,7 +371,7 @@ fn shroud_regrowth_waits_for_a_radar_repaint() {
                     .map(|cell| (cell as u16, (cell >> 16) as u16))
                     .collect();
                 let terrain_cell = surface.visibility_cell((x, y));
-                let [left, top, right, bottom] = geometry.dirty_cell_pixels(terrain_cell)?;
+                let [left, top, right, bottom] = geometry.terrain_patch_pixels(terrain_cell)?;
                 let is_marked = (left..right).contains(&x) && (top..bottom).contains(&y);
                 let is_hidden = shroud_cells
                     .iter()
@@ -375,7 +388,8 @@ fn shroud_regrowth_waits_for_a_radar_repaint() {
     };
     let (first, first_cells, first_pixel) = pick(width / 8..width * 3 / 8);
     let (second, second_cells, second_pixel) = pick(width * 5 / 8..width * 7 / 8);
-    for &(x, y) in first_cells.iter().chain(&second_cells) {
+    let (beacon_cell, beacon_cells, beacon_pixel) = pick(width * 3 / 8..width * 5 / 8);
+    for &(x, y) in first_cells.iter().chain(&second_cells).chain(&beacon_cells) {
         // Supply Cell+0x12C's visible-only value, eligible for the growth pass.
         scene
             .runtime
@@ -411,6 +425,94 @@ fn shroud_regrowth_waits_for_a_radar_repaint() {
         color_at(&before, second_pixel)
     );
 
+    // Place a real RDRBEACN over a third region after growth. Its marks
+    // are emitted after the pixel drain; erasing the beacon then exposes
+    // current shroud even at transparent points inside its full canvas.
+    let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
+    let (unit_palette, _) =
+        crate::map::theater::load_theater_unit_and_iso_palettes(&assets, "TEMPERATE").unwrap();
+    let art = crate::render::beacon_art::BeaconArt::new(
+        &gpu.device,
+        &gpu.queue,
+        &presentations[0].batch,
+        &assets,
+        0,
+        false,
+        Some(&unit_palette),
+        &[*scene
+            .runtime
+            .resources
+            .rules
+            .house_color_ramps
+            .ramp(crate::rules::house_colors::HouseColorIndex(0))],
+        crate::render::interface_picture::PictureSizes::None,
+    );
+    let (ox, oy) = geometry.aperture_offset();
+    let bp = (beacon_pixel.0 as i32 - ox, beacon_pixel.1 as i32 - oy);
+    let coord = (0..16)
+        .map(|d| {
+            [
+                (i32::from(beacon_cell.0) + d) * 256 + 128,
+                (i32::from(beacon_cell.1) - d) * 256 + 128,
+                0,
+            ]
+        })
+        .find(|coord| {
+            let p = geometry.world_to_surface_pixel(coord[0], coord[1], true);
+            (4..=7).contains(&(p.0 - bp.0)) && (p.1 - bp.1).abs() <= 7
+        })
+        .expect("a transparent point in the 15-pixel retail beacon canvas");
+    let record = crate::render::beacon_art::BeaconDraw {
+        house: 0,
+        coord,
+        selected: false,
+    };
+    ordinary_frame(&mut scene, None);
+    present_with_beacons(
+        &gpu,
+        &mut scene,
+        &mut presentations,
+        false,
+        Some((&art, &[record])),
+    );
+    let beacon_pic = read_uploaded(&gpu, &mut presentations[0]);
+    let center = geometry.world_to_surface_pixel(coord[0], coord[1], true);
+    let frame = scene.sim().session().binary_frame();
+    let rect = art.radar_erase_rect(center, Some(frame)).unwrap();
+    assert_eq!(presentations[0].minimap.pending_beacon_rects, [rect]);
+    assert!((rect[0]..rect[2]).contains(&bp.0) && (rect[1]..rect[3]).contains(&bp.1));
+    let mut stores = 0;
+    art.blit_radar(0, frame, center, |point, color| {
+        assert_ne!(
+            point, bp,
+            "the control pixel must be transparent in this frame"
+        );
+        assert_eq!(
+            color_at(&beacon_pic, ((point.0 + ox) as u32, (point.1 + oy) as u32)),
+            color
+        );
+        stores += 1;
+    });
+    assert!(stores > 0);
+    assert_ne!(color_at(&before, beacon_pixel), COLOR_SHROUD);
+    assert_eq!(
+        color_at(&beacon_pic, beacon_pixel),
+        color_at(&before, beacon_pixel)
+    );
+    // The executable schedules the last visible frame and first dark frame
+    // of this eight-frame SHP. Later dark frames only mark on deletion.
+    assert_eq!(art.radar_erase_rect(center, Some(7)), Some(rect));
+    assert_eq!(art.radar_erase_rect(center, Some(8)), Some(rect));
+    assert_eq!(art.radar_erase_rect(center, Some(9)), None);
+    assert_eq!(art.radar_erase_rect(center, None), Some(rect));
+    ordinary_frame(&mut scene, None);
+    present_with_visibility(&gpu, &mut scene, &mut presentations, false);
+    let erased = read_uploaded(&gpu, &mut presentations[0]);
+    assert_eq!(color_at(&erased, beacon_pixel), COLOR_SHROUD);
+    assert_eq!(
+        color_at(&erased, second_pixel),
+        color_at(&before, second_pixel)
+    );
     scene
         .runtime
         .simulation
@@ -446,6 +548,20 @@ fn shroud_regrowth_waits_for_a_radar_repaint() {
         color_at(&before, first_pixel)
     );
 
+    // A deletion on an otherwise idle picture has its own mark, even if the
+    // beacon was already dark and has no previous drawing mark left.
+    assert!(presentations[0].minimap.pending_beacon_rects.is_empty());
+    let remote = [
+        i32::from(second.0) * 256 + 128,
+        i32::from(second.1) * 256 + 128,
+        0,
+    ];
+    presentations[0].minimap.erase_beacon(&art, remote);
+    present_with_visibility(&gpu, &mut scene, &mut presentations, false);
+    assert_eq!(
+        color_at(&read_uploaded(&gpu, &mut presentations[0]), second_pixel),
+        COLOR_SHROUD
+    );
     scene
         .runtime
         .simulation
