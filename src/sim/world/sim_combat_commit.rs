@@ -1171,6 +1171,18 @@ impl Simulation {
                 // two sparse stamps and before its three footprint
                 // passes. The Rust navigation owner rebuilds all
                 // movement zones as the corresponding single unit.
+                if let (Some(zones), Some(terrain)) = (
+                    self.map.zone_grid.as_mut(),
+                    self.map.resolved_terrain.as_ref(),
+                ) {
+                    for &(rx, ry) in mutation
+                        .original_footprint
+                        .iter()
+                        .chain(&mutation.changed_cells)
+                    {
+                        let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
+                    }
+                }
                 rebuild_dynamic_navigation(
                     self.playfield_bounds(),
                     &self.substrate.entities,

@@ -241,10 +241,11 @@ impl NavigationCaches<'_> {
         // Assign-vs-Merge provenance, so it rebuilds in full (exact one-cell
         // repairs go through `repair_zone_cell` at their mutation owners).
         if let (Some(prev), Some(zones)) = (self.path.as_deref(), self.zones.as_ref())
+            && !zones.has_dirty_base_attributes()
             && prev
                 .diff_cells(&path_grid)
                 .is_some_and(|changed| changed.is_empty())
-            && zones.movement_classes_match(terrain)
+            && (terrain.zone_types_cleared_by_user_load() || zones.movement_classes_match(terrain))
         {
             // PathGrid does not carry CellClass reduced zone type.
             // Both path state and retained base classes must match.
@@ -262,18 +263,31 @@ impl NavigationCaches<'_> {
         terrain: &ResolvedTerrainGrid,
         bridges: Option<&BridgeRuntimeState>,
     ) {
-        *self.zones = Some(
+        let records = bridges
+            .map(BridgeRuntimeState::endpoint_records)
+            .unwrap_or(&[]);
+        let source_size = bridges.and_then(BridgeRuntimeState::native_zone_source_size);
+        let rebuilt = if terrain.zone_types_cleared_by_user_load()
+            && let Some(existing) = self.zones.as_ref()
+            && (existing.width(), existing.height()) == (terrain.width(), terrain.height())
+        {
+            existing.rebuild_from_retained_classes_with_native_map_context(
+                &path_grid,
+                terrain,
+                records,
+                source_size,
+                self.playfield_bounds,
+            )
+        } else {
             ZoneGrid::build_with_native_map_context(
                 &path_grid,
                 terrain,
-                bridges
-                    .map(BridgeRuntimeState::endpoint_records)
-                    .unwrap_or(&[]),
-                bridges.and_then(BridgeRuntimeState::native_zone_source_size),
+                records,
+                source_size,
                 self.playfield_bounds,
             )
-            .into(),
-        );
+        };
+        *self.zones = Some(rebuilt);
         *self.path = Some(path_grid);
     }
 }

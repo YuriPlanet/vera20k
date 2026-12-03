@@ -331,6 +331,7 @@ impl ResolvedTerrainGrid {
     /// 0x11..=0x3f Water, as the theater patch leaves them.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn test_install_ice_catalog(&mut self, tiles: IceTiles) {
+        let land_speed_costs = self.land_speed_costs;
         let prototype = |offset: i32| {
             let land = if offset > 0x10 {
                 LandType::Water
@@ -341,6 +342,7 @@ impl ResolvedTerrainGrid {
                 metadata: super::build::TileMetadata {
                     tileset_index: Some(1),
                     land_type: land.as_index(),
+                    speed_costs: land_speed_costs[usize::from(land.as_index())],
                     ..super::build::TileMetadata::default()
                 },
                 accepts_smudge: false,

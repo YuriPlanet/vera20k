@@ -407,6 +407,13 @@ pub(crate) fn ares_firestorm_update_pathfinding(
         crate::sim::pathfinding::zone_incremental::recalculate_zone_batch(&mut batch, &cells)
     {
         log::warn!("firestorm zone batch fell back to a rebuild: {error}");
+        if let (Some(zones), Some(terrain)) = (zone_grid_slot.as_mut(), resolved_terrain.as_ref()) {
+            for &(rx, ry) in &cells {
+                if let (Ok(rx), Ok(ry)) = (u16::try_from(rx), u16::try_from(ry)) {
+                    let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
+                }
+            }
+        }
         let _ = rebuild_dynamic_navigation(
             playfield_bounds,
             entities,
