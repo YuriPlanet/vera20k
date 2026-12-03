@@ -87,11 +87,16 @@ input,select{font-family:inherit;color:inherit}
 .nav-btn.on::after{content:"";position:absolute;left:12px;right:12px;bottom:2px;height:2px;background:var(--amber);border-radius:2px}
 .nav-btn.on i{color:var(--amber);border-color:rgba(242,161,42,.4)}
 .top-right{margin-left:auto;display:flex;align-items:center;gap:14px}
-.langs{display:flex;align-items:center;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex:0 0 auto}
-.lang-btn{font-family:var(--mono);font-size:10px;letter-spacing:.03em;padding:4px 7px;color:var(--faint);border-left:1px solid var(--line);line-height:1.25}
-.lang-btn:first-child{border-left:0}
-.lang-btn:hover{color:var(--text);background:rgba(255,255,255,.05)}
-.lang-btn.on{color:var(--amber);background:rgba(242,161,42,.13)}
+.lang-picker{position:relative;flex:0 0 auto}
+.lang-select{appearance:none;-webkit-appearance:none;font-family:var(--mono);font-size:10px;letter-spacing:.03em;
+  color:var(--amber);background:rgba(242,161,42,.08);border:1px solid rgba(242,161,42,.35);border-radius:6px;
+  padding:4px 24px 4px 9px;line-height:1.25;cursor:pointer;outline:none;transition:.18s}
+.lang-select:hover{color:var(--text);background:rgba(255,255,255,.05);border-color:var(--line)}
+.lang-select:focus-visible{border-color:rgba(242,161,42,.65);box-shadow:0 0 0 2px rgba(242,161,42,.12)}
+.lang-select option{color:var(--text);background:#0d1117}
+.lang-picker::after{content:"";position:absolute;right:8px;top:50%;width:5px;height:5px;pointer-events:none;
+  border-right:1px solid currentColor;border-bottom:1px solid currentColor;color:var(--amber);
+  transform:translateY(-70%) rotate(45deg)}
 .top-meta{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--faint);text-align:right;line-height:1.7}
 .top-meta b{color:var(--dim);font-weight:500}
 .icon-btn{width:34px;height:34px;display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;color:var(--dim);transition:.18s}
@@ -647,10 +652,12 @@ body[data-view="review"] .main{max-width:1280px;margin:0 auto}
     <button class="nav-btn" data-view="review" title="Review workspace"><span>审查</span> <i id="nav-review">461</i></button>
   </nav>
   <div class="top-right">
-    <div class="langs" role="group" aria-label="Language">
-      <button class="lang-btn on" data-lang="zh" title="中文">中</button>
-      <button class="lang-btn" data-lang="en" title="English">EN</button>
-      <button class="lang-btn" data-lang="de" title="Deutsch">DE</button>
+    <div class="lang-picker">
+      <select id="lang-select" class="lang-select" aria-label="Language" title="Language">
+        <option value="zh">中文</option>
+        <option value="en">English</option>
+        <option value="de">Deutsch</option>
+      </select>
     </div>
     <div class="top-meta"><b>docs/</b> · <span data-i18n="top.snapshot">SNAPSHOT</span> 2026-12-03<br><span id="top-size">2.16 MB</span> · <span id="top-dirs">36</span> <span data-i18n="top.targetDirs">TARGET DIRS</span></div>
     <button class="icon-btn" id="meta-btn" data-i18n-title="meta.title" title="数据说明">
@@ -1418,7 +1425,8 @@ function applyChrome() {
   document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = tr(el.dataset.i18nPh); });
   document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = tr(el.dataset.i18nTitle); });
   document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', tr(el.dataset.i18nAria)); });
-  document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
+  const langSelect = document.getElementById('lang-select');
+  if (langSelect) langSelect.value = LANG;
 }
 function setLang(lang) {
   if (!LANGS.includes(lang)) return;
@@ -2634,8 +2642,6 @@ document.addEventListener('click', e => {
   }
   const docLang = t.closest('[data-doclang]');
   if (docLang) { S.docLang = docLang.dataset.doclang; renderDrawer(); return; }
-  const langBtn = t.closest('[data-lang]');
-  if (langBtn) { setLang(langBtn.dataset.lang); return; }
   const all = t.closest('[data-all]');
   if (all) {
     const dir = all.dataset.all;
@@ -2692,6 +2698,7 @@ document.getElementById('q').addEventListener('input', e => {
 document.getElementById('sort').addEventListener('change', e => {
   S.sort = e.target.value; renderList();
 });
+document.getElementById('lang-select').addEventListener('change', e => setLang(e.target.value));
 document.getElementById('groupby').addEventListener('click', e => {
   const b = e.target.closest('[data-g]');
   if (!b) return;
