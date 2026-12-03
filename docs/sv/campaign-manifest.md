@@ -8,7 +8,7 @@ lang: sv
 
 En serie ligger i `campaigns/<serie>/campaign.ini`. Varje uppdrag anger en karta och kan ange regler, roller, vägar och det tillstånd som följer med till nästa uppdrag. Guiden börjar med en karta. Roller läggs till när uppdraget behöver fler spelare.
 
-Kör `asset campaign-check` för att köra ett uppdrag utan att öppna ett rum. I spel körs ett författat uppdrag i ett rum med en spelare eller med en spelare per tilldelad roll. Internetrum kräver också lobby-stöd. Den vanliga menyn **Kampanj** använder spelets kampanjlista i `battlemd.ini`.
+Kör `asset campaign-check` för att köra ett uppdrag utan att öppna ett rum. För en spelbar session kan ett författat uppdrag köras i ett rum med en spelare eller med en spelare per tilldelad roll. Internetrum kräver också lobby-stöd. Den vanliga menyn **Kampanj** använder spelets kampanjlista i `battlemd.ini`.
 
 [Nyckelöversikt](campaign-manifest-keys.md) listar tillåtna värden, standardvärden och läsplatser för varje avsnitt.
 
@@ -41,7 +41,7 @@ asset campaign-check campaigns/broken-line/campaign.ini Opening 120 --ra2-dir "/
 
 Använd uppdrags-ID:t och ett positivt bildantal. Verktyget laddar den författade kartan och kontrollerar varje refererad fraktion. Det kör uppdraget på Normal med ett fast seed, bygger upp det från den diagnostiska inspelningen och kontrollerar varje begärd bild. Resultatet är JSON med `stage`, `manifest_sha256`, `map_sha256`, `checked_frames` och `final_state_hash`. Kör kontrollen för varje mål, med ett bildantal som uppdraget kan nå.
 
-Ett manifestfel anger fil, avsnitt, nyckel, radnummer och ett föreslaget fix. För felet **ett beviljande namnger en odeklarerad roll** kontrollerar du delen före punkten mot `[Roles <id>]`. För en okänd fraktion kontrollerar du kartans faktiska `[Houses]`-ID:n. Vid en filavvikelse i rummet jämför du de två digestarna och kontrollerar de inkluderade kartans INI-filer. Kör en LAN-session för att kontrollera faktiskt rollval, mellanspel och vägomröstningar.
+Ett manifestfel anger fil, avsnitt, nyckel, radnummer och en föreslagen rättelse. För felet **ett beviljande namnger en odeklarerad roll** kontrollerar du delen före punkten mot `[Roles <id>]`. För en okänd fraktion kontrollerar du kartans faktiska `[Houses]`-ID:n. Vid en filavvikelse i rummet jämför du de två digestarna och kontrollerar de inkluderade kartans INI-filer. Kör en LAN-session för att kontrollera faktiskt rollval, mellanspel och vägomröstningar.
 
 ## Lägg till roller och ett andra uppdrag
 

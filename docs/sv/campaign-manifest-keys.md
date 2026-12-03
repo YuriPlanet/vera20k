@@ -36,7 +36,7 @@ Byt ut `<id>` mot uppdragets ID. Booleska nycklar tar `Yes`, `No`, `True`, `Fals
 
 | Nyckel | Värden | Standard | När och hur nyckeln används |
 | --- | --- | --- | --- |
-| `RoleId.HouseId` | `FullControl` / `UnitsOnly` | — | Vid start ger `FullControl` taktiska kommandon och kommandon som kräver full kontroll över en annan fraktion. `UnitsOnly` ger taktiska kommandon. Exempel `Lead.Russians=FullControl`. Huvudfraktionens egna kommandon hör till dess roll. |
+| `RoleId.HouseId` | `FullControl` / `UnitsOnly` | — | Vid start ger en deklarerad roll en extra behörighet för en annan mål-fraktion. `Lead.Russians=FullControl` lägger till taktiska kommandon och kommandon för full kontroll. `Support.Russians=UnitsOnly` lägger till taktiska kommandon. Kommandon som bara gäller huvudfraktionen använder fortfarande rollens huvudfraktion. |
 
 ## `[Routes <id>]`
 
