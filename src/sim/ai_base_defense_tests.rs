@@ -552,3 +552,141 @@ fn ra2_house_choice<'r>(
     );
     choice
 }
+
+/// game.exe's `AI_ChooseNextProduction @ 0x004F1190` executed on retail RA2
+/// `rules.ini` (house node 0, no threat cells, Scenario RNG seed 0): the draws
+/// it asked with the answers it got, its pick and twice the weakest quadrant.
+#[test]
+fn ra2_choices_match_native_execution() {
+    let Some(bytes) = crate::rules::retail_ini_fixture::retail_archive_bytes("rules.ini") else {
+        return;
+    };
+    let ini = IniFile::from_bytes(&bytes).expect("RA2 rules.ini parses");
+    crate::util::ra2_launch::set_override(true);
+    let rules = RuleSet::from_ini(&ini);
+    crate::util::ra2_launch::clear_override();
+    let rules = rules.expect("the rules read");
+    const SOVIET: [(&str, (i16, i16)); 5] = [
+        ("NACNST", (50, 50)),
+        ("NAPOWR", (46, 50)),
+        ("NAHAND", (54, 50)),
+        ("NARADR", (50, 46)),
+        ("NAREFN", (50, 55)),
+    ];
+    const ALLIED: [(&str, (i16, i16)); 5] = [
+        ("GACNST", (50, 50)),
+        ("GAPOWR", (46, 50)),
+        ("GAPILE", (54, 50)),
+        ("GAAIRC", (50, 46)),
+        ("GAREFN", (50, 55)),
+    ];
+    type Case = (
+        &'static str,
+        i32,
+        Vec<(&'static str, (i16, i16))>,
+        Vec<(i32, i32, i32)>,
+        Option<(&'static str, i32)>,
+    );
+    let with = |base: &[(&'static str, (i16, i16))], more: &[(&'static str, (i16, i16))]| {
+        base.iter().chain(more).copied().collect::<Vec<_>>()
+    };
+    let cases: [Case; 7] = [
+        (
+            "Russians",
+            10,
+            with(
+                &SOVIET,
+                &[
+                    ("TESLA", (60, 50)),
+                    ("TESLA", (40, 50)),
+                    ("TESLA", (50, 40)),
+                    ("TESLA", (50, 60)),
+                    ("NALASR", (58, 52)),
+                ],
+            ),
+            vec![],
+            Some(("NAFLAK", 0)),
+        ),
+        (
+            "Russians",
+            10,
+            with(
+                &SOVIET,
+                &[
+                    ("NALASR", (50, 40)),
+                    ("NALASR", (60, 50)),
+                    ("NALASR", (50, 60)),
+                    ("NALASR", (40, 50)),
+                    ("NAFLAK", (51, 40)),
+                    ("NAFLAK", (61, 50)),
+                    ("NAFLAK", (51, 60)),
+                    ("NAFLAK", (41, 50)),
+                ],
+            ),
+            vec![(1, 105, 87)],
+            Some(("TESLA", 0)),
+        ),
+        (
+            "Russians",
+            10,
+            with(&SOVIET, &[("GACNST", (44, 44)), ("GAPILE", (44, 56))]),
+            vec![(1, 292, 244)],
+            Some(("GAPILL", 0)),
+        ),
+        (
+            "Russians",
+            10,
+            with(&SOVIET, &[("NALASR", (55, 45))]),
+            vec![(1, 146, 87)],
+            Some(("TESLA", 0)),
+        ),
+        (
+            "Americans",
+            10,
+            with(
+                &ALLIED,
+                &[
+                    ("NASAM", (50, 60)),
+                    ("NASAM", (52, 60)),
+                    ("GAPILL", (50, 40)),
+                ],
+            ),
+            vec![(1, 146, 87)],
+            Some(("GAPILL", 2)),
+        ),
+        ("Russians", 1, SOVIET.to_vec(), vec![], Some(("NALASR", 0))),
+        ("Russians", 10, vec![("NAPOWR", (46, 50))], vec![], None),
+    ];
+    for (number, (country, tech_level, buildings, draws, native)) in cases.into_iter().enumerate() {
+        let choice = DefenseChoice {
+            rules: &rules,
+            center: (50, 50),
+            bounds: (0, 0, 100, 100),
+            buildings: buildings
+                .iter()
+                .map(|&(id, cell)| (cell, rules.object(id).expect("a retail building")))
+                .collect(),
+            side_index: 0,
+            country_bit: country_bit(rules.trigger_house_type_index(country).unwrap()),
+            tech_level,
+            candidates: DefenseChoice::candidate_pool(&rules, 0, |object| object.tech_level),
+            cost_factors: None,
+            enemy: None,
+            fudge: 0,
+            node_type: -1,
+        };
+        let mut answers = draws.iter();
+        let mut asked = Vec::new();
+        let pick = choice.pick(|low, high| {
+            asked.push((low, high));
+            answers.next().map_or(low, |&(_, _, answer)| answer)
+        });
+        let native_asked: Vec<_> = draws.iter().map(|&(low, high, _)| (low, high)).collect();
+        assert_eq!(asked, native_asked, "case {number}: draws");
+        assert_eq!(
+            pick.map(|pick| (pick.defense.id.as_str(), pick.argument)),
+            native,
+            "case {number}"
+        );
+    }
+}
