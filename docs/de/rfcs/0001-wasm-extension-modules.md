@@ -973,7 +973,7 @@ Verwenden Sie Wasm-Kernmodule und versionierte Funktionstabellen. Simulationsmod
 
 Außerhalb von Version 1. Jedes Element erhält einen Folge-RFC oder eine neue Nebenversion.
 
-- Zusätzlich gelieferte Ereignisse: `Built` (`other` Builder), `Idle` (Mission beendet, ohne dass eine Mission in der Warteschlange war), `MoveFailed` und `Arrived` (`cell` Ziel), `Stunned` und `Unstunned` (`other` Quelle), `Promoted` (`value` neuer Rang), `Cloaked` und `Decloaked`, `Spotted` und `Lost` (`house` die das Objekt aus den Augen verloren oder verloren haben), `AmmoChanged` (`value` alt, `value2` neu), `MissionChanged` (`value` Mission), `HouseDefeated`, `PlayerLeft` und `StorageFull` (`house`), `MotionEnded` (`value` Grund).
+- Zusätzlich gelieferte Ereignisse: `Built` (`other` Builder), `Idle` (Mission beendet, ohne dass eine Mission in der Warteschlange war), `MoveFailed` und `Arrived` (`cell` Ziel), `Stunned` und `Unstunned` (`other` Quelle), `Promoted` (`value` neuer Rang), `Cloaked` und `Decloaked`, `Spotted` und `Lost` (`house`, das das Objekt ins Blickfeld bekam oder aus den Augen verlor). Weiter `AmmoChanged` (`value` alt, `value2` neu), `MissionChanged` (`value` Mission), `HouseDefeated`, `PlayerLeft` und `StorageFull` (`house`) sowie `MotionEnded` (`value` Grund).
 - Moduldefinierte benutzerdefinierte Missionen, die pro Frame ausgeführt werden.
 - Bringen Sie der KI bei, von Mods eingeführte Mechaniken zu nutzen.
 - Mehrere Tags für ein Objekt.
