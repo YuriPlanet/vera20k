@@ -379,9 +379,9 @@ impl ShellArt {
         }
     }
 
-    /// Drop what holds the old device's resources: both chrome atlases and
-    /// the map preview. The screens that show them make them again. Only the
-    /// browser's graphics recovery (`app::graphics_recovery`) loses a device.
+    /// Drop the old device's chrome atlases, map preview and menu pictures.
+    /// The screens that show them make them again. Only the browser's
+    /// graphics recovery (`app::graphics_recovery`) loses a device.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn drop_device_art(&mut self) {
         self.skirmish_chrome = None;

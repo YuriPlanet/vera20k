@@ -207,9 +207,12 @@ impl PlayerPictures {
         first_picture(&self.pages[page as usize], &self.shared, page, load)
     }
 
-    /// The graphics were rebuilt: every picture held a texture of the lost
-    /// device, so drop them all. The folder stays, and the next draw reads
-    /// each page again onto the new device.
+    /// Drop every picture cached for the lost device. The folder stays,
+    /// and the next draw reads each page again onto the new device.
+    #[cfg(any(
+        test,
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
     pub(crate) fn forget_device_art(&mut self) {
         self.pages = Default::default();
         self.shared = Default::default();
@@ -687,7 +690,11 @@ mod tests {
     fn rebuilt_graphics_drop_the_loaded_pictures_and_keep_the_folder() {
         let mut pictures = PlayerPictures::new(Some(PathBuf::from("pictures")));
         // A page already read (here: found missing) and the shared picture.
-        assert!(pictures.pages[WidePage::InGameAllied as usize].set(None).is_ok());
+        assert!(
+            pictures.pages[WidePage::InGameAllied as usize]
+                .set(None)
+                .is_ok()
+        );
         assert!(pictures.shared.set(None).is_ok());
         pictures.forget_device_art();
         assert!(pictures.pages.iter().all(|page| page.get().is_none()));
