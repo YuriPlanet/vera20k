@@ -1,0 +1,7 @@
+{
+ "cases": [
+  {"anchor":[60,70],"arm":[[[4,1],"returns"],[[5,1],"passes"]],"unload":[65,71]},
+  {"anchor":[0,0],"arm":[[[4,1],"returns"],[[5,1],"passes"]],"unload":[5,1]},
+  {"anchor":[200,3],"arm":[[[4,1],"returns"],[[5,1],"passes"]],"unload":[205,4]}
+ ]
+}
