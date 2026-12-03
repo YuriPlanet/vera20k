@@ -7,6 +7,7 @@ use super::descriptor::DialogResourceId;
 use super::geom::{self, RectPx};
 use super::in_game_shell::{self, InGameShellLayout};
 use super::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use crate::ui::skirmish_shell::saved_seed_browser::DELETE;
 use crate::ui::skirmish_shell::{SavedSeedLayout, SavedSeedMode};
 
 /// Template `id` of `mode`'s dialog (`shell_layout.ini`).
@@ -75,9 +76,6 @@ pub fn saved_game_layout(
 /// Load `0x40F`: the only top button of `0xB7` (`0x006091A5`).
 pub const LOAD_BUTTON: u16 = 0x040F;
 pub const CONVERT_BUTTON: u16 = 0x7503;
-/// VERA: `0xB7`'s third row, Delete. The browser's own `DELETE` id, so the
-/// shared input maps it to [`SavedSeedOutcome::Delete`].
-pub const DELETE_BUTTON: u16 = 0x7502;
 /// Back `0x686`, the bottom button (`0x00609844`).
 pub const BACK_BUTTON: u16 = 0x0686;
 /// The template's third stacked tile (`0x006091A5` places only the first).
@@ -103,12 +101,7 @@ pub const LOAD_SAVED_GAME_PAGE: MenuPageSpec = MenuPageSpec {
         ),
         // VERA: the third tile deletes the selected save, after the shared
         // browser's confirmation box (`SavedSeedOutcome::Delete`).
-        MenuPageButtonSpec::new(
-            DELETE_BUTTON,
-            DELETE_DLU_TOP,
-            "GUI:Delete",
-            "VERA:DeleteSaveHelp",
-        ),
+        MenuPageButtonSpec::new(DELETE, DELETE_DLU_TOP, "GUI:Delete", "VERA:DeleteSaveHelp"),
     ],
     back: MenuPageButtonSpec::new(BACK_BUTTON, 346, "GUI:Back", "STT:LoadButtonBack").returning(2),
 };
@@ -161,9 +154,8 @@ fn saved_game_layout_on(
     placed: impl Fn(&MenuPageLayout, RectPx) -> RectPx,
 ) -> MainMenuSavedGameLayout {
     if mode != SavedSeedMode::Load {
-        page.buttons.retain(|button| {
-            button.id != CONVERT_BUTTON && button.id != DELETE_BUTTON
-        });
+        page.buttons
+            .retain(|button| button.id != CONVERT_BUTTON && button.id != DELETE);
     }
     let rect = |id| {
         let dlu = template(mode, id);
@@ -187,7 +179,7 @@ fn saved_game_layout_on(
         action: button(LOAD_BUTTON),
         convert: page.button_rect(CONVERT_BUTTON),
         load: None,
-        delete: page.button_rect(DELETE_BUTTON),
+        delete: page.button_rect(DELETE),
         back: button(BACK_BUTTON),
         blank: page.status_help,
         scale: page.scale,

@@ -204,7 +204,7 @@ fn spec(mode: SavedSeedMode) -> NodeSpec {
             button((CONVERT, "VERA:ConvertSave")),
             "VERA:ConvertSaveHelp",
         ))
-        .children([(LOAD, "GUI:Load")].map(button))
+        .child(button((LOAD, "GUI:Load")))
         .child(help(button((DELETE, "GUI:Delete")), "VERA:DeleteSaveHelp"))
         .child(help(button((BACK, "GUI:Back")), PAGE.back.tooltip_key))
 }

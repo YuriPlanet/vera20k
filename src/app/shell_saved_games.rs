@@ -395,10 +395,25 @@ impl App {
                 description,
             } if affirmative => Self::finish_saved_game_write(state, Some(file_name), description),
             SavedSeedPromptPurpose::Delete { file_name } if affirmative => {
-                // Original559140 ignores DeleteFileA's result and removes the
-                // row. Re-entry re-enumerates the actual repository contents.
                 if let Err(error) = state.persistence.repository.delete(&file_name) {
                     log::warn!("Delete browser: {}: {error}", file_name.display());
+                    // The new menu command keeps a failed deletion visible.
+                    // Original559140's in-game dialog removes the row anyway.
+                    if state.frontend.screen == GameScreen::MainMenu
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        let label = state.strings.label("GUI:Delete", "Delete");
+                        Self::show_saved_game_prompt(
+                            &state.frontend.screen,
+                            &mut state.saved_games,
+                            &mut state.match_state.match_presentation,
+                            &state.strings,
+                            SavedSeedPromptPurpose::Error,
+                            format!("{label}\n\n{error}"),
+                            false,
+                        );
+                        return;
+                    }
                 }
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -557,14 +572,25 @@ impl App {
                 let prefix = state
                     .strings
                     .label("TXT_DELETE_FILE_QUERY", "Delete this file?");
-                let description = Self::saved_game_browser(
+                let Some(entry) = Self::saved_game_browser(
                     &state.frontend.screen,
                     &state.saved_games,
                     &state.match_state.match_presentation,
                 )
-                .and_then(|browser| browser.selected_entry())
-                .map(|entry| entry.description.display_text())
-                .unwrap_or_default();
+                .and_then(|browser| {
+                    browser
+                        .entries
+                        .iter()
+                        .find(|row| row.file_name.as_ref() == Some(&file_name))
+                }) else {
+                    return;
+                };
+                let mut description = entry.description.display_text();
+                if description.is_empty()
+                    && let Some(name) = file_name.file_name()
+                {
+                    description = name.to_string_lossy().into_owned();
+                }
                 Self::show_saved_game_prompt(
                     &state.frontend.screen,
                     &mut state.saved_games,
