@@ -431,8 +431,8 @@ enum FrameContinuation {
     Interrupted(NetworkInterruptionContinuation),
     Waiting(NetworkWaitContinuation),
     Outcome(HouseOutcomeContinuation),
-    // The movie owns the in-progress frame. Campaign saves only run from
-    // tactical input, or before Logic, so this cursor stays transient.
+    // The movie owns the in-progress frame. The device-loss recovery save
+    // finishes it before writing, as the tactical save paths do at rest.
     #[serde(skip)]
     TriggerMovie(TriggerMovieContinuation),
 }
@@ -454,6 +454,7 @@ enum TriggerMovieResume {
     HouseOutcome(house_defeat::HouseOutcomeCursor),
     BeforeQueue,
     BeforeCommit,
+    PendingDelete(usize),
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]

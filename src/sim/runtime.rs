@@ -260,6 +260,17 @@ impl SimRuntime {
             .resume_after_trigger_movie(&self.resources.rules, effects)
     }
 
+    /// With the display lost, finish this frame before taking the recovery
+    /// save. Further movies in its action list return immediately.
+    pub fn finish_trigger_movie_for_recovery(
+        &mut self,
+    ) -> Result<(), crate::sim::world::FrameAdvanceError> {
+        if self.simulation.trigger_movie_waiting() {
+            self.resume_after_trigger_movie(&mut crate::sim::world::FrameEffects::empty())?;
+        }
+        Ok(())
+    }
+
     /// Complete a frame suspended by a checksum modal, using the same bound
     /// resources and without re-entering Logic or synchronized dispatch.
     pub fn resume_after_network_failure(

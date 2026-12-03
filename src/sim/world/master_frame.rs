@@ -1261,25 +1261,16 @@ impl Simulation {
                 TriggerMovieResume::BeforeCommit,
             ));
         }
-        Ok(FrameTailResult::Complete(
-            self.commit_frame_tail(inputs, frame.execute_tick),
-        ))
+        Ok(self.commit_frame_tail(inputs, frame.execute_tick))
     }
 
     /// MainTick55DE7E..55DEA4 is also reached after a CRC modal returns.
     /// Independent victory/defeat/restart/EXIT flags still skip this tail.
-    pub(super) fn commit_frame_tail(
+    fn commit_frame_tail(
         &mut self,
         inputs: &mut FrameInputs<'_>,
         execute_tick: u64,
-    ) -> bool {
-        let FrameInputs {
-            rules,
-            overlay_registry: _,
-            tick_ms,
-            ref mut effects,
-            ..
-        } = *inputs;
+    ) -> FrameTailResult {
         // MainTick55DE45 -> PlanMgr637550 publishes command-generated plans
         // after Queue_AI, using any TIMING change it just applied. Native
         // publishes before checking the terminal flags55DE4F..55DE71 too.
@@ -1295,14 +1286,14 @@ impl Simulation {
         // frame commit, pacing tail, and pending-delete drain are all skipped
         // on that same terminating call.
         if termination_frame_requested(&self.session, *self.quit_requested, *self.connection_lost) {
-            return false;
+            return FrameTailResult::Complete(false);
         }
 
         // Commit the wrapping native frame LATE, after every phase has observed
         // frame N. Stored-start timer consumers therefore capture N, and the
         // next admitted advance begins on N+1. The host's step paces the frame
         // and never sets the session clock, which counts native frames.
-        self.session.commit_native_frame(tick_ms);
+        self.session.commit_native_frame(inputs.tick_ms);
         enter_frame_step(
             &mut self.revision,
             &mut self.frame_step_trace,
@@ -1333,7 +1324,24 @@ impl Simulation {
             &mut self.frame_step_trace,
             FrameStep::PendingDelete,
         );
-        self.process_pending_delete_with(rules, effects, 1, self.session.started());
+        self.finish_pending_delete_frame(inputs, execute_tick, None)
+    }
+
+    fn finish_pending_delete_frame(
+        &mut self,
+        inputs: &mut FrameInputs<'_>,
+        execute_tick: u64,
+        resume: Option<usize>,
+    ) -> FrameTailResult {
+        if let Some(next) = self.drain_pending_delete_from(
+            inputs.rules,
+            &mut inputs.effects,
+            1,
+            self.session.started(),
+            resume,
+        ) {
+            return FrameTailResult::TriggerMovie(TriggerMovieResume::PendingDelete(next));
+        }
 
         // MainTick55DEA4 follows Frame++ and ProcessPendingDelete725C70.
         // Network waits and terminal transitions never enter this tail.
@@ -1359,7 +1367,7 @@ impl Simulation {
         // The separate Rust session tick has no direct native field; preserve
         // its existing post-debug-validation relation.
         self.session.complete_tick(execute_tick);
-        true
+        FrameTailResult::Complete(true)
     }
 
     /// Fixture-only frame adapter (F09): unit tests drive one Main_Tick-shaped
@@ -1483,6 +1491,15 @@ impl Simulation {
         let mut inputs = FrameInputs::bound(rules, pending.tick_ms, effects.reborrow());
         inputs.tube_turns = pending.tube_turns;
         self.resume_trigger_movie_actions(rules, inputs.overlay_registry, &mut inputs.effects);
+        // Logic steps drain their own discoveries and anims. A movie in the
+        // tail may create more when its remaining actions run (e.g. reveal
+        // a tagged unit). Deliver those at this boundary, before committing.
+        if !matches!(pending.resume, TriggerMovieResume::Logic { .. })
+            && !self.trigger_movie_waiting()
+            && has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups)
+        {
+            self.apply_world_follow_ups(rules, &mut inputs.effects);
+        }
         let mut frame = pending.frame;
         let outcome = if self.trigger_movie_waiting() {
             Ok(self.complete_or_suspend_frame(
@@ -1519,9 +1536,15 @@ impl Simulation {
                         TriggerMovieResume::BeforeQueue => {
                             self.run_late_queue(&mut inputs, &mut frame)?
                         }
-                        TriggerMovieResume::BeforeCommit => FrameTailResult::Complete(
-                            self.commit_frame_tail(&mut inputs, frame.execute_tick),
-                        ),
+                        TriggerMovieResume::BeforeCommit => {
+                            self.commit_frame_tail(&mut inputs, frame.execute_tick)
+                        }
+                        TriggerMovieResume::PendingDelete(index) => self
+                            .finish_pending_delete_frame(
+                                &mut inputs,
+                                frame.execute_tick,
+                                Some(index),
+                            ),
                         TriggerMovieResume::Logic { .. } => unreachable!(),
                     };
                     Ok(self.complete_or_suspend_frame(frame, tail, &mut inputs, None))
@@ -1780,8 +1803,8 @@ impl Simulation {
         frame: FrameCompletion,
         inputs: &mut FrameInputs<'_>,
     ) -> SimFrameOutput {
-        let committed = self.commit_frame_tail(inputs, frame.execute_tick);
-        let mut frame = self.finish_master_frame(frame, committed, inputs, None);
+        let tail = self.commit_frame_tail(inputs, frame.execute_tick);
+        let mut frame = self.complete_or_suspend_frame(frame, tail, inputs, None);
         // This is the terminal match frame even when its native commit ran.
         frame.tick.state_hash = Some(self.state_hash());
         self.unit_voice_visit_interest.clear();

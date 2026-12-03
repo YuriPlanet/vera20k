@@ -308,6 +308,11 @@ impl App {
         state
             .settings
             .note_movie_played(MovieCatalog::for_launch(), stem);
+        // A worker can hand back a movie request as device-loss recovery
+        // joins its tick. The recovery save finishes that frame without video.
+        if running_scenario && state.renderer.gpu.device_lost().is_some() {
+            return;
+        }
         // 0x005BED61..0x005BED6A: outside a campaign world Play_Movie
         // returns right after that note, with no video, audio hold or suspend,
         // so a skirmish or multiplayer map's movie action only moves on.

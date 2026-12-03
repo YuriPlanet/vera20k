@@ -1642,6 +1642,18 @@ fn fullscreen_mission_movies_hold_the_spring_and_its_callers_in_the_same_frame()
         .advance_frame(&[], 67, TickLane::Ordinary, &mut effects)
         .unwrap();
     assert!(prefix.trigger_movie_waiting);
+    // The display can disappear with this movie still on screen. Recovery
+    // finishes even the second clip's suffix before writing a normal save.
+    let mut recovery = SimRuntime::from_simulation(client.simulation.clone());
+    recovery.finish_trigger_movie_for_recovery().unwrap();
+    recovery.finish_trigger_movie_for_recovery().unwrap();
+    let bytes = GameSnapshot::save_validated(&recovery.simulation, 0, 0, "Movie recovery", 0);
+    let saved = GameSnapshot::load(&bytes).unwrap();
+    assert_eq!(saved.sim.session().binary_frame(), before.wrapping_add(1));
+    assert_eq!(
+        saved.sim.trigger_runtime.globals_set,
+        BTreeSet::from([1, 2, 3, 4, 5])
+    );
     assert_eq!(
         prefix.trigger_effects,
         [TriggerEffect::FullscreenMovie { index: 5 }]
@@ -1688,5 +1700,145 @@ fn fullscreen_mission_movies_hold_the_spring_and_its_callers_in_the_same_frame()
     assert_eq!(
         client.simulation.state_hash(),
         headless.simulation.state_hash()
+    );
+}
+
+#[test]
+fn fullscreen_mission_movies_resume_superweapon_orders_and_pending_deletion() {
+    use crate::sim::command::{Command, CommandEnvelope};
+    use crate::sim::runtime::{SimResources, SimRuntime};
+    use crate::sim::world::LifecycleTestEvent;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (mut sim, rules, _, houses) = event_ingress_fixture_with_rules(
+        "[SuperWeaponTypes]\n0=Power\n[Power]\nType=Battery\nIsPowered=no\nRechargeTime=10\n\
+         [BuildingTypes]\n1=SUPPLIER\n[SUPPLIER]\nStrength=100\nSight=0\nSuperWeapon=Power\n",
+    );
+    let owner = houses[1];
+    sim.session.set_current_house_for_test(Some(owner));
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_player_control_for_test(true);
+    crate::sim::superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        owner,
+        false,
+    );
+    let provider = sim
+        .spawn_object("SUPPLIER", "House1", 15, 15, 0, &rules)
+        .unwrap();
+    let enemy = sim
+        .spawn_object("TAGUNIT", "House0", 17, 15, 0, &rules)
+        .unwrap();
+    let map = install_event_ingress_map(
+        &mut sim,
+        &rules,
+        "[Waypoints]\n0=15017\n\
+         [Triggers]\nON=Country7,<none>,Activate,0,1,1,1,0\nOFF=Country7,<none>,Deactivate,0,1,1,1,0\nSEEN=Country0,<none>,Discovered,0,1,1,1,0\n\
+         [Tags]\nON_TAG=0,On,ON\nOFF_TAG=0,Off,OFF\nSEEN_TAG=0,Seen,SEEN\n\
+         [Events]\nON=1,75,0,0\nOFF=1,76,0,0\nSEEN=1,4,0,0\n\
+         [Actions]\nON=2,10,0,5,0,0,0,0,A,17,0,0,0,0,0,0,A\n\
+         OFF=2,10,0,9,0,0,0,0,A,28,0,2,0,0,0,0,A\n\
+         SEEN=1,28,0,1,0,0,0,0,A\n",
+    );
+    sim.install_waypoints(&map.waypoints);
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        enemy,
+        Some("SEEN_TAG"),
+    );
+    let battery = sim.interner.get("Power").unwrap();
+    let power = sim.super_weapons.instance_mut(&owner, &battery).unwrap();
+    power.set_is_active_for_test(true);
+    power.set_is_ready_for_test(true);
+    power.set_charge_drain_state_for_test(1);
+    let order = CommandEnvelope::new(
+        owner,
+        sim.session.tick() + 1,
+        Command::LaunchSuperWeapon {
+            sw_type_id: battery,
+            target_rx: 15,
+            target_ry: 15,
+        },
+    );
+    let mut runtime = SimRuntime {
+        simulation: sim,
+        resources: std::sync::Arc::new(SimResources::new(rules)),
+    };
+    let mut effects = FrameEffects::empty().with_trigger_movie_hold(true);
+    let before = runtime.simulation.session().binary_frame();
+    let activation = runtime
+        .advance_frame(&[order], 67, TickLane::Ordinary, &mut effects)
+        .unwrap();
+    assert!(
+        activation.trigger_movie_waiting,
+        "the player's order opens the activation movie"
+    );
+    assert_eq!(runtime.simulation.session().binary_frame(), before);
+    assert!(!runtime.simulation.global_variables()[1]);
+    let activated = runtime.resume_after_trigger_movie(&mut effects).unwrap();
+    assert!(activated.tick.frame_committed);
+    assert!(
+        runtime.simulation.global_variables()[1],
+        "reveal delivers the enemy's discovery tag before commit"
+    );
+
+    runtime
+        .simulation
+        .uninit_with_rules(provider, &runtime.resources.rules);
+    // Isolate the destructor's own grant recheck from the earlier House
+    // update. Its battery is still draining when the delete ticket is taken.
+    runtime
+        .simulation
+        .houses
+        .get_mut(&owner)
+        .unwrap()
+        .take_tech_recheck();
+    let power = runtime
+        .simulation
+        .super_weapons
+        .instance_mut(&owner, &battery)
+        .unwrap();
+    assert_eq!(power.charge_drain_state(), 2);
+    power.set_charge_duration_for_test(900);
+    runtime.simulation.clear_lifecycle_test_events_for_test();
+    let before = runtime.simulation.session().binary_frame();
+    let tick = runtime.simulation.session().tick();
+    let loss = runtime
+        .advance_frame(&[], 67, TickLane::Ordinary, &mut effects)
+        .unwrap();
+    assert!(
+        loss.trigger_movie_waiting,
+        "the supplier destructor opens the deactivation movie"
+    );
+    assert_eq!(
+        runtime.simulation.session().binary_frame(),
+        before.wrapping_add(1)
+    );
+    assert_eq!(runtime.simulation.session().tick(), tick);
+    assert!(!runtime.simulation.global_variables()[2]);
+    let deleted = runtime.resume_after_trigger_movie(&mut effects).unwrap();
+    assert!(deleted.tick.frame_committed);
+    assert!(runtime.simulation.global_variables()[2]);
+    assert_eq!(
+        runtime.simulation.session().binary_frame(),
+        before.wrapping_add(1)
+    );
+    assert_eq!(runtime.simulation.session().tick(), tick + 1);
+    assert_eq!(
+        runtime
+            .simulation
+            .lifecycle_test_events_for_test()
+            .iter()
+            .filter(|e| matches!(e, LifecycleTestEvent::PendingDeleteDrainStarted))
+            .count(),
+        1
     );
 }
