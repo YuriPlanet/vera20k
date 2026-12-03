@@ -1819,6 +1819,17 @@ impl HouseState {
         self.base_center
     }
 
+    /// game.exe's house centre (`HouseClass+0x53BC..+0x53C4`, leptons): its
+    /// writers store a cell's centre at height 0 (`cell * 256 + 128`, e.g.
+    /// the projection `0x004E87E3..0x004E8804`) where gamemd stores the cell
+    /// (`+0x5490`, [`Self::base_center`]) and reads it with the ground's
+    /// height; none reads the empty coordinate (`0x00A40F48`, zero).
+    pub(crate) fn ra2_center_coord(&self) -> [i32; 3] {
+        self.base_center.map_or([0; 3], |(x, y)| {
+            [i32::from(x) * 256 + 128, i32::from(y) * 256 + 128, 0]
+        })
+    }
+
     pub(crate) const fn base_projection(&self) -> &crate::sim::world::HouseBaseState {
         &self.base_projection
     }

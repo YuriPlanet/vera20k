@@ -1336,6 +1336,7 @@ fn unit_factory_post(
         binary_frame,
         owner,
         id,
+        rules.ra2(),
     ) else {
         if let Some(unit) = entities.get_mut(id) {
             unit.set_archive_target(None);

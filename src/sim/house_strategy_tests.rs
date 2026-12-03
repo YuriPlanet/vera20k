@@ -910,7 +910,7 @@ const RA2_NEAREST: NearestEnemy<'static> = NearestEnemy {
 };
 
 /// VERA `[General] AINearestEnemy=` in RA2 mode: game.exe's centres
-/// ([`ra2_center_coord`], no alternate centre) and distances, with the
+/// ([`HouseState::ra2_center_coord`], no alternate centre) and distances, with the
 /// option's own rules: allies are left out, and equal anger goes to the
 /// nearer house.
 #[test]
@@ -939,7 +939,7 @@ fn ra2_ai_nearest_enemy_measures_game_exe_centres() {
     let origin = RA2_NEAREST.centre(&sim.houses[&owner]);
     assert_eq!(
         RA2_NEAREST.distance(origin, &sim.houses[&names[1]]),
-        ra2_center_distance(origin, ra2_center_coord(&sim.houses[&names[1]]))
+        ra2_center_distance(origin, sim.houses[&names[1]].ra2_center_coord())
     );
 
     let mut searched = sim.houses.clone();
