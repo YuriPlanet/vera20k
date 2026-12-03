@@ -200,6 +200,7 @@ pub use techno_ai::{BuildingDelayedFire, DelayedFire};
 pub(crate) use techno_ai::{can_fire_at, weapon_at_index};
 mod command_schedule;
 mod planning;
+pub(crate) use planning::PlanningState;
 pub use planning::{
     PlanningAppendMessage, PlanningBadgeKind, PlanningDrawGraph, PlanningDrawNode,
     PlanningDrawSegment, PlanningPressRefusal, PlanningSelectionCheck,
