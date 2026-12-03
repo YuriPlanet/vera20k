@@ -1386,6 +1386,7 @@ const store = {
   get(k, fb) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch (e) { return fb; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
+const REVIEW_RESET_KEY = 'vera20k.atlas.review.reset';
 const S = {
   view: 'atlas',
   q: '', pillar: 'all', sig: null, dir: null,
@@ -1404,10 +1405,12 @@ const S = {
 function loadReviewState() {
   const root = (DATA.review && DATA.review.files) || {};
   const local = store.get('vera20k.atlas.review.v1', {});
+  const resetAt = Date.parse(store.get(REVIEW_RESET_KEY, '')) || 0;
   const out = {};
   for (const path of new Set([...Object.keys(root), ...Object.keys(local)])) {
     const a = root[path], b = local[path];
-    if (!a) { out[path] = b; continue; }
+    const rootUsable = a && !(resetAt && (Date.parse(a.updated || '') || 0) <= resetAt);
+    if (!rootUsable) { if (b) out[path] = b; continue; }
     if (!b) { out[path] = a; continue; }
     const ta = Date.parse(a.updated || '') || 0;
     const tb = Date.parse(b.updated || '') || 0;
@@ -2412,6 +2415,7 @@ function importReviewFile(file) {
         };
         n++;
       }
+      store.set(REVIEW_RESET_KEY, '');
       store.set('vera20k.atlas.review.v1', S.review);
       renderReview();
       toast(L(`已导入 ${n} 条审查记录。`, `${n} review records imported.`, `${n} Review-Einträge importiert.`));
@@ -2458,6 +2462,7 @@ function resetReview() {
   if (!confirm(L('重置全部审查状态和备注？','Reset all review states and notes?','Alle Review-Stände zurücksetzen?'))) return;
   S.review = {};
   store.set('vera20k.atlas.review.v1', {});
+  store.set(REVIEW_RESET_KEY, new Date().toISOString());
   renderReview();
 }
 let notePath = null;
