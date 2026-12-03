@@ -39,6 +39,7 @@
 - 上游 `f67a0ed450`（PR #5611 `vera-ai-factories`）合并后补译：文档 9 篇（新增 `docs/vera-ai.md` 155 行，改 `Networking.md`、`ai-mass-team-phase.md`、`android.md`、`index.md`、`ini-commander-personalities.md`、`menu-reference.md`、`save-compatibility.md`、`spawn.md`）。`de/vera-ai.md` 与 `zh-CN/vera-ai.md` 全篇新译（标题 8、条目 9、代码围栏 4 与英文一致，行内代码令牌零缺失）；其余 7 篇按增量补齐 14 个文件：`Networking` 的 Personal rules 与 launcher 两处（原版 AI 不是房间规则、联机与启动器一律玩 VERA AI）、`index` 新增 VERA AI 特性行、`menu-reference` 的 Original AI 开关、`ini-commander-personalities` 的 `TeamDelayPercent` 说明、`save-compatibility` 补 `272bc4f52` 雷暴与 `96902ab33` AI 两段、`spawn` 的 `settings` 部件加入 `original_ai`、`android` 的 Confirm/Cancel 跟随目标块。跨语种链接统一用 `../`（`lightning-storm-concurrency.md`、`ai-mass-team-phase.md`）。校验：`bad links 0 / bad anchors 0 / duplicate ids 0`，德语 >60 词长句 0（8 个文件）。
 - 补译后重建 `docs/docs-atlas.html` 与 `docs/atlas-data.json`：全树 495 篇（英文根页 189、译文 306），共 7.18 MB 数据、7.35 MB 页面；`vera-ai` 归入「玩法 / 遭遇战」分组，扩展构成不再有未归类项；基线 307 条中 285 篇英文源仍待重译。两文件仍被 `.gitignore` 的 `/docs/*` 覆盖，提交时需 `git add -f`。
 - 修正 Atlas 的语言族映射：此前只识别 `de/`、`zh-CN/` 目录式译文，遗漏了与英文同目录的 `*.zh-CN.md` 共 11 篇（`wasm.md`、`wasm-modules/*`、RFC 0001 两篇等），并把它们误计为英文根页。重建后按真实文件归类为 495 篇（英文 178、译文 317），这些页的英文行在中文界面下会取对应中文标题与摘要；仍显示英文的行确为尚无中文译文的页面（26 篇，如 `status-templates`、`ai-mass-team-phase`）。
+- Atlas 列表标题改为完全跟随界面语言：切到 EN 时译文行回退到英文标题与摘要（此前会保留中文标题），切到 DE 等语言时优先取该语言译文、无译文再回退原文；同时跳过页首的 `English | 简体中文` 语言行，不再把它当摘要。数据仍 495 篇（英文 178、译文 317）。
 - 同步后校验：`bad links 0 / bad anchors 0 / duplicate ids 0`。
 
 ## 修复进展（2026-12-02）
