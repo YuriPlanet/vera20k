@@ -771,6 +771,36 @@ pub(crate) fn choose_building(
         return;
     }
     let naval_allowed = house.ai_production().naval_allowed;
+    // VERA improvement: a VERA AI house with money to spare plans another war
+    // factory as its next building ([`vera_extra_factory`]).
+    if let Some((at, factory)) = vera_extra_factory(
+        substrate,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        &*houses,
+        overlays,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        registry,
+    ) {
+        if let Some(house) = houses.get_mut(&owner) {
+            house.base_plan_mut().insert(
+                at,
+                BasePlanNode {
+                    type_or_control: factory,
+                    packed_cell: 0,
+                    filled: false,
+                    retry_count: 0,
+                },
+            );
+        }
+        return;
+    }
     let Some(mut index) = find_node(
         substrate,
         session,
@@ -919,6 +949,132 @@ pub(crate) fn choose_building(
     if let Some(house) = houses.get_mut(&owner) {
         house.ai_production_mut().building_choice = node.type_or_control;
     }
+}
+
+/// VERA improvement (docs/vera-ai.md): the war factory a house that plays
+/// VERA AI plans as its next building, and the plan index it goes in at (the
+/// first node not standing, after node 0, the Construction Yard's). Each war
+/// factory builds the house's vehicles alongside the others, and each past
+/// the first makes them come out sooner (`MultipleFactory=`), so money the
+/// house cannot spend turns into units, as much as the map and the match give
+/// it. It plans one while it holds `ExtraFactoryCredits=`, every war factory
+/// in its plan stands, the plan holds fewer than `WarFactoryCounts=`, and it
+/// may build one now. A computer house's CanBuild asks neither prerequisites
+/// nor build limits, so this asks them itself, with CanBuild's own limit route
+/// and Factory_AI's NPatch limit: a planned building the house may not build
+/// stops its base building. One that finds no site waits at the end of the
+/// plan ([`forget_failed_site`]). A destroyed war factory keeps its node and
+/// is built again, as any planned building is.
+fn vera_extra_factory(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    overlays: Option<&OverlayGrid>,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<(usize, i32)> {
+    use crate::sim::production::{
+        CanBuild, can_build, npatch_ai_limit_reached, owns_prerequisites,
+    };
+    let house = houses.get(&owner)?;
+    let ai_rules = rules.ai_rules(house.ai_profile());
+    let credits = house.difficulty_value(ai_rules.vera_extra_factory_credits()?);
+    let most = house.difficulty_value(ai_rules.vera_war_factory_counts()?);
+    if house.economy().available_money() < credits {
+        return None;
+    }
+    let factory = crate::sim::ai_buildable::first_buildable_from_array(
+        rules,
+        &rules.build_weapons_types,
+        interner.resolve(house.house_type_id()),
+        house.side_index(),
+        session.game_options().super_weapons,
+    )?;
+    let nodes = house.base_plan().nodes();
+    let stands =
+        |node: &BasePlanNode| node_satisfied(substrate, overlays, rules, owner, node, registry);
+    let planned = || {
+        nodes
+            .iter()
+            .filter(|node| node.type_or_control == factory.base_plan_type_index)
+    };
+    let count = planned().count() as i32;
+    if count == 0 || count >= most || !planned().all(|node| stands(node)) {
+        return None;
+    }
+    // Without `skip_tech` CanBuild asks the technology and country gates and
+    // answers a computer house Yes there; with it, only the build limit.
+    let may_build = |skip_tech| {
+        can_build(
+            &substrate.entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            factory,
+            skip_tech,
+            false,
+        ) == CanBuild::Yes
+    };
+    if !may_build(false)
+        || !may_build(true)
+        || npatch_ai_limit_reached(interner, houses, rules, owner, factory)
+        || !owns_prerequisites(&substrate.entities, interner, rules, house, factory)
+    {
+        return None;
+    }
+    let at = nodes
+        .iter()
+        .position(|node| !stands(node))
+        .unwrap_or(nodes.len())
+        .max(1);
+    Some((at, factory.base_plan_type_index))
+}
+
+/// VERA improvement: whether plan node `index` is an extra war factory of a
+/// house whose `WarFactoryCounts=` plans more than one: a `BuildWeapons=`
+/// type with a node of the same type before it.
+fn vera_extra_factory_node(
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    index: usize,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
+    let counts = rules.ai_rules(house.ai_profile()).vera_war_factory_counts();
+    if counts.is_none_or(|counts| house.difficulty_value(counts) <= 1) {
+        return false;
+    }
+    let nodes = house.base_plan().nodes();
+    let Some(node) = nodes.get(index) else {
+        return false;
+    };
+    rules
+        .building_type_at(node.type_or_control)
+        .is_some_and(|ty| {
+            rules
+                .build_weapons_types
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&ty.id))
+        })
+        && nodes[..index]
+            .iter()
+            .any(|earlier| earlier.type_or_control == node.type_or_control)
 }
 
 /// Original gamemd.exe HouseClass::AI_ScanBasePerimeter5082C0. Grow the
@@ -1666,6 +1822,11 @@ fn place_building(
 /// `0x004454E6..0x00445611`: after a failure, a wall or gate node
 /// (`+0x1571`, `+0x16B7`) is removed; any other node's site is forgotten by
 /// every node that holds it. Without a node nothing changes.
+///
+/// VERA improvement: a VERA AI house's extra war factory
+/// ([`vera_extra_factory_node`]) then moves to the end of the plan, so the
+/// buildings planned after it still go up; the original would choose it
+/// again at once and fail again.
 fn forget_failed_site(
     houses: &mut Houses,
     rules: &RuleSet,
@@ -1682,10 +1843,15 @@ fn forget_failed_site(
         .is_some_and(|ty| ty.wall || ty.gate)
     {
         remove_node(houses, owner, index);
-    } else if let Some(house) = houses.get_mut(&owner) {
-        house
-            .base_plan_mut()
-            .clear_failed_site(pack_base_plan_cell(i32::from(site.0), i32::from(site.1)));
+        return;
+    }
+    let extra_factory = vera_extra_factory_node(houses, rules, owner, index);
+    if let Some(house) = houses.get_mut(&owner) {
+        let plan = house.base_plan_mut();
+        plan.clear_failed_site(pack_base_plan_cell(i32::from(site.0), i32::from(site.1)));
+        if extra_factory {
+            plan.move_to_end(index);
+        }
     }
 }
 

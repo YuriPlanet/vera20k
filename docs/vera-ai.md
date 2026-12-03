@@ -3,8 +3,9 @@
 Computer players in a skirmish or an online match play VERA AI: the original
 game's AI with VERA's own values for some of the rules keys it reads. It sends
 teams out more often, builds more base defenses, repairs sooner and spots
-a firing Mirage Tank more often. It gets no extra money, faster building or
-free units beyond what the original's computer players get.
+a firing Mirage Tank more often, and it builds more war factories when it has
+money to spare. It gets no extra money, faster building or free units beyond
+what the original's computer players get.
 
 VERA AI is a VERA improvement and the default. The original game's AI is one
 switch away.
@@ -66,11 +67,45 @@ A commander personality's `TeamDelayPercent=`
 `TeamDelays=`, and `AIMassTeamPhase=` ([mass team phase](ai-mass-team-phase.md))
 wraps its phase as it does the original's.
 
+### More war factories
+
+The original game's AI builds one war factory. A VERA AI computer builds more
+when it has money it cannot spend: while it holds `ExtraFactoryCredits=` and
+every war factory it has planned stands, it plans one more as its next
+building, up to `WarFactoryCounts=` (the first included). Its war factories
+build vehicles side by side, and each past the first makes them all come out
+sooner by the match's `MultipleFactory=` (retail `.8`: with a second one a tank
+takes 80% of the time, with a third 64%), so three can put out up to about 4.7
+times the vehicles of one. The number follows the match: a computer on a rich
+map, or with more starting money, builds more of them, and one short of money
+builds none. A destroyed one is built again, as any planned building is. Only
+Brutal computers build extra war factories; Medium and Easy ones keep the
+original's one.
+
+| Key | VERA AI | What it decides |
+| --- | --- | --- |
+| `ExtraFactoryCredits=` | 5000,5000,5000 | Credits it holds before it plans another war factory. |
+| `WarFactoryCounts=` | 3,1,1 | The most war factories it plans, the first included. |
+
+These two keys are VERA AI's own; the original game's AI reads neither. A
+computer plans no war factory it may not build: none past the build limit the
+game holds it to (`BuildLimit=`, or NPatch's `AIBuildLimit=`) and none without
+its prerequisites, since a planned building it may not build stops its base.
+One that finds no room waits at the end of its plan, so the rest of its base
+still goes up, and it plans no other while that one waits. In a mod whose
+computers' war factories take turns (Ares's `AllowParallelAIQueues=no`,
+Phobos's `ForbidParallelAIQueues` keys or NPatch's
+`DisableParallelAIQueues=yes`), extra war factories only make vehicles come
+out sooner.
+
 The values were tuned in headless VERA AI against Original AI matches (below)
 at Brutal, both sides on the same country. On nine two-player maps, each played
 from both seats as Soviets, Allies and Yuri, VERA AI won 16 of 54 matches and
-Original AI 8. Of the 30 that 60,000 frames did not decide, mostly the Allied
-and Yuri ones, VERA AI was ahead in 24.
+Original AI 8 before it built extra war factories, and 22 to 4 with them. Of
+the 28 that 60,000 frames then did not decide, half of them as Allies, VERA AI
+was ahead in 24. On six more maps (GoldSt, Kaliforn, PowdrKeg, Transylv,
+Tsunami and IsleLand) the extra war factories took it from 5 wins against 3 to
+12 against 3. Three war factories at most did better than four.
 
 ## Saves, replays and online play
 
@@ -111,7 +146,8 @@ start position can decide a match on its own.
   sets each computer's AI once, after `SetDifficulty` (`0x4F6EC0`), and re-arms
   its first team check and `RepairDelay` from VERA AI's values.
 - The consumers: team creation (`ai_team_creation.rs`), base plans
-  (`base_plan_generation.rs`), superweapon defense (`superweapon/fire.rs`),
+  (`base_plan_generation.rs`), extra war factories (`vera_extra_factory` in
+  `ai_base_building.rs`), superweapon defense (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`) and infantry auto-deploy
   (`techno_ai/mission_handlers.rs`).
 - `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
