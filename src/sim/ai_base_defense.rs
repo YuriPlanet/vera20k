@@ -33,6 +33,17 @@
 //! - The writes ([`crate::sim::base_plan::BasePlanState::place_defense`],
 //!   `0x00507A4C..0x00507B7B`).
 //!
+//! Original RA2 (`-ra2`, [`RuleSet::ra2`]) plays game.exe's
+//! `AI_ChooseNextProduction @ 0x004F1190` instead, the same body but for:
+//! - the values: those game.exe derives from each base defense's Primary
+//!   weapon (`0x0045EAA0`, `RuleSet::derive_ra2_base_defense_values`);
+//! - the threat: a third each, stored at `0x004F1541..0x004F154D` with no
+//!   force values and no draws;
+//! - the candidates (`0x004F1E50`, `0x004F1FF0`, `0x004F2190`): every
+//!   BuildingType, first to last, under the same four tests;
+//! - the pick's weights: each category value plus `10000 / Cost_Of(house)`
+//!   (signed `IDIV`, `0x004F197E..0x004F19BD`).
+//!
 //! The grids, the threat shares (`+0x1609C..+0x160A4`, which only this call
 //! writes before reading) and the grid pointer (`+0x16060`, cleared on every
 //! return at `0x0050754F`) live only for the call.
@@ -60,10 +71,16 @@
 //!   WallTower's successor is read past the node count (VERA writes nothing
 //!   there, nor is anything past the count ever read). A negative grid size
 //!   fails the allocation natively (VERA: an empty grid).
+//! - RA2: a candidate whose `Cost_Of` is 0 divides by zero natively
+//!   (`0x004F198C`, a crash); VERA adds no cost weight for it. game.exe's
+//!   `Cost_Of` (`0x00458A70` over `0x006DAD30`) scales by the country factor
+//!   alone (`0x004F5960`), while VERA's shared `RuleSet::cost_of` also takes
+//!   the FactoryPlant factor; retail RA2 rules have no FactoryPlant, so the
+//!   two agree there.
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
-use crate::rules::ruleset::RuleSet;
+use crate::rules::ruleset::{HouseCostFactors, RuleSet};
 use crate::sim::ai_buildable::owner_allows;
 use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::prerequisites_satisfied;
@@ -101,6 +118,7 @@ const PERCENT: NativeF32Bits = NativeF32Bits::from_bits(0x3C23_D70A);
 const FORCE_FLOOR: i32 = 3000;
 
 /// The three defense values, in the order the grids and lists take them.
+/// In RA2 they are the values game.exe derives (`+0x11D8..+0x11E0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Category {
     /// `AntiAirValue=` (`+0x1524`, `vt+0x2D4`, list `0x00507B80`).
@@ -323,10 +341,13 @@ pub(crate) struct DefenseChoice<'r> {
     pub country_bit: u32,
     /// `HouseClass+0x1D4`.
     pub tech_level: i32,
-    /// Per-choice immutable facts, aligned with the side's defense list.
-    /// Gathered from the sole live type owner before this call's RNG draws;
-    /// rebuilt for every choice, so no trigger needs to invalidate a cache.
-    candidate_tech_levels: Vec<Option<i32>>,
+    /// The types the candidate lists walk, in their order, each with its
+    /// TechLevel ([`Self::candidate_pool`]). Gathered from the sole live type
+    /// owner before this call's RNG draws; rebuilt for every choice, so no
+    /// trigger needs to invalidate a cache.
+    candidates: Vec<(&'r ObjectType, i32)>,
+    /// The house's cost factors, for RA2's `Cost_Of` weights.
+    pub cost_factors: Option<HouseCostFactors>,
     /// The enemy's force values; `None` for `+0x5600 == -1`.
     pub enemy: Option<ForceValues>,
     /// `AIForcePredictionFudge=` at the house's difficulty (`+0x184`).
@@ -383,6 +404,9 @@ impl<'r> DefenseChoice<'r> {
             .map(|enemy| enemy.tracking().force_values());
         let fudge = house.difficulty_value(&rules.general.ai_force_prediction_fudge);
         let (x, y) = house.base_plan_center();
+        let candidates = Self::candidate_pool(rules, house.side_index(), |object| {
+            type_tech_levels.get(object)
+        });
         Some(Self {
             rules,
             center: (x as i16, y as i16),
@@ -391,19 +415,41 @@ impl<'r> DefenseChoice<'r> {
             side_index: house.side_index(),
             country_bit,
             tech_level: house.tech_level(),
-            candidate_tech_levels: rules
-                .base_defense_types(house.side_index())
-                .iter()
-                .map(|id| {
-                    rules
-                        .object_in_category(ObjectCategory::Building, id)
-                        .map(|object| type_tech_levels.get(object))
-                })
-                .collect(),
+            candidates,
+            cost_factors: Some(house.cost_factors()),
             enemy,
             fudge,
             node_type,
         })
+    }
+
+    /// The types the candidate lists walk, with `tech_level`'s answer for
+    /// each: the side's `[AI] *BaseDefenses=` list, last to first
+    /// (`0x00507B80`); in RA2, every BuildingType, first to last
+    /// (`0x004F1E50`). A name without a BuildingType is skipped.
+    pub(crate) fn candidate_pool(
+        rules: &'r RuleSet,
+        side_index: i32,
+        tech_level: impl Fn(&ObjectType) -> i32,
+    ) -> Vec<(&'r ObjectType, i32)> {
+        let with_tech = |id: &String| {
+            let object = rules.object_in_category(ObjectCategory::Building, id)?;
+            Some((object, tech_level(object)))
+        };
+        if rules.ra2() {
+            rules
+                .type_array_ids(ObjectCategory::Building)
+                .iter()
+                .filter_map(with_tech)
+                .collect()
+        } else {
+            rules
+                .base_defense_types(side_index)
+                .iter()
+                .rev()
+                .filter_map(with_tech)
+                .collect()
+        }
     }
 
     /// The body up to the site search: coverage, the weakest quadrant, the
@@ -449,7 +495,10 @@ impl<'r> DefenseChoice<'r> {
         let weakest_sums = Category::ALL
             .map(|category| weakest.map_or(0, |quadrant| sums[category as usize][quadrant]));
 
-        let threat = threat_ratios(self.enemy, self.fudge, &mut draw);
+        // RA2 stores a third each without force values or draws
+        // (`0x004F1527..0x004F154D`), as `threat_ratios` does without an enemy.
+        let enemy = if self.rules.ra2() { None } else { self.enemy };
+        let threat = threat_ratios(enemy, self.fudge, &mut draw);
 
         // `0x00507361..0x005073FA`: the weakest quadrant's shares, then the
         // gaps, each stored as a float.
@@ -485,7 +534,7 @@ impl<'r> DefenseChoice<'r> {
         let list = &lists[category as usize];
         let defense = match list.as_slice() {
             [only] => *only,
-            _ => weighted_pick(list, category, &mut draw)?,
+            _ => weighted_pick(list, category, |ty| self.cost_weight(ty), &mut draw)?,
         };
         let place = if self.node_type >= 0 {
             self.rules.building_type_at(self.node_type)?
@@ -521,53 +570,65 @@ impl<'r> DefenseChoice<'r> {
             .collect()
     }
 
-    /// `0x00507B80` and its two siblings: the side's list, last to first,
-    /// keeping each type the country may own, within the tech level, with a
-    /// positive value of `category` and whose prerequisites `owned` meets.
+    /// `0x00507B80` and its two siblings (RA2 `0x004F1E50`, `0x004F1FF0`,
+    /// `0x004F2190`): of the pool, each type the country may own, within the
+    /// tech level, with a positive value of `category` and whose
+    /// prerequisites `owned` meets.
     fn candidates(&self, category: Category, owned: &[&ObjectType]) -> Vec<&'r ObjectType> {
-        self.rules
-            .base_defense_types(self.side_index)
+        self.candidates
             .iter()
-            .enumerate()
-            .rev()
-            .filter_map(|(index, id)| {
-                Some((
-                    self.rules
-                        .object_in_category(ObjectCategory::Building, id)?,
-                    self.candidate_tech_levels[index]?,
-                ))
-            })
-            .filter(|(ty, tech_level)| {
+            .filter(|&&(ty, tech_level)| {
                 owner_allows(ty, self.country_bit, self.rules)
-                    && *tech_level <= self.tech_level
+                    && tech_level <= self.tech_level
                     && category.value(ty) > 0
                     && prerequisites_satisfied(ty, owned, self.rules)
             })
-            .map(|(ty, _)| ty)
+            .map(|&(ty, _)| ty)
             .collect()
+    }
+
+    /// What RA2 adds to a candidate's weight: `10000 / Cost_Of(house)`
+    /// (`0x004F197E..0x004F198C`, signed); 0 for a zero cost (module
+    /// residual). YR adds nothing.
+    fn cost_weight(&self, ty: &ObjectType) -> i32 {
+        if !self.rules.ra2() {
+            return 0;
+        }
+        let cost = self.rules.cost_of(ty, self.cost_factors.as_ref());
+        10_000_i32.checked_div(cost).unwrap_or(0)
     }
 }
 
-/// `0x0050767B..0x00507787`: a `RandomRanged(1, total)` draw over the
-/// candidates' `category` values, the first whose running (unsigned) sum
-/// reaches it; no draw and no pick for a zero total.
+/// `0x0050767B..0x00507787` (RA2 `0x004F196F..0x004F1A57`): a
+/// `RandomRanged(1, total)` draw over the candidates' weights, each its
+/// `category` value plus `bonus` ([`DefenseChoice::cost_weight`]), the first
+/// whose running (unsigned) sum reaches it; no draw and no pick for a zero
+/// total.
 fn weighted_pick<'r>(
     list: &[&'r ObjectType],
     category: Category,
+    bonus: impl Fn(&ObjectType) -> i32,
     draw: &mut impl FnMut(i32, i32) -> i32,
 ) -> Option<&'r ObjectType> {
-    let total = list
+    let weights: Vec<i32> = list
         .iter()
-        .fold(0_i32, |total, ty| total.wrapping_add(category.value(ty)));
+        .map(|ty| category.value(ty).wrapping_add(bonus(ty)))
+        .collect();
+    let total = weights
+        .iter()
+        .fold(0_i32, |total, &weight| total.wrapping_add(weight));
     if total == 0 {
         return None;
     }
     let roll = draw(1, total) as u32;
     let mut running = 0_u32;
-    list.iter().copied().find(|ty| {
-        running = running.wrapping_add(category.value(ty) as u32);
-        running >= roll
-    })
+    list.iter()
+        .zip(weights)
+        .find(|&(_, weight)| {
+            running = running.wrapping_add(weight as u32);
+            running >= roll
+        })
+        .map(|(&ty, _)| ty)
 }
 
 /// `HouseClass::AI_ChooseNextProduction @ 0x00506EF0` for house `owner`'s
