@@ -19,10 +19,11 @@ Everything Android-specific lives in `android/`: it is both the
 |---|---|
 | `android/lib_main/` | The `vera20k-android` cdylib (`libvera20k_android.so`): `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity, the Wi-Fi binding and the map-picture start — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. `build.rs` links `-Wl,--wrap=pthread_create`, which raises the game's threads to an 8 MiB stack. |
 | `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` off, so it does not embed the fallback fonts, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
-| `android/app/` | The only Gradle module: `VeraActivity`, `hasCode="true"`. |
-| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker, or the file picker for a ZIP, and reads the pick through Android's `ContentResolver` ([Importing the game files](#importing-the-game-files)). It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
-| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths, unpacking a ZIP, atomic publication of the completed copy and removing what a killed import left. Its filesystem tests run on the JVM. |
-| `android/app/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
+| `android/vera-activity/` | The library module (`com.android.library`, namespace `org.vera20k`): `VeraActivity`, the touch HUD, the helpers, the resources and the packaged map, the activity manifest entry with `android:process="${veraGameProcess}"`, and the `jniLibs/` the Rust libraries land in. The JVM tests live in its `src/test`. |
+| `android/app/` | The stand-alone engine APK: a thin application module (`applicationId` `org.vera20k`) over `:vera-activity` that holds the launcher-icon activity aliases, the version, signing and ABI list, and sets `veraGameProcess` to its own process, so the APK stays single-process. |
+| `android/vera-activity/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker, or the file picker for a ZIP, and reads the pick through Android's `ContentResolver` ([Importing the game files](#importing-the-game-files)). It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
+| `android/vera-activity/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths, unpacking a ZIP, atomic publication of the completed copy and removing what a killed import left. Its filesystem tests run on the JVM. |
+| `android/vera-activity/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
 | `src/app/input/android_back.rs` | BACK's press queue and the in-match flag. A press is stored, never dropped, and wakes the event loop through its proxy, so an idle shell page answers on its next frame; the flag only decides whether the activity leaves the system's edge gestures alone. |
 | `src/app/handler.rs` (BACK router) | `App::android_back`: the boxes first (the VERA dialogs, the network room's Game Options, Start Game's verify), then the shell's own message box, the in-match Escape edge, then the screen's page (`App::android_back_page`). Each mapping runs the same owner its on-screen control runs, so BACK and the button cannot drift apart. |
 | `src/entry.rs` | Start-up shared with the desktop binary: logging, panic hook, banner, event loop, exit status. `main.rs` is now just the CLI switches plus a call into it. |
@@ -65,12 +66,12 @@ rustup target add aarch64-linux-android
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
 $env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
+cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
   --profile shipping -p vera20k-android --no-default-features
 
 # 1b. The map-picture helper library, in a Cargo run of its own: in one with
 #     the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
+cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
   --profile shipping -p vera20k-mappic
 
 # 2. Package. Point android\local.properties at the SDK first:
@@ -400,8 +401,140 @@ A guest also needs the host's map in its own map library.
   the next import, not at start-up: a sweep at start-up would have to hold
   the import's admission, and an import begun meanwhile would not start.
 
-Run the import regression tests with `./android/gradlew -p android :app:testDebugUnitTest`
-(`android\\gradlew.bat -p android :app:testDebugUnitTest` on Windows).
+Run the import regression tests with `./android/gradlew -p android :vera-activity:testDebugUnitTest`
+(`android\\gradlew.bat -p android :vera-activity:testDebugUnitTest` on Windows).
+
+## Launching a match from a launcher
+
+A launcher that lives in the same APK (an application embedding the
+`:vera-activity` module, see below) starts one match like this. The launcher
+prepares a run directory the way the desktop launcher's `vera_spawn` does: an
+app-private folder holding `spawn.ini`, the scenario or map file it names, and
+optionally a `config.toml` (`[paths] ra2_dir = ...`, optional mod) naming the
+game folder. Then it starts:
+
+```
+Intent(action = "org.vera20k.action.SPAWN")
+  component = org.vera20k/org.vera20k.VeraActivity   // explicit; package = the applicationId
+  extra "org.vera20k.RUN_DIR" : String               // absolute path of the run directory
+  flags = FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TOP
+```
+
+- **Same launch as the desktop.** `VeraActivity.takeRunDir` hands the directory
+  to `android_main` once, like `org.vera20k.ENTRY`. Rust makes it the working
+  directory and parses `-SPAWN` with `parse_launch_args`, the desktop's own
+  parser, so `spawn.ini`, `config.toml` and the scenario are read from it and
+  `spawn_result.json` and the crash report (`except.txt`) are written into it
+  ([External launches](spawn.md)). The settings folder, `VERA.INI` and the
+  logs stay in the app's data directory.
+- **Game folder.** `GameConfig` reads `config.toml` from the working directory
+  first, then from the app's own data directory, so a run directory with a
+  `config.toml` plays the folder it names (the file must carry `ra2_dir`, as on
+  the desktop) and one without plays the folder the app imported.
+- **Accepted directories.** The activity honours the extra only for an
+  explicit intent whose action is `org.vera20k.action.SPAWN` and whose
+  `RUN_DIR` (`RunDir.validate`) is an absolute path to an existing directory
+  strictly inside the app's private `filesDir`, after resolving `..` and
+  symbolic links. Anything else is refused: the engine ends the process with
+  status 2 and the result below, and does not fall back to the menu. The
+  activity keeps its manifest `android:exported` value; nothing new is exported.
+- **Result.** When the match ends for any reason (finished, failed, backed out)
+  the activity finishes with `RESULT_OK` and the Int extra
+  `org.vera20k.EXIT_CODE` (the engine's exit status, 0 for a clean end, 2 for a
+  refused or unstartable launch), and the process ends. `spawn_result.json`
+  carries the details. A crash ends the process without a result; look for
+  `except.txt` in the run directory.
+- **Process model.** The activity declares
+  `android:process="${veraGameProcess}"`. The stand-alone engine APK (`:app`)
+  sets the placeholder to its own process, `org.vera20k`, and stays a single
+  process. A launcher embedding the library sets it to `:game`, so the match
+  runs in a process of its own and the launcher's UI process survives it. The
+  process still runs one game and then ends (winit cannot build a second event
+  loop), so every launch is a cold start of `:game`.
+- **Without the extra** nothing changes: the menu, import and mods work as before.
+
+An embedding Gradle project includes the library with
+`include(":vera-activity")` and
+`project(":vera-activity").projectDir = file("<engine>/android/vera-activity")`,
+adds `implementation(project(":vera-activity"))`, sets
+`manifestPlaceholders["veraGameProcess"] = ":game"`, and gets the Rust
+libraries from the same `jniLibs/` directory the cargo-ndk commands above fill.
+
+## Headless commands from a launcher
+
+A launcher cannot run `vera20k --probe` on Android, so a process of the same
+APK (the launcher shell, which never starts `VeraActivity`) asks through JNI:
+
+```kotlin
+object org.vera20k.VeraHeadless {
+    @JvmStatic fun run(args: Array<String>, workDir: String): String
+}
+```
+
+- **`args`** are the desktop command line without the program name:
+  `["--probe", "--ra2-dir", d, "--map", m]`, `["--probe", "--version"]`,
+  `["--version"]`, `["--generate-map", "--code", c, "--output", f]`
+  ([External launches](spawn.md)). Anything else throws
+  `IllegalArgumentException`.
+- **`workDir`** is an absolute directory, the desktop command's working
+  directory: `config.toml` is read from it and `VERA.INI` lives there. The
+  first `workDir` of a process also becomes its settings folder for good, so
+  pass the same directory (the app's files directory) on every call.
+- **Result.** The single JSON line the desktop command prints on stdout. A
+  failing command throws `RuntimeException` whose message is the text the
+  desktop command prints on stderr (the cause chain joined on one line).
+- **Same code as the desktop.** The Rust side
+  (`Java_org_vera20k_VeraHeadless_nativeRun`, behind `run`) calls
+  `app::frontend::launch::headless_command`, which the desktop `--version`,
+  `--probe` and `--generate-map` switches also use. It needs no `android_main`,
+  window or event loop, and never exits the process; a panic becomes an exception.
+- **Threading.** Blocking and possibly slow (it opens the game's archives): call
+  it off the UI thread. Calls are serialized because they set the process's
+  working directory.
+
+## Memory at match start
+
+With the miniHD pack (WebP pictures, about 27 700 frames in a large match) the game
+process peaked at 3.28 GB resident for a few seconds while the picture atlas was
+built, then settled near 990 MB. The low-memory killer counts the peak, so a 4 GB
+phone killed the process at match start.
+
+Where the peak came from (`prepare_sprite_atlas`, `SpriteAtlas::append_pictures`):
+
+- Every picture file of the match was decoded at once (`PictureSources::prefetch`)
+  and kept, each frame as its whole canvas at game pixels (5 bytes a pixel), while
+  every frame's cropped sprite was drawn from it side by side.
+- The sprites were then packed into pages that could be as large as the GPU's
+  `max_texture_dimension_2d` (16384 on most phones: 1 GiB of colour, 256 MiB of
+  indices and 512 MiB of house layer for one page), and **all** pages were composed
+  before the first was uploaded, so the sprites and the pages coexisted.
+- `PicturePage::mip_chain` copied the page's level 0 twice before it built the
+  chain, and `create_texture_with_data` makes wgpu stage another copy of every
+  level. Staging buffers are freed only after a submission that carried them has
+  finished, and nothing submitted between pages, so every page's staging copy
+  stayed alive until the first frame.
+- Bionic's allocator (scudo) keeps freed pages resident, so each stage's freed
+  memory stayed in the process count while the next stage allocated on top.
+
+What changed (the lazy page composition and the leaner mip chain apply to every
+native build, with byte-identical results; the rest is Android only):
+
+| change | estimated saving |
+|---|---|
+| Pages are composed one at a time and their sprites freed with them (`pack_picture_pages` returns an iterator) | about one copy of all picture texels (the composed pages held next to the sprites) |
+| `mip_chain` reads each level from the chain it builds instead of copying level 0 twice | two page-sized transient copies per page |
+| Android: picture pages are at most 4096 texels a side (`ANDROID_PICTURE_PAGE_SIDE`) | bounds each page's copy, chain and staging to about 100 MiB instead of up to 2 GiB |
+| Android: each page is submitted and waited for, then its CPU copy is dropped and the allocator purged (`retire_page_upload`) | the staging copies, about one more copy of all picture texels |
+| Android: picture files decode and draw in groups of at most 192 MiB of decoded frames, each group's decoded pictures released before the next (`PICTURE_DECODE_CHUNK_BYTES`) | the decoded canvases of all but one group |
+| Android: `mallopt(M_PURGE)` after the draw stage, after each page and at the end | resident size follows what is live |
+
+The estimates are from reading the code, not measurements. The target is a peak
+under 1.6 GB. The log line `Memory after the sprite atlas build: peak (VmHWM) ..
+MiB, resident (VmRSS) .. MiB` in `files/logs/ra2.log` reports the process peak and
+resident size at the end of the build; compare it with the same match before the
+change. A smaller page makes more draw batches when many pages are in view: check
+the frame time of a busy match, and that the 255 sprite atlas pages (one byte of
+page index, shared with the SHP pages) are not exhausted.
 
 ## What is still open
 
@@ -428,9 +561,12 @@ Run the import regression tests with `./android/gradlew -p android :app:testDebu
    `Toast`/`AlertDialog` via JNI is still open.
 6. **One process, one game.** Exiting from the menu ends the process on purpose:
    winit cannot build a second event loop, so a cached process would serve the
-   launcher's next tap nothing but a splash. A future multi-activity design would
-   have to rework the entry around that constraint. The `:mappic` helper is the
-   one exception: it is a separate process on purpose and exits after one picture.
+   launcher's next tap nothing but a splash. A launcher in the same APK
+   therefore runs each match in its own `:game` process and starts it cold
+   ([Launching a match from a launcher](#launching-a-match-from-a-launcher));
+   running several games in one process would still have to rework the entry
+   around that constraint. The `:mappic` helper is a separate process on
+   purpose and exits after one picture.
 
 ## Contributor-reported results before review fixes
 
@@ -671,6 +807,14 @@ With it on, the battlefield fills the window and the radar floats in the
 corner. Tap **Build** to open or close the production drawer. Tap a card to
 queue it, or hold it to pause or cancel as you would with a right click. When a
 building or superweapon is ready, tap the desired spot and then **Confirm**.
+While a building is placed or a superweapon aimed, the Confirm/Cancel row
+follows the target instead of staying at the bottom: it sits above the
+target's SHP (for a superweapon, its targeting cursor's icon), its height taken
+from that SHP's top, and it moves aside from the minimap, the corner buttons
+and the target itself. The engine publishes the rectangle as `aimAt` in the
+overlay's state, every 40 ms while aiming, and the overlay polls every 33 ms so
+a fast drag keeps up; without a target rectangle the row stays at the bottom
+center.
 
 Drag one finger across the battlefield to box-select, double-tap one of your
 units to select the visible units of its type, or hold a unit to inspect it.
@@ -691,6 +835,16 @@ Residuals:
 - While a finger holds the camera stick, a second finger on the battlefield
   does nothing: the window gives a touch to the view its first finger landed
   on, so that a pinch keeps both fingers.
+
+## A touch HUD from the embedding app
+
+`VeraActivity` draws the built-in touch HUD (`TouchHud.kt`) over a match. An app that embeds the `vera-activity`
+library (the launcher shell) can draw its own instead: it names a `GameHudFactory` (`GameHud.kt`) in a
+`<meta-data android:name="org.vera20k.HUD_FACTORY" android:value="...">` on the `VeraActivity` entry of its manifest.
+The activity creates the factory by reflection (public no-argument constructor), hands it a `GameHudBridge` for the
+touch HUD protocol ([wasm.md](wasm.md#touch-hud-experiment): state, command, picture), adds the returned view over the
+match and tells it when the activity is in front. Without the meta-data, or when the class cannot be created, the
+built-in HUD is installed as before; nothing of it changed.
 
 ## Windows local-build gotchas
 

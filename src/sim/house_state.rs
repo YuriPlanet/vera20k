@@ -625,6 +625,12 @@ pub struct HouseState {
     /// `[AIPersonalities]` — leaves the trigger table exactly as retail has it.
     #[serde(default)]
     personality: Option<u16>,
+    /// VERA improvement: the AI this house plays (`AiProfile`,
+    /// docs/vera-ai.md). The skirmish launch sets it once for a computer
+    /// slot; every other house keeps Original AI. Persisted, so a save
+    /// reloads the same opponent.
+    #[serde(default)]
+    ai_profile: crate::rules::vera_ai::AiProfile,
     /// Original House scalar difficulty fields. All seven biases begin at1.0
     /// and both delays at0.0; the shared SetDifficulty owner replaces them.
     #[serde(default)]
@@ -1611,7 +1617,7 @@ impl HouseState {
     pub(crate) fn apply_commander_strategy(
         &mut self,
         definition: &crate::rules::personality::PersonalityDef,
-        general: &crate::rules::ruleset::GeneralRules,
+        rules: &crate::rules::ruleset::RuleSet,
         array_index: i32,
         frame: i32,
     ) {
@@ -1623,10 +1629,55 @@ impl HouseState {
         }
         // Only the difficulty row is scaled; the house's team phase stays as
         // the per-house offset, or every house would restart on one frame.
-        let delay = self.difficulty_value(&general.team_delays);
+        let delay = self.difficulty_value(self.ai_rules(rules).team_delays());
         let delay = scale_team_delay(delay, definition.team_delay_percent)
-            .wrapping_add(Self::team_phase(general, array_index));
+            .wrapping_add(Self::team_phase(&rules.general, array_index));
         self.team_creation.restart(frame, delay);
+    }
+
+    /// VERA improvement: the AI this house plays (docs/vera-ai.md).
+    pub const fn ai_profile(&self) -> crate::rules::vera_ai::AiProfile {
+        self.ai_profile
+    }
+
+    /// The AI values this house reads: VERA AI's own where it plays VERA AI,
+    /// else the match's rules.
+    pub(crate) fn ai_rules<'r>(
+        &self,
+        rules: &'r crate::rules::ruleset::RuleSet,
+    ) -> crate::rules::vera_ai::AiRules<'r> {
+        rules.ai_rules(self.ai_profile)
+    }
+
+    /// VERA improvement: installed once by the skirmish launch for a computer
+    /// slot, right after [`Self::set_difficulty`] and before any commander
+    /// strategy. VERA AI re-arms the first team timer with its own
+    /// `TeamDelays=` plus the house's team phase, as SetDifficulty arms it
+    /// from the rules' (`0x004F7102..0x004F712D`), and takes its own
+    /// `RepairDelay=` in place of the difficulty row's (House+1C0). Original
+    /// AI keeps what SetDifficulty stored.
+    pub(crate) fn play_ai_profile(
+        &mut self,
+        profile: crate::rules::vera_ai::AiProfile,
+        rules: &crate::rules::ruleset::RuleSet,
+        array_index: i32,
+        frame: i32,
+    ) {
+        self.ai_profile = profile;
+        if profile == crate::rules::vera_ai::AiProfile::Original {
+            return;
+        }
+        let ai = rules.ai_rules(profile);
+        if let Some(&delay) = ai
+            .vera_repair_delay()
+            .and_then(|delays| delays.get(self.difficulty.table_index()))
+        {
+            self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(delay.to_bits());
+        }
+        let team_delay = self
+            .difficulty_value(ai.team_delays())
+            .wrapping_add(Self::team_phase(&rules.general, array_index));
+        self.team_creation.restart(frame, team_delay);
     }
 
     pub const fn multiplay_passive(&self) -> bool {
@@ -2969,6 +3020,7 @@ impl HouseState {
     }
 
     /// Read the sole House+298 countdown in the native signed frame domain.
+    #[cfg(test)]
     pub(crate) const fn outcome_timer(&self) -> CdTimer {
         self.allow_win_timer
     }
@@ -3066,6 +3118,7 @@ impl HouseState {
             difficulty: HouseDifficulty::Normal,
             difficulty_biases: HouseDifficultyBiases::default(),
             personality: None,
+            ai_profile: crate::rules::vera_ai::AiProfile::Original,
             multiplay_passive: false,
             retired_controller: Default::default(),
             retired_policy: Default::default(),

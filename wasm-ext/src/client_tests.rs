@@ -2,7 +2,9 @@
 //! frame budget, event delivery and the client-only imports, through modules
 //! written in WAT and a fake [`ClientHost`].
 
-use crate::client::{CLIENT_FRAME_EVENTS, client_action, client_event};
+use crate::client::{
+    CLIENT_FRAME_BUDGET, CLIENT_FRAME_EVENTS, CLIENT_MAP_FRAME_BUDGET, client_action, client_event,
+};
 use crate::{
     ActionParams, ClientEvent, ClientHost, ClientModule, Fault, FindPage, Invalid, Limits,
     LoadError, NodeInit, Order, Query, SimModule, Source, Status, property_id,
@@ -108,7 +110,11 @@ impl ClientHost for Fake {
 }
 
 fn load(wat: &str) -> Result<ClientModule, LoadError> {
-    ClientModule::load(&wat::parse_str(wat).expect("test WAT parses"), Limits::MAP)
+    ClientModule::load(
+        &wat::parse_str(wat).expect("test WAT parses"),
+        Limits::MAP,
+        CLIENT_MAP_FRAME_BUDGET,
+    )
 }
 
 fn memory_i32(module: &ClientModule, at: usize) -> i32 {
@@ -354,6 +360,23 @@ fn render_takes_floats_and_shares_the_frame_budget() {
         .expect("a new frame has a new budget");
     module.begin_frame();
     assert_eq!(module.render(&mut host, 1.0e9, 0.0), Err(Fault::Budget));
+}
+
+#[test]
+fn render_frame_budget_is_the_loaded_one_at_most_the_ceiling() {
+    let bytes = wat::parse_str(RENDER).expect("test WAT parses");
+    let mut host = Fake::default();
+    // About 400,000 operations: past a map's default, within the ceiling.
+    let mut module =
+        ClientModule::load(&bytes, Limits::MOD, CLIENT_FRAME_BUDGET).expect("module loads");
+    module.begin_frame();
+    module
+        .render(&mut host, 80_000.0, 0.0)
+        .expect("the mod's budget covers it");
+    // About 600,000: a larger budget is lowered to the ceiling.
+    let mut module = ClientModule::load(&bytes, Limits::MOD, u64::MAX).expect("module loads");
+    module.begin_frame();
+    assert_eq!(module.render(&mut host, 120_000.0, 0.0), Err(Fault::Budget));
 }
 
 const IMPORTS: &str = r#"

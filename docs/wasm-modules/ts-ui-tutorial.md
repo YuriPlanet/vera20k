@@ -225,8 +225,8 @@ Step by step:
    simulation has delivered the tank, and stays hidden after a load. `Client.viewer()` is
    `NO_HANDLE` for a spectator, who sees no button.
 
-Reading the variable every frame is cheap. A client module has 100,000 operations per
-drawn frame; most interfaces use a small part of it.
+Reading the variable every frame is cheap. A mod's client module has 500,000 operations
+per drawn frame (a map's 100,000); most interfaces use a small part of it.
 
 `onStart`, `onRender` and `onClientEvent` may each be called several times
 (`onClientEvent` for as many kinds as you like); every function you register runs, in

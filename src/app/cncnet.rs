@@ -481,6 +481,7 @@ impl App {
             // Building Production Queue stays off: the launcher's probe
             // leaves it out (`spawn_probe::existing_personal_rules`), and a
             // direct launch whose players differ would only time out.
+            // `HostRules` has no Original AI, so computers play VERA AI.
             let mut rules =
                 crate::skirmish_launch::HostRules::from_own(state.process_assets.personal_rules());
             rules.building_production_queue = false;

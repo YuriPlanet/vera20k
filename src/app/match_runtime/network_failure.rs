@@ -251,6 +251,7 @@ pub(crate) fn pending(
 
 /// BACK on Android: its single button finishes the box, so the press
 /// acknowledges it as that button does.
+#[cfg(target_os = "android")]
 pub(crate) fn acknowledge(match_state: &mut crate::app::match_runtime::state::MatchState) {
     if let Some(modal) = match_state.network_failure.as_mut() {
         modal.acknowledged = true;

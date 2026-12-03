@@ -30,7 +30,7 @@ use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::saved_games::saved_game_layout;
 use crate::ui::sidebar::SidebarTheme;
 use crate::ui::skirmish_shell::saved_seed_browser::{
-    ACTION, BACK, BROWSER_DIALOG, CONVERT, LIST, PROMPT, PROMPT_DIALOG, TITLE,
+    ACTION, BACK, BROWSER_DIALOG, CONVERT, DELETE, LIST, PROMPT, PROMPT_DIALOG, TITLE,
 };
 use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedLayout, SavedSeedMode};
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
@@ -334,6 +334,7 @@ pub(crate) fn render_saved_game_shell<R>(
                     Some(strings.label(key, fallback))
                 }
                 CONVERT => Some(strings.label("VERA:ConvertSave", "Convert")),
+                DELETE => Some(strings.label("GUI:Delete", "Delete")),
                 BACK => Some(strings.label("GUI:Back", "Back")),
                 _ => None,
             }
@@ -342,13 +343,14 @@ pub(crate) fn render_saved_game_shell<R>(
             match u16::try_from(id).ok()? {
                 ACTION => Some(browser.action_enabled()),
                 CONVERT => Some(browser.convert_enabled()),
+                DELETE => Some(browser.selected_saved().is_some()),
                 BACK => Some(true),
                 _ => None,
             }
         };
         let pressed_of = |id: i32| -> Option<bool> {
             let id = u16::try_from(id).ok()?;
-            matches!(id, ACTION | CONVERT | BACK)
+            matches!(id, ACTION | CONVERT | DELETE | BACK)
                 .then(|| browser.prompt.is_none() && browser.pressed(id))
         };
         let style = GuiStyle {
@@ -373,7 +375,7 @@ pub(crate) fn render_saved_game_shell<R>(
                 strings,
                 browser.ui.gui(),
                 root,
-                &[ACTION, CONVERT, BACK],
+                &[ACTION, CONVERT, DELETE, BACK],
                 style,
             );
         }

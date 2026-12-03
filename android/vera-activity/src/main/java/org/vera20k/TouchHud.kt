@@ -13,6 +13,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -121,7 +122,10 @@ internal class TouchHud(
             ) {
                 panel?.let(::renderPanel)
             }
-            main.postDelayed(this, if (playing) 100L else 250L)
+            main.postDelayed(
+                this,
+                if (playing && !state.isNull("aim")) 33L else if (playing) 100L else 250L,
+            )
         }
     }
 
@@ -211,10 +215,65 @@ internal class TouchHud(
         place(dock, Gravity.BOTTOM or Gravity.RIGHT, right = end, bottom = lower)
         place(camera, Gravity.BOTTOM or Gravity.LEFT, dp(76), dp(76), left = start, bottom = lower)
         place(info, Gravity.BOTTOM or Gravity.LEFT, left = start, bottom = lower + dp(80))
-        place(aim, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = lower + dp(49))
         place(drawer, Gravity.TOP or Gravity.RIGHT, drawerWidth,
             (height - upper - lower - dp(98)).coerceAtLeast(dp(58)),
             right = end, top = upper + dp(48))
+        placeAim(margin, upper, lower)
+    }
+
+    /**
+     * The confirm/cancel row above the aimed target: the building's SHP or the
+     * superweapon icon. It is moved aside from the corner controls and the
+     * minimap; the bottom center stays only when the engine publishes no
+     * target rectangle (unknown art, hardware-only cursor).
+     */
+    private fun placeAim(margin: Int, upper: Int, lower: Int) {
+        val aiming = !state.isNull("aim")
+        val json = state.optJSONObject("aimAt")
+        if (aiming && json != null) {
+            aim.measure(
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            )
+            val anchor = AimAnchor(
+                json.optDouble("x", 0.0).toFloat(),
+                json.optDouble("y", 0.0).toFloat(),
+                json.optDouble("w", 0.0).toFloat(),
+                json.optDouble("h", 0.0).toFloat(),
+                json.optDouble("fieldX", 0.0).toFloat(),
+                json.optDouble("fieldY", 0.0).toFloat(),
+                json.optDouble("fieldW", 0.0).toFloat(),
+                json.optDouble("fieldH", 0.0).toFloat(),
+            )
+            val rect = aimRect(
+                anchor, width, height, aim.measuredWidth, aim.measuredHeight,
+                cutout.left, cutout.right, upper, margin, aimObstacles(),
+            )
+            place(aim, Gravity.TOP or Gravity.LEFT, rect.width, rect.height,
+                left = rect.left, top = rect.top)
+        } else {
+            place(aim, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = lower + dp(49))
+        }
+    }
+
+    /** The controls the aim row must not cover, the minimap included. */
+    private fun aimObstacles(): List<AimRect> {
+        val obstacles = mutableListOf<AimRect>()
+        state.optJSONArray("radar")?.takeIf { it.length() >= 4 }?.let { radar ->
+            obstacles += AimRect(
+                (radar.optDouble(0) * width).roundToInt(),
+                (radar.optDouble(1) * height).roundToInt(),
+                (radar.optDouble(2) * width).roundToInt(),
+                (radar.optDouble(3) * height).roundToInt(),
+            )
+        }
+        for (view in listOf(top, mapTools, drawer, dock, camera, info)) {
+            if (!view.isShown) continue
+            val rect = Rect()
+            if (!view.getGlobalVisibleRect(rect)) continue
+            obstacles += AimRect(rect.left, rect.top, rect.width(), rect.height())
+        }
+        return obstacles
     }
 
     private fun place(

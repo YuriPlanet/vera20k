@@ -66,6 +66,10 @@ pub(crate) struct RulesSettings {
     /// without it has the parts it had before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) building_production_queue: bool,
+    /// The Original AI switch (docs/vera-ai.md). Left out while off, so a
+    /// game without it has the parts it had before the switch was named here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) original_ai: bool,
     /// The per-frame Wasm module budget from VERA.INI (`[VERA] WasmBudget`,
     /// RFC 0001); 0 for the mod's own. Left out at 0, so a game without it
     /// has the parts it had before the setting was named here.
@@ -124,8 +128,8 @@ pub(crate) type AgreedIni =
 /// The VERA.INI keys whose values a launcher's network match plays and its
 /// rules digest covers: the launch settings (Ares, Kratos, NPatch, RA2 Mode)
 /// and the player's own rule switches that match plays (`cncnet::start_spawn`,
-/// which leaves the Building Production Queue off). A new VERA.INI setting
-/// that changes the digest is named here in the same change.
+/// which leaves the Building Production Queue and Original AI off). A new
+/// VERA.INI setting that changes the digest is named here in the same change.
 pub(crate) fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
     kratos: crate::util::kratos_launch::KratosSetting,
@@ -270,6 +274,7 @@ impl RulesParts {
                 terrain_deformation: false,
                 superweapon_limit: 0,
                 building_production_queue: false,
+                original_ai: false,
                 wasm_budget: 0,
                 automation_allowed: false,
                 ares: "auto",
@@ -376,6 +381,7 @@ mod tests {
     fn every_personal_rules_switch_is_a_setting() {
         let mut all = settings();
         all.building_production_queue = true;
+        all.original_ai = true;
         all.wasm_budget = 1;
         all.automation_allowed = true;
         let settings = serde_json::to_value(&all).unwrap();
