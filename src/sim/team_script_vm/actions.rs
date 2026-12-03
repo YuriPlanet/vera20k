@@ -4403,7 +4403,8 @@ impl Simulation {
     /// without a target then takes the team's. The action finishes once no
     /// member is still at it: a live joined member other than an aircraft
     /// with a primary weapon and no ammunition, or, for a `Droppod=` team, a
-    /// member in limbo.
+    /// member in limbo. game.exe (`0x006B9BB0`) has neither the leader check
+    /// nor the `Droppod=` limbo test.
     fn team_coordinate_attack(
         &mut self,
         team_id: u64,
@@ -4449,7 +4450,9 @@ impl Simulation {
         }
         // `0x006EB59A..0x006EB5D2`. Without a target the action finishes
         // below, and a restart after the step's advance changes nothing.
-        if team_attack_check_due(&self.scan_batch, self.session.binary_frame(), team_id)
+        // game.exe's Coordinate_Attack (`0x006B9BB0`) has no such check.
+        if !rules.ra2()
+            && team_attack_check_due(&self.scan_batch, self.session.binary_frame(), team_id)
             && let (Some(leader), Some(target)) = (leader, focus)
             && selected_weapon_fire_error(
                 &self.substrate.occupancy,
@@ -4485,10 +4488,12 @@ impl Simulation {
             return;
         };
         let action = team.current_action(vm);
-        let droppod = team
-            .team_type_id
-            .and_then(|id| vm.team_type_ini.get(&id))
-            .is_some_and(|metadata| metadata.droppod);
+        // game.exe skips a member not live and joined whatever the team.
+        let droppod = !rules.ra2()
+            && team
+                .team_type_id
+                .and_then(|id| vm.team_type_ini.get(&id))
+                .is_some_and(|metadata| metadata.droppod);
         // The walk reads a copy: a member's join or move can change the list.
         let members = self.team_script_vm.copy_members(team_id);
         'walk: {
