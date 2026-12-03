@@ -111,10 +111,10 @@ oracles, scripts) until steps 1 and 2 are clean.
      equals the SHA you pushed.
    - Complete the [critic review](../../../AGENTS.md#critic-review) for the
      proposed change. Confirm the PR head after pushing any fixes.
-   - Follow [contributor attribution](../../../AGENTS.md#contributor-attribution)
-     before and after merging. Use `gh pr merge <N> --squash` with an explicit
-     `--subject`, `--body-file` and `--match-head-commit <actual head SHA>`.
-     Write "Part of #N" unless the PR really closes N.
+   - Squash-merge as [Contributor attribution](#contributor-attribution) says:
+     `gh pr merge <N> --squash` with an explicit `--subject`, `--body-file` and
+     `--match-head-commit <actual head SHA>`. Write "Part of #N" unless the PR
+     really closes N.
    - Release a claimed slot with `integration_slot.py release pr<N>` once its work is
      pushed or abandoned (`git merge --abort`); it refuses uncommitted work. Keep
      the slot's worktree. Fast-forward the main checkout.
@@ -124,3 +124,35 @@ oracles, scripts) until steps 1 and 2 are clean.
    - authenticity per claim;
    - what you changed;
    - anything left for the user, such as labels and follow-ups.
+
+## Contributor attribution
+
+- Use the contributor's verified GitHub login as the default public credit. A
+  numeric username is a complete identity. Honor an explicit different public-name
+  preference from that contributor or the maintainer; verify who supplied it.
+- A raw Git author name, email address or social-profile name is not evidence of
+  the preferred public credit. Without that explicit preference, do not infer,
+  translate, expand or copy a personal name from those fields into attribution.
+  Use a public author email already verified as belonging to the contributor;
+  never invent an address.
+- Preserve every actual contributor's credit through fixes and squashing. Do not
+  replace it with maintainer or agent credit for integration work. Add
+  `Co-authored-by` only for an additional actual contributor with a verified
+  identity; never repeat the primary author as a co-author. Respect explicit
+  requests about names and trailers.
+- Before merging, inspect the exact author/account mapping, subject, body and
+  trailers the merge will produce, including GitHub's generated defaults. Resolve
+  unexpected identities, unrequested personal names and duplicate credit first.
+- Squash-merge every contributor's PR, so GitHub shows the contributor alone.
+  GitHub authors the squash with the contributor's account (its profile name and
+  default commit email) and commits it as GitHub, which it does not display. A
+  rebase-merge makes the merging maintainer the committer, and a merge commit is
+  the maintainer's own, so GitHub shows the maintainer's name as well; the
+  maintainer does not want that. Put integration fixes on the branch as ordinary
+  commits rather than rewriting the contributor's, and write the body yourself
+  with no `Co-authored-by` for integration work.
+- After merging, read back the resulting commit:
+  `gh api repos/<owner>/<repo>/commits/<sha> --jq '.author.login, .committer.login'`
+  prints the contributor's login and `web-flow`, and no trailer names the
+  maintainer. Report a mismatch and resolve it before further merges. Do not
+  rewrite shared history without the user's explicit authorization.
