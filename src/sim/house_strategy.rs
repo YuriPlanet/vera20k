@@ -64,6 +64,7 @@
 use crate::sim::world::FrameEffects;
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -132,7 +133,7 @@ fn building_strategy(
         &mut sim.houses,
         owner,
         rules.ares_form(),
-        rules.general.ai_nearest_enemy,
+        NearestEnemy::of(rules, sim.map.resolved_terrain.as_ref()),
         rules.ra2(),
     );
     forget_defeated_enemy(
@@ -142,7 +143,7 @@ fn building_strategy(
         owner,
         policy,
         rules.ares_form(),
-        rules.general.ai_nearest_enemy,
+        NearestEnemy::of(rules, sim.map.resolved_terrain.as_ref()),
     );
     // `0x004FD77C..0x004FD79B`: a signed IQ (`+0x24C`) compare.
     if policy.runs_ai_strategy()
@@ -327,7 +328,7 @@ fn pick_enemy(
     houses: &mut Houses,
     owner: InternedId,
     ares: bool,
-    nearest_enemy: bool,
+    nearest_enemy: Option<NearestEnemy<'_>>,
     ra2: bool,
 ) {
     let policy = session.rule_policy();
@@ -361,10 +362,11 @@ fn pick_enemy(
     });
     // VERA `[General] AINearestEnemy=` (off by default; the original's
     // distances are all zero, see the module doc): the candidate that is no
-    // ally and whose base centre is nearest, the earlier house on a tie.
+    // ally and whose base centre is nearest ([`NearestEnemy::distance`]),
+    // the earlier house on a tie.
     let nearest = nearest_enemy
-        .then(|| {
-            let origin = house.base_origin();
+        .map(|nearest| {
+            let origin = nearest.centre(house);
             houses
                 .order()
                 .iter()
@@ -376,10 +378,10 @@ fn pick_enemy(
                             .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
                         && !house_alliances.is_allied(interner, owner, peer)
                 })
-                .min_by_key(|peer| base_distance_squared(origin, houses[peer].base_origin()))
+                .min_by_key(|peer| nearest.distance(origin, &houses[peer]))
         })
         .flatten();
-    let pick = if nearest_enemy {
+    let pick = if nearest_enemy.is_some() {
         nearest.or(first)
     } else if ra2 {
         ra2_nearest_peer(houses, owner)
@@ -452,7 +454,7 @@ fn forget_defeated_enemy(
     owner: InternedId,
     policy: RulePolicy,
     ares: bool,
-    nearest_enemy: bool,
+    nearest_enemy: Option<NearestEnemy<'_>>,
 ) {
     let Some(enemy) = houses.get(&owner).and_then(|house| house.enemy_house()) else {
         return;
@@ -654,8 +656,9 @@ pub(crate) fn all_to_hunt(
 /// still runs. `ares` is the caller's `rules.ares_form()`.
 ///
 /// VERA `[General] AINearestEnemy=` (`nearest_enemy`, off by default): among
-/// peers of equal anger the one whose base centre is nearer wins, instead of
-/// the earlier house.
+/// peers of equal anger the one whose base centre is strictly nearer
+/// ([`NearestEnemy::distance`]) wins, instead of the earlier house; a house
+/// without a centre of its own finds every peer equally far.
 pub(crate) fn update_anger_nodes(
     houses: &mut crate::sim::houses::Houses,
     alliances: &HouseAlliances,
@@ -665,7 +668,7 @@ pub(crate) fn update_anger_nodes(
     delta: i32,
     policy: RulePolicy,
     ares: bool,
-    nearest_enemy: bool,
+    nearest_enemy: Option<NearestEnemy<'_>>,
 ) {
     let passive_peer = ares
         && policy.runs_ai_strategy()
@@ -681,9 +684,11 @@ pub(crate) fn update_anger_nodes(
     let Some(house) = houses.get(&owner) else {
         return;
     };
-    let origin = house.base_origin();
+    let origin = nearest_enemy
+        .filter(|_| house.base_origin() != (0, 0))
+        .map(|nearest| (nearest, nearest.centre(house)));
     let mut best_score = 0;
-    let mut best_distance = u64::MAX;
+    let mut best_distance = i32::MAX;
     let mut best_house = None;
     for &candidate_id in houses.order() {
         if candidate_id == owner {
@@ -697,12 +702,8 @@ pub(crate) fn update_anger_nodes(
             .get(&candidate_id)
             .copied()
             .unwrap_or(0);
-        let distance = if nearest_enemy {
-            base_distance_squared(origin, candidate.base_origin())
-        } else {
-            0
-        };
-        let nearer_tie = nearest_enemy
+        let distance = origin.map_or(0, |(nearest, origin)| nearest.distance(origin, candidate));
+        let nearer_tie = nearest_enemy.is_some()
             && best_house.is_some()
             && score == best_score
             && distance < best_distance;
@@ -720,19 +721,43 @@ pub(crate) fn update_anger_nodes(
     }
 }
 
-/// VERA `AINearestEnemy=`: the squared cell distance between two base
-/// centres. A house without one (`(0, 0)`) is the farthest; with no centre
-/// of its own every peer is equally far and house order decides.
-fn base_distance_squared(origin: (u16, u16), peer: (u16, u16)) -> u64 {
-    if origin == (0, 0) {
-        return 0;
+/// VERA `[General] AINearestEnemy=`, when set: the distances its search
+/// and its equal-anger rule compare, what gamemd's search
+/// (`0x004FD538..0x004FD71E`) means to measure.
+#[derive(Clone, Copy)]
+pub(crate) struct NearestEnemy<'t> {
+    /// The map's cells, for their ground height; a map-less fixture reads
+    /// each centre at height 0.
+    terrain: Option<&'t ResolvedTerrainGrid>,
+}
+
+impl<'t> NearestEnemy<'t> {
+    /// The option as `rules` sets it, on the map of `terrain`.
+    pub(crate) fn of(rules: &RuleSet, terrain: Option<&'t ResolvedTerrainGrid>) -> Option<Self> {
+        rules.general.ai_nearest_enemy.then_some(Self { terrain })
     }
-    if peer == (0, 0) {
-        return u64::MAX;
+
+    /// A house's centre: its base cell ([`HouseState::base_origin`], the
+    /// alternate unless empty, `0x0050E470`) through CellClass `vt+0x48`,
+    /// ground height included (`0x004FD680..0x004FD6A2`); the empty
+    /// coordinate (`0x00A8EFF8`, zero) without one (`0x004FD66D`).
+    fn centre(self, house: &HouseState) -> [i32; 3] {
+        let (x, y) = house.base_origin();
+        if (x, y) == (0, 0) {
+            return [0; 3];
+        }
+        let cells = self
+            .terrain
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let coord = crate::sim::movement::target_cell_coord(x, y, cells.as_ref());
+        [coord.x, coord.y, coord.z]
     }
-    let dx = u64::from(origin.0.abs_diff(peer.0));
-    let dy = u64::from(origin.1.abs_diff(peer.1));
-    dx * dx + dy * dy
+
+    /// `ftol(Sqrt_Approx(dx² + dy² + dz²))` from `origin` to `peer`'s centre
+    /// (`0x004FD6A5..0x004FD6F1`: `0x004CAC40`, `0x007C5F00`).
+    fn distance(self, origin: [i32; 3], peer: &HouseState) -> i32 {
+        crate::util::native_x87::distance_3d_leptons(self.centre(peer), origin)
+    }
 }
 
 /// Exact `House+0x249` decision consumed by native

@@ -1029,7 +1029,7 @@ fn make_ally_with(
         anger.wrapping_neg(),
         session.rule_policy(),
         rules.ares_form(),
-        rules.general.ai_nearest_enemy,
+        crate::sim::house_strategy::NearestEnemy::of(rules, map.resolved_terrain.as_ref()),
     );
     if let Some(house) = houses.get_mut(&owner)
         && house.enemy_house() == Some(other)
@@ -1320,7 +1320,7 @@ fn make_enemy_with(
         1,
         session.rule_policy(),
         rules.ares_form(),
-        rules.general.ai_nearest_enemy,
+        crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain.as_ref()),
     );
     // 0x004F9FE7..0x004FA01A: only an alliance is broken.
     if is_ally_by_object(Some(&*alliances), interner, owner, other) {
@@ -1374,7 +1374,7 @@ fn make_enemy_with(
                 1,
                 session.rule_policy(),
                 rules.ares_form(),
-                rules.general.ai_nearest_enemy,
+                crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain.as_ref()),
             );
         }
         if !object_placement_scope_active(object_placement_scope_depth) {
