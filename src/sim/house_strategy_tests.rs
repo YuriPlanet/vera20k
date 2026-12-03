@@ -789,6 +789,53 @@ fn ra2_enemy_search_matches_native_execution() {
     assert_eq!(replayed, 9, "every cell-centre case");
 }
 
+/// VERA's RA2 Mode lobby teams (game.exe's lobby has none): with a
+/// computer slot on a team, Computer_Paranoid stays off and game.exe's
+/// search passes the house's allies, so a computer next to its teammate
+/// still finds an enemy. Without teams, as in game.exe, the nearest house
+/// takes the anger point, ally or not.
+#[test]
+fn ra2_enemy_search_passes_allies_with_lobby_teams() {
+    for teams in [false, true] {
+        let (mut sim, names) = houses(true, 3);
+        for (&name, centre) in names.iter().zip([(10, 10), (10, 12), (20, 20)]) {
+            sim.houses
+                .get_mut(&name)
+                .unwrap()
+                .set_base_center_for_test(Some(centre));
+        }
+        let [owner, teammate, other] = names[..] else {
+            panic!("three houses");
+        };
+        let key = |id| sim.interner.resolve(id).to_string();
+        let (owner_key, teammate_key) = (key(owner), key(teammate));
+        sim.house_alliances_mut_for_test()
+            .insert(owner_key.clone(), BTreeSet::from([teammate_key.clone()]));
+        sim.house_alliances_mut_for_test()
+            .insert(teammate_key, BTreeSet::from([owner_key]));
+        if teams {
+            sim.session.set_computer_slot_has_team();
+        }
+        pick_enemy(
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &mut sim.houses,
+            owner,
+            false,
+            None,
+            true,
+        );
+        let house = &sim.houses[&owner];
+        if teams {
+            assert_eq!(house.enemy_house(), Some(other));
+        } else {
+            assert_eq!(house.grudge_scores().get(&teammate), Some(&1));
+            assert_eq!(house.enemy_house(), None);
+        }
+    }
+}
+
 fn nearest_oracle() -> &'static Value {
     crate::test_fixture::json("tools/ai_nearest_enemy_oracle.json")
 }

@@ -384,7 +384,14 @@ fn pick_enemy(
     let pick = if nearest_enemy.is_some() {
         nearest.or(first)
     } else if ra2 {
-        ra2_nearest_peer(houses, owner)
+        // VERA's RA2 Mode lobby teams (game.exe's lobby has none): any
+        // computer slot on a team keeps Computer_Paranoid off, and the
+        // search passes the computer's allies, which would take the anger
+        // and leave it no enemy.
+        let teams = session.computer_slot_has_team();
+        ra2_nearest_peer(houses, owner, |peer| {
+            teams && house_alliances.is_allied(interner, owner, peer)
+        })
     } else {
         first
     };
@@ -406,8 +413,13 @@ fn pick_enemy(
 /// game.exe's enemy search (`0x004E8A2B..0x004E8AF7`): of the houses in
 /// HouseClass::Array order that are not `owner`, not passive and not
 /// defeated (allies included), the first whose centre lies strictly nearest
-/// `owner`'s ([`ra2_center_distance`]); none past `i32::MAX`.
-fn ra2_nearest_peer(houses: &Houses, owner: InternedId) -> Option<InternedId> {
+/// `owner`'s ([`ra2_center_distance`]); none past `i32::MAX`. A house
+/// `passed` answers true for is no candidate.
+fn ra2_nearest_peer(
+    houses: &Houses,
+    owner: InternedId,
+    passed: impl Fn(InternedId) -> bool,
+) -> Option<InternedId> {
     let origin = houses.get(&owner)?.ra2_center_coord();
     let mut nearest = None;
     let mut least = i32::MAX;
@@ -415,7 +427,7 @@ fn ra2_nearest_peer(houses: &Houses, owner: InternedId) -> Option<InternedId> {
         let Some(house) = houses.get(&peer) else {
             continue;
         };
-        if peer == owner || house.multiplay_passive() || house.is_defeated() {
+        if peer == owner || house.multiplay_passive() || house.is_defeated() || passed(peer) {
             continue;
         }
         let distance = ra2_center_distance(origin, house.ra2_center_coord());
