@@ -354,47 +354,45 @@ fn pick_enemy(
     {
         return;
     }
-    let first = houses.order().iter().copied().find(|&peer| {
-        peer != owner
-            && houses
-                .get(&peer)
-                .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
-    });
     // VERA `[General] AINearestEnemy=` (off by default; the original's
     // distances are all zero, see the module doc): the candidate that is no
     // ally and whose base centre is nearest ([`NearestEnemy::distance`]),
     // the earlier house on a tie.
-    let nearest = nearest_enemy
-        .map(|nearest| {
-            let origin = nearest.centre(house);
-            houses
-                .order()
-                .iter()
-                .copied()
-                .filter(|&peer| {
-                    peer != owner
-                        && houses
-                            .get(&peer)
-                            .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
-                        && !house_alliances.is_allied(interner, owner, peer)
-                })
-                .min_by_key(|peer| nearest.distance(origin, &houses[peer]))
-        })
-        .flatten();
-    let pick = if nearest_enemy.is_some() {
-        nearest.or(first)
-    } else if ra2 {
-        // VERA's RA2 Mode lobby teams (game.exe's lobby has none): any
-        // computer slot on a team keeps Computer_Paranoid off, and the
-        // search passes the computer's allies, which would take the anger
-        // and leave it no enemy.
-        let teams = session.computer_slot_has_team();
-        ra2_nearest_peer(houses, owner, |peer| {
-            teams && house_alliances.is_allied(interner, owner, peer)
-        })
-    } else {
-        first
-    };
+    let nearest = nearest_enemy.and_then(|nearest| {
+        let origin = nearest.centre(house);
+        houses
+            .order()
+            .iter()
+            .copied()
+            .filter(|&peer| {
+                peer != owner
+                    && houses
+                        .get(&peer)
+                        .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
+                    && !house_alliances.is_allied(interner, owner, peer)
+            })
+            .min_by_key(|peer| nearest.distance(origin, &houses[peer]))
+    });
+    // If the option found no opponent, use this mode's normal search.
+    let pick = nearest.or_else(|| {
+        if ra2 {
+            // VERA's RA2 Mode lobby teams (game.exe's lobby has none): any
+            // computer slot on a team keeps Computer_Paranoid off, and the
+            // search passes the computer's allies, which would take the anger
+            // and leave it no enemy.
+            let teams = session.computer_slot_has_team();
+            ra2_nearest_peer(houses, owner, |peer| {
+                teams && house_alliances.is_allied(interner, owner, peer)
+            })
+        } else {
+            houses.order().iter().copied().find(|&peer| {
+                peer != owner
+                    && houses
+                        .get(&peer)
+                        .is_some_and(|peer| !peer.multiplay_passive() && !peer.is_defeated())
+            })
+        }
+    });
     if let Some(peer) = pick {
         update_anger_nodes(
             houses,

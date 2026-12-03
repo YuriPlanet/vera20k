@@ -42,7 +42,9 @@ The computer players then fight the humans only.
 - **The search.** The house that is no ally, not defeated and not passive,
   and whose base centre is nearest to the searching house's, takes the anger
   point. Equally near houses are taken in house order. If every candidate is
-  an ally the original's choice stands.
+  an ally, Yuri's Revenge gives the anger point to the first house and RA2
+  gives it to the nearest. With a computer on a lobby team, RA2 skips allies
+  even in this fallback.
 - **Equal anger.** When several houses hold the same highest anger, the one
   with the nearer base centre becomes the enemy instead of the earlier one.
 
