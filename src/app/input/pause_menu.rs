@@ -267,7 +267,6 @@ fn run_options_page(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     let Some(page) = match_state.match_presentation.options_page.as_mut() else {
         return;
@@ -359,7 +358,6 @@ fn run_options_page(
             audio,
             persistence,
             settings,
-            startup,
             crate::ui::shell::keyboard::KeyboardParent::GameControls,
         ),
         Some(InGameMenuState::Sound) => crate::app::input::sound::open(
@@ -378,7 +376,6 @@ fn run_options_page(
             audio,
             persistence,
             settings,
-            startup,
         ),
         _ => {}
     }
@@ -402,7 +399,6 @@ fn run_options_page(
             audio,
             persistence,
             settings,
-            startup,
             PauseMenuButton::Resume,
         );
         let mut sounds = UiSounds::default();
@@ -452,7 +448,6 @@ fn options_page_pointer(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     pressed: Option<bool>,
 ) -> bool {
     let Some(layout) = options_page_layout(
@@ -499,7 +494,6 @@ fn options_page_pointer(
         audio,
         persistence,
         settings,
-        startup,
     );
     was_taken || match_state.match_presentation.options_page.is_none()
 }
@@ -536,7 +530,6 @@ pub(crate) fn close_options_list(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) -> bool {
     let closed = match_state
         .match_presentation
@@ -562,7 +555,6 @@ pub(crate) fn close_options_list(
             audio,
             persistence,
             settings,
-            startup,
         );
     }
     closed
@@ -720,7 +712,6 @@ pub(crate) fn on_open(
     frontend: &FrontendState,
     match_state: &mut MatchState,
     strings: &Strings,
-    startup: &crate::app::startup::Startup,
     launcher_audio_available: bool,
     options_profile: &RetailOptionsProfile,
 ) {
@@ -738,7 +729,7 @@ pub(crate) fn on_open(
         .unwrap_or(Category::GameControls);
     // BBB's init (4E1FE0, message 0x497) decides the Game Speed row and
     // reads the speed in effect.
-    crate::app::input::in_game_options::on_open(startup, match_state);
+    crate::app::input::in_game_options::on_open(match_state);
     let options = &match_state.match_presentation.in_game_options;
     let (context, game_speed_shown) = (options.speed_context, !options.game_speed_hidden);
     let speed_position = u8::try_from(options.game_speed_position()).unwrap_or(0);
@@ -787,7 +778,6 @@ pub(crate) fn on_close(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     close_page(
         platform,
@@ -805,7 +795,6 @@ pub(crate) fn on_close(
         audio,
         persistence,
         settings,
-        startup,
         true,
     );
 }
@@ -830,7 +819,6 @@ pub(crate) fn on_match_end(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     close_page(
         platform,
@@ -848,7 +836,6 @@ pub(crate) fn on_match_end(
         audio,
         persistence,
         settings,
-        startup,
         false,
     );
 }
@@ -869,7 +856,6 @@ fn close_page(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     apply_speed: bool,
 ) {
     let Some(page) = match_state.match_presentation.options_page.take() else {
@@ -915,7 +901,6 @@ fn close_page(
             audio,
             persistence,
             settings,
-            startup,
             page.dialog,
             page.opened,
         );
@@ -1083,7 +1068,6 @@ pub(super) fn pointer(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
     let Some(layout) = current_layout(
@@ -1114,7 +1098,6 @@ pub(super) fn pointer(
         audio,
         persistence,
         settings,
-        startup,
         down,
     ) {
         return;
@@ -1176,7 +1159,6 @@ pub(super) fn pointer(
                         audio,
                         persistence,
                         settings,
-                        startup,
                         button,
                     );
                 }
@@ -1227,7 +1209,6 @@ fn activate(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     button: PauseMenuButton,
 ) {
     match button {
@@ -1278,7 +1259,6 @@ fn activate(
                 audio,
                 persistence,
                 settings,
-                startup,
                 InGameMenuState::Closed,
             )
         }
@@ -1307,7 +1287,6 @@ fn activate(
                     audio,
                     persistence,
                     settings,
-                    startup,
                 );
             } else {
                 App::enter_in_game_menu_state(
@@ -1326,7 +1305,6 @@ fn activate(
                     audio,
                     persistence,
                     settings,
-                    startup,
                     InGameMenuState::AbortConfirm,
                 )
             }
@@ -1347,7 +1325,6 @@ fn activate(
             audio,
             persistence,
             settings,
-            startup,
             SavedSeedMode::Load,
         ),
         PauseMenuButton::Save => App::open_saved_game_browser(
@@ -1366,7 +1343,6 @@ fn activate(
             audio,
             persistence,
             settings,
-            startup,
             SavedSeedMode::Save,
         ),
         PauseMenuButton::Delete => App::open_saved_game_browser(
@@ -1385,7 +1361,6 @@ fn activate(
             audio,
             persistence,
             settings,
-            startup,
             SavedSeedMode::Delete,
         ),
         PauseMenuButton::SharedPause => {
@@ -1408,7 +1383,6 @@ fn activate(
             audio,
             persistence,
             settings,
-            startup,
             crate::ui::shell::keyboard::KeyboardParent::GameControls,
         ),
     }

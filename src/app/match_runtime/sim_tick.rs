@@ -3604,7 +3604,6 @@ fn finish_simulation_frame(
                         &mut state.audio,
                         &state.persistence,
                         &mut state.settings,
-                        &state.startup,
                         crate::ui::pause_menu::InGameMenuState::Menu,
                     );
                 }

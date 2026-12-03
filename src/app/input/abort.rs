@@ -156,7 +156,6 @@ pub(super) fn pointer(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
     let Some(layout) = current_abort_layout(
@@ -210,7 +209,6 @@ pub(super) fn pointer(
                 audio,
                 persistence,
                 settings,
-                startup,
                 button,
             );
         }
@@ -236,7 +234,6 @@ pub(crate) fn activate(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     button: AbortButton,
 ) {
     let Some(layout) = current_abort_layout(
@@ -274,7 +271,6 @@ pub(crate) fn activate(
         audio,
         persistence,
         settings,
-        startup,
         resolve_abort_action(action),
     );
 }

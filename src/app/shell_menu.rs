@@ -482,7 +482,6 @@ impl App {
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
         );
         if state
             .frontend

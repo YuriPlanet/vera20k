@@ -520,6 +520,9 @@ impl App {
         let startup = state.process_assets.campaigns().and_then(|campaigns| {
             use crate::app::match_bootstrap::CampaignLaunchOptions;
             let profile = &state.settings;
+            // A retail campaign starts at gamemd's speed 2 with no options;
+            // Restart and the next mission keep the speed played at
+            // (`PreparedCampaignStartup::restart`).
             let (index, difficulty, options) = match selection {
                 // Ares hook 0x52F232 looks the slot's Battle up instead.
                 Selection::Emblem(slot) => (
@@ -533,19 +536,9 @@ impl App {
                             .battle,
                     )?,
                     profile.difficulty(),
-                    CampaignLaunchOptions::for_speed_control(
-                        state.startup.campaign_speed_control(),
-                        profile.game_speed(),
-                    ),
+                    None,
                 ),
-                Selection::AresListed(index) => (
-                    index,
-                    profile.difficulty(),
-                    CampaignLaunchOptions::for_speed_control(
-                        state.startup.campaign_speed_control(),
-                        profile.game_speed(),
-                    ),
-                ),
+                Selection::AresListed(index) => (index, profile.difficulty(), None),
                 Selection::Listed(index) => {
                     let row = state.process_assets.client_campaigns()?.get(index)?;
                     (
@@ -555,8 +548,15 @@ impl App {
                         } else {
                             profile.difficulty()
                         },
+                        // A hand-edited `[Options] GameSpeed=` is held to a
+                        // speed the in-game menu offers: SpeedNormalize
+                        // (`GameOptions::speed_normalize`) has no column for
+                        // another.
                         Some(CampaignLaunchOptions {
-                            game_speed: profile.game_speed().max(1),
+                            game_speed: i32::from(crate::sim::game_options::clamp_game_speed(
+                                profile.game_speed(),
+                            ))
+                            .max(1),
                             build_off_ally: row.build_off_ally,
                             scenario_directory: None,
                         }),

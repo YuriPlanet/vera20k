@@ -1098,7 +1098,6 @@ pub(crate) fn mouse_button(
             &mut state.audio,
             &state.persistence,
             &mut state.settings,
-            &state.startup,
             node,
             right,
         )
@@ -1284,7 +1283,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         &mut state.audio,
         &state.persistence,
         &mut state.settings,
-        &state.startup,
         id,
         right,
     ) {
@@ -1347,7 +1345,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::SelectTab(tab),
             );
             // [AudioVisual] GUITabSound, on every consumed tab click, the
@@ -1388,7 +1385,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::OpenDiplomacy,
             );
         }
@@ -1414,7 +1410,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::OpenPauseMenu,
             );
         }
@@ -1440,7 +1435,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::ToggleRepairMode,
             );
             // [AudioVisual] GUIMainButtonSound: the Repair/Sell toggle clicks
@@ -1481,7 +1475,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 SidebarAction::ToggleSellMode,
             );
             play_ui_sounds(
@@ -1562,7 +1555,6 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
                     &mut state.audio,
                     &state.persistence,
                     &mut state.settings,
-                    &state.startup,
                     action,
                 );
             }
@@ -1593,7 +1585,6 @@ fn apply_sw(
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     node: NodeId,
     right: bool,
 ) -> bool {
@@ -1643,7 +1634,6 @@ fn apply_sw(
             audio,
             persistence,
             settings,
-            startup,
             SidebarAction::SuperWeaponPress { section, right },
         );
     }
@@ -1668,7 +1658,6 @@ fn apply_sw(
     _: &mut crate::app::audio_runtime::AppAudioRuntime,
     _: &PersistenceState,
     _: &mut RetailOptionsProfile,
-    _: &crate::app::startup::Startup,
     _: NodeId,
     _: bool,
 ) -> bool {

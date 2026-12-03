@@ -216,7 +216,6 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
                 &mut state.audio,
                 &state.persistence,
                 &mut state.settings,
-                &state.startup,
                 crate::ui::skirmish_shell::SavedSeedMode::Load,
             );
         }

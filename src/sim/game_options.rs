@@ -212,7 +212,10 @@ impl GameOptions {
         if let Some(launch_options) = launch_options {
             *self = launch_options.clone();
         } else {
-            // Main_Tick55D767..55D796 uses two 16-ms buckets for a campaign.
+            // Main_Tick55D767..55D796 uses two 16-ms buckets for a campaign,
+            // and SessionClass::Resume 69BAE7 stores speed2 as each campaign
+            // mission starts, with -SPEEDCONTROL too. VERA's Restart and next
+            // mission bring the speed played at instead (app::match_bootstrap).
             self.game_speed = 2;
         }
         self.fog_of_war = authored_fog_of_war.unwrap_or(false);

@@ -62,7 +62,6 @@ pub(crate) fn open(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     if frontend.multiplayer_shell_runtime.lan_observer() {
         App::apply_in_game_modal_outcome(
@@ -82,7 +81,6 @@ pub(crate) fn open(
             audio,
             persistence,
             settings,
-            startup,
             ModalOutcome::LeaveMatch { destruct: false },
         );
         return;
@@ -112,7 +110,6 @@ pub(crate) fn open(
         audio,
         persistence,
         settings,
-        startup,
         if finished {
             InGameMenuState::Closed
         } else {
@@ -196,7 +193,6 @@ pub(super) fn pointer(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     down: Option<bool>,
 ) {
     let layout = layout(renderer, &frontend.screen);
@@ -233,7 +229,6 @@ pub(super) fn pointer(
                 audio,
                 persistence,
                 settings,
-                startup,
                 SurrenderButton::Ok,
             ),
             PageEvent::Activated(2) => activate(
@@ -253,7 +248,6 @@ pub(super) fn pointer(
                 audio,
                 persistence,
                 settings,
-                startup,
                 SurrenderButton::Cancel,
             ),
             _ => {}
@@ -285,7 +279,6 @@ pub(crate) fn key(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
 ) {
     activate(
         platform,
@@ -304,7 +297,6 @@ pub(crate) fn key(
         audio,
         persistence,
         settings,
-        startup,
         SurrenderButton::Cancel,
     );
 }
@@ -328,7 +320,6 @@ fn activate(
     audio: &mut AppAudioRuntime,
     persistence: &PersistenceState,
     settings: &mut RetailOptionsProfile,
-    startup: &crate::app::startup::Startup,
     button: SurrenderButton,
 ) {
     App::apply_in_game_modal_outcome(
@@ -348,7 +339,6 @@ fn activate(
         audio,
         persistence,
         settings,
-        startup,
         match button {
             SurrenderButton::Ok => ModalOutcome::LeaveMatch { destruct: true },
             SurrenderButton::Cancel => ModalOutcome::Enter(InGameMenuState::Closed),
