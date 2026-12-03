@@ -54,6 +54,7 @@ released_saves! {
     main_384dc4046: "main-384dc4046", 0xB3B9_9F82, Skirmish;
     storms_272bc4f52: "storms-272bc4f52", 0xD745_1610, Skirmish;
     vera_ai_96902ab33: "vera-ai-96902ab33", 0xE1C5_4EBA, Skirmish;
+    ra2_ai_57799dc7c: "ra2-ai-57799dc7c", 0xE150_7610, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
