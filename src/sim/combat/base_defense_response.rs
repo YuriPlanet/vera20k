@@ -833,7 +833,11 @@ pub(crate) fn respond_to_base_attack_scan(
             // Original7085A4/7085A9 evaluate threat first;7085AD then
             // refuses a Unit for a slave victim. Earlier rejection would
             // lose this candidate's shared-Dummy coordinate/layer/zone writes.
-            if class == ResponderClass::Unit && victim.seldom.slave.owner().is_some() {
+            // game.exe (`0x006D3400`, RA2 Mode) has no such gate.
+            if !rules.ra2()
+                && class == ResponderClass::Unit
+                && victim.seldom.slave.owner().is_some()
+            {
                 continue;
             }
             selection.consider(candidate_id, raw_score, class, victim_is_self_anchor);
