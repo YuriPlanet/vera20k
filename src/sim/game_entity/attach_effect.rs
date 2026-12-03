@@ -1,5 +1,5 @@
 //! Builtin Ares WarheadExt+88 effects, with one TechnoExt+20 instance owner.
-//! Installed10058520/10058E00/100588E0/10042C30; see docs/ares-attach-effect.md.
+//! Installed10058520/10058E00/100588E0/10042C30; see docs/en/ares-attach-effect.md.
 use super::GameEntity;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;

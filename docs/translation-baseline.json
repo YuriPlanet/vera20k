@@ -1,0 +1,1661 @@
+{
+  "generated": "2026-12-04",
+  "schema": 1,
+  "translations": {
+    "ar/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "7d7456594d0b611da52bc0effa2426af0bc917e9a5ba50bbb7fabafe05a7ebf3"
+    },
+    "ar/campaign-manifest-keys.md": {
+      "source": "en/campaign-manifest-keys.md",
+      "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
+      "translationHash": "f1d18a7c2f929209a6bdac763671abb4d28ce822d02ac334b9d1534f211e7e91"
+    },
+    "ar/campaign-manifest.md": {
+      "source": "en/campaign-manifest.md",
+      "sourceHash": "44a2253263c01c6fa2a33f9b4103c80c2624f4f97377a67680b4447f9c39107d",
+      "translationHash": "4b07f3e6d026a63c482ad8c73200e10f49bde9be12c6cb481c0ca9ddb6975df4"
+    },
+    "ar/index.md": {
+      "source": "en/index.md",
+      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
+      "translationHash": "9299a69c2e62024b3cd66d7835e18b06b9f25a7f60b9b98ebd773600119f3974"
+    },
+    "de/Networking.md": {
+      "source": "en/Networking.md",
+      "sourceHash": "ef110d4281aaf31f5da78eebf93dcaaf49b01a4f7d072dda21c995c3a61e30bb",
+      "translationHash": "bc087729a227e6f6f24384175ff6c932b1c2f8f357321c2de83f275d7a30db39"
+    },
+    "de/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "0b0dd478ae6dad3d929d508022871a3530c59eece89acef3350b69ce8d0d2dc3"
+    },
+    "de/ai-nearest-enemy.md": {
+      "source": "en/ai-nearest-enemy.md",
+      "sourceHash": "2d5a13e404796918db58e293cd2b04e87ec6c4e20b6807a42fd7dfbb13bb90c7",
+      "translationHash": "125fc1294841d5348a586ae52cb193e98ccf5ed880d26848133322dcc22f93b0"
+    },
+    "de/android.md": {
+      "source": "en/android.md",
+      "sourceHash": "e512304792cea7b16e34041e1dcde975b6b69b105050b4db357a1e049bafb859",
+      "translationHash": "b9d2a817edf9b9681ed7d0451b0f3286e49a4d234f1c6f340c4b178934052b37"
+    },
+    "de/ares-anim-particles.md": {
+      "source": "en/ares-anim-particles.md",
+      "sourceHash": "801da7e97aec50b15a51406feb0bd916ed61560186088f3bb2b0e5da5aecdbc3",
+      "translationHash": "d7ce41d9fb901c159a2584adb9dd74b7e4c83a123f2f9dca8a762c34c23e1213"
+    },
+    "de/ares-attach-effect.md": {
+      "source": "en/ares-attach-effect.md",
+      "sourceHash": "2c4b08716dbceb246dfe5c772edb6e1018c694de38732b99b6f90d64d40363ba",
+      "translationHash": "d1391cbc110217a67b1f49f59ba1796a83b2b049c7aff01ea7951e311d3aa5e5"
+    },
+    "de/ares-bugfixes.md": {
+      "source": "en/ares-bugfixes.md",
+      "sourceHash": "86a271f18d8f7b8d02da6cc9cb3316a5703095264232c50356ea1908e9dd6f37",
+      "translationHash": "0014fb2db599ad67274d0a70583ed8c3370f690c2958ecf6c61da91b0b83caa1"
+    },
+    "de/ares-building-hooks.md": {
+      "source": "en/ares-building-hooks.md",
+      "sourceHash": "f38ecf9fb03c0f673798b0ee972a95127a11a4e02732b2fc3a73f5562d323d60",
+      "translationHash": "666263201818242f1314be72449b8f69d476c63e95e5e1bd2a651a3b3ce955e4"
+    },
+    "de/ares-building-house-hooks.md": {
+      "source": "en/ares-building-house-hooks.md",
+      "sourceHash": "03ecc16daf0689dd29ba9d6cd19cb05da7ce1a80cb393020419feaee3ec35447",
+      "translationHash": "ac08e4ccf119fb0f67d05a3145ef864ba53bf4dc03b475f3b4c4bdd2e420cf5e"
+    },
+    "de/ares-building-palettes.md": {
+      "source": "en/ares-building-palettes.md",
+      "sourceHash": "7292b2f92be79d1d046dd12d5ae003d28b01a63f7823207fa8dd06895cb34b83",
+      "translationHash": "b464c61054193f3501cd802eaee2e9425ccf18eca8dffc43701d048866cf32e0"
+    },
+    "de/ares-building-types.md": {
+      "source": "en/ares-building-types.md",
+      "sourceHash": "22b5dc605584fdaec2428f61630a2513386ae20e666c7bf2af76d28cdb2a5cb8",
+      "translationHash": "77ef6e66cde7bd704ba78fcce18f51f03000ebbc62c1c7cbd3abe843cb9bb16f"
+    },
+    "de/ares-cloak-power.md": {
+      "source": "en/ares-cloak-power.md",
+      "sourceHash": "7e536c865704f487bb446ca82b9151986e33cd3ca210f58608c338b32d2afca4",
+      "translationHash": "7f373d04934fe11965f328eb801ae3d2d58aa8ae65ce1070afe3baedecfe58c0"
+    },
+    "de/ares-combat-sim-hooks.md": {
+      "source": "en/ares-combat-sim-hooks.md",
+      "sourceHash": "dd23db836b0f775ab8e410119055f68922035ba99311db8ccb2492f5626fc8c1",
+      "translationHash": "cb48cbfb29f6356aaf570a24fb7ee1e14792b15a14f2b0eeac3f1b3593ba86a8"
+    },
+    "de/ares-commands.md": {
+      "source": "en/ares-commands.md",
+      "sourceHash": "a13e5fc22e73e14790eb724c01dcaefac68f6764687d8d5f1d32c25254bf2fba",
+      "translationHash": "782cd975f888ec35eada448d153a3ce50ee5808e8a4ab5c6228e217a66ab1f1d"
+    },
+    "de/ares-country-paradrop.md": {
+      "source": "en/ares-country-paradrop.md",
+      "sourceHash": "96c63d30097fea89eb38975da6f8fcc832eb36d4e9b8fd5707c5c00beb919d3c",
+      "translationHash": "a215fcc337029cd1892aceaef176bd7bb10b825449514771ec6196e381bc3482"
+    },
+    "de/ares-country-powerplants.md": {
+      "source": "en/ares-country-powerplants.md",
+      "sourceHash": "ce5f22258e487d6d5804b1a7fe58c5f82d3e021e7ccff34596d84b977553409e",
+      "translationHash": "de5d1e5bc4c811074b548ee4a0b9540b9f6ef6be234cfa354336d428d40e0b1b"
+    },
+    "de/ares-country-presentation.md": {
+      "source": "en/ares-country-presentation.md",
+      "sourceHash": "78044e96fbc47fe753138d57473f4b3d2e5a048283caaa91a8311014caa1ea74",
+      "translationHash": "dc5323d70898b24141d7dc5b3960fcce3c6d60575925b332db0ff848c0d5c96b"
+    },
+    "de/ares-cursors.md": {
+      "source": "en/ares-cursors.md",
+      "sourceHash": "c8ffd00643f9419fdda74fab8975710fa7d254fde8ebc436585c859512634432",
+      "translationHash": "8c29ad4f65ffaf80b280799c26666e7a55251b22f745d38f57b17a6f22cef505"
+    },
+    "de/ares-custom-armor.md": {
+      "source": "en/ares-custom-armor.md",
+      "sourceHash": "25738068dc9467f3d6db3647790d1f93563052d80395fa3649a4d40e6e1090f0",
+      "translationHash": "f200e763e6b5ec4ac4e783fbb131940dc254fdcf9f3f86d990262fead716977f"
+    },
+    "de/ares-emp.md": {
+      "source": "en/ares-emp.md",
+      "sourceHash": "a9f499eb184e8359d93e010df9dc909f3110fe1a159d24069b8a570b08dd9780",
+      "translationHash": "f683be075fcde1f0d47abb6a5051b912c81347d6cef39ffc31d8d62a6807c099"
+    },
+    "de/ares-eva.md": {
+      "source": "en/ares-eva.md",
+      "sourceHash": "a04e1cfa4b8eb836340fd7342bc820ffe64bebd2243e36f4201185939b4e7a37",
+      "translationHash": "f551196e4eeb95f85a534e131153c5f73ad47a7daf8c192e55b00130581d9c24"
+    },
+    "de/ares-firestorm.md": {
+      "source": "en/ares-firestorm.md",
+      "sourceHash": "5e838171d484276aecb846f2ed3fea8ab465c415b64f864f6a66187072d26b9e",
+      "translationHash": "30227649a8f2e2eca534961ff5dfbe695f4fdb8ce8e0b4ac5848ee6ac69592e2"
+    },
+    "de/ares-generic-warhead.md": {
+      "source": "en/ares-generic-warhead.md",
+      "sourceHash": "7d42f472c859352f68dc806f0cde9d0908cc7d7bfea390df811a9c0996fef480",
+      "translationHash": "08708623b7da3cfc395bb205c4360c8e95411821a39df660fb163889b08c3d73"
+    },
+    "de/ares-house-survival.md": {
+      "source": "en/ares-house-survival.md",
+      "sourceHash": "197035d2a6ce003d4cdaf7f68577a66e73235e2dcb72ace2a56dfdec1b61850d",
+      "translationHash": "9974155b0b8e5d2b9ff17293e4e841b27200c53ecc3738b1fd6626aa28c1c667"
+    },
+    "de/ares-hunter-seeker.md": {
+      "source": "en/ares-hunter-seeker.md",
+      "sourceHash": "675c3bfd31e4a233d8ae5a1986e40b2a610cf34e584c1353827e6a073b10c641",
+      "translationHash": "3deb1e138a0ff792dd177f05d42483121c8cc489adda05deccecac7d2e74c2da"
+    },
+    "de/ares-infiltration.md": {
+      "source": "en/ares-infiltration.md",
+      "sourceHash": "f6bbb92739d9db737c86fa60c1742153b11c95ec20cd84c393a5f606e4cf643e",
+      "translationHash": "a8a51b93e5a75f9eae587bd24690e7aadd6f845538ae41447061d1094dba7b04"
+    },
+    "de/ares-ini-syntax.md": {
+      "source": "en/ares-ini-syntax.md",
+      "sourceHash": "76624e5e9baacc74d1d5ccc747ec66e521367473e41c758f387c5a28ee4a5ee5",
+      "translationHash": "77048c4a74dcae8d866002d9cfcf366f1717512fd73d364178717d6fd0751869"
+    },
+    "de/ares-ivan-bomb-abductor.md": {
+      "source": "en/ares-ivan-bomb-abductor.md",
+      "sourceHash": "f62f657be945444dee5ac9cb24a3434831b5f07b136c0a45fecb22e2178d9be2",
+      "translationHash": "b733a4cd3dbe11594a9bbe318bb6cb15d21d7901670fa7acdf027d3cd8bddda8"
+    },
+    "de/ares-line-of-fire.md": {
+      "source": "en/ares-line-of-fire.md",
+      "sourceHash": "25b5d08dd9a76151df589604e3e5a85e7e47877252eee9641d511bae7b3ac38d",
+      "translationHash": "f9130d40ed02965a9266979198ebe7847b098007cb4b7f994e2487a99cabce52"
+    },
+    "de/ares-pcx-cameos.md": {
+      "source": "en/ares-pcx-cameos.md",
+      "sourceHash": "15cba4b26a0958b2ad4340a2215bdb8eafd829b27b2023ab0bcb4a292a0cf674",
+      "translationHash": "d83d6d6ea4d83dc35a450e82cf7086bfbe32586849285869204c87247dc19102"
+    },
+    "de/ares-prerequisites.md": {
+      "source": "en/ares-prerequisites.md",
+      "sourceHash": "62d85dc383af574a307c8255bfdb50262ee0e6735eab79a42eda8c8ad6a95801",
+      "translationHash": "4769619a4cddada0246c0278097b056c1e51f55c35e716ca7e4ee2530c320b63"
+    },
+    "de/ares-prism-forwarding.md": {
+      "source": "en/ares-prism-forwarding.md",
+      "sourceHash": "131ba02140559a625e5cb788c07c05cee6925b30f23dd45ceb6898c79372c7cd",
+      "translationHash": "ece587171268681e8ec9b467434ba2c91a0b805709d83fc84394c60f75d31220"
+    },
+    "de/ares-promotion-sounds.md": {
+      "source": "en/ares-promotion-sounds.md",
+      "sourceHash": "2c73cd630ff8edb220e0d6381adc79fddc1c9a35756a01057cb94aea03a57760",
+      "translationHash": "4a54e3322b6649f47aa2463b03c1f17c6ce20f8d076485d3a92fc6d6812bccb0"
+    },
+    "de/ares-radiation.md": {
+      "source": "en/ares-radiation.md",
+      "sourceHash": "7a03aed8ad3a06ae617a86a1e415eb07fd713cb4afe69c4c3c05e88269b09e70",
+      "translationHash": "17f89dcc6c58297b5b91320c94479caa4ffafe3135b01391925d74f289c40e3f"
+    },
+    "de/ares-remaining.md": {
+      "source": "en/ares-remaining.md",
+      "sourceHash": "510fafcda5a6ebf05957faebbc551c07e96303aa445ba7e326d5a201ff422e8d",
+      "translationHash": "4d3d26d4379314554225fc0da752794dff18d4ca8985028e127e83c168bbeb3e"
+    },
+    "de/ares-reverse-engineering.md": {
+      "source": "en/ares-reverse-engineering.md",
+      "sourceHash": "2b08de261d3a284a7b8698c0b9807a883b3e926fd9e057bc59e6fdae48e9a4d4",
+      "translationHash": "5f5f8208ae09c3fe647edd7911de3dde05f6b1ece4fddd1d62b37a96c1fa0673"
+    },
+    "de/ares-rmg.md": {
+      "source": "en/ares-rmg.md",
+      "sourceHash": "64a7ffd39d4788fd0b4f1393ccc7bf117ba02dbac47511e45320918c810a97ad",
+      "translationHash": "e1fcbedeb6cdd7e6603c33796b65c966f663f0a04a16b1bbb275341e2de3fef7"
+    },
+    "de/ares-side-defaults.md": {
+      "source": "en/ares-side-defaults.md",
+      "sourceHash": "7462887791d5a559e91e964ef93e92a6bc1c97e8b0e31d4abb22aa769fd6ee61",
+      "translationHash": "414800a60c354cbe747c336784f5788f95261cb7cf6062195db99e012bfe5ed4"
+    },
+    "de/ares-sidebar-ui-hooks.md": {
+      "source": "en/ares-sidebar-ui-hooks.md",
+      "sourceHash": "752ed9bd1f7ad894cae44a535775781d189bee0246d05c494ae54d21cc48e2bb",
+      "translationHash": "b205a7d1a2180ecabc80635bc0b6eca0136696bc0ac6ec787448dfc796c7c253"
+    },
+    "de/ares-skipped-hooks.md": {
+      "source": "en/ares-skipped-hooks.md",
+      "sourceHash": "d7d4442f5f1721ef565a65ddff071610784929cc71f81273907167acd7709826",
+      "translationHash": "3f98391b507b1624feb8e25a530923782bc880ac7146d2df842ae8d8be79933c"
+    },
+    "de/ares-subterranean.md": {
+      "source": "en/ares-subterranean.md",
+      "sourceHash": "a6d94be4271eac02ee4c41cf0e2dea313b02ae4fa97405410edf48bb55d674d6",
+      "translationHash": "28ca488c32b781d16ef75f3a18dff9cc9bfd8f91c241566f70d56beadb79f2f6"
+    },
+    "de/ares-superweapon-building-gates.md": {
+      "source": "en/ares-superweapon-building-gates.md",
+      "sourceHash": "b5869cdbaf254f2eaab821c40ac3ca0afd815ad97eed17d4efcba26f725038cc",
+      "translationHash": "623b50a5c556abed4baaec23bb129192357ffe512cfe3e541199f069a2d29f78"
+    },
+    "de/ares-superweapon-common.md": {
+      "source": "en/ares-superweapon-common.md",
+      "sourceHash": "5bfc33ee8976685023e3e26941158490cefae76a7574b784c1e130b08a6ad91c",
+      "translationHash": "0a1df322094872a5d08e9dff7ce56b13c63537e134d7385c42fadb94324c616f"
+    },
+    "de/ares-superweapon-money.md": {
+      "source": "en/ares-superweapon-money.md",
+      "sourceHash": "916c5a07f4a26a5c7f323fd1978817dbf8e868aa9344993b5c97b52570b22411",
+      "translationHash": "2c39017571c78886cd92b13a7c40dd5cb89f06bd20e9c8ff54c2b38d3ac438ae"
+    },
+    "de/ares-superweapon-types.md": {
+      "source": "en/ares-superweapon-types.md",
+      "sourceHash": "632cc5e9c3324562387b2a4b2ad5fb7b93a4726969922a65714693d755218d1b",
+      "translationHash": "ceb261b9cdfe11eb1c70cc91d2d92892e4502a0268d127571237e8cf33e308dc"
+    },
+    "de/ares-techno-hooks.md": {
+      "source": "en/ares-techno-hooks.md",
+      "sourceHash": "e8de5828d8e0beda05ead6fa137698b759b6d0cc1cdd3b6549d9a76b05e10061",
+      "translationHash": "1ea356467595e70525addbfd8df75507ed8ae5ad4370b5ecb8025e640485d4ef"
+    },
+    "de/ares-techno-types.md": {
+      "source": "en/ares-techno-types.md",
+      "sourceHash": "425547e248dfea94b7abcef9813881a8335ce00209af1f5690295fc81e52a8dd",
+      "translationHash": "396ef96061fad6f6d8751c7f5a3cf2bfc7a903565a331cdb2904b2da2287d267"
+    },
+    "de/ares-tiberium.md": {
+      "source": "en/ares-tiberium.md",
+      "sourceHash": "39f75ba44889caa63477ee66cd05f0cce168431a3b476e86107b8a39c2bfccc9",
+      "translationHash": "7ff364413ba02b863d972c2cb5177a956833fd8c6036bf7c6fe91c1cbce3246d"
+    },
+    "de/ares-transports.md": {
+      "source": "en/ares-transports.md",
+      "sourceHash": "9fa52033df0069a8de03ed30b7616030a18c9bda13dd509203f9a153e1390ae6",
+      "translationHash": "30b4c360635ccf2366e97823ae1741b446093364d8703061d60ec0043dc70d0e"
+    },
+    "de/ares-triggers.md": {
+      "source": "en/ares-triggers.md",
+      "sourceHash": "8bd0d5a7b02b076e128f5fc2acf70b2b00bca6017ce34522fa6291f902840cd3",
+      "translationHash": "78d29ba909fbc766038f31f8041874103ba7e1684acd855c325950f740d963a0"
+    },
+    "de/ares-unit-delivery.md": {
+      "source": "en/ares-unit-delivery.md",
+      "sourceHash": "d848c9d7a84889fc96f46e8a752376649adf355286e97292c0d4bf8a840d7aa7",
+      "translationHash": "ac65d206d9aae9a31d95d1c1590990fa9fbbed4999f964047503541236a2b918"
+    },
+    "de/ares-veterancy.md": {
+      "source": "en/ares-veterancy.md",
+      "sourceHash": "214b4ab80b726a7727aaeeff2f9088a597545e8206eca0219b2b8efb9263aa8f",
+      "translationHash": "6974c31b192e0920edc6eb28abf66c535870110b3540157db110a16fa8a2c18d"
+    },
+    "de/ares-warhead-residuals.md": {
+      "source": "en/ares-warhead-residuals.md",
+      "sourceHash": "8c3612ae37f73e60da339defe664fb5c0a2adff1be0c9f7d709501ff71728a3d",
+      "translationHash": "032ea1556538e8481ff438dbd4ff7179df75cb2268af9318f6a28a4919903b86"
+    },
+    "de/ares-weapon-visuals.md": {
+      "source": "en/ares-weapon-visuals.md",
+      "sourceHash": "1f21d66c07adfe1077b50fc8f4408a4947aea955969e2ca86365ebd9b972f177",
+      "translationHash": "b4a817a91f2a520c34fcbe2d341dcb05771116c4126285f64ba3206e9cbf3035"
+    },
+    "de/ares.md": {
+      "source": "en/ares.md",
+      "sourceHash": "492997b0474747675979d8b70462be0474f7108f07f76ce8593c0a41e0b37ffa",
+      "translationHash": "5217ecf3330f8938f19869b22fbf9a1c8aaa794ade1c391bc3fd9a4b2698bf33"
+    },
+    "de/auto-repair.md": {
+      "source": "en/auto-repair.md",
+      "sourceHash": "ee38c8badc918a24cd81f8d422b510e00f54d8778c7fe9e777ef0659db617819",
+      "translationHash": "b3ae9cc7abc3a23bcc5402e5c28743f49a3bb5a5d8d81b4e10e60025561637a3"
+    },
+    "de/behavior-rule-engine-roadmap.md": {
+      "source": "en/behavior-rule-engine-roadmap.md",
+      "sourceHash": "9ddabd4706a2bcdb7d6016c6c1e67be56663b5b4c00e07b3e8ce0b61d46dfc71",
+      "translationHash": "c89bca809bc2127ff3ff1125f5cc88670eef49b9f691d6f75dae148cdc683a2a"
+    },
+    "de/campaign-manifest-keys.md": {
+      "source": "en/campaign-manifest-keys.md",
+      "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
+      "translationHash": "a0b3b29d221a7be22273261f9713e88ffe73cacc09176fe7b98460a5bc0324d5"
+    },
+    "de/campaign-manifest.md": {
+      "source": "en/campaign-manifest.md",
+      "sourceHash": "44a2253263c01c6fa2a33f9b4103c80c2624f4f97377a67680b4447f9c39107d",
+      "translationHash": "0d85125d763976ef3df2080589b25e3eedce2219379a6cae2b8c20bfd9a50e55"
+    },
+    "de/capabilities.md": {
+      "source": "en/capabilities.md",
+      "sourceHash": "1a6b34fd4eb9c4d7c0193b51f56054d608b3f023adbedc54eddbc08239d2ebd2",
+      "translationHash": "6489341bf70dca5e9d676380773d9d0f03a343a81821e0af5f7ed58792bfb5db"
+    },
+    "de/color-vision-config.md": {
+      "source": "en/color-vision-config.md",
+      "sourceHash": "aca0cc9cdb1e459ffb6a12a16f0d2e050ca08c57498d0ddd44c0c162f8283686",
+      "translationHash": "533d17d198054ecae1f4a607d0913fad45bbee13d371529e151a9983d7b95655"
+    },
+    "de/convenience-help.md": {
+      "source": "en/convenience-help.md",
+      "sourceHash": "c3e2f511b01e5752533f0941a866afc51f01d18f1409e33b498f814f283efb5e",
+      "translationHash": "4d838ceb635a66f2132d5832135e6f3aec8fcf7202a2bb11a486b9300de6ed98"
+    },
+    "de/dormant-stock-rules.md": {
+      "source": "en/dormant-stock-rules.md",
+      "sourceHash": "cd2b62ebdaf462c55abb1feb17a224a9fede2f44fea94c28d4ba8976b040feda",
+      "translationHash": "4df52e63f356e26d7ed6486b0090a4e58c2b1c0b7815ab21a151867702d9f474"
+    },
+    "de/ferry.md": {
+      "source": "en/ferry.md",
+      "sourceHash": "ae2611d2be767f74e0e50cc598b45beb80102f34f3181e1042a669a9dcc661bd",
+      "translationHash": "8c5e837aa88cb87d0744d443ba824ed131724bfd7bde7da0c6c0bb3aa46b05bb"
+    },
+    "de/formation-line.md": {
+      "source": "en/formation-line.md",
+      "sourceHash": "a964aa728fa6ee90a837a69a9b85ef6a7d26f5186a8de8166c06c53462a00f47",
+      "translationHash": "92f02206fa300513e9d65fc1a986ec628ea3803e34207d7c951b9875de929030"
+    },
+    "de/ghidra-workflow.md": {
+      "source": "en/ghidra-workflow.md",
+      "sourceHash": "0913785e3e400eb76760eca89df9e9f6db43f331ebef465bd34f57b86a24b631",
+      "translationHash": "0ee772eb02eb1ef0c901df588f546a947a03282d69beb928ca6d6ed2097e2ceb"
+    },
+    "de/gui-library-api.md": {
+      "source": "en/gui-library-api.md",
+      "sourceHash": "b4fdf84d9eb59a96ebc8ca42f3e3a691944f01494a4d5bf4a2bea0bba571df7f",
+      "translationHash": "5fab5ab681f6264f2db553abb390b36bedda11e7f2745367e74c4bfb144b76d7"
+    },
+    "de/gui-library-impl.md": {
+      "source": "en/gui-library-impl.md",
+      "sourceHash": "80b3fa20fa47b038a6a8052c3c3e0499e2608204378200caee20954a62e0d91a",
+      "translationHash": "2d297fb12a4c92527f5d498efd89a7dd0fbb6f19ef5f931dbfc2e3d5f52437fd"
+    },
+    "de/health-bars.md": {
+      "source": "en/health-bars.md",
+      "sourceHash": "fb5d1ec64d5b70d2f485f3fed4e4e92f3dcc1568580ca2af2f6b1bf17b0abffe",
+      "translationHash": "4c470be7a294287584f38311cb8434e8a759314c7fdb3d4144b6924f13a5ccfb"
+    },
+    "de/index.md": {
+      "source": "en/index.md",
+      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
+      "translationHash": "b3ac69946de6548297ac17def5366237964051c41354897fb75239cd6fc3ffef"
+    },
+    "de/ini-commander-personalities.md": {
+      "source": "en/ini-commander-personalities.md",
+      "sourceHash": "1bc5373ac179a70ee3d1bfb4d51e534be50c457f5afea5c1c94d9b664af7a74c",
+      "translationHash": "2d84c9e3574a27640a2c15c5bcfd089dff86ccfbff1529cb6a7831e6b77e1042"
+    },
+    "de/ini-directives.md": {
+      "source": "en/ini-directives.md",
+      "sourceHash": "7d1a85a35844ac14f0013ef69560afdd923a1b6e211c7e7a3dd4d9efe73cb61c",
+      "translationHash": "68f426a85d8e15e30da362bfaad42c2fb334eae8d4bc56fb25c2b6a3bf97e500"
+    },
+    "de/ini-end-game-screens.md": {
+      "source": "en/ini-end-game-screens.md",
+      "sourceHash": "388076c0ba68d0c33b0486e46b4e6d9a9560bdfa7af328393f5f3ba72b319627",
+      "translationHash": "bd2fb22eff8d4ba44e25be8157cf04613f65c4fdc54f45dcc538504111f6aa96"
+    },
+    "de/ini-roots.md": {
+      "source": "en/ini-roots.md",
+      "sourceHash": "649e5bd28c5d278022f39d9caf1a820ac6159c0b2feb1db2eb40ba212dfda4b2",
+      "translationHash": "e351d1e9621164f167366d40fbc6c4c94c165258f7202a61ce23675ee7fb92f7"
+    },
+    "de/ini-shp-turret-anims.md": {
+      "source": "en/ini-shp-turret-anims.md",
+      "sourceHash": "4ec2469a5f57ac29efe4bbdc333ec66502c8d5e12c4b09706484d74025a8f178",
+      "translationHash": "36a786bda6e8d198d6e1b24167e48c3a2aa6d86dc6bb8d346195d3311a01b37c"
+    },
+    "de/interface-layout.md": {
+      "source": "en/interface-layout.md",
+      "sourceHash": "156c53504b9d10fb94b7e39e3b6702f82fe2aa65f4815385e94f332e4583e951",
+      "translationHash": "392261b522dbdb8ad9e7fe76311635a5d70bdc55192a7f6365798633fe92bc2f"
+    },
+    "de/jumpjet-land-nearby.md": {
+      "source": "en/jumpjet-land-nearby.md",
+      "sourceHash": "3521b4db133d8fb6d4f1964ec4dc921068578d1612cacb445548f3eb755ab1ec",
+      "translationHash": "79a6cc02f5981c4af0f7d6467635cc4263bef2e89ebd58496302934e7e8a8070"
+    },
+    "de/jumpjet-smooth-facing.md": {
+      "source": "en/jumpjet-smooth-facing.md",
+      "sourceHash": "4af63b49c4ac20bcf802e4365dedb98cdc39f918e691b64bb8f94df13146ae72",
+      "translationHash": "dc3c87652d433513868fd9bb84273aecdd5330aa2bf07b11eb12598fb8ec5573"
+    },
+    "de/kratos.md": {
+      "source": "en/kratos.md",
+      "sourceHash": "698190323613ea02b6298ad27210541b5de43d83c98240206f11facd4d0a5d07",
+      "translationHash": "ec0d2b340d7faa1a68c91d06d9948b3559324d9ef054634e6dc34064769af2a1"
+    },
+    "de/level-bridge-decks.md": {
+      "source": "en/level-bridge-decks.md",
+      "sourceHash": "b2efbbaa3201c2fc0cd0af035a883133c0ad0dad1fb25bc8a2ff8f4c790a5c97",
+      "translationHash": "007b8bf92b165b25d1a1b6b8fe86deba6e6e816b65776126e8e826b84096ff00"
+    },
+    "de/lobby-protocol.md": {
+      "source": "en/lobby-protocol.md",
+      "sourceHash": "756cccbbc11795218de06a04e81125e6c60899346b9ff539b70d1a571997d398",
+      "translationHash": "b68ee8f293372acdd3ed4cd127dfe81c372b5ad46e11c08a915ee07b9a9907b5"
+    },
+    "de/map-format.md": {
+      "source": "en/map-format.md",
+      "sourceHash": "474cc680f4497658ce9f152a9b6f64ba9997cae7d4a91169c0d279970851adbe",
+      "translationHash": "d737a1d83ad3a1950ab1570f52f4d214eb6d6bc1d4444d27d2409315afc6e226"
+    },
+    "de/menu-reference.md": {
+      "source": "en/menu-reference.md",
+      "sourceHash": "78244979fc15be461db0b599704ad27a69472870ddb683526c077c75eddba20c",
+      "translationHash": "d14ab9d3cf5b92e8189937efc580b64275553e57b864c0d6b3b41e808f21bf67"
+    },
+    "de/minimap-beacons.md": {
+      "source": "en/minimap-beacons.md",
+      "sourceHash": "b693cb29edcc7a2c1803faabf7794a69f57d77e9aa64ae298331d096d397ea1c",
+      "translationHash": "22f24b7ce5081628f7e55e020adcedcc96400722d227aff36025c5c801c1d8f1"
+    },
+    "de/modding.md": {
+      "source": "en/modding.md",
+      "sourceHash": "a8b6e67a13159b8f9244a9570e77cb68611bed79950f4db52822cfdf3ce207db",
+      "translationHash": "b58da810228934d84bfb5b28600c22aada9c7dbe6e8eb922d98e12d812d697d4"
+    },
+    "de/npatch.md": {
+      "source": "en/npatch.md",
+      "sourceHash": "5f82d6d2a03743325c9b649111bba8825235991a885024508294df582fa724cf",
+      "translationHash": "22891a2fe7d9a0b29e7d58ef0fdac343861dedf31e7684aa7e469c479b904489"
+    },
+    "de/personal-rules.md": {
+      "source": "en/personal-rules.md",
+      "sourceHash": "79e0378a8504dddc7b40dcaf2eeb7c30b2b3bffef2a012be951367cb72314862",
+      "translationHash": "7467aaa826d5b75da4b0dd900c5e00572bd8d007308da3c93ad51d1e66c513cb"
+    },
+    "de/phobos-ai-dehardcode.md": {
+      "source": "en/phobos-ai-dehardcode.md",
+      "sourceHash": "1fb94d45b17b74c5a9589f3d666cd9103d63022275c78638a1faa522bf336ba2",
+      "translationHash": "4e5d6aef7b318b7ca7db362d293fd6e48d99ba483d55d079c3ee0dfe47381a6e"
+    },
+    "de/phobos-airstrike-flare.md": {
+      "source": "en/phobos-airstrike-flare.md",
+      "sourceHash": "0adbde5e8cf9b0eea7539838c444f339a6d66b484646b1e301753cc0f7d06f3a",
+      "translationHash": "39de5b70cea2b7bb931ee2567435d577b96190fe836f1f101c04368fe3f9d6b3"
+    },
+    "de/phobos-airstrike-targets.md": {
+      "source": "en/phobos-airstrike-targets.md",
+      "sourceHash": "6d42c6517a32f0a008a917f8b9989406643c48c57e146e422b535a6d39889aac",
+      "translationHash": "8ab350ceb2a656681b585f8e4137cd7a08c4787b4b4aa440f481dafc3b93b5de"
+    },
+    "de/phobos-allow-damage-on-self.md": {
+      "source": "en/phobos-allow-damage-on-self.md",
+      "sourceHash": "509ecb4449b4d6e2ac86155bc250398a733b58a04e69410caafe82918f78e75a",
+      "translationHash": "4605844474db490203e6d72d70e6de95bebb1d84dc993c1e11d465344cb1f6b6"
+    },
+    "de/phobos-attach-effect.md": {
+      "source": "en/phobos-attach-effect.md",
+      "sourceHash": "82c06fbaa8b1eb1b9a58bb6bc19dacb0672c50f930dd1fe5053ccf339da508d6",
+      "translationHash": "568a60bc2cea8b9659b1c0b3956888ae7f20f0c3fcebc6399e0aa62e1fb386b8"
+    },
+    "de/phobos-building-queue.md": {
+      "source": "en/phobos-building-queue.md",
+      "sourceHash": "52733a4cc3c883f5c0389a337d7782f9cfcd9b80e30435b051bde8714397c15a",
+      "translationHash": "78c38a8f4ec675a39c6ba5da5928c725f9406da13c5357a1e8c647b809e4c2a9"
+    },
+    "de/phobos-building-type-selectable.md": {
+      "source": "en/phobos-building-type-selectable.md",
+      "sourceHash": "5a0f2b47dd7f9f25ea2b061804a0be982321e1b7d388fb0ee3c7ae0fdc9a3733",
+      "translationHash": "8f593f8802cc22faada507b4326d455aeb3639f8098540e2d5536f8910bca7bb"
+    },
+    "de/phobos-center-pause-menu.md": {
+      "source": "en/phobos-center-pause-menu.md",
+      "sourceHash": "7b7ae30ab1b75084ecc4f79b3f592cc92b72c61fdf210b698e4b82eab0431d68",
+      "translationHash": "ae8a3530637d4934a06621010e6ef5ae63188c0e8efd60a9a00822743ae840cf"
+    },
+    "de/phobos-critical-hit.md": {
+      "source": "en/phobos-critical-hit.md",
+      "sourceHash": "9294db1d89c6150a36cd4a9e7e9b3106e22a375cad672261df1ffda043e68347",
+      "translationHash": "b0b707b03cc4a493c033fdaf0083bc017b173d94e49e19defcf7a0b686617f26"
+    },
+    "de/phobos-custom-radiation.md": {
+      "source": "en/phobos-custom-radiation.md",
+      "sourceHash": "c98d89c1d15771f4245f5cf460133f8497e15052f6f9c291a3e93c0267cb8d38",
+      "translationHash": "577d1c73f1e4a6a4d076fc1d97802f51e99b84b60c8504b07ee1424adb7d042d"
+    },
+    "de/phobos-decloak-damaged-targets.md": {
+      "source": "en/phobos-decloak-damaged-targets.md",
+      "sourceHash": "558d2422c377b8d6d448aefb12a4e68eb04f290ecdbc275ac0bfd72ed235b4d4",
+      "translationHash": "da93c90a464b585f802b05e1a4ce63a21870a8d6cb03fbded6c02e021f161e02"
+    },
+    "de/phobos-digital-display.md": {
+      "source": "en/phobos-digital-display.md",
+      "sourceHash": "1edf4c8816209116006bc9f6e4dde993023185b90a940298b3ca9aa57071977b",
+      "translationHash": "fbe855e9377256264708875d61a4a1466c538c0b6e4f94ae24a648a9a6a8a8f6"
+    },
+    "de/phobos-fly-no-wobbles.md": {
+      "source": "en/phobos-fly-no-wobbles.md",
+      "sourceHash": "5b62ae02f78ccf7a65c96b8b1c3d8fa5c6a19c17c8c405928cc0c2f9577ac326",
+      "translationHash": "a2d53f40f8866a94606047ffadc019de5e0b7470d5789a410dbf3e8510083d07"
+    },
+    "de/phobos-harvester-gather-animations.md": {
+      "source": "en/phobos-harvester-gather-animations.md",
+      "sourceHash": "cca2eb30453770c50b43bf724c8a536f197d09d0324c185fce70fadbf0665a3f",
+      "translationHash": "670519ccb387d59e0c342fcc2f3fa051376a0b20d377f547dc02c6700cad3840"
+    },
+    "de/phobos-hide-if-no-ore-threshold.md": {
+      "source": "en/phobos-hide-if-no-ore-threshold.md",
+      "sourceHash": "03b39e9439d21a4135f0a8d0270c2292e6de0ff2a94699d344e03b77599f1274",
+      "translationHash": "4a5a1b0b89e8a51de5e82d8f271cb2229347f313f8f6eff9ecdcfbc5c1b989ae"
+    },
+    "de/phobos-infantry-auto-deploy.md": {
+      "source": "en/phobos-infantry-auto-deploy.md",
+      "sourceHash": "ed7e3eefb66a57c6e6ac923822fbf78204cb44c893678d8f37ac44be9ac95b18",
+      "translationHash": "7359ad935eedb942499101cfea9dbd5a457880048c060c793be376da5dc486c2"
+    },
+    "de/phobos-locomotor-aliases.md": {
+      "source": "en/phobos-locomotor-aliases.md",
+      "sourceHash": "f28c68c24526995d9de7ba5652bfdf5c7e036b09e8872305e80ffc4e80bd76ec",
+      "translationHash": "9a6cc83029f06d5a8da4207670a46e2f0c1bec878ab155bcad70dd5f13fb1195"
+    },
+    "de/phobos-missing-cameo.md": {
+      "source": "en/phobos-missing-cameo.md",
+      "sourceHash": "6bdff2f7db0860d1d8317c1f0f10d8aef063b2146ca782ac7b830051a53ad64d",
+      "translationHash": "efdbf17a429d486197da44c9ad3c66f75684cb9ab6dc6c472ba28c71cafa2cf5"
+    },
+    "de/phobos-ore-spawners.md": {
+      "source": "en/phobos-ore-spawners.md",
+      "sourceHash": "bf4b4de43559a69c1b4110105107b1e68637b4463c2b4c17230aa639b630c558",
+      "translationHash": "0f40e89dd23b90cdb81547f0629fa8071d97f3f4721156c32910d8360a03a554"
+    },
+    "de/phobos-parallel-ai-queues.md": {
+      "source": "en/phobos-parallel-ai-queues.md",
+      "sourceHash": "93c1e02ea5dcef5b019fa929e1d8bcb9d7cbaa765bf9e65189789acb432b15f4",
+      "translationHash": "588effa49d36c9dc9be94af74374278614c9d653d9d70a65556e076ce2ad5dc9"
+    },
+    "de/phobos-placement-preview.md": {
+      "source": "en/phobos-placement-preview.md",
+      "sourceHash": "9cb82c26f2d870e61f3faeeb843312e391b4a2aeab1f922457bbaa9e9fec39fd",
+      "translationHash": "a7bbd11072a51c64d6fcb69d7dd9f2a67b8e35a2145d30f5d7171bfe669a3373"
+    },
+    "de/phobos-power-plant-enhancer.md": {
+      "source": "en/phobos-power-plant-enhancer.md",
+      "sourceHash": "1e5b6328e5702b624038ea1447fa3655124b48ae3c7768533715d2f6ab3d450c",
+      "translationHash": "a299943a3669395ac0ac28865c4bc9f7adf1453303c24e210d54594e3c1c2d1c"
+    },
+    "de/phobos-power-surplus.md": {
+      "source": "en/phobos-power-surplus.md",
+      "sourceHash": "68610649dca6c818b25f2c459d127922ea735cd5d80bc7f7477d13844ed1f059",
+      "translationHash": "940d3a567821a5309b4287c4d30f59890eea43bae123e94cba6c4064dba7bad7"
+    },
+    "de/phobos-projectile-gravity.md": {
+      "source": "en/phobos-projectile-gravity.md",
+      "sourceHash": "44ec436c70dc179c685ff9250ba0a6b9c4faed9be7eb11c1fc2064906ef997b0",
+      "translationHash": "809c9ed35026d7e19083618e6bec1f98f63d765c28f52f47c0c7c515932383ff"
+    },
+    "de/phobos-prone-speed.md": {
+      "source": "en/phobos-prone-speed.md",
+      "sourceHash": "1d61616d56a19bd2318d808a6f7feaf7f02ffb631ee7fed3af19ed68eb3684ff",
+      "translationHash": "a1b1e14d1f3c95615e5b0fa27475da38a48cf83b1dc76fb9689d6f54d886a7d7"
+    },
+    "de/phobos-selection-flash.md": {
+      "source": "en/phobos-selection-flash.md",
+      "sourceHash": "3131219abb672ff99438ef7ecb17c01f1694da7d8178144ff6e37b56e9c08ef6",
+      "translationHash": "774e7222c14d7ef2040a37bd980e71195f79e3bb6cb2aa7eb6f95792e0eb0d06"
+    },
+    "de/phobos-shields.md": {
+      "source": "en/phobos-shields.md",
+      "sourceHash": "b2a1dda4d552d9ef456bb7d0a40920602eec0c3ff385d30f383cfceb285cbfce",
+      "translationHash": "9c6cd79353e2a13ecd84d112612911c3d734cfcfca08e791d91d165a87ddc4ec"
+    },
+    "de/phobos-sidebar-gdi.md": {
+      "source": "en/phobos-sidebar-gdi.md",
+      "sourceHash": "c863206bdaf85756e0802565e19e65797ebbd05237ceedad947ced3bb33f7f9c",
+      "translationHash": "69bab9603567bf4024fb00622166f428cbbc5e3cafc42448a9a834d401914d7b"
+    },
+    "de/phobos-skirmish-unlimited-colors.md": {
+      "source": "en/phobos-skirmish-unlimited-colors.md",
+      "sourceHash": "3443fc1e6ab636201527f072cf32e73e8e856ea4ec8a0f7e2317d7878ca2086f",
+      "translationHash": "70fceb23062ca66571f440ac39868c09e60473810afeffb2c03ec31882ee05ba"
+    },
+    "de/phobos-superweapon-sidebar.md": {
+      "source": "en/phobos-superweapon-sidebar.md",
+      "sourceHash": "24c8c31519f8473b801b0b398075546bd448b9fe97ae8086d548365334be474c",
+      "translationHash": "5b106f78654d997f47ab898bf430e7345431dbb818b56ccb83d19c1be6aa2028"
+    },
+    "de/phobos-superweapon-technos.md": {
+      "source": "en/phobos-superweapon-technos.md",
+      "sourceHash": "a4eeb2e1d9b6a011783ca6bd7bec18b86d418b006d66b1648daaa618c13b35fe",
+      "translationHash": "a57f52e47e5c6709696e3eb7c808c763ba81a9aa311c8aa8b42db3297f8e7aba"
+    },
+    "de/phobos-target-zone.md": {
+      "source": "en/phobos-target-zone.md",
+      "sourceHash": "01077e24e9cb264777dedbf3734e5a939eb52175e424f661cb481794e5ded2c4",
+      "translationHash": "815400b0ffb221a08031d9bb627542159c7c34ab451eeadb885514ef5dc30dfc"
+    },
+    "de/phobos-timer-blink-color.md": {
+      "source": "en/phobos-timer-blink-color.md",
+      "sourceHash": "5c455fb4260625e45f3f3972496595cd8ea93299dc6ce0642eacccef7833affa",
+      "translationHash": "c89378b4f1ef1881cc80cc9a8ef4919142c2b7c785d3eaaae17d8b5aa6a81978"
+    },
+    "de/phobos.md": {
+      "source": "en/phobos.md",
+      "sourceHash": "7a94cb2483a899241209e77bd8e077c7c17067f14f75fcad20ea7e1bb0eae402",
+      "translationHash": "8552b3df47332db787705409424cbf4ade695f0c8adb29b7146aec0663e59544"
+    },
+    "de/primary-rotation.md": {
+      "source": "en/primary-rotation.md",
+      "sourceHash": "efcbf66ab0f40729f46570bcbc7df443a8435d3fa5119108ed24edf17252f4d9",
+      "translationHash": "66cacdec381db3715d266ae5a02748a40b148cd6b966cd923654fab3b0fd0752"
+    },
+    "de/ra2-mode.md": {
+      "source": "en/ra2-mode.md",
+      "sourceHash": "5212445e0cc5b8f32aa1c2596b189d86e4f9cc68b6ed2e0eea57625fc5a2a86b",
+      "translationHash": "c61b29fe7f1de194e05c2dba1cdf7ab6431bf91fb045482007753ff303db23d1"
+    },
+    "de/random-map-extras.md": {
+      "source": "en/random-map-extras.md",
+      "sourceHash": "3704e801e4f40b544b1bc35ca0e445c567d6dc683cfe0980c9066c00d3117580",
+      "translationHash": "8cac024defe5b7eaa89280e19a1189b4b985c483ea471cbfac4e2eb44c692cca"
+    },
+    "de/relation-colours.md": {
+      "source": "en/relation-colours.md",
+      "sourceHash": "c681c2567340d8f082072489da0dcfd42223f5dd260d5db8530b02dc999798df",
+      "translationHash": "37fc7025585a6bb898656eda22014abd3c98d4503d7ef6902d98fa2dff3f4714"
+    },
+    "de/rfcs/0001-wasm-extension-modules-api.md": {
+      "source": "en/rfcs/0001-wasm-extension-modules-api.md",
+      "sourceHash": "4dcae28c62d2c5df01aee4864c4312352895ac083e85838482890521d14d69df",
+      "translationHash": "1d8e3665c14c5362991f185f47aab9c6bde867e9d85632b85dc30e71e807b429"
+    },
+    "de/rfcs/0001-wasm-extension-modules.md": {
+      "source": "en/rfcs/0001-wasm-extension-modules.md",
+      "sourceHash": "92fae18e9849a71932624d3f0bac50652d76d59309130473c3047c52ab42b477",
+      "translationHash": "f50d822f5d9310d1663b74f7eafe66ae66ddcf3e20f94126371902aea7497e7f"
+    },
+    "de/rfcs/0002-vscr-language.md": {
+      "source": "en/rfcs/0002-vscr-language.md",
+      "sourceHash": "d71451e0a6429e0dcfebff470a1019bff689ccb4d1567d524360f1eebc917f2c",
+      "translationHash": "9c989317f7cc1c3b7d8c9fa59b9579e523df2a37b73d2a5856b51e0efe1f4b80"
+    },
+    "de/save-compatibility.md": {
+      "source": "en/save-compatibility.md",
+      "sourceHash": "efae578303d6d3f47331a38daae4fc80599585ab56d10ec1b13053c3093b152d",
+      "translationHash": "88cdbbea9552355ba44593394f342cbb2b7e1699dabe8e6d0e8dc47105a35903"
+    },
+    "de/scale-benchmark.md": {
+      "source": "en/scale-benchmark.md",
+      "sourceHash": "edbc2ab0ec2bca839517ce269ad486cd78d77919ab04912fe44bab71c2ef10a5",
+      "translationHash": "cc12fb195e2e1ece0e17f8c555453f6e6fff46424ab63199cc12bbbf742979d8"
+    },
+    "de/script-action-10.md": {
+      "source": "en/script-action-10.md",
+      "sourceHash": "447b20ca04b3d7af7ac0c87b1abba4133ed3189b61d6e44bc85f9def6232f211",
+      "translationHash": "fc50b7781c67c697f2443f56d8c499b7007c58a3cb2d4f55f9ad519d9e043b90"
+    },
+    "de/script-action-56.md": {
+      "source": "en/script-action-56.md",
+      "sourceHash": "195c0d08c69d9ab4e3376c401211a5336b8691fb516ef85e074e55deac6e255b",
+      "translationHash": "803af8c204e96ca26a36137c3e77c46b42e148338669bbc63f7a26bc7d77de31"
+    },
+    "de/sidebar-columns.md": {
+      "source": "en/sidebar-columns.md",
+      "sourceHash": "c91f237fc3996d7de4502f667a9c124dbe8cf7819aa117a2a63fa9c019301806",
+      "translationHash": "706559123deb0efc25c1781c7b1fe0e55adb04fd2374bc87e12fd495c67a4d57"
+    },
+    "de/sim-thread.md": {
+      "source": "en/sim-thread.md",
+      "sourceHash": "61893aa4046c9a8c0207e444f17cafaaa30d30f56348999f42c17b66f90149f9",
+      "translationHash": "2e860658cf88c4ab021ece02c9d22e5cdb79b692c69c183fdc4c32a8f6fde11a"
+    },
+    "de/skirmish-cheats.md": {
+      "source": "en/skirmish-cheats.md",
+      "sourceHash": "1303c990e306b8298cb29b71c407a2861913a249119c21e95d5bca2384fbd428",
+      "translationHash": "c60ca9f35aec808b7afef2856d2cd140ae35eae339e3f02ef7a097ceac2040da"
+    },
+    "de/skirmish-colors.md": {
+      "source": "en/skirmish-colors.md",
+      "sourceHash": "a18411d73f4f0652e464d46d2c19b075ecb495a33834caff103457a510587608",
+      "translationHash": "145c9b1fecbbf0ae36b6dade32e8bef7b0fd174a6867f865daaa22f381e862cf"
+    },
+    "de/smart-command.md": {
+      "source": "en/smart-command.md",
+      "sourceHash": "3dee4ada9bb27757748152389ffee04478ec0e8e898958790ffd0424b187f6d0",
+      "translationHash": "8b84600f0e4c0ac03f0f3e6de665e067d8af019ad113440926ddfc7244fe3c9a"
+    },
+    "de/spawn.md": {
+      "source": "en/spawn.md",
+      "sourceHash": "d686f241689452f14e6f59871139582358e985e142e036aece04df2af115a098",
+      "translationHash": "963ffc7d66faa686647aaea1b303fd573ea70384d9f682232e2ed6b902597b44"
+    },
+    "de/superweapon-limit.md": {
+      "source": "en/superweapon-limit.md",
+      "sourceHash": "71434aec07f69ee51812b02651a8021813fd94c097fec080dd459e3e050965a2",
+      "translationHash": "1bed70481aa9ea8c7b1817a602dcf8feb189461d4bddd65acb33c977d00ca207"
+    },
+    "de/terrain-deformation.md": {
+      "source": "en/terrain-deformation.md",
+      "sourceHash": "a270507a9f91ae453a64be5bbdf18fa925021309e3bdee7977b1df0fc1904f1d",
+      "translationHash": "9efde68c6a6e60f37aa380514662aac82152c8dc4a7eb8e72b7c9c328e98c15a"
+    },
+    "de/ts-anim-sounds.md": {
+      "source": "en/ts-anim-sounds.md",
+      "sourceHash": "62f794fdecb55b96771e6c16f99a7e1f5d660d237d893bc117105e20e73b85c8",
+      "translationHash": "5e3f5df991c3432cd0e3d12b29025ea1dc7b923d336549158c64624e38baafb0"
+    },
+    "de/ts-ice.md": {
+      "source": "en/ts-ice.md",
+      "sourceHash": "4bc96a938a7d90cc0a204d9bf38ca175cfe6f1ab763cc3ce031d9cf5ba9278dc",
+      "translationHash": "b3870f8b9313055a075db161d5176d96e88f2969b5e97129ccd02e1072347c23"
+    },
+    "de/ts-ion-cannon.md": {
+      "source": "en/ts-ion-cannon.md",
+      "sourceHash": "3c3a397776f6839028fd7446f92cee521c092363919c033fcd94c9335df2aca5",
+      "translationHash": "7b61417e60cb2707af6ed08a5c3898df44d9746293036cd45c1ff8549ec525d7"
+    },
+    "de/ts-limpets.md": {
+      "source": "en/ts-limpets.md",
+      "sourceHash": "2aa7945a6b87970a0ffdc4a0464e03508fc5ed4d4cdc92fce60a3614d262af79",
+      "translationHash": "75ba539039db678db8210dc552391dd7aab56392b46861c4660531116be48be0"
+    },
+    "de/ts-webs.md": {
+      "source": "en/ts-webs.md",
+      "sourceHash": "c690d964766d964c0b5e37e9c391999fc6cad4abd02ee0d5b559a5bea6e936d8",
+      "translationHash": "ac20ec05866b9efae8be5a13915260b14d746133589f08701527295c54e1b964"
+    },
+    "de/vera-ai.md": {
+      "source": "en/vera-ai.md",
+      "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
+      "translationHash": "9575d37191bef747e64e35de273d05525d2328ee059e4c8bc1fb6fed5348f820"
+    },
+    "de/verax.md": {
+      "source": "en/verax.md",
+      "sourceHash": "9e4a9c37f889ad321f3cedfc836cdbf895ab41cab296206387eabce3d7b2ee5f",
+      "translationHash": "c621ff0ff5ec174109078824f8f9161fc6fbf945adc1d1abc142e27698549691"
+    },
+    "de/wasm-net.md": {
+      "source": "en/wasm-net.md",
+      "sourceHash": "ae12594ae76cb3e28b6532dccf42c9a3d98770cb9b0f829f6eee7663e1f7b430",
+      "translationHash": "0f3f09ffd05af5b7adc80048235818bd04d7c7556872f03ec0b6a004d4a522b0"
+    },
+    "de/wasm.md": {
+      "source": "en/wasm.md",
+      "sourceHash": "b9b830ffcc3e79e986f3d04fb8e03b69a98879edee8ac1498e92cd2d6847a785",
+      "translationHash": "e9254ae7788936d1a24c6573c465bb1c14c5db64eaa5212ea3d6448df6507f17"
+    },
+    "ru/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "17daf22baf69d903f8f66d4d35ccacefb76927adda9aedcb49811cd973458c14"
+    },
+    "ru/campaign-manifest-keys.md": {
+      "source": "en/campaign-manifest-keys.md",
+      "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
+      "translationHash": "4c8d45263e69e8366fc37b07460df8b68aaf9404a7a672c7090b258428926d58"
+    },
+    "ru/campaign-manifest.md": {
+      "source": "en/campaign-manifest.md",
+      "sourceHash": "44a2253263c01c6fa2a33f9b4103c80c2624f4f97377a67680b4447f9c39107d",
+      "translationHash": "4874d635daa5efbfe45533c996a800799823edee452ae25ce6b8ae9973566065"
+    },
+    "ru/index.md": {
+      "source": "en/index.md",
+      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
+      "translationHash": "f8a706091ac98c831306b3f0e57e5bfa52ffa8944c2ecf29a18ec310bd966c68"
+    },
+    "sv/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "2cf1e411911f2f4207cc09ce482d49cabe16413e00a30e98be53fdc443d63845"
+    },
+    "sv/campaign-manifest-keys.md": {
+      "source": "en/campaign-manifest-keys.md",
+      "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
+      "translationHash": "b95eadde89b55e98104517618836e656b3d1b2369bb83e06733dce01cc225e45"
+    },
+    "sv/campaign-manifest.md": {
+      "source": "en/campaign-manifest.md",
+      "sourceHash": "44a2253263c01c6fa2a33f9b4103c80c2624f4f97377a67680b4447f9c39107d",
+      "translationHash": "55d7b4931086b6d4927936e96108d33a8b55eab5a3931fbd47b3a5935f8c7819"
+    },
+    "sv/index.md": {
+      "source": "en/index.md",
+      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
+      "translationHash": "9206c8334d85f394e29ad21720edab9d7a80e80be5f71e88958fdc6b3fc771a7"
+    },
+    "th/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "addd79bd8709a5173806507efdac6d36039bb51f710e2425a337bad08aab4c1a"
+    },
+    "th/campaign-manifest-keys.md": {
+      "source": "en/campaign-manifest-keys.md",
+      "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
+      "translationHash": "912670749460558ab42657e96518f55d9f4582cc8b68cfe5ea45722828fb3566"
+    },
+    "th/campaign-manifest.md": {
+      "source": "en/campaign-manifest.md",
+      "sourceHash": "44a2253263c01c6fa2a33f9b4103c80c2624f4f97377a67680b4447f9c39107d",
+      "translationHash": "6481553245f57f90e852701d5aaad04c105dd57bc810e35348a5f0082b516d79"
+    },
+    "th/index.md": {
+      "source": "en/index.md",
+      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
+      "translationHash": "2ab5de62f1f0adb243678093a48f20abd6983747b1b1eda38855ecccc4eeb15e"
+    },
+    "tr/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "b874d4438e6ceb1da11d5a753ebce9cb995d66031aac0dc0b80a506b157901a5"
+    },
+    "tr/campaign-manifest-keys.md": {
+      "source": "en/campaign-manifest-keys.md",
+      "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
+      "translationHash": "4fdf395b55c5ec8ac792b5ebdbb56d1bc976ff0231c795b416905e9823bb6351"
+    },
+    "tr/campaign-manifest.md": {
+      "source": "en/campaign-manifest.md",
+      "sourceHash": "44a2253263c01c6fa2a33f9b4103c80c2624f4f97377a67680b4447f9c39107d",
+      "translationHash": "aa24ab1d64db2e7bdeac49e352b6a023567fef6bbc1f7565288774004d5d4eff"
+    },
+    "tr/index.md": {
+      "source": "en/index.md",
+      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
+      "translationHash": "2dae314d5c8d10991c8921d35623d8e9f4b1a5b2e3b4f145fe80464107a49079"
+    },
+    "zh-CN/Networking.md": {
+      "source": "en/Networking.md",
+      "sourceHash": "ef110d4281aaf31f5da78eebf93dcaaf49b01a4f7d072dda21c995c3a61e30bb",
+      "translationHash": "b6de99a980c78433f31fc6a7c0ac05cb8becd6aa08febae2ee007113508031df"
+    },
+    "zh-CN/aarch64-linux.md": {
+      "source": "en/aarch64-linux.md",
+      "sourceHash": "e876f7fdd95a799926b04491af149d7eb090fffdc930c38bf2e85d2a85f2dcc6",
+      "translationHash": "ccc9bce3eee0503fe22e4c16ab6eac3e480bd7e83c9f7ecbb05a8a776872f51d"
+    },
+    "zh-CN/ai-nearest-enemy.md": {
+      "source": "en/ai-nearest-enemy.md",
+      "sourceHash": "2d5a13e404796918db58e293cd2b04e87ec6c4e20b6807a42fd7dfbb13bb90c7",
+      "translationHash": "f83e3de3dc8ecacfbd24080941a832c3ee538458c077dbca0ccdfa184bdb9c4f"
+    },
+    "zh-CN/android.md": {
+      "source": "en/android.md",
+      "sourceHash": "e512304792cea7b16e34041e1dcde975b6b69b105050b4db357a1e049bafb859",
+      "translationHash": "c2d4a2d050d9ee10da801e61024a4470d086abc609bc3b68c9041052684afdb2"
+    },
+    "zh-CN/ares-anim-particles.md": {
+      "source": "en/ares-anim-particles.md",
+      "sourceHash": "801da7e97aec50b15a51406feb0bd916ed61560186088f3bb2b0e5da5aecdbc3",
+      "translationHash": "0bab1bc70e8c046bffd3b3e7a9dcf8a0660f02c91e98b3e82193a371a4f37615"
+    },
+    "zh-CN/ares-attach-effect.md": {
+      "source": "en/ares-attach-effect.md",
+      "sourceHash": "2c4b08716dbceb246dfe5c772edb6e1018c694de38732b99b6f90d64d40363ba",
+      "translationHash": "bfe3c135e2b46c69a2c935b1fa12c204063bf2d08caac1ef551f0badb4bfe313"
+    },
+    "zh-CN/ares-bugfixes.md": {
+      "source": "en/ares-bugfixes.md",
+      "sourceHash": "86a271f18d8f7b8d02da6cc9cb3316a5703095264232c50356ea1908e9dd6f37",
+      "translationHash": "c7ae7e981ecb3f974a70f67033e93c744306214b7b9fd5caa36777a93bafb475"
+    },
+    "zh-CN/ares-building-hooks.md": {
+      "source": "en/ares-building-hooks.md",
+      "sourceHash": "f38ecf9fb03c0f673798b0ee972a95127a11a4e02732b2fc3a73f5562d323d60",
+      "translationHash": "f32afd0f4e28495ef168100c22f0d92502b2f0338c218a2d10a3dca4c87c48ca"
+    },
+    "zh-CN/ares-building-house-hooks.md": {
+      "source": "en/ares-building-house-hooks.md",
+      "sourceHash": "03ecc16daf0689dd29ba9d6cd19cb05da7ce1a80cb393020419feaee3ec35447",
+      "translationHash": "eba212924f5d39fe3f14331d68ec5fb42456a2b74d30db0464995bd23b1869a3"
+    },
+    "zh-CN/ares-building-palettes.md": {
+      "source": "en/ares-building-palettes.md",
+      "sourceHash": "7292b2f92be79d1d046dd12d5ae003d28b01a63f7823207fa8dd06895cb34b83",
+      "translationHash": "1a0b19700367fc540623a34b470415b9a655a670ad9d0a71f782bd644cc3137d"
+    },
+    "zh-CN/ares-building-types.md": {
+      "source": "en/ares-building-types.md",
+      "sourceHash": "22b5dc605584fdaec2428f61630a2513386ae20e666c7bf2af76d28cdb2a5cb8",
+      "translationHash": "191355faded8522283fdaf825c00462ab1a13e455e498aa931e2f849d0359e78"
+    },
+    "zh-CN/ares-cloak-power.md": {
+      "source": "en/ares-cloak-power.md",
+      "sourceHash": "7e536c865704f487bb446ca82b9151986e33cd3ca210f58608c338b32d2afca4",
+      "translationHash": "7bc800ea9f3fc343d7c63e5dc42c1bf7c754e24e2f51b4dd660772c4b72d7bb6"
+    },
+    "zh-CN/ares-combat-sim-hooks.md": {
+      "source": "en/ares-combat-sim-hooks.md",
+      "sourceHash": "dd23db836b0f775ab8e410119055f68922035ba99311db8ccb2492f5626fc8c1",
+      "translationHash": "d98240811ef1ff7608bd902410cae1fd21867ce82ef3dc435ebac9c4c51d27eb"
+    },
+    "zh-CN/ares-commands.md": {
+      "source": "en/ares-commands.md",
+      "sourceHash": "a13e5fc22e73e14790eb724c01dcaefac68f6764687d8d5f1d32c25254bf2fba",
+      "translationHash": "64578fa35c3a303a9082da5e950218480ab652af91dd017910c510c1d9eda941"
+    },
+    "zh-CN/ares-country-paradrop.md": {
+      "source": "en/ares-country-paradrop.md",
+      "sourceHash": "96c63d30097fea89eb38975da6f8fcc832eb36d4e9b8fd5707c5c00beb919d3c",
+      "translationHash": "dbbbbbd760149afd5affdac366b764b0459a3e369f322625ca020e49580aa71c"
+    },
+    "zh-CN/ares-country-powerplants.md": {
+      "source": "en/ares-country-powerplants.md",
+      "sourceHash": "ce5f22258e487d6d5804b1a7fe58c5f82d3e021e7ccff34596d84b977553409e",
+      "translationHash": "3448b625aa90731f05d2a23850fdebe19971c51fa9b4f9182586d23d39435645"
+    },
+    "zh-CN/ares-country-presentation.md": {
+      "source": "en/ares-country-presentation.md",
+      "sourceHash": "78044e96fbc47fe753138d57473f4b3d2e5a048283caaa91a8311014caa1ea74",
+      "translationHash": "14eb620fa20b90bc0328ba614e6ff6ebaacc183ee96f35ba9cea6eb7d9d3e21f"
+    },
+    "zh-CN/ares-cursors.md": {
+      "source": "en/ares-cursors.md",
+      "sourceHash": "c8ffd00643f9419fdda74fab8975710fa7d254fde8ebc436585c859512634432",
+      "translationHash": "419ff587047de79cc12cd89f722997fca6acfed2b54715a6194f96133dcab0b9"
+    },
+    "zh-CN/ares-custom-armor.md": {
+      "source": "en/ares-custom-armor.md",
+      "sourceHash": "25738068dc9467f3d6db3647790d1f93563052d80395fa3649a4d40e6e1090f0",
+      "translationHash": "db59c696c0b78ee1f91f7ab3e8534eab3f890c46ec5022ff5f8ee062c029aaf6"
+    },
+    "zh-CN/ares-emp.md": {
+      "source": "en/ares-emp.md",
+      "sourceHash": "a9f499eb184e8359d93e010df9dc909f3110fe1a159d24069b8a570b08dd9780",
+      "translationHash": "74877ff1d7753e9e766b3a632b18761031ccaa405e782424fc06efa5b4dbb6fa"
+    },
+    "zh-CN/ares-eva.md": {
+      "source": "en/ares-eva.md",
+      "sourceHash": "a04e1cfa4b8eb836340fd7342bc820ffe64bebd2243e36f4201185939b4e7a37",
+      "translationHash": "7bf5a6f40c58302f364058d374d433bd396ed29ecd67a20d325ec4dd82380d36"
+    },
+    "zh-CN/ares-firestorm.md": {
+      "source": "en/ares-firestorm.md",
+      "sourceHash": "5e838171d484276aecb846f2ed3fea8ab465c415b64f864f6a66187072d26b9e",
+      "translationHash": "174e803a6786208de5a6ea00a167f269dfa13065b1b88ca76c7e4f65a75e8dbb"
+    },
+    "zh-CN/ares-generic-warhead.md": {
+      "source": "en/ares-generic-warhead.md",
+      "sourceHash": "7d42f472c859352f68dc806f0cde9d0908cc7d7bfea390df811a9c0996fef480",
+      "translationHash": "3f78b8427e9c2b07036c3aa4555993a7a2764c2b04bd71df20add86fcf397d2c"
+    },
+    "zh-CN/ares-house-survival.md": {
+      "source": "en/ares-house-survival.md",
+      "sourceHash": "197035d2a6ce003d4cdaf7f68577a66e73235e2dcb72ace2a56dfdec1b61850d",
+      "translationHash": "db72442214f51b5ec762162f5406e5ee4fca8233025c5f8f639d4663c1b3e3ae"
+    },
+    "zh-CN/ares-hunter-seeker.md": {
+      "source": "en/ares-hunter-seeker.md",
+      "sourceHash": "675c3bfd31e4a233d8ae5a1986e40b2a610cf34e584c1353827e6a073b10c641",
+      "translationHash": "5c55968dbe8dfed2ff82c8ffc3ef10c4bd26a3a0fda3372bdd131c58a1183ce7"
+    },
+    "zh-CN/ares-infiltration.md": {
+      "source": "en/ares-infiltration.md",
+      "sourceHash": "f6bbb92739d9db737c86fa60c1742153b11c95ec20cd84c393a5f606e4cf643e",
+      "translationHash": "3543ce1112396c6376284157f316bdd156cdc584b14b228213e1f234d63dc9e0"
+    },
+    "zh-CN/ares-ini-syntax.md": {
+      "source": "en/ares-ini-syntax.md",
+      "sourceHash": "76624e5e9baacc74d1d5ccc747ec66e521367473e41c758f387c5a28ee4a5ee5",
+      "translationHash": "ffcd4095c533573f66dfe272201b990d65a57fd8a6d17542104bccfbca6f196f"
+    },
+    "zh-CN/ares-ivan-bomb-abductor.md": {
+      "source": "en/ares-ivan-bomb-abductor.md",
+      "sourceHash": "f62f657be945444dee5ac9cb24a3434831b5f07b136c0a45fecb22e2178d9be2",
+      "translationHash": "ef1b2681e997f86d53d0841c63bd1a2dac062810f81bafd7401b7e25dcf0c261"
+    },
+    "zh-CN/ares-line-of-fire.md": {
+      "source": "en/ares-line-of-fire.md",
+      "sourceHash": "25b5d08dd9a76151df589604e3e5a85e7e47877252eee9641d511bae7b3ac38d",
+      "translationHash": "68eebcd52d5b359b3a3b7ccea1fca9296de7752cb13bc1040c5e4ce8c28f01ae"
+    },
+    "zh-CN/ares-pcx-cameos.md": {
+      "source": "en/ares-pcx-cameos.md",
+      "sourceHash": "15cba4b26a0958b2ad4340a2215bdb8eafd829b27b2023ab0bcb4a292a0cf674",
+      "translationHash": "8dff29764da976531e4b11db08dc25326e1ee8f8ffe05f5b538c2c0ef1af3731"
+    },
+    "zh-CN/ares-prerequisites.md": {
+      "source": "en/ares-prerequisites.md",
+      "sourceHash": "62d85dc383af574a307c8255bfdb50262ee0e6735eab79a42eda8c8ad6a95801",
+      "translationHash": "964ba478f0fb1f6f3ea7cb34184f8a98701247918b79476a7ec9d48d7814fc05"
+    },
+    "zh-CN/ares-prism-forwarding.md": {
+      "source": "en/ares-prism-forwarding.md",
+      "sourceHash": "131ba02140559a625e5cb788c07c05cee6925b30f23dd45ceb6898c79372c7cd",
+      "translationHash": "1bdc3d1efc7c81d530e876fc40dbdc10fcc56305ab83b952a53fa5848c45a6fb"
+    },
+    "zh-CN/ares-promotion-sounds.md": {
+      "source": "en/ares-promotion-sounds.md",
+      "sourceHash": "2c73cd630ff8edb220e0d6381adc79fddc1c9a35756a01057cb94aea03a57760",
+      "translationHash": "6f0942b3af2a422f98fc81f11e2e2e203f3e1f4e57ecda07f32ddd314c6e9d1f"
+    },
+    "zh-CN/ares-radiation.md": {
+      "source": "en/ares-radiation.md",
+      "sourceHash": "7a03aed8ad3a06ae617a86a1e415eb07fd713cb4afe69c4c3c05e88269b09e70",
+      "translationHash": "1b37f4c1b320c8b45b3d44738be6c5998dc3615cb50d390b9a3eace6bc804821"
+    },
+    "zh-CN/ares-remaining.md": {
+      "source": "en/ares-remaining.md",
+      "sourceHash": "510fafcda5a6ebf05957faebbc551c07e96303aa445ba7e326d5a201ff422e8d",
+      "translationHash": "33419c224d1bc83eb30cb16037fe348df254264f50c9038af9baaff838802c92"
+    },
+    "zh-CN/ares-reverse-engineering.md": {
+      "source": "en/ares-reverse-engineering.md",
+      "sourceHash": "2b08de261d3a284a7b8698c0b9807a883b3e926fd9e057bc59e6fdae48e9a4d4",
+      "translationHash": "32bc1728b6f2aef8dfada8d11a4b3316a7538f6f2dca478a61c4b7092c4c059b"
+    },
+    "zh-CN/ares-rmg.md": {
+      "source": "en/ares-rmg.md",
+      "sourceHash": "64a7ffd39d4788fd0b4f1393ccc7bf117ba02dbac47511e45320918c810a97ad",
+      "translationHash": "90081160fd95cb5c2a8d94a0b96b97b62cb0a03abb2975037e9e77e75d6caa82"
+    },
+    "zh-CN/ares-side-defaults.md": {
+      "source": "en/ares-side-defaults.md",
+      "sourceHash": "7462887791d5a559e91e964ef93e92a6bc1c97e8b0e31d4abb22aa769fd6ee61",
+      "translationHash": "61d739ffbf47fe2d39bc17599a43549b5d4532a6f5eb396d7b739cb1802ae2a0"
+    },
+    "zh-CN/ares-sidebar-ui-hooks.md": {
+      "source": "en/ares-sidebar-ui-hooks.md",
+      "sourceHash": "752ed9bd1f7ad894cae44a535775781d189bee0246d05c494ae54d21cc48e2bb",
+      "translationHash": "a5687fec5a7de9614174e42c7cecd0d6ab3116620881096c0509691eb81c5e38"
+    },
+    "zh-CN/ares-skipped-hooks.md": {
+      "source": "en/ares-skipped-hooks.md",
+      "sourceHash": "d7d4442f5f1721ef565a65ddff071610784929cc71f81273907167acd7709826",
+      "translationHash": "7249cf8623425166dd130839af64bfdf5c63aff89384970993dba584805be61c"
+    },
+    "zh-CN/ares-subterranean.md": {
+      "source": "en/ares-subterranean.md",
+      "sourceHash": "a6d94be4271eac02ee4c41cf0e2dea313b02ae4fa97405410edf48bb55d674d6",
+      "translationHash": "72e419a77a6aade75a64c8d11723edc316448dfff7907897c100c0780781025e"
+    },
+    "zh-CN/ares-superweapon-building-gates.md": {
+      "source": "en/ares-superweapon-building-gates.md",
+      "sourceHash": "b5869cdbaf254f2eaab821c40ac3ca0afd815ad97eed17d4efcba26f725038cc",
+      "translationHash": "89cf564f39daacb1a13b0627dfbeffa470d1cb535150cfdd40fde92d25083a3a"
+    },
+    "zh-CN/ares-superweapon-common.md": {
+      "source": "en/ares-superweapon-common.md",
+      "sourceHash": "5bfc33ee8976685023e3e26941158490cefae76a7574b784c1e130b08a6ad91c",
+      "translationHash": "a2a46f672b4d4507552b8014791071ae2c5498a5e361d020b8f55d0a09258678"
+    },
+    "zh-CN/ares-superweapon-money.md": {
+      "source": "en/ares-superweapon-money.md",
+      "sourceHash": "916c5a07f4a26a5c7f323fd1978817dbf8e868aa9344993b5c97b52570b22411",
+      "translationHash": "cfdfaaa27a40a7aed0d68718d052b16b6ad2443fc23e1ad6440f49e92aa866da"
+    },
+    "zh-CN/ares-superweapon-types.md": {
+      "source": "en/ares-superweapon-types.md",
+      "sourceHash": "632cc5e9c3324562387b2a4b2ad5fb7b93a4726969922a65714693d755218d1b",
+      "translationHash": "a36eda05a4f84b01497056d69dc402387f35cde96c1021b3e45f4b98f4703f32"
+    },
+    "zh-CN/ares-techno-hooks.md": {
+      "source": "en/ares-techno-hooks.md",
+      "sourceHash": "e8de5828d8e0beda05ead6fa137698b759b6d0cc1cdd3b6549d9a76b05e10061",
+      "translationHash": "9751b8990d0eb90d103e4b8e9c18fd8a1f117b8f48d42efcbae7952cb8050607"
+    },
+    "zh-CN/ares-techno-types.md": {
+      "source": "en/ares-techno-types.md",
+      "sourceHash": "425547e248dfea94b7abcef9813881a8335ce00209af1f5690295fc81e52a8dd",
+      "translationHash": "9aebece84d974eb9c7eda79ea2643aae1f78996cfa8b3e9007f4f3eec4449a48"
+    },
+    "zh-CN/ares-tiberium.md": {
+      "source": "en/ares-tiberium.md",
+      "sourceHash": "39f75ba44889caa63477ee66cd05f0cce168431a3b476e86107b8a39c2bfccc9",
+      "translationHash": "04b403ac2b7ebbb79b36114628ee3f1d711fbc0ebfc6015da18585d6e71f725b"
+    },
+    "zh-CN/ares-transports.md": {
+      "source": "en/ares-transports.md",
+      "sourceHash": "9fa52033df0069a8de03ed30b7616030a18c9bda13dd509203f9a153e1390ae6",
+      "translationHash": "8da9f74259ec3134dfe24f89611a64f0e70495491b1a22a603139559b7252c15"
+    },
+    "zh-CN/ares-triggers.md": {
+      "source": "en/ares-triggers.md",
+      "sourceHash": "8bd0d5a7b02b076e128f5fc2acf70b2b00bca6017ce34522fa6291f902840cd3",
+      "translationHash": "6155434543da16e819943d4121d34d3ee0a5a3efa5db596d06bf027fc2af2002"
+    },
+    "zh-CN/ares-unit-delivery.md": {
+      "source": "en/ares-unit-delivery.md",
+      "sourceHash": "d848c9d7a84889fc96f46e8a752376649adf355286e97292c0d4bf8a840d7aa7",
+      "translationHash": "752bc6a24460f80f508207d1eba1482b242ef3de412293f5b32c1f6bbf6b6199"
+    },
+    "zh-CN/ares-veterancy.md": {
+      "source": "en/ares-veterancy.md",
+      "sourceHash": "214b4ab80b726a7727aaeeff2f9088a597545e8206eca0219b2b8efb9263aa8f",
+      "translationHash": "f601b781113328454a1890299233fcd175ceb3e4822069630973cba98be45144"
+    },
+    "zh-CN/ares-warhead-residuals.md": {
+      "source": "en/ares-warhead-residuals.md",
+      "sourceHash": "8c3612ae37f73e60da339defe664fb5c0a2adff1be0c9f7d709501ff71728a3d",
+      "translationHash": "5a1e84af0e00ac7fc9e8e69fb0fa52e75e0af59ea8a28a1b5ca6bc2dac4e6ac9"
+    },
+    "zh-CN/ares-weapon-visuals.md": {
+      "source": "en/ares-weapon-visuals.md",
+      "sourceHash": "1f21d66c07adfe1077b50fc8f4408a4947aea955969e2ca86365ebd9b972f177",
+      "translationHash": "ef8b6a36faaeb013add0f9d195b347591310c2e994c167f089c434e26f9eb8a4"
+    },
+    "zh-CN/ares.md": {
+      "source": "en/ares.md",
+      "sourceHash": "492997b0474747675979d8b70462be0474f7108f07f76ce8593c0a41e0b37ffa",
+      "translationHash": "5381029e2915761799203bb18b1638340d3ae68d6c22c9d71b9ae2accf6c659c"
+    },
+    "zh-CN/auto-repair.md": {
+      "source": "en/auto-repair.md",
+      "sourceHash": "ee38c8badc918a24cd81f8d422b510e00f54d8778c7fe9e777ef0659db617819",
+      "translationHash": "8b7ca82f9b79f734be485cbdb43ac1b83d5ba6aec0f1034a8beed8d01eac9315"
+    },
+    "zh-CN/autosave.md": {
+      "source": "en/autosave.md",
+      "sourceHash": "0388f1c0ef10a38fe20158c85b2e145ec47f9512b8b5654ba00acac5c2abaf0d",
+      "translationHash": "134a81f532101f615e4b98357ebb743a34db5aaedcc4a9f93cb877aa9ae7c22f"
+    },
+    "zh-CN/behavior-rule-engine-roadmap.md": {
+      "source": "en/behavior-rule-engine-roadmap.md",
+      "sourceHash": "9ddabd4706a2bcdb7d6016c6c1e67be56663b5b4c00e07b3e8ce0b61d46dfc71",
+      "translationHash": "7c49660cc1a3af634f25702937a67d0f91d4fcd3aa21883fdc78326e94b1c940"
+    },
+    "zh-CN/campaign-game-speed.md": {
+      "source": "en/campaign-game-speed.md",
+      "sourceHash": "21844f959a9652495a246632e2ddee329bab0190a237e0201c7a1bee0369a936",
+      "translationHash": "648e281a2b4edddf760c3bc89f285a1cae9138addc51fbb2758f1d77fba074da"
+    },
+    "zh-CN/campaign-manifest-keys.md": {
+      "source": "en/campaign-manifest-keys.md",
+      "sourceHash": "8c16a00a066e3e1a228233b3a9d8dc2dd56bd71ede8e78777c12d16b6267e72f",
+      "translationHash": "97baa9d2a653a87641f597b6feb6a71c7c02da26eddbce60a58e5e9d71ed0e45"
+    },
+    "zh-CN/campaign-manifest.md": {
+      "source": "en/campaign-manifest.md",
+      "sourceHash": "44a2253263c01c6fa2a33f9b4103c80c2624f4f97377a67680b4447f9c39107d",
+      "translationHash": "a36d7198b9455875a320c8e07346b500fafafe8db1b705b0af6e7fa144a44a66"
+    },
+    "zh-CN/capabilities.md": {
+      "source": "en/capabilities.md",
+      "sourceHash": "1a6b34fd4eb9c4d7c0193b51f56054d608b3f023adbedc54eddbc08239d2ebd2",
+      "translationHash": "9919dd405600b78d17321a1df3adf3f0655d6d4ec0e5576b4eb3a6b5b0a7f84c"
+    },
+    "zh-CN/color-vision-config.md": {
+      "source": "en/color-vision-config.md",
+      "sourceHash": "aca0cc9cdb1e459ffb6a12a16f0d2e050ca08c57498d0ddd44c0c162f8283686",
+      "translationHash": "7d26ab71d8873204e5d22355f394242190f5f0b69f9ed3410413706a42c17c92"
+    },
+    "zh-CN/convenience-help.md": {
+      "source": "en/convenience-help.md",
+      "sourceHash": "c3e2f511b01e5752533f0941a866afc51f01d18f1409e33b498f814f283efb5e",
+      "translationHash": "aea866e8e90ef138aac95d6932452fca3e6f1df68c6b68e5a5675a896a246477"
+    },
+    "zh-CN/dormant-stock-rules.md": {
+      "source": "en/dormant-stock-rules.md",
+      "sourceHash": "cd2b62ebdaf462c55abb1feb17a224a9fede2f44fea94c28d4ba8976b040feda",
+      "translationHash": "aadf82ba86e00fffb201e47b9e5f2a95f96ab9cded7971b27b1ca79932cfe928"
+    },
+    "zh-CN/ferry.md": {
+      "source": "en/ferry.md",
+      "sourceHash": "ae2611d2be767f74e0e50cc598b45beb80102f34f3181e1042a669a9dcc661bd",
+      "translationHash": "a31e50c65a4e49c94706e03230d71dc998c5a02150ad7cc28ba4b771d024a67e"
+    },
+    "zh-CN/formation-line.md": {
+      "source": "en/formation-line.md",
+      "sourceHash": "a964aa728fa6ee90a837a69a9b85ef6a7d26f5186a8de8166c06c53462a00f47",
+      "translationHash": "acc67673594cbf69746d08f3dfc2c962c5f872954f09dd04333dc3015f508375"
+    },
+    "zh-CN/ghidra-workflow.md": {
+      "source": "en/ghidra-workflow.md",
+      "sourceHash": "0913785e3e400eb76760eca89df9e9f6db43f331ebef465bd34f57b86a24b631",
+      "translationHash": "ebc6463e5182f6de379a952afc38e70a1ea54de1f37755b76edef6e6494e4e5c"
+    },
+    "zh-CN/gui-library-api.md": {
+      "source": "en/gui-library-api.md",
+      "sourceHash": "b4fdf84d9eb59a96ebc8ca42f3e3a691944f01494a4d5bf4a2bea0bba571df7f",
+      "translationHash": "cdf13e94d35de95f15a6d6582229f6f7fdc85c511f9c79ad66d981b3876caa76"
+    },
+    "zh-CN/gui-library-impl.md": {
+      "source": "en/gui-library-impl.md",
+      "sourceHash": "80b3fa20fa47b038a6a8052c3c3e0499e2608204378200caee20954a62e0d91a",
+      "translationHash": "139a7e029179bf4be27017c2f4f6f5172292f413644552a88a894f9f38b86bcc"
+    },
+    "zh-CN/health-bars.md": {
+      "source": "en/health-bars.md",
+      "sourceHash": "fb5d1ec64d5b70d2f485f3fed4e4e92f3dcc1568580ca2af2f6b1bf17b0abffe",
+      "translationHash": "9161cdf4068643b2332c828a7d5550dce9171aa1a3b6d12cb7e86d359dadbdee"
+    },
+    "zh-CN/index.md": {
+      "source": "en/index.md",
+      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
+      "translationHash": "87f5929e1d50dc7d9e51335bec87994630f6e41fffcb1c333ae2d534c2fe4316"
+    },
+    "zh-CN/ini-commander-personalities.md": {
+      "source": "en/ini-commander-personalities.md",
+      "sourceHash": "1bc5373ac179a70ee3d1bfb4d51e534be50c457f5afea5c1c94d9b664af7a74c",
+      "translationHash": "de394d53e15475147f8f1f190b7f1dcab3a7695d60c6cf9d42bbb808102d0bc1"
+    },
+    "zh-CN/ini-directives.md": {
+      "source": "en/ini-directives.md",
+      "sourceHash": "7d1a85a35844ac14f0013ef69560afdd923a1b6e211c7e7a3dd4d9efe73cb61c",
+      "translationHash": "b486033f439db7ca14906ef92805e33f69b077c5031d62c7727f3ff71d998aeb"
+    },
+    "zh-CN/ini-end-game-screens.md": {
+      "source": "en/ini-end-game-screens.md",
+      "sourceHash": "388076c0ba68d0c33b0486e46b4e6d9a9560bdfa7af328393f5f3ba72b319627",
+      "translationHash": "1eb5360c4b500a4034c00ed13e4959a931316b6be902f43d4a37280d644ca0b1"
+    },
+    "zh-CN/ini-roots.md": {
+      "source": "en/ini-roots.md",
+      "sourceHash": "649e5bd28c5d278022f39d9caf1a820ac6159c0b2feb1db2eb40ba212dfda4b2",
+      "translationHash": "6482db69993cb78e9d148b378796f925626437f231050019e13fa8bf84a846e4"
+    },
+    "zh-CN/ini-shp-turret-anims.md": {
+      "source": "en/ini-shp-turret-anims.md",
+      "sourceHash": "4ec2469a5f57ac29efe4bbdc333ec66502c8d5e12c4b09706484d74025a8f178",
+      "translationHash": "c9b332f5156a21865b8a60c6bcfff11318afe9d4c6116a04eb704edb5be53cf4"
+    },
+    "zh-CN/interface-layout.md": {
+      "source": "en/interface-layout.md",
+      "sourceHash": "156c53504b9d10fb94b7e39e3b6702f82fe2aa65f4815385e94f332e4583e951",
+      "translationHash": "94f9a5611ff7b82da77622a158cd80c4679b99dfbb0e337a1125755b00508bd2"
+    },
+    "zh-CN/jumpjet-land-nearby.md": {
+      "source": "en/jumpjet-land-nearby.md",
+      "sourceHash": "3521b4db133d8fb6d4f1964ec4dc921068578d1612cacb445548f3eb755ab1ec",
+      "translationHash": "57ef345a55967699bf643e2cc088fbcef0c708beae51172d8b12770df7db51df"
+    },
+    "zh-CN/jumpjet-smooth-facing.md": {
+      "source": "en/jumpjet-smooth-facing.md",
+      "sourceHash": "4af63b49c4ac20bcf802e4365dedb98cdc39f918e691b64bb8f94df13146ae72",
+      "translationHash": "10b9b581138f116a2e0dc12eaa0f13dfb7ab41f08460763eb3e53e78769e52c7"
+    },
+    "zh-CN/kratos.md": {
+      "source": "en/kratos.md",
+      "sourceHash": "698190323613ea02b6298ad27210541b5de43d83c98240206f11facd4d0a5d07",
+      "translationHash": "39c2cb200a75d2776fea194cde4f83f102d97007002343264594b43b394e5cbc"
+    },
+    "zh-CN/level-bridge-decks.md": {
+      "source": "en/level-bridge-decks.md",
+      "sourceHash": "b2efbbaa3201c2fc0cd0af035a883133c0ad0dad1fb25bc8a2ff8f4c790a5c97",
+      "translationHash": "c170e0f8950b8e59fc82e89582184ad09c4ce7cd01cf658bc639bef57537be40"
+    },
+    "zh-CN/lobby-protocol.md": {
+      "source": "en/lobby-protocol.md",
+      "sourceHash": "756cccbbc11795218de06a04e81125e6c60899346b9ff539b70d1a571997d398",
+      "translationHash": "acced6de7e4dd0e6d867cdc56c9daba31a0f86beecbf0a857e289e8c100a1cfa"
+    },
+    "zh-CN/map-format.md": {
+      "source": "en/map-format.md",
+      "sourceHash": "474cc680f4497658ce9f152a9b6f64ba9997cae7d4a91169c0d279970851adbe",
+      "translationHash": "6c86fcc71b0fe33f21fad5c06774b856d5b9633328846866c013feedac18e0fa"
+    },
+    "zh-CN/menu-reference.md": {
+      "source": "en/menu-reference.md",
+      "sourceHash": "78244979fc15be461db0b599704ad27a69472870ddb683526c077c75eddba20c",
+      "translationHash": "342c80f2c553854dbf55d46b4f9726be32b523d1a5a24fca63335911bdf60316"
+    },
+    "zh-CN/minimap-beacons.md": {
+      "source": "en/minimap-beacons.md",
+      "sourceHash": "b693cb29edcc7a2c1803faabf7794a69f57d77e9aa64ae298331d096d397ea1c",
+      "translationHash": "c7a27adb5b13499342c5973ffaa9f3ffdf3a6b9ee7ae775b8da147d60bcb1eea"
+    },
+    "zh-CN/modding.md": {
+      "source": "en/modding.md",
+      "sourceHash": "a8b6e67a13159b8f9244a9570e77cb68611bed79950f4db52822cfdf3ce207db",
+      "translationHash": "53efd090117efbc35a07b97bf13f63e19d6c905ccfb2ff1cdca42cd91938eb8d"
+    },
+    "zh-CN/npatch.md": {
+      "source": "en/npatch.md",
+      "sourceHash": "5f82d6d2a03743325c9b649111bba8825235991a885024508294df582fa724cf",
+      "translationHash": "bd4260ee193cd406815f26579104348a4b82a42e4d746b0f60f26621f48443ca"
+    },
+    "zh-CN/personal-rules.md": {
+      "source": "en/personal-rules.md",
+      "sourceHash": "79e0378a8504dddc7b40dcaf2eeb7c30b2b3bffef2a012be951367cb72314862",
+      "translationHash": "4ccd537a8c49ff425f078bc6e8de33d8e1382666b236dd7571a7e2685abf79ed"
+    },
+    "zh-CN/phobos-ai-dehardcode.md": {
+      "source": "en/phobos-ai-dehardcode.md",
+      "sourceHash": "1fb94d45b17b74c5a9589f3d666cd9103d63022275c78638a1faa522bf336ba2",
+      "translationHash": "b7c7a163a5093387e7d8f9062f3ab776372d51ad9ed347ce0d997386dc459116"
+    },
+    "zh-CN/phobos-airstrike-flare.md": {
+      "source": "en/phobos-airstrike-flare.md",
+      "sourceHash": "0adbde5e8cf9b0eea7539838c444f339a6d66b484646b1e301753cc0f7d06f3a",
+      "translationHash": "73b0c4034b54f8d95605868d906fa50e54631b5350d3616c5624ebac53000821"
+    },
+    "zh-CN/phobos-airstrike-targets.md": {
+      "source": "en/phobos-airstrike-targets.md",
+      "sourceHash": "6d42c6517a32f0a008a917f8b9989406643c48c57e146e422b535a6d39889aac",
+      "translationHash": "bc1824d272d05b03c497330f5ed98cc894d22dc26cbafd8e994b452b8bfe4fbe"
+    },
+    "zh-CN/phobos-allow-damage-on-self.md": {
+      "source": "en/phobos-allow-damage-on-self.md",
+      "sourceHash": "509ecb4449b4d6e2ac86155bc250398a733b58a04e69410caafe82918f78e75a",
+      "translationHash": "3b60fa8e962432f069e9f9f224a5e76f1279042ee98f724d5038296cfc153153"
+    },
+    "zh-CN/phobos-attach-effect.md": {
+      "source": "en/phobos-attach-effect.md",
+      "sourceHash": "82c06fbaa8b1eb1b9a58bb6bc19dacb0672c50f930dd1fe5053ccf339da508d6",
+      "translationHash": "d08bfa4bbde2402e3d249463171bdc625f0609cf796cfa0dd53948f4556f01a9"
+    },
+    "zh-CN/phobos-building-queue.md": {
+      "source": "en/phobos-building-queue.md",
+      "sourceHash": "52733a4cc3c883f5c0389a337d7782f9cfcd9b80e30435b051bde8714397c15a",
+      "translationHash": "d269afb139d650bc3186963645a2667750c8e02046007fa9bbaaf47e7d351c26"
+    },
+    "zh-CN/phobos-building-type-selectable.md": {
+      "source": "en/phobos-building-type-selectable.md",
+      "sourceHash": "5a0f2b47dd7f9f25ea2b061804a0be982321e1b7d388fb0ee3c7ae0fdc9a3733",
+      "translationHash": "16b564987e2105b867a1fc29364691ff45c987bad5447f3781e542719c947de7"
+    },
+    "zh-CN/phobos-center-pause-menu.md": {
+      "source": "en/phobos-center-pause-menu.md",
+      "sourceHash": "7b7ae30ab1b75084ecc4f79b3f592cc92b72c61fdf210b698e4b82eab0431d68",
+      "translationHash": "fdc32f1601c144f616df818d63ee76f2ca37a256111c2bb1f466b16c5afdc3e9"
+    },
+    "zh-CN/phobos-critical-hit.md": {
+      "source": "en/phobos-critical-hit.md",
+      "sourceHash": "9294db1d89c6150a36cd4a9e7e9b3106e22a375cad672261df1ffda043e68347",
+      "translationHash": "6b7901df75794ba76c9969964ff725ace8757a61a4f9bf67e5d659282d05bf97"
+    },
+    "zh-CN/phobos-custom-radiation.md": {
+      "source": "en/phobos-custom-radiation.md",
+      "sourceHash": "c98d89c1d15771f4245f5cf460133f8497e15052f6f9c291a3e93c0267cb8d38",
+      "translationHash": "0b7f69a76530a6765ba522426933cc0866e3951a4636dacc8d29c0f8d1d1ee0a"
+    },
+    "zh-CN/phobos-decloak-damaged-targets.md": {
+      "source": "en/phobos-decloak-damaged-targets.md",
+      "sourceHash": "558d2422c377b8d6d448aefb12a4e68eb04f290ecdbc275ac0bfd72ed235b4d4",
+      "translationHash": "c14d287cd3070e3a3c1c3c65cb1d545ea2f34142747d1885fc3dbdd60728b23d"
+    },
+    "zh-CN/phobos-digital-display.md": {
+      "source": "en/phobos-digital-display.md",
+      "sourceHash": "1edf4c8816209116006bc9f6e4dde993023185b90a940298b3ca9aa57071977b",
+      "translationHash": "ef0d68fb986804136d6c7ed27b98a8d93b9a0635ba9047ce514cf60405e1c31b"
+    },
+    "zh-CN/phobos-fly-no-wobbles.md": {
+      "source": "en/phobos-fly-no-wobbles.md",
+      "sourceHash": "5b62ae02f78ccf7a65c96b8b1c3d8fa5c6a19c17c8c405928cc0c2f9577ac326",
+      "translationHash": "0cc3acb276a1345e2fb3ddfc4ce3a2fa4f22af63ff77f3ca3fcc0daf0004c624"
+    },
+    "zh-CN/phobos-harvester-gather-animations.md": {
+      "source": "en/phobos-harvester-gather-animations.md",
+      "sourceHash": "cca2eb30453770c50b43bf724c8a536f197d09d0324c185fce70fadbf0665a3f",
+      "translationHash": "ece3c83aee3ae1e95c2ffa702bca7b02a30509276b37f9f3a479b7ab5daee94b"
+    },
+    "zh-CN/phobos-hide-if-no-ore-threshold.md": {
+      "source": "en/phobos-hide-if-no-ore-threshold.md",
+      "sourceHash": "03b39e9439d21a4135f0a8d0270c2292e6de0ff2a94699d344e03b77599f1274",
+      "translationHash": "2ed7ca08c17204b933c625c491e1a12df64d536389a757be30ab006ad1fee1a5"
+    },
+    "zh-CN/phobos-infantry-auto-deploy.md": {
+      "source": "en/phobos-infantry-auto-deploy.md",
+      "sourceHash": "ed7e3eefb66a57c6e6ac923822fbf78204cb44c893678d8f37ac44be9ac95b18",
+      "translationHash": "e1b9dec09263559f3ddd388204f1ec49b4e11913a27ee9c70e812a8b60060e95"
+    },
+    "zh-CN/phobos-locomotor-aliases.md": {
+      "source": "en/phobos-locomotor-aliases.md",
+      "sourceHash": "f28c68c24526995d9de7ba5652bfdf5c7e036b09e8872305e80ffc4e80bd76ec",
+      "translationHash": "ff1a4127e7ec365771d8f0323b94895d3cbc7b3cbbdde792c0c6243ceed9e157"
+    },
+    "zh-CN/phobos-missing-cameo.md": {
+      "source": "en/phobos-missing-cameo.md",
+      "sourceHash": "6bdff2f7db0860d1d8317c1f0f10d8aef063b2146ca782ac7b830051a53ad64d",
+      "translationHash": "d1f68de042783dfc4ed16c2f56d0ff87f3b634d2f4398ba161fb9908d5317f6d"
+    },
+    "zh-CN/phobos-ore-spawners.md": {
+      "source": "en/phobos-ore-spawners.md",
+      "sourceHash": "bf4b4de43559a69c1b4110105107b1e68637b4463c2b4c17230aa639b630c558",
+      "translationHash": "7a79a304c450b57bb8c36ed0dd18c53fcb3b74ac0a31a7408083b889f0f9b6b8"
+    },
+    "zh-CN/phobos-parallel-ai-queues.md": {
+      "source": "en/phobos-parallel-ai-queues.md",
+      "sourceHash": "93c1e02ea5dcef5b019fa929e1d8bcb9d7cbaa765bf9e65189789acb432b15f4",
+      "translationHash": "75734b18baa332fdb286caa11f955ccde750f3b3b41d91af0dae169d586261b1"
+    },
+    "zh-CN/phobos-placement-preview.md": {
+      "source": "en/phobos-placement-preview.md",
+      "sourceHash": "9cb82c26f2d870e61f3faeeb843312e391b4a2aeab1f922457bbaa9e9fec39fd",
+      "translationHash": "6b6a13e645ab9a41857fc64626c11f1a4f6eb05bbba895984b1140fffe5c7f10"
+    },
+    "zh-CN/phobos-power-plant-enhancer.md": {
+      "source": "en/phobos-power-plant-enhancer.md",
+      "sourceHash": "1e5b6328e5702b624038ea1447fa3655124b48ae3c7768533715d2f6ab3d450c",
+      "translationHash": "f3b1ced6092e3939a31dd5cdb5e5535a33e9b1b7d45d806b18698300e29e99fb"
+    },
+    "zh-CN/phobos-power-surplus.md": {
+      "source": "en/phobos-power-surplus.md",
+      "sourceHash": "68610649dca6c818b25f2c459d127922ea735cd5d80bc7f7477d13844ed1f059",
+      "translationHash": "0891a85a5107d9ab1634c042fadebc7aaa0eba229e792854066259420ef6e093"
+    },
+    "zh-CN/phobos-projectile-gravity.md": {
+      "source": "en/phobos-projectile-gravity.md",
+      "sourceHash": "44ec436c70dc179c685ff9250ba0a6b9c4faed9be7eb11c1fc2064906ef997b0",
+      "translationHash": "6faa1833bfcadabd56a5930b4b8207b9e9a51788bfa46989c2b1a87b330e1611"
+    },
+    "zh-CN/phobos-prone-speed.md": {
+      "source": "en/phobos-prone-speed.md",
+      "sourceHash": "1d61616d56a19bd2318d808a6f7feaf7f02ffb631ee7fed3af19ed68eb3684ff",
+      "translationHash": "b180cc1b1487c543de84f9a9c3ea818188e5f61b0d95463121da7663fc57bdc6"
+    },
+    "zh-CN/phobos-selection-flash.md": {
+      "source": "en/phobos-selection-flash.md",
+      "sourceHash": "3131219abb672ff99438ef7ecb17c01f1694da7d8178144ff6e37b56e9c08ef6",
+      "translationHash": "caedf6eaa6e782512ecbc9695a56876688d3405e68e75032b3348359f672468b"
+    },
+    "zh-CN/phobos-shields.md": {
+      "source": "en/phobos-shields.md",
+      "sourceHash": "b2a1dda4d552d9ef456bb7d0a40920602eec0c3ff385d30f383cfceb285cbfce",
+      "translationHash": "fc649b39817550313db23d2a7599c13fdb37c1a60038e6f9b570bef1404ff23c"
+    },
+    "zh-CN/phobos-sidebar-gdi.md": {
+      "source": "en/phobos-sidebar-gdi.md",
+      "sourceHash": "c863206bdaf85756e0802565e19e65797ebbd05237ceedad947ced3bb33f7f9c",
+      "translationHash": "7ce4d335e10989051d64c552fa8fc89fb7caa9e188b33748b175a14742f51407"
+    },
+    "zh-CN/phobos-skirmish-unlimited-colors.md": {
+      "source": "en/phobos-skirmish-unlimited-colors.md",
+      "sourceHash": "3443fc1e6ab636201527f072cf32e73e8e856ea4ec8a0f7e2317d7878ca2086f",
+      "translationHash": "d0d93d44de683fa5dc356e276b7c394af827cede4c8b151a95e4a42a11d2fb43"
+    },
+    "zh-CN/phobos-superweapon-sidebar.md": {
+      "source": "en/phobos-superweapon-sidebar.md",
+      "sourceHash": "24c8c31519f8473b801b0b398075546bd448b9fe97ae8086d548365334be474c",
+      "translationHash": "a8d439ed16b1f9401387372b36873cf2b966e8a68ea85b8be67bfe1e819c18fd"
+    },
+    "zh-CN/phobos-superweapon-technos.md": {
+      "source": "en/phobos-superweapon-technos.md",
+      "sourceHash": "a4eeb2e1d9b6a011783ca6bd7bec18b86d418b006d66b1648daaa618c13b35fe",
+      "translationHash": "c924f29a6a8478f53855a23fdb063288ea6b8195cd0f1d8ba8749f42a5b12929"
+    },
+    "zh-CN/phobos-target-zone.md": {
+      "source": "en/phobos-target-zone.md",
+      "sourceHash": "01077e24e9cb264777dedbf3734e5a939eb52175e424f661cb481794e5ded2c4",
+      "translationHash": "8dfbc83162576015dac9871a3e931a20975b5d02c3044fe4d02c121939689348"
+    },
+    "zh-CN/phobos-timer-blink-color.md": {
+      "source": "en/phobos-timer-blink-color.md",
+      "sourceHash": "5c455fb4260625e45f3f3972496595cd8ea93299dc6ce0642eacccef7833affa",
+      "translationHash": "3d14a9515f4b713eeb0be2bd2b55ee50d5f7aa848ae14a1a5d895fbc8d181ad2"
+    },
+    "zh-CN/phobos.md": {
+      "source": "en/phobos.md",
+      "sourceHash": "7a94cb2483a899241209e77bd8e077c7c17067f14f75fcad20ea7e1bb0eae402",
+      "translationHash": "6bcc7cd3cdc4f7d65c33f77d31a51ee5be05e2c6ddbd16b9372d05b8165f89fd"
+    },
+    "zh-CN/picture-model-tutorial.md": {
+      "source": "en/picture-model-tutorial.md",
+      "sourceHash": "2e08195bacc31e58b0495693366eff713af53c61fa7916215e902d38e9322e22",
+      "translationHash": "63b085fb0af836bcb514a3e600822a1bc33554614f58fab9148c9403ad7786a5"
+    },
+    "zh-CN/primary-rotation.md": {
+      "source": "en/primary-rotation.md",
+      "sourceHash": "efcbf66ab0f40729f46570bcbc7df443a8435d3fa5119108ed24edf17252f4d9",
+      "translationHash": "7f855c38ef65c81ce06296d257dc6b46921c35193e989f515d182b921dce8f71"
+    },
+    "zh-CN/ra2-mode.md": {
+      "source": "en/ra2-mode.md",
+      "sourceHash": "5212445e0cc5b8f32aa1c2596b189d86e4f9cc68b6ed2e0eea57625fc5a2a86b",
+      "translationHash": "75005386c24aecde64c7344b632ce4e59e4e96085f8853cb98a582696c09185a"
+    },
+    "zh-CN/random-map-extras.md": {
+      "source": "en/random-map-extras.md",
+      "sourceHash": "3704e801e4f40b544b1bc35ca0e445c567d6dc683cfe0980c9066c00d3117580",
+      "translationHash": "741b9177cbfcc0eb3aa1fcb28a66f35085708525e6e1818f9e44918d84a013b6"
+    },
+    "zh-CN/relation-colours.md": {
+      "source": "en/relation-colours.md",
+      "sourceHash": "c681c2567340d8f082072489da0dcfd42223f5dd260d5db8530b02dc999798df",
+      "translationHash": "82b08447bd391348a3a138e4da540179362a1c89f93b775e9598646fd4df4e62"
+    },
+    "zh-CN/rfcs/0001-wasm-extension-modules-api.md": {
+      "source": "en/rfcs/0001-wasm-extension-modules-api.md",
+      "sourceHash": "4dcae28c62d2c5df01aee4864c4312352895ac083e85838482890521d14d69df",
+      "translationHash": "0da53bda494500d9358e6a7e24203b7f5ed4aa408f4437d412eb0a74d6d1f483"
+    },
+    "zh-CN/rfcs/0001-wasm-extension-modules.md": {
+      "source": "en/rfcs/0001-wasm-extension-modules.md",
+      "sourceHash": "92fae18e9849a71932624d3f0bac50652d76d59309130473c3047c52ab42b477",
+      "translationHash": "33033a406add02cf03d563849869c713ca2c8fb9c20c33d1ee5bd23677f2c8e7"
+    },
+    "zh-CN/rfcs/0002-vscr-language.md": {
+      "source": "en/rfcs/0002-vscr-language.md",
+      "sourceHash": "d71451e0a6429e0dcfebff470a1019bff689ccb4d1567d524360f1eebc917f2c",
+      "translationHash": "24cca85507fade3e8d2772c49ab531ce0656a9a34eaf53bf1a80d7ff8d604742"
+    },
+    "zh-CN/save-compatibility.md": {
+      "source": "en/save-compatibility.md",
+      "sourceHash": "efae578303d6d3f47331a38daae4fc80599585ab56d10ec1b13053c3093b152d",
+      "translationHash": "3e0ea463154d6181e9912e66237e312fd5d64ba0b8dc8decd55416d2779847f1"
+    },
+    "zh-CN/save-compression.md": {
+      "source": "en/save-compression.md",
+      "sourceHash": "d4384c58790b1d8cf2d4ad3b1124fe4b85fe7dcd7f1421f2b8fdf0668372aa08",
+      "translationHash": "98c9b11fe9badabdb60042f5d100909c239d7927cf5eb4b2d5c28672e5895a7c"
+    },
+    "zh-CN/scale-benchmark.md": {
+      "source": "en/scale-benchmark.md",
+      "sourceHash": "edbc2ab0ec2bca839517ce269ad486cd78d77919ab04912fe44bab71c2ef10a5",
+      "translationHash": "3693c722113b1b936714a6e23aa322edb333330aa2bc6c736a954e6075599fd8"
+    },
+    "zh-CN/script-action-10.md": {
+      "source": "en/script-action-10.md",
+      "sourceHash": "447b20ca04b3d7af7ac0c87b1abba4133ed3189b61d6e44bc85f9def6232f211",
+      "translationHash": "8761729dcf955f124fbb1462f7d3b51adec70922a01263bae2abf456646a66e9"
+    },
+    "zh-CN/script-action-56.md": {
+      "source": "en/script-action-56.md",
+      "sourceHash": "195c0d08c69d9ab4e3376c401211a5336b8691fb516ef85e074e55deac6e255b",
+      "translationHash": "d5f6bfdf2aaf74f9747bd21dd5cd77b9e559ad7ef5f9dffc048e05185c440fdb"
+    },
+    "zh-CN/sidebar-columns.md": {
+      "source": "en/sidebar-columns.md",
+      "sourceHash": "c91f237fc3996d7de4502f667a9c124dbe8cf7819aa117a2a63fa9c019301806",
+      "translationHash": "cca30a0096f40875ae6b4ae6ed53d1b3aadf9e5a6230f970bfa61922495411a1"
+    },
+    "zh-CN/sim-thread.md": {
+      "source": "en/sim-thread.md",
+      "sourceHash": "61893aa4046c9a8c0207e444f17cafaaa30d30f56348999f42c17b66f90149f9",
+      "translationHash": "aaa4d4719d790af0f51bc13035c06184bd3ec19afdab66d7ee9e6b9ccdcef37a"
+    },
+    "zh-CN/skirmish-cheats.md": {
+      "source": "en/skirmish-cheats.md",
+      "sourceHash": "1303c990e306b8298cb29b71c407a2861913a249119c21e95d5bca2384fbd428",
+      "translationHash": "4da9f0cbd6ccf3c1086532355f021963c98215bbcdb9de5ed32f0061dbea2010"
+    },
+    "zh-CN/skirmish-colors.md": {
+      "source": "en/skirmish-colors.md",
+      "sourceHash": "a18411d73f4f0652e464d46d2c19b075ecb495a33834caff103457a510587608",
+      "translationHash": "6634ba89d18759c7c201af98070acff15aca523ac0f38aa7cdf52a587a1be84c"
+    },
+    "zh-CN/smart-command.md": {
+      "source": "en/smart-command.md",
+      "sourceHash": "3dee4ada9bb27757748152389ffee04478ec0e8e898958790ffd0424b187f6d0",
+      "translationHash": "81320ea967b459b9667bb95b5f6420e29af074e2c0186ae7d6c1bacf35374ee4"
+    },
+    "zh-CN/spawn.md": {
+      "source": "en/spawn.md",
+      "sourceHash": "d686f241689452f14e6f59871139582358e985e142e036aece04df2af115a098",
+      "translationHash": "c366b81e088184d8ea7f4474edc87698a258d2b419490e3ce163ad3ca87ee124"
+    },
+    "zh-CN/superweapon-limit.md": {
+      "source": "en/superweapon-limit.md",
+      "sourceHash": "71434aec07f69ee51812b02651a8021813fd94c097fec080dd459e3e050965a2",
+      "translationHash": "ec5873ef0eed09205f6eea538da79b0716eb16a4135d86c69c8a3e60edc63aa8"
+    },
+    "zh-CN/terrain-deformation.md": {
+      "source": "en/terrain-deformation.md",
+      "sourceHash": "a270507a9f91ae453a64be5bbdf18fa925021309e3bdee7977b1df0fc1904f1d",
+      "translationHash": "668e8e908506a0879b5c24a7436ab2980346ff4ab062a3763782954f8d8ebf99"
+    },
+    "zh-CN/ts-anim-sounds.md": {
+      "source": "en/ts-anim-sounds.md",
+      "sourceHash": "62f794fdecb55b96771e6c16f99a7e1f5d660d237d893bc117105e20e73b85c8",
+      "translationHash": "b222cd973a35960c7873a0b7c26bd579cf95f762b4f470ad76dae9524ff08b2b"
+    },
+    "zh-CN/ts-ice.md": {
+      "source": "en/ts-ice.md",
+      "sourceHash": "4bc96a938a7d90cc0a204d9bf38ca175cfe6f1ab763cc3ce031d9cf5ba9278dc",
+      "translationHash": "4183636b0ba783f0ee5714f56c5c2838528b6e598cb75805f7dc7322ecad44cf"
+    },
+    "zh-CN/ts-ion-cannon.md": {
+      "source": "en/ts-ion-cannon.md",
+      "sourceHash": "3c3a397776f6839028fd7446f92cee521c092363919c033fcd94c9335df2aca5",
+      "translationHash": "46de7d6dac251a383b7ba8d2f2d122dd8d6704ab534cbba6bfdffcd02bdbb912"
+    },
+    "zh-CN/ts-limpets.md": {
+      "source": "en/ts-limpets.md",
+      "sourceHash": "2aa7945a6b87970a0ffdc4a0464e03508fc5ed4d4cdc92fce60a3614d262af79",
+      "translationHash": "b94ec922428767ba62caebbe7baf246d2f805bc96b4620a271d8189a89dc1d17"
+    },
+    "zh-CN/ts-webs.md": {
+      "source": "en/ts-webs.md",
+      "sourceHash": "c690d964766d964c0b5e37e9c391999fc6cad4abd02ee0d5b559a5bea6e936d8",
+      "translationHash": "f8c5b7945e580c5679a0435063efbdf0bfa3a3214396612317b43a2df57aaee9"
+    },
+    "zh-CN/vera-ai.md": {
+      "source": "en/vera-ai.md",
+      "sourceHash": "72291b6d4ee5e8ce9461dd686b48e6bba533693d02d3db25e3cfae626bdc6c0c",
+      "translationHash": "0d6eb0847245ff3f31939324807009620c64b6c3def87da87bf92436122b37f0"
+    },
+    "zh-CN/verax.md": {
+      "source": "en/verax.md",
+      "sourceHash": "9e4a9c37f889ad321f3cedfc836cdbf895ab41cab296206387eabce3d7b2ee5f",
+      "translationHash": "b95bb1af3815800d9d1f37dcd551c265f8005febb462b89b11a9bc4f879d3ac6"
+    },
+    "zh-CN/wasm-modules/README.md": {
+      "source": "en/wasm-modules/README.md",
+      "sourceHash": "cc317428cef6cd7dddb4395c534990fbcd64682cd07b1bbe27a23fe4967f5221",
+      "translationHash": "25064e02ea7e07ac3448a92cdb375b634d229fff54e425e6b0ffb3584e841524"
+    },
+    "zh-CN/wasm-modules/guide.md": {
+      "source": "en/wasm-modules/guide.md",
+      "sourceHash": "65051eedb6ae3aad04b99a76bd7ee1458101256f5da5d1247f775a7d58c37cdf",
+      "translationHash": "8a58ae6165d1748049887d115a6bc87961a8c5a87d74847cca6bca13625bb026"
+    },
+    "zh-CN/wasm-modules/rust-sdk.md": {
+      "source": "en/wasm-modules/rust-sdk.md",
+      "sourceHash": "efb7b572cabcdeba3a41b13d1a503e9ab23524f2f618d481680adee76307647d",
+      "translationHash": "2e153afdf4313d6d1fa896842136fb0297e73eceb6e98ef6295bf5657520ce28"
+    },
+    "zh-CN/wasm-modules/rust-tutorial.md": {
+      "source": "en/wasm-modules/rust-tutorial.md",
+      "sourceHash": "b5e816da69c59b3f08a4b4dceff7442dc28aaabb854055c7b3397176b9cad008",
+      "translationHash": "dad6cf285f84aa292e52b9c7dff8ebd4925a2b57cb6aa182b511c2208709c935"
+    },
+    "zh-CN/wasm-modules/rust-ui-tutorial.md": {
+      "source": "en/wasm-modules/rust-ui-tutorial.md",
+      "sourceHash": "c56343481a645ee497179b502e719a3464f450ff6e0827f53d4ca11d8834bfaf",
+      "translationHash": "e327fbe042d375b87bd3738194c2f75ebec84748bc57a8ef5851ae79c9e24ca8"
+    },
+    "zh-CN/wasm-modules/status-templates.md": {
+      "source": "en/wasm-modules/status-templates.md",
+      "sourceHash": "e18c2674b8546fdd98072b3d13ef8873fc8ce13530e5595ab7e2164ff437fd61",
+      "translationHash": "d43374532acee06f296a6b4d9586ff41f6375ece7399fce9cd703937e661122a"
+    },
+    "zh-CN/wasm-modules/ts-sdk.md": {
+      "source": "en/wasm-modules/ts-sdk.md",
+      "sourceHash": "e60a16881756c44b38b739e0075f42c9bf1fb76f7ef372809553e7652bb27709",
+      "translationHash": "7c8dced840b7b938b10ffe39b4f324a55fdc6f5b8da5427ed0bb033a56ba9790"
+    },
+    "zh-CN/wasm-modules/ts-tutorial.md": {
+      "source": "en/wasm-modules/ts-tutorial.md",
+      "sourceHash": "7f8b05d287ea4ad371ad035d79766533f0bc5cfe27d4a25ff9d2b62ff10ad05d",
+      "translationHash": "1e398afb4a74a431dace41edab2d295b355e4ee23193b737f310a8d758a0ba4e"
+    },
+    "zh-CN/wasm-modules/ts-ui-tutorial.md": {
+      "source": "en/wasm-modules/ts-ui-tutorial.md",
+      "sourceHash": "ffac94aba304e297502100871d246eaa0b6bc719ce3bba2338e67e27c54e3df9",
+      "translationHash": "1bb840517cf5092c042cb7f083e6ad38c35e87513f4852003866f020b0183e15"
+    },
+    "zh-CN/wasm-net.md": {
+      "source": "en/wasm-net.md",
+      "sourceHash": "ae12594ae76cb3e28b6532dccf42c9a3d98770cb9b0f829f6eee7663e1f7b430",
+      "translationHash": "88227d2435603738936ebb232204e5063e7f79d6623fd6b5dfcbe09be31d9a25"
+    },
+    "zh-CN/wasm.md": {
+      "source": "en/wasm.md",
+      "sourceHash": "b9b830ffcc3e79e986f3d04fb8e03b69a98879edee8ac1498e92cd2d6847a785",
+      "translationHash": "4fb59558861a4b8db85d5aca9f1d8791bb87a47da8c1237461be4e12751f738e"
+    }
+  }
+}

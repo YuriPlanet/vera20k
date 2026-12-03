@@ -19,7 +19,7 @@ use crate::render::terrain_draw::{PackedCompositePiece, PackedSpriteKind, Terrai
 /// The strips are placed on the frame's lattice here, which the world
 /// blitters' whole-world-pixel snap would undo, so they draw through
 /// `vs_frame` with a camera at the world camera's zoom
-/// (`docs/zoom-one-pass.md`).
+/// (`docs/en/zoom-one-pass.md`).
 pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2], zoom: f32) {
     if zoom == 1.0 {
         return;

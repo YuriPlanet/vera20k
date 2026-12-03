@@ -525,7 +525,7 @@ fn imageless_retail_animation_reaches_existing_gas_particle_owner() {
 
 /// A `Picture=NAME.png` that an art pack ships as `NAME.webp` takes the
 /// WebP's frames and size and names the WebP; with both there the PNG wins
-/// (docs/picture-model-art.md, "Files").
+/// (docs/en/picture-model-art.md, "Files").
 #[test]
 fn a_png_picture_falls_back_to_its_webp_twin() {
     let root = AnimDimTestRoot::new();
@@ -555,7 +555,7 @@ fn a_png_picture_falls_back_to_its_webp_twin() {
 
 /// A refused `PictureSize=` and a missing picture each become one line for
 /// the player (`art_problems`), however often the art is read or the picture
-/// looked up (docs/picture-model-art.md, "Keys").
+/// looked up (docs/en/picture-model-art.md, "Keys").
 #[test]
 fn bad_picture_art_reports_one_line_per_problem() {
     let root = AnimDimTestRoot::new();

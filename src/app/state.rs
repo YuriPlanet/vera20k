@@ -55,7 +55,7 @@ pub(crate) struct AppState {
     pub(crate) settings: crate::app::persistence::options_profile::RetailOptionsProfile,
     /// Single Player's Load Saved Game page and the saved-game loading box.
     pub(crate) saved_games: crate::app::saved_games_page::SavedGamesPage,
-    /// The external launch (docs/spawn.md) and the local result of its or
+    /// The external launch (docs/en/spawn.md) and the local result of its or
     /// an online lobby match's match.
     pub(crate) external_launch: crate::app::external_launch::ExternalLaunch,
     /// The loading screen: the loading attempt between the loader's steps.
@@ -365,7 +365,7 @@ pub(crate) fn sidebar_frame_for(
 /// draws. The app keeps its own process cell; a fresh install moves the
 /// bootstrap cursor into it and the scenario's simulation continues from
 /// there in a cell of its own (`Simulation::install_fresh_process_main`), so
-/// the two threads share no RNG (docs/sim-thread.md).
+/// the two threads share no RNG (docs/en/sim-thread.md).
 pub(crate) fn process_main_draws(
     frontend: &crate::sim::rng::MainRng,
 ) -> crate::sim::rng::MainRngDraws {

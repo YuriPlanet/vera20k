@@ -427,7 +427,7 @@ pub struct OverlayAtlas {
 }
 
 impl OverlayAtlas {
-    /// VERA-only, experimental (`docs/zoom-one-pass.md`): whether the
+    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): whether the
     /// overlay, smudge and terrain object draws read the atlas's HD twin this
     /// frame (`on`: the camera zooms in with HD art on,
     /// `render::hd_art::bind_hd_twins`). The page's `texture.bind_group` then
@@ -723,7 +723,7 @@ pub(crate) fn build_overlay_atlas_on_device(
 
     for key in &needed {
         let resource_image = key.name.strip_prefix(TIBERIUM_IMAGE_PREFIX);
-        // VERA-only (docs/picture-model-art.md): a type whose art declares
+        // VERA-only (docs/en/picture-model-art.md): a type whose art declares
         // `Picture=` (walls, resources, fences, rails, low bridges, ...) draws
         // the same frame of its picture; its SHP is never opened.
         if let Some((section, decl)) = any_picture
@@ -918,7 +918,7 @@ pub(crate) fn build_overlay_atlas_on_device(
     // destroyed type's own image frame through the cell's ordinary Convert, so
     // it shares the ordinary overlay palette and has no type Y bias.
     let mut rubble_loaded: HashSet<OverlaySpriteKey> = HashSet::new();
-    // VERA-only (docs/picture-model-art.md): the declared body pictures,
+    // VERA-only (docs/en/picture-model-art.md): the declared body pictures,
     // decoded side by side.
     let mut rubble_pictures =
         crate::render::picture_atlas::rubble_pictures(rubble_arts, asset_manager).into_iter();
@@ -946,7 +946,7 @@ pub(crate) fn build_overlay_atlas_on_device(
         if rubble_loaded.contains(&key) {
             continue;
         }
-        // VERA-only (docs/picture-model-art.md): a body art that declares
+        // VERA-only (docs/en/picture-model-art.md): a body art that declares
         // Picture= draws its rubble frame from the picture; its SHP is never
         // opened.
         if art.picture.is_some() {
@@ -1208,7 +1208,7 @@ fn render_decoded_overlay_frame(
     })
 }
 
-/// VERA-only (docs/picture-model-art.md): `art`'s rubble body frame from
+/// VERA-only (docs/en/picture-model-art.md): `art`'s rubble body frame from
 /// its declared picture, at the frame index and stored-frame placement the
 /// SHP arm gives `render_decoded_overlay_frame` (0x0045F160's frame 3,
 /// `CellClass::DrawOverlay_Body @ 0x0047F6A0`, no Y bias). The index plane
@@ -1226,7 +1226,7 @@ fn render_rubble_picture(
     )
 }
 
-/// VERA-only (docs/picture-model-art.md): frame `frame` of a declared
+/// VERA-only (docs/en/picture-model-art.md): frame `frame` of a declared
 /// picture as `render_decoded_overlay_frame` gives an SHP frame: the stored
 /// frame's crop and placement, `y_offset` below it, no frame format bit. None
 /// for a frame past the end or with nothing drawn, as `resolve_body_frame`
@@ -1251,7 +1251,7 @@ fn render_picture_frame(
     })
 }
 
-/// VERA-only (docs/picture-model-art.md): [`render_terrain_sprites`] over a
+/// VERA-only (docs/en/picture-model-art.md): [`render_terrain_sprites`] over a
 /// declared picture: the same body frames and their second-half shadows.
 fn render_terrain_picture(
     frames: &crate::render::picture_atlas::GamePictureFrames,
@@ -1283,7 +1283,7 @@ fn render_terrain_picture(
     sprites
 }
 
-/// VERA-only (docs/picture-model-art.md): [`render_smudge_sprite`] over a
+/// VERA-only (docs/en/picture-model-art.md): [`render_smudge_sprite`] over a
 /// declared picture: frame 0 on its whole canvas, centred on the footprint's
 /// origin cell.
 fn render_smudge_picture(
@@ -1394,7 +1394,7 @@ pub fn compute_overlay_radar_colors(
     // Cache: overlay_id -> loaded ShpFile
     let mut shp_cache: HashMap<u8, ShpFile> = HashMap::new();
     let mut result: HashMap<(u8, u8), [u8; 3]> = HashMap::new();
-    // VERA-only (docs/picture-model-art.md): a declared picture, the type's
+    // VERA-only (docs/en/picture-model-art.md): a declared picture, the type's
     // own or its CellAnim's where that is the source, gives each frame the
     // mean colour of its drawn pixels in place of the SHP header's.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]

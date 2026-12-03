@@ -1226,8 +1226,8 @@ pub(super) fn build_debug_instances(
 // Phase 3: Minimap + UI overlays
 // ---------------------------------------------------------------------------
 
-/// Update minimap unit dots for the current frame.
-pub(super) fn update_minimap(
+/// Prepare the surfaces and geometry for the sidebar's minimap instances.
+pub(super) fn prepare_minimap(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
@@ -1235,7 +1235,6 @@ pub(super) fn update_minimap(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
-    local_owner: &Option<String>,
 ) {
     let (playfield_bounds, playfield_revision) =
         crate::app::input::camera::playfield_presentation_authority(&match_state.sim_runtime);
@@ -1301,7 +1300,14 @@ pub(super) fn update_minimap(
             hd_scale,
         );
     }
+}
 
+/// Compose the minimap after the sidebar has marked its old viewport border.
+pub(super) fn update_minimap(
+    renderer: &RendererState,
+    match_state: &mut MatchState,
+    local_owner: Option<&str>,
+) {
     let full_visibility = match_state.sandbox_full_visibility;
     let beacon_draws = crate::app::match_runtime::beacons::draws(match_state);
     let presentation = &mut match_state.match_presentation;
@@ -1328,9 +1334,7 @@ pub(super) fn update_minimap(
                         .unwrap_or(&presentation.house_color_map),
                     view.session().tick(),
                     view.session().binary_frame(),
-                    local_owner
-                        .as_deref()
-                        .and_then(|owner| view.interner().get(owner)),
+                    local_owner.and_then(|owner| view.interner().get(owner)),
                     view.fog(),
                     view.house_alliances(),
                     full_visibility,
@@ -1430,7 +1434,7 @@ pub(super) fn build_ui_instances(
     let camera = [input.camera_x, input.camera_y].map(|v| v.round() as i32);
     // All path, planning and rally pixels go onto the world surface in world
     // pixels. Its camera owns the scale (each world pixel a block of the
-    // camera's zoom, `docs/zoom-one-pass.md`). Pre-scaling individual spans
+    // camera's zoom, `docs/en/zoom-one-pass.md`). Pre-scaling individual spans
     // here would quantize them twice, distorting dash spacing and node
     // borders at fractional zoom.
     let mut designations = std::collections::HashMap::new();
@@ -1559,7 +1563,7 @@ pub(crate) fn tactical_world_view(
         &match_state.match_presentation,
         settings,
     );
-    // The world camera carries the wheel zoom (`docs/zoom-one-pass.md`), so
+    // The world camera carries the wheel zoom (`docs/en/zoom-one-pass.md`), so
     // the view is in world pixels: the frame's battlefield divided by the
     // zoom. At zoom 1 it is the frame's.
     tactical_world_viewport(

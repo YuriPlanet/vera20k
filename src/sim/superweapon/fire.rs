@@ -1632,7 +1632,8 @@ fn alert_super_weapon_defense(
         return;
     }
     let base = house.base_origin();
-    let probability = house.difficulty_value(&rules.general.ai_super_defense_probability);
+    // VERA improvement: VERA AI's own chance (docs/en/vera-ai.md).
+    let probability = house.difficulty_value(house.ai_rules(rules).ai_super_defense_probability());
     let first_yard = house.build_const_order().first().copied();
     let terrain = resolved_terrain.as_ref();
     let cell_coords = |(x, y): (u16, u16)| {

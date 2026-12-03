@@ -4,7 +4,7 @@
 existing BuildingType processing and `TypeFacts` cache carry that same value;
 there is no parallel placement, navigation or renderer geometry registry.
 Stock tokens retain the original fixed 22-entry table and row-major cell order.
-In a game read the Ares way ([Ares](../../docs/ares.md)), the fixed ART effective
+In a game read the Ares way ([Ares](../../docs/en/ares.md)), the fixed ART effective
 Image section installs Custom geometry once:
 `Foundation`, `Foundation.X/Y` (integer default 0), occupied `Foundation.i`, and
 `FoundationOutline.Length` (default 0, minimum 10) / `FoundationOutline.i`.

@@ -1,5 +1,5 @@
 //! `Gui`: the tree plus dialog stack, pointer capture and the event queue
-//! (docs/gui-library-api.md §2.1, §3, §6, §8).
+//! (docs/en/gui-library-api.md §2.1, §3, §6, §8).
 //!
 //! Button semantics are the shell's owner-draw button (612B70): a press
 //! captures the button, the pushed look shows only while the pointer is still

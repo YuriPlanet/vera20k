@@ -1,5 +1,5 @@
 //! VERA HTTPS lobby payloads. These project the existing shell/session owners;
-//! they do not create a second gameplay state. See docs/lobby-protocol.md.
+//! they do not create a second gameplay state. See docs/en/lobby-protocol.md.
 
 use serde::{Deserialize, Serialize};
 
@@ -141,7 +141,7 @@ impl Member {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Options {
     /// Authored campaign room record, sent only to a lobby that offers
-    /// `campaign_rooms` (docs/lobby-protocol.md, HostOptions). The older
+    /// `campaign_rooms` (docs/en/lobby-protocol.md, HostOptions). The older
     /// fields carry only the lobby's participant/control and map proofs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub campaign: Option<crate::app::shell_network_setup::campaign_room::CampaignRoom>,
@@ -159,7 +159,7 @@ pub(super) struct Options {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cooperative_campaign: Option<String>,
     pub seed: Option<u32>,
-    /// The room's Watching, `delayed` or `live` (docs/lobby-protocol.md
+    /// The room's Watching, `delayed` or `live` (docs/en/lobby-protocol.md
     /// "Watching"). Absent while it is off, which the lobby reads as off;
     /// lobbies before it refuse the field. Guests have no use for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -233,11 +233,11 @@ pub(super) struct Session {
     #[serde(default)]
     pub motd: Option<String>,
     /// An account's password sign-in with `remember`: this computer's
-    /// remembered sign-in (docs/lobby-protocol.md "Accounts").
+    /// remembered sign-in (docs/en/lobby-protocol.md "Accounts").
     #[serde(default)]
     pub sign_in_token: Option<String>,
     /// What this lobby offers beyond protocol 4: `visit_lobby`
-    /// (docs/lobby-protocol.md "Visiting the lobby").
+    /// (docs/en/lobby-protocol.md "Visiting the lobby").
     #[serde(default)]
     pub features: Vec<String>,
 }
@@ -248,7 +248,7 @@ pub(super) struct ChannelList {
     pub channels: Vec<Channel>,
 }
 
-/// `GET /v1/matches` (docs/lobby-protocol.md "Watching"). The game keeps
+/// `GET /v1/matches` (docs/en/lobby-protocol.md "Watching"). The game keeps
 /// only these fields of each match.
 #[derive(Deserialize)]
 pub(super) struct MatchList {
@@ -394,7 +394,7 @@ pub(super) struct Start {
     pub relay: RelayGrant,
 }
 
-/// `watch_started` (docs/lobby-protocol.md "Watching"): the start every
+/// `watch_started` (docs/en/lobby-protocol.md "Watching"): the start every
 /// player's game got, with the timing it agreed, and this watcher's grant.
 #[derive(Deserialize)]
 pub(super) struct WatchStarted {
@@ -681,7 +681,7 @@ mod tests {
     }
 
     /// The lobby checks the host's options against its own copy of their
-    /// shape and limits (docs/lobby-protocol.md), and its tests check that
+    /// shape and limits (docs/en/lobby-protocol.md), and its tests check that
     /// copy against these rooms at the limits the game reaches.
     #[test]
     fn rooms_at_the_limits_send_the_pinned_options() {
@@ -792,7 +792,7 @@ mod tests {
         crate::test_fixture::assert_sent_json(
             "tests/fixtures/lobby/options.json",
             &json!({
-                "about": "The options a host's game sends (`options`, docs/lobby-protocol.md) \
+                "about": "The options a host's game sends (`options`, docs/en/lobby-protocol.md) \
                     for rooms at the limits the game reaches, keyed by room. The game's \
                     test in src/app/shell_wol/live_service/wire.rs writes this file; \
                     a lobby accepts each room.",

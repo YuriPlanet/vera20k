@@ -3,7 +3,7 @@
 //! A zoomed match lays out its frame at the window's size divided by the
 //! zoom. Its composition is drawn at the window's pixels, but the frame's
 //! interface in it scales the frame's pixels (`render::upscale_pass`,
-//! `docs/zoom-one-pass.md`), so text drawn there would show them enlarged;
+//! `docs/en/zoom-one-pass.md`), so text drawn there would show them enlarged;
 //! an active-game menu's text would also grow with the Sidebar size. The
 //! battlefield's screen-fixed text (the timers, the outcome text when its art
 //! is missing, messages and chat, tooltips, Phobos's build description) is

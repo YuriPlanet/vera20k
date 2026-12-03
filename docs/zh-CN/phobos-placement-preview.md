@@ -1,0 +1,68 @@
+---
+layout: default
+title: "可选的 Phobos 放置预览"
+lang: zh-CN
+---
+
+# 可选的 Phobos 放置预览
+
+*本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
+
+用 `--features phobos` 构建后，会在放置网格上绘制建筑美术。该功能对应 Phobos `BuildingTypeExt` 的放置字段及其两个钩子：`TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A`（`src/Ext/BuildingType/Hooks.cpp`）与 `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`。
+
+预览需要三个开关同时打开：规则全局 `[AudioVisual] PlacementPreview=yes`、客户端 `[Phobos] ShowPlacementPreview=yes`，以及建筑类型自身的 `PlacementPreview=yes`（默认 yes）。
+
+```ini
+[Phobos]                          ; RA2MD.INI，导入 VERA.INI
+ShowPlacementPreview=yes          ; 源码默认 yes
+
+[AudioVisual]
+PlacementPreview=no               ; 源码默认 no
+PlacementPreview.Translucency=75  ; 0|25|50|75，默认 75
+PlacementGrid.Translucency=0      ; 0|25|50|75，默认 0
+PlacementGrid.TranslucencyWithPreview= ; 默认 = PlacementGrid.Translucency
+
+[SOMEBUILDING]
+PlacementPreview=yes                    ; 默认 yes
+PlacementPreview.Shape=                 ; .shp 名称，`~~~` 取地形后缀
+PlacementPreview.ShapeFrame=            ; 整数；默认 0，或建造动画的最后一帧
+PlacementPreview.Offset=0,-15,1         ; X,Y,Z，单位 leptons（X/Y 为像素）
+PlacementPreview.Remap=yes              ; 默认 yes
+PlacementPreview.Palette=               ; 调色板文件名（按原样书写），Remap=no 时使用
+PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
+```
+
+上面的 b36 名称取代了旧的 `BuildingPlacementGrid.TranslucentLevel`、`BuildingPlacementPreview.DefaultTranslucentLevel`、`PlacementPreview.Show` 与 `PlacementPreview.TranslucentLevel`。只读取 b36 键。`ShowBuildingPlacementPreview` 同样被 `ShowPlacementPreview` 取代。
+
+## 图像与调色板
+
+`PlacementPreview.Shape` 指定一个 SHP；名称中的 `~~~` 会替换为当前地形扩展名，缺少 `.shp` 时自动补上，与 `TheaterSpecificSHP::Read` 一致。没有可用的 Shape 时，改用建筑的 `Buildup=` SHP 的 `Frames / 2 - 1` 帧（阴影半部分之前的最后一个建造帧）；没有建造动画则用主体 SHP 的第 0 帧。`PlacementPreview.ShapeFrame=` 可覆盖该帧。
+
+`Remap=yes`（默认）使用地形单位调色板加放置阵营的色带绘制，与建筑绘制器一致。`Remap=no` 在 `PlacementPreview.Palette=` 能加载时使用它，否则用单位调色板。Shape 或 Palette 缺失时按上面的规则回退。
+
+预览以 `Cell2Coord(cell, floor + Offset.Z)` 投影到屏幕后的位置为中心，再按 `Offset.X/Y` 像素平移。这里的单元格是地基原点：钩子的 `0x88095C` 中心加 `0x880960` 偏移等于 `tools/spatial_oracle/placement_render.py` 记录的标记原点，也就是 VERA 已在计算的 `BuildingPlacementPreview.rx/ry`。其半透明度取每类型的值，否则取 `[AudioVisual] PlacementPreview.Translucency`。
+
+## 网格与绘制
+
+`PlacementGrid.Translucency` 在放置建筑时生效。当 `PlacementPreview` 与 `ShowPlacementPreview` 都打开时，`PlacementGrid.TranslucencyWithPreview` 会取代它——即使当前建筑设了 `PlacementPreview=no`（原生网格钩子不查类型）。取值沿用原生 0/25/50/75 映射（0 = 不透明，25 = 75% 不透明度，50 = 50%，75 = 25%）。
+
+残影在放置趟中于 PLACE 单元格之后，经现有的 alpha 混合表面材质提交。条带缓存按对局维护，键为类型、作者指定的 Shape/Palette 与放置阵营颜色。
+
+## VERA20K 的归属
+
+- `rules/phobos_placement_preview.rs` —— `Translucency` 取值（经共享的动画半透明度表）与 `[AudioVisual]` 全局项。
+- `rules/object_type.rs` —— 每个 BuildingType 的 `PlacementPreview*` 字段。
+- `rules/ruleset.rs` —— 不可变投影与配置哈希。
+- `app/persistence/phobos_settings.rs` —— `[Phobos]` 客户端开关。
+- `app/presentation/placement_preview.rs` —— SHP/调色板解析、缓存与屏幕坐标。单位调色板来自地形所有者（`map::theater::load_theater_unit_and_iso_palettes`），建造动画文件来自 `render::sprite_atlas::buildup_shp_candidates`。
+- `app/presentation/render/build_instances.rs` / `draw_passes.rs` —— 网格 alpha 与预览趟。
+
+## 残留
+
+- 预览在 `Remap=yes` 时使用地形单位调色板；若某建筑的原生绘制器会另选额外的建筑调色板，这里不复现。
+- 楼层高度取放置单元格的有符号层级；桥面与特殊的高度校正单元格不做单独查询。
+- `ShapeFrame` 会被钳制到所加载 SHP 的最后一帧；原生钳制允许超出最后一帧一帧。
+- 残影只绘制主体/建造动画图像；围兜、建筑动画、阴影与内嵌阴影都不属于放置预览。
+- 客户端开关默认跟随源码（`yes`）；UI 文档写的是 `no`。规则全局仍默认 `no`，所以两者都要打开。
+- gamemd 在 `0x6D528A` 钩子之后才绘制墙体自动填充标记（`0x6D5730`/`0x6D59D0`/`0x6D5C50`）；VERA 在每个 PLACE 单元格之后绘制预览，只有放置墙体时才有差异。
+- 目前还没有测试用零售资产或原生输出校验预览图像、帧或调色板选择。

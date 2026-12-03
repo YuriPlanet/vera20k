@@ -437,7 +437,7 @@ pub struct AssetManager {
     active_sidebar_archives: Vec<String>,
     /// Path to the RA2 installation directory.
     ra2_dir: PathBuf,
-    /// VERA: the mod folder in use (docs/modding.md), read as if its files
+    /// VERA: the mod folder in use (docs/en/modding.md), read as if its files
     /// had been copied on top of the installation directory: a file here
     /// takes the place of the installation's file of the same name. `None`
     /// is the original game.
@@ -740,6 +740,23 @@ impl AssetManager {
         self.mod_loose_asset(file).is_some()
     }
 
+    /// VERA: whether the copy of `name` the game reads ([`Self::resolve_ref`])
+    /// is the selected mod's: a loose file in its folder, or a file inside an
+    /// archive read from there.
+    pub fn mod_supplies(&self, name: &str) -> bool {
+        let Some(folder) = self.mod_dir() else {
+            return false;
+        };
+        match self.resolve_file(name) {
+            Some(ResolvedAssetFile::Loose { path, .. }) => path.starts_with(folder),
+            Some(ResolvedAssetFile::Mix(_)) => self
+                .lookup_asset_entry(name)
+                .and_then(|(named, _)| named.archive.container_path())
+                .is_some_and(|path| path.starts_with(folder)),
+            None => false,
+        }
+    }
+
     /// Read a loose file from the selected mod using the asset catalogue's
     /// case-insensitive lookup. Ambiguous spellings, unreadable files and
     /// oversized files are errors.
@@ -880,6 +897,15 @@ impl AssetManager {
     #[cfg(any(test, feature = "test-support"))]
     pub fn from_loose_root_for_test(ra2_dir: &Path) -> Self {
         let mut manager = Self::from_ini_probe_root(ra2_dir).expect("open loose test root");
+        manager.select_audio_pair();
+        manager
+    }
+
+    /// [`Self::from_loose_root_for_test`] with a selected mod's loose folder
+    /// read on top, as [`Self::with_mod`] reads one ([`Self::mod_selected`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_loose_roots_with_mod_for_test(ra2_dir: &Path, mod_dir: &Path) -> Self {
+        let mut manager = Self::from_roots(ra2_dir, Some(mod_dir)).expect("open loose test roots");
         manager.select_audio_pair();
         manager
     }

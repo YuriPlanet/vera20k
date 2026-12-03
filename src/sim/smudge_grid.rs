@@ -141,7 +141,7 @@ pub struct SmudgeCell {
 pub struct SmudgeGrid {
     width: u16,
     height: u16,
-    /// Synced in chunks into the presentation copy (docs/sim-thread.md).
+    /// Synced in chunks into the presentation copy (docs/en/sim-thread.md).
     cells: ChunkedVec<SmudgeCell>,
     /// Generic Object/SmudgeClass vector membership lasts through UnInit.
     /// Never joins Logic; scalar destruction removes only the object.
@@ -934,7 +934,7 @@ pub(crate) mod oracle_fixture {
 
 impl SmudgeGrid {
     /// Bring `mirror`, the presentation copy of the world's grid, up to
-    /// this one (docs/sim-thread.md).
+    /// this one (docs/en/sim-thread.md).
     pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             width,

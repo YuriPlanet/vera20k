@@ -30,7 +30,7 @@ const ROSTER_DOMAIN: &[u8] = b"VERA20k relay federation roster v1\0";
 // whenever the layout or meaning of an existing link kind changes: the FRAME
 // header and its entries, a coordinator control batch, DATA, PACE, CHECKSUM or
 // SILENCE. A bump moves both magics to digits no build has used (VF3L and VF4L
-// next; docs/lobby-protocol.md names the marked one), so no two versions share
+// next; docs/en/lobby-protocol.md names the marked one), so no two versions share
 // a digit. A relay refuses a packet it cannot read: one refused FRAME stalls
 // the merged stream, and refused reports leave desyncs and slow players
 // unnoticed. Only a new kind whose loss changes no result needs no bump;
@@ -107,7 +107,7 @@ pub(crate) fn is_link_packet(bytes: &[u8]) -> bool {
     bytes.len() >= 4 && bytes[..2] == LINK_MAGIC[..2] && bytes[3] == LINK_MAGIC[3]
 }
 
-/// Layout shared with the lobby (docs/lobby-protocol.md): `VO1F`, room UUID16, relay
+/// Layout shared with the lobby (docs/en/lobby-protocol.md): `VO1F`, room UUID16, relay
 /// count, then per relay IPv4, LE port and LE source mask. Per relay follow a
 /// 16-byte nonce, the 32-byte link key XORed with HMAC(relay key, wrap domain,
 /// room, nonce) and HMAC(relay key, roster domain, table, index, nonce,

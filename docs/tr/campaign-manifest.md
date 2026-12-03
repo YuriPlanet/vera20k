@@ -6,38 +6,59 @@ lang: tr
 
 # Harekât serileri
 
-[English](../campaign-manifest.md) · [简体中文](../zh-CN/campaign-manifest.md) · [Deutsch](../de/campaign-manifest.md) · [العربية](../ar/campaign-manifest.md) · [Русский](../ru/campaign-manifest.md) · [Svenska](../sv/campaign-manifest.md) · [ไทย](../th/campaign-manifest.md) · **Türkçe**
+Bir seri `campaigns/<seri>/campaign.ini` dosyasında bulunur. Her görev bir harita belirtir ve kuralları, rolleri, güzergâhları ve sonraki göreve aktarılacak durumu ayarlayabilir. Kılavuz tek haritayla başlar. Görev daha fazla oyuncu gerektirdiğinde roller eklenir.
 
-`campaigns/<seri>/campaign.ini` dosyası serideki her görevin haritasını belirler. Kuralları, rolleri, güzergâhları ve sonraki göreve aktarılacak durumu da burada yazabilirsiniz. Başlamak için tek harita yeterlidir.
+`asset campaign-check` ile oda açmadan bir görevi çalıştırırsınız. Oynanabilir bir oturum için hazırlanmış görev, tek oyunculu bir odada ya da atanan her rol için bir oyuncuyla çalışır. İnternet odaları ayrıca lobi desteği gerektirir. Olağan **Harekât** menüsü, oyunun `battlemd.ini` harekât listesini kullanır.
 
-Bir görevi oda açmadan sınamak için `asset campaign-check` çalıştırın. Oynamak için tek kişilik bir oda açabilir veya birden fazla oyuncuya rol verebilirsiniz. İnternet oyunu, harekât odalarını destekleyen bir lobi gerektirir. Normal **Harekât** menüsü oyunun `battlemd.ini` listesini kullanır.
-
-[Anahtar başvurusu](campaign-manifest-keys.md) her bölümün değerlerini, varsayılanlarını ve kullanıldığı yeri açıklar.
+[Anahtar başvurusu](campaign-manifest-keys.md) her bölüm için kabul edilen değerleri, varsayılanları ve okuma noktalarını listeler.
 
 ## Tek görevle başlayın
 
-`campaign.ini` dosyasını UTF‑8 olarak `campaigns/broken-line/` içine kaydedin. Haritayı bu klasördeki `maps/opening.map` konumuna koyun. Bildirim dosyası en fazla 64 KiB olabilir. Harita yolunu seri klasörüne göre yazın ve ayırıcı olarak `/` kullanın.
+Bu seri düzeniyle başlayın.
+
+```text
+campaigns/broken-line/
+  campaign.ini
+  maps/opening.map
+```
 
 ```ini
 [Stage Opening]
 Map=maps/opening.map
 ```
 
-Rolü olmayan görev `[Basic] Player` tarafını kullanır ve tek kişilik yer açar.
+Bu dosyayla hazırlanmış görev, haritanın `[Basic] Player` bölümünde adı geçen fraksiyonu kullanır. Yazar denetimi görevi tek yerel kaynakla çalıştırır. Aynı görevi içeren odada tek oyun yeri vardır.
 
-## Görevi oda açmadan sınama
+`campaign.ini` dosyasını UTF-8 olarak kaydedin ve 64 KiB sınırında tutun. Noktalı virgül yorum başlatır. Bölüm adları, anahtarlar, görev, rol ve güzergâh kimlikleri ASCII büyük-küçük harf duyarsız karşılaştırılır. Kimlikler ASCII harfleri, rakamları, alt çizgi ve tire kullanır. Harita yolu seri klasörüne göredir ve eğik çizgi kullanır. Hem bildirim hem de haritaları seri içinde çözümlenmelidir. Sürücü harfi, üst klasör bölümü veya `CON` ve `COM1` gibi ayrılmış Windows aygıt adları olmadan sıradan dosya adları kullanın.
+
+Başlık araması tam yerel ayarı, ardından temel dili, ardından `Title` değerini kullanır. Örneğin `Title.zh-CN`, `Title.zh` öncesinde gelir. Kurulumdaki listeler çözümlenen başlığa göre sıralanır. Tüm çevirileri içeren tek bir bildirim gönderin. Bildirim özeti yorumları ve satır sonlarını kapsar; oda bunu haritanın tam SHA-256 değeri ve eklemeler açıldıktan sonraki harita özetiyle birlikte karşılaştırır.
+
+## Yazar denetimini çalıştırın
 
 ```text
 asset campaign-check campaigns/broken-line/campaign.ini Opening 120 --ra2-dir "/path/to/Yuri's Revenge"
 ```
 
-Görev kimliğini ve sıfırdan büyük bir kare sayısını girin. Araç haritayı çalıştırır, tanılama kaydından yeniden kurar ve her karedeki durumu karşılaştırır. Bildirimde hata varsa dosya, bölüm, anahtar, satır ve düzeltme önerisi gösterir. Oda dosyaları eşleşmiyorsa haritanın yüklediği INI dosyalarını da karşılaştırın.
+Görev kimliğini ve pozitif bir kare sayısını kullanın. Araç hazırlanmış haritayı yükler ve başvurulan her fraksiyonu denetler. Görevi Normal zorlukta sabit tohumla çalıştırır, tanılama kaydından yeniden kurar ve istenen her kareyi denetler. Sonuç `stage`, `manifest_sha256`, `map_sha256`, `checked_frames` ve `final_state_hash` içeren JSON'dur. Denetimi, görevin ulaşabileceği bir kare sayısıyla her hedef için çalıştırın.
 
-## Rol ekleme
+Bildirim hatası dosyayı, bölümü, anahtarı, satır numarasını ve önerilen düzeltmeyi verir. **Bildirilmemiş bir rolü adlandıran yetki** hatasında noktadan önceki bölümü `[Roles <id>]` ile karşılaştırın. Bilinmeyen bir fraksiyon için haritanın gerçek `[Houses]` kimliklerini denetleyin. Odada dosya uyuşmazlığı varsa iki özeti karşılaştırın ve eklenen harita INI dosyalarını denetleyin. Gerçek rol seçimini, ara sahneleri ve güzergâh oylamalarını denetlemek için bir LAN oturumu çalıştırın.
 
-Rol eklerken haritanın `[Houses]` listesindeki taraf adlarını kullanın.
+## Rol ve ikinci görev ekleyin
+
+Bu örnekteki açılış ve final haritaları `[Houses]` içinde `Americans` ve `Russians` gerektirir. Her iki görev de iki oyuncu alır. Bu oyuncuların ulaşabileceği her hedefe uygun rolleri ekleyin.
 
 ```ini
+[Campaign]
+Title=Broken Line
+Title.zh-CN=断线
+
+[Stage Opening]
+Map=maps/opening.map
+Title=Breakthrough
+Title.zh-CN=突破
+MinPlayers=2
+MaxPlayers=2
+
 [Roles Opening]
 Lead=Americans
 Support=Americans
@@ -45,20 +66,60 @@ Support=Americans
 [Grants Opening]
 Lead.Russians=FullControl
 Support.Russians=UnitsOnly
+
+[Rules Opening]
+NetworkDiplomacyBriefing=Yes
+
+[Routes Opening]
+Coast=Finale
+
+[CarryOver Opening]
+Globals=Yes
+Countdown=Yes
+House.Americans=Credits,Difficulty
+House.Russians=Credits
+
+[Stage Finale]
+Map=maps/finale.map
+MinPlayers=2
+MaxPlayers=2
+
+[Roles Finale]
+Lead=Americans
+Support=Americans
 ```
 
-`Lead` ve `Support`, `Americans` tarafını paylaşır. `FullControl`, `Russians` üzerinde tam yetki isteyen komutları da açar. `UnitsOnly` taktik komutlara izin verir. Oyuncu sınırları için `MinPlayers` ve `MaxPlayers` kullanın. `[Routes Opening]` altında `Coast=Finale` tanımlanmış bir göreve geçiş verir. `[CarryOver Opening]` aktarılacak bilgileri seçer.
+`Lead` ve `Support`, ana fraksiyonları `Americans` üzerinde tam yetkiye sahiptir. `Lead` ayrıca taktik emirler ve `Russians` üzerinde tam denetim gerektiren komutlar verebilir. `Support`, `Russians` için taktik emir verebilir. Ek yetki o görev için rolüne aittir. Rol orada da gerekiyorsa finalde yeniden bildirin.
 
-## Kurulum ve oda açma
+Sonuç ekranı her dalı hedef görevin başlığıyla etiketler. Yerleşik **Yeniden dene** geçerli görevi ve gelen aktarımını kullanır. Yeniden dene adı geçerli görev için ayrılmıştır. Yerleşik eylemi kullanmak için adı atlayın. **Devam** altında gösterilen bir güzergâh için farklı bir dal kimliği kullanın. Kapalı bir döngü bir görevi yeniden ziyaret edip giden kaydı uygulayabilir.
 
-Harekât klasörünü oyun dizinindeki veya etkin moddaki `campaigns/<seri>/` altına yerleştirin. Tüm oyuncular aynı oyun derlemesini, kuralları ve harekât dosyalarını kullanmalı. Kopyalarken klasör yapısını koruyun ve haritaların yüklediği INI dosyalarını da ekleyin.
+`Globals`, `Countdown` ve `MapStage` mantıksal değerler alır ve varsayılanı `No`dur. `House.<id>` virgülle ayrılmış liste olarak `Credits`, `Difficulty` veya ikisini alır. Her alıcı harita aktarılan fraksiyon kimliklerini içermelidir. Haritanın `[Basic] CarryOverMoney` değeri kredi eklemesini ölçekler, `CarryOverCap` ise sınırlar. Aktarılan tutarın tamamını alıcı fraksiyonun bütçesine eklemek için `CarryOverMoney=100%` ve `CarryOverCap=-1` kullanın. Kaydedilmiş bir geri sayımı kabul etmek için alıcı haritada `TimerInherit=Yes` ayarlayın.
 
-1. Bir LAN odası açıp mod listesinden harekâtı seçin. **Standart çok oyunculu oyun** olağan modlara döner.
-2. Görevi ve zorluğu seçin. Görevin rol listesi varsa **Rol** sütununda her oyuncuya ayrı bir rol verin. İki rol aynı tarafı yönetebilir.
-3. Herkes hazır olduğunda başlatın. Oyun başlamazsa önce dosyaları, rol dağılımını ve görevin oyuncu sınırlarını kontrol edin.
+### Kural geçersiz kılmaları
 
-İnternet odası için WOL lobisinin `campaign_rooms` desteğini bildirmesi ve harekât ayarlarını oyun başlarken ve izleyici katılırken iletmesi gerekir. Lobi desteğinin bulunmadığını bildirirse LAN kullanın. İzleyici bağlantısı rol almaz ve oy kullanmaz. Başlamadan önce odadaki normal seyirci yerlerini boşaltın.
+Görevi ve salt okunur rol ile yetki özetini **Diplomasi** altında göstermek için `NetworkDiplomacyBriefing=Yes` ayarlayın. Brifingi `[Basic] Briefing` içine veya senaryonun brifingini `MISSIONMD.INI` içine koyun. Harita metninde satır sonu için `@` kullanın.
 
-Ara sahnede oyun, oyuncular aynı noktaya ulaşana kadar bekler. Görev sonunda **Diğer güzergâh** ekrandaki hedefi değiştirir. **Devam et** o hedefe oy verir. **Yeniden dene** görevi girişteki durumuyla başlatır. Geçiş için tüm oyuncular aynı seçeneği seçmeli.
+## Kurun ve oda açın
 
-[İngilizce INI biçimi ve tekrar oynatma kılavuzu](../campaign-manifest.md) · [İngilizce ağ protokolü](../Networking.md#multiplayer-campaign-rooms)
+Seriyi oyun klasöründe veya etkin modda `campaigns/<seri>/` altına koyun. Her oyuncu aynı oyun derlemesine, kurallara ve harekât dosyalarına ihtiyaç duyar. Haritaların eklediği dosyalar dahil klasör düzenini koruyun. İki konumda da aynı adlı seri varsa etkin mod sağlar.
+
+1. Bir LAN odası kurun. Mod listesinde harekâtı başlığıyla seçin. **Standart çok oyunculu** olağan oyun modlarına döner. Harekât listesi, sunucuda en az bir okunabilir `campaign.ini` olduğunda görünür.
+2. Bir görev ve zorluk seçin. Görev roller listeliyorsa **Rol** sütununda her oyuncuya bir rol atayın. İki farklı rol aynı fraksiyonu kullanabilir. Rol listesi olmayan görev `[Basic] Player` kullanır ve tek oyuncu yeri alır.
+3. Oda hazır olduğunda başlatın. Eksik rol, uyuşmayan dosyalar veya görev sınırları dışındaki oyuncu sayısı maçın başlamasını engeller.
+
+İnternet odaları, `campaign_rooms` duyuran ve harekât seçeneklerini kabulde, başlangıçta ve izleyicilere ileten bir WOL lobisi gerektirir. İnternet lobisi harekât odalarının kullanılamadığını bildirirse LAN kullanın. [Ağ başvurusu](../en/Networking.md#multiplayer-campaign-rooms)
+
+Bir rol, diğer fraksiyonlar üzerinde taktik yetki kazanabilir. Yazar, oyundaki **Diplomasi** düğmesine salt okunur bir brifing ve rol özeti ekleyebilir. **Rol** sütunu oyuncular içindir. Bağlantı düzeyindeki izleyicilerin rolü yoktur ve görev kapasitesine sayılmaz. Sunucu olağan lobi satırlarına seyirci yerleştirdiyse harekâtı başlatmadan önce bu satırları temizleyin. Lobide varsa **İzle** eylemini kullanın.
+
+Oyun içi bir ara sahne, oyuncular aynı noktaya ulaşana kadar maçı tutabilir. Sonuç ekranında **Yeniden dene** görevi giriş kaydından başlatır. **Diğer güzergâh** kullanılabilir hedefler arasında geçiş yapar. **Devam** gösterilen hedefe oy verir ve giden görevin seçili durumunu aktarır. Sonuç oylamasındaki her oyuncu aynı eylemi seçmelidir. İzleyiciler oylama sırasında ayrılabilir.
+
+## Oynanmış bir görevi yeniden oynatın
+
+Kayıtla eşleşen oyun derlemesini ve varlıkları kullanın. Haritayı `campaigns/<seri>/` altında kaydedildiği yolda tutun. Tanılama kaydı, kabul edilen rolleri, yetkileri ve aktarımı ve ara sahne beklemelerinde kullanılan simülasyon girdilerini içerir.
+
+```text
+vera20k --replay replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
+vera20k --replay-verify replays/session.json --ra2-dir "/path/to/Yuri's Revenge"
+```
+
+İlk komut oynatmayı açar. İkincisi, pencere veya lobi bağlantısı olmadan doğrular ve son durum özetini yazdırır. Başsız doğrulayıcı orijinal oyunun kurallarını kullanır. Oyun uyumsuz bir sürüm bildirirse yeni bir tanılama kaydı oluşturun. [Tanılama oynatma biçimi](../en/Networking.md#diagnostic-replays)

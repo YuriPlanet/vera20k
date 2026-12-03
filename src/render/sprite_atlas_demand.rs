@@ -225,7 +225,7 @@ pub(crate) fn object_anim_names(rules: &RuleSet, object: &ObjectType) -> Vec<Str
 }
 
 /// Whether every frame the sprite atlas renders for building `type_id` comes
-/// from picture art (docs/picture-model-art.md): its body declares
+/// from picture art (docs/en/picture-model-art.md): its body declares
 /// `Picture=` with a `Buildup=` picture beside it, and every AnimType of its
 /// building animations (every slot, damaged and garrisoned variants, and the
 /// rules turret row) declares `Picture=` too. Its bib and factory doors

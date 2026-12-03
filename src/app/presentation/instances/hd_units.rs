@@ -1,4 +1,4 @@
-//! HD art's pictures of voxel units (`render::hd_voxel`, docs/hd-art.md
+//! HD art's pictures of voxel units (`render::hd_voxel`, docs/en/hd-art.md
 //! "Voxel pictures"): what a level voxel unit draws in place of its voxel
 //! images while the camera zooms in with HD art on, a picture of its body
 //! and, on one with a turret, a picture of the turret and barrel.

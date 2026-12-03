@@ -65,7 +65,7 @@ pub(crate) struct WorldMap {
     #[serde(default)]
     pub(crate) dynamic_terrain_cells: Forked<crate::map::resolved_terrain::DynamicTerrainCells>,
     /// Firestorm 2.0 MapClass+0x14C, the cracked ice waiting to freeze over
-    /// (`ice`, docs/ts-ice.md). Empty unless the map runs ice.
+    /// (`ice`, docs/en/ts-ice.md). Empty unless the map runs ice.
     #[serde(default)]
     pub(super) ice_cracks: Forked<Vec<super::ice::CrackedIce>>,
     /// The second step of the last terrain dent, Firestorm's one pending

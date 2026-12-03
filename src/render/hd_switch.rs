@@ -6,7 +6,7 @@
 //! setting. On, every zoom above 1 draws buildings, infantry, effects,
 //! terrain and overlays from the 2x HD art pack, sampled by the ordinary
 //! world blitters at the level the zoom needs (`render::hd_art`,
-//! `hd_terrain`; `docs/zoom-one-pass.md`), and the smooth sidebar its HD
+//! `hd_terrain`; `docs/en/zoom-one-pass.md`), and the smooth sidebar its HD
 //! pictures (`render::sidebar_smoothing`). Voxels show their 2x pictures at
 //! any zoom above 1 whatever the switch (`vxl_raster::VxlHd`). Off, nothing
 //! is encoded and the picture is the original, byte for byte. Nothing here

@@ -80,8 +80,8 @@ pub(crate) struct ProcessAssets {
     /// The player's own rule switches, read at startup with VERA.INI and
     /// changed by the skirmish Game Options ([`Self::set_terrain_deformation`],
     /// [`Self::set_superweapon_limit`]) and the Options page
-    /// ([`Self::set_building_production_queue`]). A network match plays its
-    /// room's instead ([`Self::use_personal_rules`]).
+    /// ([`Self::set_building_production_queue`], [`Self::set_original_ai`]).
+    /// A network match plays its room's instead ([`Self::use_personal_rules`]).
     personal_rules: crate::rules::personal_rules::PersonalRules,
     manager: Option<AssetManager>,
     leased: bool,
@@ -402,6 +402,15 @@ impl ProcessAssets {
         }
     }
 
+    /// The Options page's Original AI (docs/en/vera-ai.md): the next offline
+    /// scenario's rules read it.
+    pub(crate) fn set_original_ai(&mut self, on: bool) {
+        self.personal_rules.set_original_ai(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_original_ai(on);
+        }
+    }
+
     /// The player's own rule switches, which offline games play and a
     /// network room's host shares.
     pub(crate) fn personal_rules(&self) -> &crate::rules::personal_rules::PersonalRules {
@@ -663,13 +672,13 @@ impl ProcessAssets {
     }
 
     /// The rules digest network players compare for `mode`; its components
-    /// are [`Self::multiplayer_rules_parts`] (docs/spawn.md "Rules parts").
+    /// are [`Self::multiplayer_rules_parts`] (docs/en/spawn.md "Rules parts").
     /// VERA: the original game compares the theater INIs a retail install
     /// ships and no tiles, and leaves its folder's terrain files to each
     /// match (`Self::agreed_inis`, `Self::match_terrain_digest`).
     /// The legacy advertisement CRC remains a separate native UI value.
     /// This is the digest of a game, with the AI INI its folder supplies: a
-    /// launcher compares it before it seats anyone (docs/spawn.md). A match's
+    /// launcher compares it before it seats anyone (docs/en/spawn.md). A match's
     /// is [`Self::multiplayer_match_rules_digest`].
     pub(crate) fn multiplayer_rules_digest(&self, mode: &str) -> Result<String, String> {
         self.rules_digest_reading(mode, crate::rules::retail_sources::AiFile::GameFolder)
@@ -765,7 +774,7 @@ impl ProcessAssets {
         if self.startup_npatch_fixes {
             bytes.extend_from_slice(b"npatch fixes on\0");
         }
-        // VERA: RA2 mode (docs/ra2-mode.md) also plays RA2's rules in the
+        // VERA: RA2 mode (docs/en/ra2-mode.md) also plays RA2's rules in the
         // simulation (`util::ra2_launch`), which its INI roots alone do not
         // show: config.toml can name the same roots without it. Off adds
         // nothing, so a game without it keeps its digest.
@@ -995,6 +1004,7 @@ impl ProcessAssets {
             terrain_deformation: rules.personal_rules().terrain_deformation(),
             superweapon_limit: rules.personal_rules().superweapon_limit(),
             building_production_queue: rules.personal_rules().building_production_queue(),
+            original_ai: rules.personal_rules().original_ai(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.

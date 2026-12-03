@@ -1,5 +1,5 @@
 {
-  "about": "A report as a game sends it with `finish` (`network_quality`, docs/lobby-protocol.md), every field filled. The game's test in src/app/match_runtime/network_quality.rs writes this file; a lobby keeps the report.",
+  "about": "A report as a game sends it with `finish` (`network_quality`, docs/en/lobby-protocol.md), every field filled. The game's test in src/app/match_runtime/network_quality.rs writes this file; a lobby keeps the report.",
   "report": {
     "catch_up": {
       "episodes": 3,

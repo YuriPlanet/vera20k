@@ -2,7 +2,7 @@
 //! AssignSecretLabProduction68C050, GetSecretProduction459840 and
 //! CanBuild4F78E4..4F7925. Executed controls: tools/can_build_secret_lab.json.
 //! When Ares plays, a lab also rolls its reward when it is placed (Ares 3.0
-//! UpdateSecretLab 10013700, hook 0x445F80): docs/ares-reverse-engineering.md.
+//! UpdateSecretLab 10013700, hook 0x445F80): docs/en/ares-reverse-engineering.md.
 
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};

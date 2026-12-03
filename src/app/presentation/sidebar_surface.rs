@@ -19,7 +19,7 @@
 //! (`SidebarFrame::in_window`): each sidebar pixel a block of whole window
 //! pixels. Their cameras stay in sidebar pixels, so every draw lands where
 //! it did and covers its pixels' blocks. The match composition is at the
-//! window's pixels too (`docs/zoom-one-pass.md`), so the copy puts them
+//! window's pixels too (`docs/en/zoom-one-pass.md`), so the copy puts them
 //! there at full size, and the UI drawn after it goes over them.
 //!
 //! The column's text always draws at the window's pixels: in the surface

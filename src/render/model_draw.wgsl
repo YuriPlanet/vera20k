@@ -1,4 +1,4 @@
-// VERA-only, experimental model art (`Model=`, docs/picture-model-art.md):
+// VERA-only, experimental model art (`Model=`, docs/en/picture-model-art.md):
 // one mesh primitive of a declared model, drawn into the frame's model page
 // (render::model_draw). The page is an RGBA source page of the sprite atlas
 // with a palette-index plane, which the SHP blitters read as picture pages:

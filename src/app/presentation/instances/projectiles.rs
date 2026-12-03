@@ -153,7 +153,7 @@ pub(crate) fn projectile_visitor<'a>(
         {
             return;
         }
-        // VERA-only, experimental (docs/picture-model-art.md): a type whose
+        // VERA-only, experimental (docs/en/picture-model-art.md): a type whose
         // `Image=` art declares `Model=` draws the model and never opens its
         // VXL; a refused model draws nothing.
         let model = kind
@@ -267,7 +267,7 @@ fn projectile_in_view(projectile: &Projectile, admission: TacticalAdmission) -> 
 /// `ares`: the Rules were read the Ares way (`RuleSet::ares_form`), which
 /// picks Ares' SHP frame getter. `render_voxel` places a voxel body on a
 /// texture of its choosing: the pose page for a VXL, the model page for a
-/// declared model (`docs/picture-model-art.md`).
+/// declared model (`docs/en/picture-model-art.md`).
 pub(crate) fn projectile_draw_instance_for_frame(
     projectile: &Projectile,
     logic_frame: u32,

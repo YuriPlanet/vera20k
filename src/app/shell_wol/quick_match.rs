@@ -1310,7 +1310,7 @@ pub(crate) struct MatchPlayer {
 }
 
 /// The pairing VERA20K Online's matchbot sends beside its private `Start`
-/// (`quick_match`, docs/lobby-protocol.md): a fresh seed, the host (the
+/// (`quick_match`, docs/en/lobby-protocol.md): a fresh seed, the host (the
 /// earlier waiter) and the guest.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub(crate) struct MatchStart {

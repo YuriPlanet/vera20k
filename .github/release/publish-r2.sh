@@ -22,7 +22,7 @@ bucket=vera20k-downloads
 [[ -n ${AWS_ACCESS_KEY_ID:-} && -n ${AWS_SECRET_ACCESS_KEY:-} ]] \
   || die 'S3 access credentials are required'
 [[ -n ${UPDATE_SIGNING_KEY:-} ]] || die 'UPDATE_SIGNING_KEY is required'
-# The release's multiplayer build (docs/Networking.md, "Build check"), which
+# The release's multiplayer build (docs/en/Networking.md, "Build check"), which
 # downloads.yml reads from the release's own Linux program; none for a release
 # whose program does not log it.
 build=${RELEASE_BUILD:-}

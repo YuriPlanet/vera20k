@@ -64,7 +64,7 @@ pub(crate) fn labels(
 /// error, not a desync, so the box says so and points at the log instead of
 /// the checksum box's own out-of-sync text.
 ///
-/// `external_launch`: this process runs an external launch (docs/spawn.md).
+/// `external_launch`: this process runs an external launch (docs/en/spawn.md).
 pub(crate) fn vera_body(
     frontend: &crate::app::frontend::state::FrontendState,
     match_state: &crate::app::match_runtime::state::MatchState,
@@ -118,7 +118,7 @@ fn reason(
 /// the Ares setting Off where it kept Ares from playing among them, or says
 /// it plays the original (`agreement::start_changes_text`), and a launcher's
 /// match points at the launcher, which compares every player's rules parts
-/// (docs/spawn.md). Those parts leave the terrain files, the picture and
+/// (docs/en/spawn.md). Those parts leave the terrain files, the picture and
 /// model files and that Ares answer out, so a match that read such files or
 /// has that answer does not point there.
 fn start_mismatch_text(

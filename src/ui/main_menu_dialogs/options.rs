@@ -1042,7 +1042,7 @@ pub(crate) enum LauncherCheckboxId {
     CustomEndGameScore,
     CustomEndGameMovie,
     /// A mod's or map's computer commanders play their clips in the radar in
-    /// skirmish (`docs/ini-commander-personalities.md`).
+    /// skirmish (`docs/en/ini-commander-personalities.md`).
     CommanderFeedback,
     DetailedEvaText,
     /// Quick status rows (repair/reload countdowns today, more later).
@@ -1056,10 +1056,14 @@ pub(crate) enum LauncherCheckboxId {
     /// super weapon type instead of one per Super. Default off; the next
     /// timer draw reads it.
     GroupedSuperTimers,
+    /// VERA improvement: computer players play the original game's AI in
+    /// place of VERA AI, a rule switch the next offline scenario reads
+    /// (`rules::personal_rules`, docs/en/vera-ai.md).
+    OriginalAi,
 }
 
 impl LauncherCheckboxId {
-    pub(crate) const COUNT: usize = Self::GroupedSuperTimers as usize + 1;
+    pub(crate) const COUNT: usize = Self::OriginalAi as usize + 1;
 
     /// Whether a toggle publishes: retail's three apply with the accepted
     /// pack (`0x0055FAA0`); VERA's publish each change.
@@ -1178,6 +1182,7 @@ pub(crate) const ROWS: &[Row] = {
             Checkbox(BuildingProductionQueue),
             "BuildingProductionQueue"
         ),
+        row!(Gameplay, Checkbox(OriginalAi), "OriginalAI"),
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
         #[cfg(target_os = "android")]
         row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),

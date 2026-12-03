@@ -726,7 +726,7 @@ pub(crate) fn unit_visitor<'a>(
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility;
     let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
-    // VERA-only, experimental (docs/picture-model-art.md): the rules when a
+    // VERA-only, experimental (docs/en/picture-model-art.md): the rules when a
     // type declares a model, else None and no draw looks for one.
     let model_art = rules.filter(|rules| rules.declares_models());
     // VERA-only: HD art's pictures of voxel units, when the pack has any.
@@ -2866,7 +2866,7 @@ fn emit_lifted_unit_shadow(
     );
 }
 
-/// VERA-only, experimental (docs/picture-model-art.md): where a declared
+/// VERA-only, experimental (docs/en/picture-model-art.md): where a declared
 /// model's shadow draws, under the admission its voxel shadow takes: none
 /// for a type the unit atlas draws no voxel shadow for (`ShadowModel`, of
 /// the drawn type, else the object's own `types[1]`); an aircraft's at its

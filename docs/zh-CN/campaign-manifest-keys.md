@@ -6,9 +6,7 @@ lang: zh-CN
 
 # 战役清单键词典
 
-[English](../campaign-manifest-keys.md) · **简体中文** · [Deutsch](../de/campaign-manifest-keys.md) · [العربية](../ar/campaign-manifest-keys.md) · [Русский](../ru/campaign-manifest-keys.md) · [Svenska](../sv/campaign-manifest-keys.md) · [ไทย](../th/campaign-manifest-keys.md) · [Türkçe](../tr/campaign-manifest-keys.md)
-
-以下各节写在 `campaign.ini` 中，`<id>` 换成关卡 ID。布尔值接受 `Yes`、`No`、`True`、`False`、`1`、`0`。默认栏为从该清单加载的关卡使用的值。 表中的「—」表示省略该项。用不到的可选项直接留掉，键后不写空值。 [开房、清单示例与检查命令](campaign-manifest.md)
+以下各节写在 `campaign.ini` 中，`<id>` 换成关卡 ID。布尔值接受 `Yes`、`No`、`True`、`False`、`1`、`0`。默认栏为从该清单加载的关卡使用的值。 表中的「—」表示省略该项。用不到的可选项直接省略，不要写成空值。 [开房、清单示例与检查命令](campaign-manifest.md)
 
 ## `[Campaign]`
 
@@ -32,7 +30,7 @@ lang: zh-CN
 
 | 键或键格式 | 可填值 | 默认 | 读取时机与作用 |
 | --- | --- | --- | --- |
-| `RoleId=HouseId` | 地图阵营 ID | 单人用 `[Basic] Player` | 编排角色和开局时，把一个角色绑定到地图 `[Houses]` 中的阵营。`Lead=Americans` 与 `Support=Americans` 可给同一主阵营两个角色。每个角色只分给一人。 |
+| `RoleId=HouseId` | 地图阵营 ID | 单人用 `[Basic] Player` | 开房设置与开局时，把一个角色绑定到地图 `[Houses]` 中的阵营。`Lead=Americans` 与 `Support=Americans` 可给同一主阵营两个角色。每个角色只分给一人。 |
 
 ## `[Grants <id>]`
 
@@ -44,7 +42,7 @@ lang: zh-CN
 
 | 键或键格式 | 可填值 | 默认 | 读取时机与作用 |
 | --- | --- | --- | --- |
-| `BranchId=StageId` | 已声明的关卡 ID | — | 读清单时把目标解析为已声明的关卡。结算界面在继续选项显示目标，例如 `Coast=Finale`。`Retry` 只允许指向本关，省略该项也可使用内置重试，按入关记录重开。 |
+| `BranchId=StageId` | 已声明的关卡 ID | — | 读清单时把目标解析为已声明的关卡。结算界面在继续选项显示目标，例如 `Coast=Finale`。`Retry` 保留给当前关卡；省略它即使用内置重试及其入关记录。 |
 
 ## `[CarryOver <id>]`
 
@@ -52,17 +50,17 @@ lang: zh-CN
 | --- | --- | --- | --- |
 | `Globals` | `Yes` / `No` | `No` | 离开关卡时采集全局触发变量。`Globals=Yes` 会把当时的值带入目标地图，在首帧前恢复。 |
 | `Countdown` | `Yes` / `No` | `No` | 结算时采集剩余任务倒计时。这里写 `Countdown=Yes`，目标地图也要在 `[Basic]` 中写 `TimerInherit=Yes`。 |
-| `MapStage` | `Yes` / `No` | `No` | 结算时采集地图内部的战役进度数值。`MapStage=Yes` 会把该值写入下一张地图。关卡 ID 和路线另行解析。 |
+| `MapStage` | `Yes` / `No` | `No` | 结算时采集出发地图的战役关卡数值。`MapStage=Yes` 会把该值写入下一张地图。关卡 ID 和路线另行解析。 |
 | `House.<id>` | `Credits` / `Difficulty` / `Credits,Difficulty` | — | 结算时按阵营采集可用资金、难度或两者。`House.Americans=Credits,Difficulty` 要求两张地图都有 `Americans`。目标地图的 `CarryOverMoney` 和 `CarryOverCap` 决定带入的资金增量。 |
 
 ## `[Rules <id>]`
 
 | 键或键格式 | 可填值 | 默认 | 读取时机与作用 |
 | --- | --- | --- | --- |
-| `Bootstrap` | `Campaign` | `Campaign` | 开局时使用地图预设阵营的构造路径。需要显式声明时写 `Bootstrap=Campaign`。 |
+| `Bootstrap` | `Campaign` | `Campaign` | 开局时选择地图阵营的构造方式；需要显式声明时写 `Bootstrap=Campaign`。 |
 | `AllowWinTags` | `RequireClear` / `Ignore` | `RequireClear` | 核准胜利时，`RequireClear` 要等阵营的 AllowWin 标签计数清零，`Ignore` 跳过计数检查。结果计时仍然有效。 |
 | `ComputerParanoid` | `Disabled` / `React` | `Disabled` | AI 收到重新判断敌我或结盟的请求时，`React` 允许进入 Computer_Paranoid 逻辑。其他阵营和规则检查仍会进行。 |
-| `Crates` | `Keep` / `Skip` | `Keep` | 载入覆盖物时，`Keep` 保留地图上摆好的箱子，`Skip` 跳过。对局中定时刷箱子的处理由 `UsesMatchCrates` 控制。 |
+| `Crates` | `Keep` / `Skip` | `Keep` | 载入覆盖物时，`Keep` 保留地图上摆好的补给箱，`Skip` 丢弃它们。对局中定时刷新的补给箱见 `UsesMatchCrates`。 |
 | `AiBase` | `RetainAuthoredNodes` / `ReplaceUnavailableNodes` | `RetainAuthoredNodes` | AI 处理基地节点时，`RetainAuthoredNodes` 保留地图布置，`ReplaceUnavailableNodes` 允许按 AI 规则替换失效或反复放置失败的节点。 |
 | `DoubleOwned` | `OwnerMask` / `AllCountries` | `OwnerMask` | 选择工厂时，`OwnerMask` 用通常的国家所有者掩码。`AllCountries` 会放宽标有 `DoubleOwned=Yes` 的类型的掩码。 |
 | `TeamCreationLimitScope` | `AllHouses` / `PerHouse` | `AllHouses` | 创建小队时，计算 TeamType 的 `Max=` 是否已满。可以统计所有阵营的实例，也可只统计创建者的阵营。 |
@@ -76,12 +74,12 @@ lang: zh-CN
 | `UsesAiEconomy` | `Yes` / `No` | `No` | AI 经济更新时启用多人模式的矿石计价和符合条件的卖楼行为。价格和适用条件仍由规则与地图决定。 |
 | `RunsAiStrategy` | `Yes` / `No` | `No` | 策略更新时，让 AI 定期寻找敌人，作出建造和其他策略决定。 |
 | `UsesHouseTeamRules` | `Yes` / `No` | `No` | 载入和激活 AI 小队时，使用按阵营判定的触发路径。难度、科技等级检查随阵营和小队路径处理。 |
-| `UsesCampaignDiscovery` | `Yes` / `No` | `Yes` | 视野发现及目标选择采用战役检查。只供一个客户端使用的发现流程仍要求本地执行。此项不会在角色之间共享视野。 |
+| `UsesCampaignDiscovery` | `Yes` / `No` | `Yes` | 视野发现及目标选择采用战役检查。只供一个客户端使用的发现流程仍要求本地执行。阵营间视野由地图的结盟设置控制。 |
 | `UsesCampaignBaseDefense` | `Yes` / `No` | `Yes` | 基地受攻击时，采用战役规则决定被攻击对象的应对方式，以及哪些防守单位能响应。 |
-| `UsesDirectedHunterSeekerTargeting` | `Yes` / `No` | `No` | 发射 Ares 猎杀者时，允许 AI 采用已指定的敌对目标阵营。`RandomOnly` 允许时人类阵营可优先选择非被动目标。 |
-| `UsesMatchCrates` | `Yes` / `No` | `No` | 对局中使用多人箱子流程，包括定时位置和拾取判定。要自动刷箱子，还需启用对局的箱子选项。 |
+| `UsesDirectedHunterSeekerTargeting` | `Yes` / `No` | `No` | 发射 Ares 猎杀者时，允许 AI 阵营使用其指定的敌人。`RandomOnly` 允许时人类阵营可优先选择非被动目标。 |
+| `UsesMatchCrates` | `Yes` / `No` | `No` | 对局中使用多人补给箱流程，包括定时槽位与校验过的拾取。要自动刷新，还需启用对局的补给箱选项。 |
 | `UsesEliminationResults` | `Yes` / `No` | `No` | 结算检查时按阵营淘汰规则得出结果并清理。默认值保留关卡用触发器设置胜负的路径。 |
-| `UsesRoomOptions` | `Yes` / `No` | `No` | 构造场景时使用房间起始标志，采用对局的采矿车免伤及矿石生长、蔓延路径。这些字段改由该路径给出。 |
+| `UsesRoomOptions` | `Yes` / `No` | `No` | 构造关卡时使用房间式的开局标志：采矿车免伤与矿石生长、蔓延走对局路径，而不是地图 `SpecialFlags` 对这些字段的选择。 |
 | `UsesCampaignDiplomacy` | `Yes` / `No` | `Yes` | 点外交按钮时使用战役简报行为。此选项也会改变被动或平民阵营的外交处理。带角色权限的简报另见 `NetworkDiplomacyBriefing`。 |
 | `AllowsManualAlliances` | `Yes` / `No` | `No` | 玩家发出结盟命令时允许进入该流程。独立的结盟规则和指挥权限仍会检查。 |
 | `ModMapAdditions` | `Yes` / `No` | `No` | 图形客户端载入地图前，允许当前模组给地图追加内容。所有玩家须用相同模组文件。独立地图及无头自检所需的设置应写入作者文件。 |
@@ -90,5 +88,5 @@ lang: zh-CN
 | `ParanoidIgnoresAlliesAllowed` | `Yes` / `No` | `No` | `ComputerParanoid=React` 进入联盟判断时允许越过 `AlliesAllowed` 检查。玩家改联盟的权限另行处理。 |
 | `NetworkDiplomacyBriefing` | `Yes` / `No` | `No` | 点击游戏内的外交按钮时打开任务简报和只读角色、阵营权限表。例 `NetworkDiplomacyBriefing=Yes` 配合地图 `[Basic] Briefing`。 |
 | `StartingHouseRoleAlliances` | `Yes` / `No` | `No` | 用席位构造阵营时，把同为人类或同为 AI 的起始阵营连成盟友。使用地图预设阵营的战役应在地图里定义初始同盟。 |
-| `AresPsychicRevealExclusions` | `Yes` / `No` | `No` | Ares 心灵揭示在锁步对局执行时，保留竞技路径要求的三个相对坐标排除格。 |
-| `DissolveUnfilledTeams` | `Yes` / `No` | `No` | 小队 AI 更新时，允许一直未满员且已空的小队在规则 `DissolveUnfilledTeamDelay` 指定的时间后解散。 |
+| `AresPsychicRevealExclusions` | `Yes` / `No` | `No` | Ares 心灵揭示在锁步对局执行时，保留竞技路径使用的三个地图相对排除格。 |
+| `DissolveUnfilledTeams` | `Yes` / `No` | `No` | 小队 AI 更新时，让从未满员、如今已空的小队在 `DissolveUnfilledTeamDelay` 之后解散；该延迟由游戏规则设定。 |

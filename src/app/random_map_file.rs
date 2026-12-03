@@ -1,5 +1,5 @@
 //! VERA extension: a random map's file made without the game's menus, for a
-//! launcher's random-map room (docs/spawn.md, "Random maps"). The room
+//! launcher's random-map room (docs/en/spawn.md, "Random maps"). The room
 //! carries only the share code and the file's SHA-256, and every player makes
 //! the file from the code, so it must come out byte for byte the same on
 //! every machine: desktop `vera20k --generate-map` and the browser's
@@ -27,7 +27,7 @@ const SEED_KEY: &str = "Seed";
 /// otherwise carry megabytes of preview.
 const MAX_PREVIEW_WIDTH: u32 = 512;
 
-/// The JSON a generation reports (docs/spawn.md, "Random maps").
+/// The JSON a generation reports (docs/en/spawn.md, "Random maps").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct RandomMapReport {
     /// The options' share code as this build writes it (with its version).

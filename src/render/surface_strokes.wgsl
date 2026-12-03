@@ -124,7 +124,7 @@ fn vs_stroke(@builtin(vertex_index) index: u32, piece: Piece) -> Store {
     return out;
 }
 
-// Zoom != 1 (`docs/zoom-one-pass.md`, the battlefield drawn once at the
+// Zoom != 1 (`docs/en/zoom-one-pass.md`, the battlefield drawn once at the
 // wheel zoom): each walked pixel is a two-triangle quad over its whole
 // `zoom`-sized block, snapped as the world blitters snap
 // (`floor(pos - camera_pos + 0.5) * zoom`). Six vertices per pixel.

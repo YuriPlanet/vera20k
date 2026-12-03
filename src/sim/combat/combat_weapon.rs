@@ -690,7 +690,7 @@ fn projectile_aa(rules: &RuleSet, weapon: &WeaponType) -> bool {
 /// defaults (AA=no, AG=yes), as weapon selection does; retail weapons always
 /// name one.
 ///
-/// Tiberian Sun's `AV=` (docs/ts-limpets.md) comes first: Firestorm 2.0
+/// Tiberian Sun's `AV=` (docs/en/ts-limpets.md) comes first: Firestorm 2.0
 /// `WeaponTypeClass::Allowable_Threat @ 0x00681150` answers only `0x10`
 /// (vehicles, the same bit in gamemd's mask) for an AV projectile
 /// (`0x00681153..0x00681162`), whatever its AA and AG say.

@@ -162,7 +162,7 @@ impl Eq for HouseAlliances {}
 
 impl HouseAlliances {
     /// A copy that shares no storage with this one, for the presentation
-    /// copy of the world (docs/sim-thread.md), whose interner `to` holds
+    /// copy of the world (docs/en/sim-thread.md), whose interner `to` holds
     /// `from`'s ids for the same names. A matrix already built for `from` is
     /// copied in, read through `to`: ids are only ever added, so an id it
     /// covers names the same house in both, and one it does not cover asks

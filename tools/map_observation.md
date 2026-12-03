@@ -937,7 +937,7 @@ env -u RA2_DIR python -m tools.map_observation \
 ```
 
 A capture reads no mod from config.toml and no VERA.INI. To observe a mod, or a
-chosen [Ares setting](../docs/ares.md#the-ares-setting), run the binary itself with
+chosen [Ares setting](../docs/en/ares.md#the-ares-setting), run the binary itself with
 `--mod FOLDER` before `--tactical-capture` and `--ares Auto|On|Off` among its options
 (as a `-SPAWN` launch's `[Settings] Ares=`); the wrapper passes neither.
 

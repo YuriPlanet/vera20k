@@ -1535,7 +1535,7 @@ pub(crate) fn apply_reveal_map_cell(
 /// Original CellChangeNotify5865F0..5866BA: seven height-admitted
 /// diagonal cells, one nearest ground Techno per cell in native linked
 /// order, then its virtual+198. It does not scan every resident.
-/// Fresh knowledge additionally marks radar terrain dirty (6565A0);
+/// Fresh knowledge marks radar pixels for repaint (6565A0);
 /// rendering owns the pixel/surface clipping. No RNG, timer or detach.
 pub(crate) fn notify_cell_change(
     object_placement_scope_depth: u32,
@@ -1589,7 +1589,7 @@ pub(crate) fn notify_cell_change(
             (coord.0 as u16, coord.1 as u16)
         };
         if fresh {
-            dirty_cells.mark_radar([candidate]);
+            dirty_cells.mark_radar_visibility(viewer, candidate);
         }
         #[cfg(any(test, feature = "test-support"))]
         REVEAL_CALLS.with_borrow_mut(|trace| {
@@ -1639,7 +1639,7 @@ impl Simulation {
     ///   session object answers false; VERA has no session object (as in
     ///   [`vision::collect_reveal_cells`]).
     /// - The full radar refresh (`0x00657CE0`) and the redraw request
-    ///   (`0x004F42F0`) are presentation; the app re-reads the fog each frame.
+    ///   (`0x004F42F0`) reach the client through the radar visibility marks.
     ///
     /// Unlike [`Self::reveal_map_for_owner`] it writes no shroud counter and
     /// releases no sight or gap. No RNG draw, timer write or detach.
@@ -1686,7 +1686,7 @@ impl Simulation {
 ///   session object answers false; VERA has no session object (as in
 ///   [`vision::collect_reveal_cells`]).
 /// - The full radar refresh (`0x00657CE0`) and the redraw request
-///   (`0x004F42F0`) are presentation; the app re-reads the fog each frame.
+///   (`0x004F42F0`) reach the client through the radar visibility marks.
 ///
 /// Unlike [`Self::reveal_map_for_owner`] it writes no shroud counter and
 /// releases no sight or gap. No RNG draw, timer write or detach.
@@ -1750,6 +1750,7 @@ pub fn reveal_entire_map(
                     Some(viewer),
                     context.reborrow(),
                 );
+                fog.refresh_radar(viewer);
             }
         }
     } else {
@@ -1779,6 +1780,7 @@ pub fn reveal_entire_map(
             None,
             context,
         );
+        fog.refresh_radar(player);
     }
 }
 
@@ -2617,6 +2619,7 @@ pub(crate) fn reset_shroud_keeping_counters(
     }
     for viewer in viewers {
         fog.invalidate_whole_map_reveal_for_owner(viewer);
+        fog.refresh_radar(viewer);
     }
 }
 
@@ -3526,6 +3529,8 @@ fn transition_house_map(
         //577B8B/577D72 clear240 AFTER post-admission and nested Tags.
         fog.invalidate_whole_map_reveal_for_owner(owner);
     }
+    // Map577AB0, 577C90 and 577D90 all finish a completed walk with RefreshRadar.
+    fog.refresh_radar(owner);
 }
 
 impl Simulation {

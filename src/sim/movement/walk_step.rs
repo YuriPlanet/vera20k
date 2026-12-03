@@ -4,7 +4,7 @@
 //! head still 17 leptons or more away (0x75BD70), an owner under EMP (vt+0x37C,
 //! Techno 0x0070EFD0: +0x504 > 0) clears Walk +0x36 and Foot +0x68A and
 //! returns without stepping (0x75BF85..0x75BFA6). The movement tick holds a
-//! webbed walker there (Firestorm's Is_Immobilized, `docs/ts-webs.md`).
+//! webbed walker there (Firestorm's Is_Immobilized, `docs/en/ts-webs.md`).
 //! - Trigger: a walking infantryman under an EMP effect.
 //! - Effect: it keeps stepping, and its Walk sequence, instead of freezing.
 //! - Frequency: none with retail data: `EMEffect=` is set only on the

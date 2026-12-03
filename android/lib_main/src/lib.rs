@@ -199,6 +199,81 @@ fn launch_entry() -> Option<String> {
     .filter(|entry| !entry.is_empty())
 }
 
+/// What the launcher that started this activity asked for
+/// (`VeraActivity.takeRunDir`).
+enum RunRequest {
+    /// An ordinary launch: the menu, import, mods.
+    None,
+    /// Play the match prepared in this directory, as `vera20k -SPAWN` does.
+    Dir(std::path::PathBuf),
+    /// The launcher asked for a match but the run directory was refused.
+    Rejected,
+}
+
+/// Parses `VeraActivity.takeRunDir`'s answer: empty, `dir:<path>`, or anything
+/// else (`rejected`), which must not fall back to the menu.
+fn parse_run_request(text: &str) -> RunRequest {
+    if text.is_empty() {
+        return RunRequest::None;
+    }
+    match text.strip_prefix("dir:") {
+        Some(dir) if !dir.is_empty() => RunRequest::Dir(std::path::PathBuf::from(dir)),
+        _ => RunRequest::Rejected,
+    }
+}
+
+/// The run directory a launcher handed over, read once.
+fn take_run_request() -> RunRequest {
+    let text = with_activity(|env, activity| {
+        let value = env
+            .call_method(activity, "takeRunDir", "()Ljava/lang/String;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        env.get_string(&JString::from(value))
+            .ok()
+            .map(|text| text.to_string_lossy().into_owned())
+    })
+    .flatten()
+    .unwrap_or_default();
+    parse_run_request(&text)
+}
+
+/// The exit status of a launch that was refused or could not start; matches
+/// `RunDir.REJECTED_EXIT_CODE` in the activity.
+const REJECTED_EXIT_CODE: i32 = 2;
+
+/// Ends the launcher-started match's activity with `RESULT_OK` and the exit
+/// status (`VeraActivity.finishWithExitCode`). It returns once the activity has
+/// posted its result, so the caller can end the process right after.
+fn finish_with_exit_code(code: i32) {
+    let finished = with_activity(|env, activity| {
+        let called = env
+            .call_method(
+                activity,
+                "finishWithExitCode",
+                "(I)V",
+                &[jni::objects::JValue::Int(code)],
+            )
+            .is_ok();
+        if !called {
+            let _ = env.exception_clear();
+        }
+        called
+    })
+    .unwrap_or(false);
+    if !finished {
+        log::warn!("Could not hand exit status {code} to the launcher");
+    }
+}
+
+/// Enters a launcher's run directory, so `spawn.ini`, `config.toml` and the
+/// scenario file are read from it and `spawn_result.json` and `except.txt` are
+/// written into it, exactly as for a desktop `-SPAWN` launch.
+fn enter_run_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    std::env::set_current_dir(dir)
+}
+
 /// Folder-picker hook for `vera20k::util::folder_picker`.
 ///
 /// The picker is the one thing the NDK cannot do itself: a Storage Access
@@ -358,6 +433,63 @@ fn ime_set_secret(secret: bool) {
         )
         .map(|_| ())
     });
+}
+
+/// `VeraHeadless.nativeRun(args, workDir)`: one of the launcher's headless
+/// commands (`--version`, `--probe`, `--generate-map`) for a process that never
+/// ran `android_main`. Returns the command's JSON line; on failure throws a
+/// `RuntimeException` carrying the message the desktop command prints on stderr.
+/// Blocking: the caller keeps it off the UI thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_vera20k_VeraHeadless_nativeRun<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    args: jni::objects::JObjectArray<'local>,
+    work_dir: JString<'local>,
+) -> jstring {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let work_dir: String = env
+            .get_string(&work_dir)
+            .map_err(|error| format!("workDir: {error}"))?
+            .into();
+        let count = env
+            .get_array_length(&args)
+            .map_err(|error| format!("args: {error}"))?;
+        let mut list = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            let item = env
+                .get_object_array_element(&args, index)
+                .map_err(|error| format!("args[{index}]: {error}"))?;
+            let text: String = env
+                .get_string(&JString::from(item))
+                .map_err(|error| format!("args[{index}]: {error}"))?
+                .into();
+            list.push(std::ffi::OsString::from(text));
+        }
+        vera20k::entry::run_headless_android(list, std::path::Path::new(&work_dir))
+    }))
+    .unwrap_or_else(|panic| {
+        let reason = panic
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_owned());
+        Err(format!("the engine panicked: {reason}"))
+    });
+    match outcome {
+        Ok(line) => match env.new_string(line) {
+            Ok(text) => text.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Err(message) => {
+            // A pending exception (a failed JNI call above) stays; otherwise
+            // throw the command's own message.
+            if !env.exception_check().unwrap_or(false) {
+                let _ = env.throw_new("java/lang/RuntimeException", message);
+            }
+            std::ptr::null_mut()
+        }
+    }
 }
 
 static POINTER_WAKE: std::sync::OnceLock<winit::event_loop::EventLoopProxy<()>> = std::sync::OnceLock::new();
@@ -766,6 +898,18 @@ fn android_main(app: AndroidApp) {
         register_folder_picker_native()
     );
 
+    // A launcher's SPAWN intent, read once. A refused one ends here: the
+    // launcher asked for a match, so it gets an answer and no menu.
+    let run_dir = match take_run_request() {
+        RunRequest::None => None,
+        RunRequest::Dir(dir) => Some(dir),
+        RunRequest::Rejected => {
+            log::error!("the launcher's SPAWN intent named no usable run directory");
+            finish_with_exit_code(REJECTED_EXIT_CODE);
+            exit_android_process();
+        }
+    };
+
     // Android can start a second activity in this same, still-cached process
     // after the player exits to the launcher and taps the icon again. A second
     // winit event loop is impossible (winit keeps process-wide state) and the
@@ -793,12 +937,34 @@ fn android_main(app: AndroidApp) {
         log::warn!("Android touch HUD could not attach; keeping the standard layout");
     }
 
-    // Android has no retail command line: the launcher starts an ordinary
-    // interactive game. `-SPAWN`, replay and capture launches are desktop
-    // automation and stay out of this path.
-    let launch_mode = vera20k::app::frontend::launch::AppLaunchMode::Interactive(
-        vera20k::app::frontend::startup_options::RetailStartupOptions::default(),
-    );
+    // Android has no retail command line. An ordinary launch starts an
+    // interactive game; a launcher in the same APK that prepared a run
+    // directory asks for a match instead, which goes through the very parser
+    // the desktop's `-SPAWN` switch does. Replay and capture launches are
+    // desktop automation and stay out of this path.
+    let launch_mode = match run_dir.as_deref() {
+        None => Ok(vera20k::app::frontend::launch::AppLaunchMode::Interactive(
+            vera20k::app::frontend::startup_options::RetailStartupOptions::default(),
+        )),
+        Some(dir) => {
+            log::info!("SPAWN launch in {}", dir.display());
+            enter_run_dir(dir)
+                .map_err(|error| anyhow::anyhow!("cannot enter {}: {error}", dir.display()))
+                .and_then(|()| {
+                    vera20k::app::frontend::launch::parse_launch_args([std::ffi::OsString::from(
+                        "-SPAWN",
+                    )])
+                })
+        }
+    };
+    let launch_mode = match launch_mode {
+        Ok(mode) => mode,
+        Err(error) => {
+            log::error!("cannot start the launcher's match: {error:#}");
+            finish_with_exit_code(REJECTED_EXIT_CODE);
+            exit_android_process();
+        }
+    };
 
     // A pinned shortcut can name the mod this launch plays; `config.toml` keeps
     // the player's own choice untouched.
@@ -815,13 +981,26 @@ fn android_main(app: AndroidApp) {
             None => log::warn!("Launch entry {id_entry} names no mod here"),
         }
     }
-    match vera20k::entry::run_with_loop_and_entry(launch_mode, false, event_loop, entry.as_deref())
-    {
-        Ok(0) => {}
-        // Android has no `-SPAWN` status to propagate; a non-zero one still
-        // belongs in the log before the activity finishes.
-        Ok(status) => log::warn!("VERA20k exited with status {status}"),
-        Err(error) => log::error!("VERA20k stopped: {error:#}"),
+    let status = match vera20k::entry::run_with_loop_and_entry(
+        launch_mode,
+        false,
+        event_loop,
+        entry.as_deref(),
+    ) {
+        Ok(0) => 0,
+        Ok(status) => {
+            log::warn!("VERA20k exited with status {status}");
+            status
+        }
+        Err(error) => {
+            log::error!("VERA20k stopped: {error:#}");
+            1
+        }
+    };
+    // A launcher-started match reports its status through the activity result;
+    // `spawn_result.json` in the run directory says why.
+    if run_dir.is_some() {
+        finish_with_exit_code(status);
     }
     // One process runs one game. Exiting here (rather than returning and letting
     // Android cache the process) is what makes the launcher's next tap start

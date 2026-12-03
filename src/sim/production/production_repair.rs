@@ -435,7 +435,7 @@ pub fn can_repair_building(
     wrench_admits(entities, interner, rules, id, true)
 }
 
-/// VERA Auto Repair (`docs/auto-repair.md`): `owner`'s buildings a player
+/// VERA Auto Repair (`docs/en/auto-repair.md`): `owner`'s buildings a player
 /// would click with the wrench now, in stored-id order. Each is one the house
 /// may repair ([`can_repair_building`]), on neither Construction nor Selling
 /// and not repairing already: what [`update_repair_and_power`] and the
