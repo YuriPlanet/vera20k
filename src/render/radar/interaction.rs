@@ -413,7 +413,8 @@ impl MinimapRenderer {
             world_zoom,
         );
         let transition = self.viewport_state.update(rect);
-        let _native_old_border_visits = transition.dirty_previous_border;
+        self.previous_border_pixels
+            .extend(transition.dirty_previous_border);
         native_viewport_outline_instances(
             (camera_x, camera_y),
             NativeRadarScreenGeometry::new(surface, [rect_x, rect_y, rect_w, rect_h]),

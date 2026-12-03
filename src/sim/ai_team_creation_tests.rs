@@ -571,7 +571,7 @@ fn a_non_finite_saved_weight_draws_as_zero() {
 }
 
 /// A house that plays VERA AI restarts its team timer on VERA AI's own
-/// `TeamDelays=` (docs/vera-ai.md), and one on Original AI on the match's.
+/// `TeamDelays=` (docs/en/vera-ai.md), and one on Original AI on the match's.
 #[test]
 fn a_vera_ai_house_restarts_on_its_own_team_delays() {
     use crate::rules::vera_ai::AiProfile;

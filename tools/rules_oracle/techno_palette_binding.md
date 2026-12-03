@@ -75,7 +75,7 @@ body palette fallback. The resolver is public because the client atlas consumes
 it across the core crate boundary.
 
 The optional Ares producer correction is documented in
-[per-type palettes](../../docs/ares-building-palettes.md). Its441D25 hook resumes
+[per-type palettes](../../docs/en/ares-building-palettes.md). Its441D25 hook resumes
 at441D37, making the GetRemapColour assignment unconditional. Each surviving
 animation stores the selected house and custom palette identity, or the ordinary
 house conversion when no custom group loaded. TerrainPalette only changes the

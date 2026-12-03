@@ -180,7 +180,7 @@ pub(crate) struct CivilianSideHouse {
     walks: u32,
 }
 
-/// A presentation frame's copy (docs/sim-thread.md) never runs a pass, so
+/// A presentation frame's copy (docs/en/sim-thread.md) never runs a pass, so
 /// it starts with nothing remembered.
 impl Clone for CivilianSideHouse {
     fn clone(&self) -> Self {

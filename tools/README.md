@@ -7,7 +7,7 @@ oracle families index their own fixtures and producers.
 
 | Job | Owner / entry point |
 | --- | --- |
-| Build the optional browser client and minimal preview page | [Wasm guide](../docs/wasm.md), `python3 tools/wasm/build.py` |
+| Build the optional browser client and minimal preview page | [Wasm guide](../docs/en/wasm.md), `python3 tools/wasm/build.py` |
 | Observe match data or explicitly enable offline trainer/event tools | [Telemetry dashboard and debug build](telemetry-dashboard/README.md) |
 | Give a new worktree its ignored `ini/` and `config.toml`, or a clone its `config.toml`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
 | Run all Python tool and source-skill tests | `python -m tools.run_tests` (below) |
@@ -16,10 +16,11 @@ oracle families index their own fixtures and producers.
 | Inspect process audio definitions, sample sources and retention evidence | [Process audio catalog owner](audio_catalog_owner.md), `asset sound` |
 | Wait for builds; test, check, lint or build the current checkout; preserve A/B binaries | `python -m tools.cargo_run` (below) |
 | Avoid shell traps that make a failed run look clean | [shell pitfalls](#shell-pitfalls) |
-| Compile and test one optional capability (`phobos`, diagnostic builds), or all of them | [capabilities](../docs/capabilities.md), `python -m tools.capability_tests` |
-| Run a committed test map headless or interactive, by scenario name | [capabilities](../docs/capabilities.md#test-maps), `python -m tools.run_test_map` |
+| Compile and test one optional capability (`phobos`, diagnostic builds), or all of them | [capabilities](../docs/en/capabilities.md), `python -m tools.capability_tests` |
+| Run a committed test map headless or interactive, by scenario name | [capabilities](../docs/en/capabilities.md#test-maps), `python -m tools.run_test_map` |
 | Generate a large map, such as 500×500 with 30 starts | `python -m tools.scale_map large500.map --size 500 --starts 30` |
-| Time the 20,000-unit, 30-house battle: the simulation tick and the client frame, on the shipping profile | [the scale benchmark](../docs/scale-benchmark.md), `python -m tools.scale_bench` |
+| Time the 20,000-unit, 30-house battle: the simulation tick and the client frame, on the shipping profile | [the scale benchmark](../docs/en/scale-benchmark.md), `python -m tools.scale_bench` |
+| Rebuild the docs Atlas index, search index and per-document content packs | `python -m tools.build_docs_atlas` |
 | Find a built or preserved host executable for shell use | `python -m tools.cargo_run --resolve asset --profile release` (below) |
 | Run retail corpus checks or export a decoder-baseline candidate | [retail corpus](retail_corpus.md) |
 | Check hermetic gameplay fixtures against production-selected retail sources | [retail fixture contracts](retail_fixture_contracts.md), ordinary library tests with `RA2_DIR` |
@@ -589,12 +590,12 @@ Requires Python 3.12+ (including Windows junction detection). The runner finds
 `test_*.py` recursively under `tools/` and authoritative `.agents/skills/`, including
 folders without `__init__.py`; it excludes generated `.claude` mirrors and the
 machine-local `ghidra-up` skill. It prints every module and its test count, fails
-on import errors or empty test modules, and propagates test failures. Focus a
-module with ordinary `python -m unittest <module> -v` when investigating a failure.
-Agents run it once on the final candidate for Python tool or skill-script
-changes (AGENTS.md). Markdown-only skills need content, link and example checks
-plus relevant tooling such as skill sync; they do not need the full suite. The
-`python-tools` workflow runs the same suite and the skill-mirror check on Linux,
+on import errors or empty test modules, and propagates test failures.
+
+Before opening a PR for a Python tool or skill script, run the relevant test
+modules with `python -m unittest <module> -v`. For Markdown-only skills, check
+content, links, examples and skill sync as applicable. The `python-tools` workflow
+runs the full suite and the skill-mirror check on Linux,
 macOS and Windows when a maintainer dispatches it. No Cargo, game executable, GPU
 or retail install is needed; Unicorn exercises synthetic x86 in the runner failure tests.
 This protects native execution contracts; it does not reproduce retail goldens.

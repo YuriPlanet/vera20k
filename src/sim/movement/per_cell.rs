@@ -648,7 +648,7 @@ impl Simulation {
         }
         // Firestorm 2.0 UnitClass::Per_Cell_Process 0x651890..0x651975 runs
         // the ice chain after its promotion: a heavy unit cracks or breaks
-        // the ice it arrives on (docs/ts-ice.md).
+        // the ice it arrives on (docs/en/ts-ice.md).
         if reason == PerCellReason::Arrival {
             self.unit_arrival_ice(id, rules, registry, effects);
         }

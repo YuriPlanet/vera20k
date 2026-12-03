@@ -34,7 +34,7 @@ pub(crate) enum RecalcPreflightError {
 }
 
 /// VERA improvement: VERA AI's own base-defense counts for a house that
-/// plays it (docs/vera-ai.md), ahead of its side's Ares
+/// plays it (docs/en/vera-ai.md), ahead of its side's Ares
 /// `AI.BaseDefenseCounts=` and the side-index list. `None` for Original AI.
 fn defense_counts_override(rules: &RuleSet, profile: AiProfile, side_index: i32) -> Option<&[i32]> {
     rules.ai_rules(profile).vera_base_defense_counts(side_index)
@@ -390,7 +390,7 @@ fn yr_base_defense_count(
 /// game.exe's base defense counts (`0x004EF8B5`, `0x004EFFDD..0x004EFFF3`):
 /// `SovietBaseDefenseCounts=` for side 1, `AlliedBaseDefenseCounts=` for
 /// every other side. A house that plays VERA AI takes VERA AI's list for
-/// the side game.exe reads, never the third side's (docs/vera-ai.md).
+/// the side game.exe reads, never the third side's (docs/en/vera-ai.md).
 fn ra2_base_defense_counts(rules: &RuleSet, profile: AiProfile, side_index: i32) -> &[i32] {
     let side = if side_index == 1 { 1 } else { 0 };
     defense_counts_override(rules, profile, side).unwrap_or(if side == 1 {

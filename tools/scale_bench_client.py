@@ -3,7 +3,7 @@
 `tools.scale_bench` calls [`time_client`]. The game uses the shipping profile
 and release features (`--profile shipping --no-default-features`). It starts as
 a launcher starts it, `vera20k -SPAWN` in a folder holding
-`spawn.ini` and the map (docs/spawn.md), one human against 29 computer houses.
+`spawn.ini` and the map (docs/en/spawn.md), one human against 29 computer houses.
 Three spawn-only test switches make it a benchmark (tools/spawn/README.md):
 `VERA20K_SPAWN_HIDDEN_WINDOW=1` keeps the window invisible,
 `VERA20K_SPAWN_FRAME_COST=<frame>` records what each picture and each
@@ -38,7 +38,7 @@ GAME_SPEED = 1
 
 def spawn_ini(computers: int = COMPUTERS, seed: int = SEED) -> str:
     """A launcher's file for one human against `computers` computer houses
-    (docs/spawn.md): house Multi1 is the human, Multi2 onward the computers."""
+    (docs/en/spawn.md): house Multi1 is the human, Multi2 onward the computers."""
     keys = [f'Multi{index + 2}' for index in range(computers)]
     rows = lambda value: '\n'.join(f'{key}={value(index)}' for index, key in enumerate(keys))
     return (

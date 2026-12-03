@@ -22,7 +22,7 @@
 //! Kratos has no build feature: every build carries the switch.
 //!
 //! The port is at its first piece, the prone firing offset
-//! (`rules::weapon_offsets`, docs/kratos.md). Keys no reader asks for yet do
+//! (`rules::weapon_offsets`, docs/en/kratos.md). Keys no reader asks for yet do
 //! not turn Kratos on until their piece lands.
 
 use std::collections::BTreeSet;

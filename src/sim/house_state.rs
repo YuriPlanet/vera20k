@@ -626,7 +626,7 @@ pub struct HouseState {
     #[serde(default)]
     personality: Option<u16>,
     /// VERA improvement: the AI this house plays (`AiProfile`,
-    /// docs/vera-ai.md). The skirmish launch sets it once for a computer
+    /// docs/en/vera-ai.md). The skirmish launch sets it once for a computer
     /// slot; every other house keeps Original AI. Persisted, so a save
     /// reloads the same opponent.
     #[serde(default)]
@@ -1635,7 +1635,7 @@ impl HouseState {
         self.team_creation.restart(frame, delay);
     }
 
-    /// VERA improvement: the AI this house plays (docs/vera-ai.md).
+    /// VERA improvement: the AI this house plays (docs/en/vera-ai.md).
     pub const fn ai_profile(&self) -> crate::rules::vera_ai::AiProfile {
         self.ai_profile
     }

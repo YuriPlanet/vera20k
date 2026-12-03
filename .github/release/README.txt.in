@@ -28,7 +28,7 @@ SNOW MAPS
 Map makers can copy vera_ice.mix and vera_ice_tiles.ini from the Terrain
 folder into their map editor's data directory. On Windows, Terrain is beside
 vera20k.exe. On macOS and Linux, open VERA20k once to get the files in the
-Terrain folder beside VERA.INI. See docs/ts-ice.md in the source for the map
+Terrain folder beside VERA.INI. See docs/en/ts-ice.md in the source for the map
 editor's file and tileset settings.
 
 REQUIREMENTS

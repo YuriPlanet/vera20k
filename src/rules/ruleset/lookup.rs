@@ -935,7 +935,7 @@ impl RuleSet {
         self.npatch_fixes = fixes;
     }
 
-    /// VERA: whether this game plays RA2 Mode (docs/ra2-mode.md): original
+    /// VERA: whether this game plays RA2 Mode (docs/en/ra2-mode.md): original
     /// Red Alert 2's rules where they differ from Yuri's Revenge. Sim and
     /// rules read this one answer; app, asset and INI-root code read the
     /// launch's choice (`util::ra2_launch`) it comes from.

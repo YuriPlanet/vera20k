@@ -1,21 +1,21 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K Titelbild" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <strong>Deutsch</strong> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <strong>Deutsch</strong> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Discord beitreten" height="23" align="middle"></a>
   <img src="https://img.shields.io/badge/VERA20K_QQ-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ-Gruppe (VERA20K)" height="23" align="middle">
   <img src="https://img.shields.io/badge/RA20K.com_QQ-319832195-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ-Gruppe (RA20K.com)" height="23" align="middle">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-00A1D6?style=flat&amp;logo=bilibili&amp;logoColor=white" alt="VERA20K auf Bilibili" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="VERA20K auf Bilibili" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Rust红警 auf Bilibili" height="23" align="middle"></a>
 </p>
 
 # VERA20K
 
-VERA20K ist eine neue Engine für Red Alert 2: Yuri's Revenge. Sie spielt sich wie das Original, mit
-denselben Einheiten, Karten und demselben Aussehen, und läuft unter Windows, macOS und Linux. Sie
-ist für größere Schlachten mit bis zu 20.000 Einheiten auf einer Karte gebaut. Offline-Gefechte bieten
-bis zu 120 Spielerplätze, LAN- und Online-Partien bis zu 30.
+VERA20K ist eine von der Community getragene Neuimplementierung der ursprünglichen Engine,
+`gamemd.exe`. Bring deine eigene Kopie von Red Alert 2: Yuri's Revenge mit, um zu
+entwickeln oder zu spielen.
 
 VERA20K wird von Spielern für Spieler gemacht, und die Spieler haben das letzte Wort, wohin sich
 das Projekt entwickelt.
@@ -35,7 +35,7 @@ Spielst du auf einer Nintendo Switch? Probier die inoffizielle [Homebrew-Portier
 
 ## Aktueller Stand
 
-Gefechte, LAN- und Online-Partien funktionieren, und VERA20K hat schon Funktionen, die das Original nie hatte, etwa Formationsbefehle, Geländeverformung und einen RA2-Modus. Mods und Karten können außerdem mit [Wasm-Modulen](docs/wasm-modules/guide.md) eigenen Code mitbringen. Die Kampagnen sind noch nicht fertig. Als Nächstes wollen wir sie fertigstellen, große Schlachten auch auf älteren PCs flüssig laufen lassen und neue Spielmodi und Funktionen einbauen. Außerdem wollen wir Fehler beheben, den Zufallskartengenerator verbessern und die Oberfläche überarbeiten, vor allem für den Mehrspielermodus.
+Gefechte, LAN- und Online-Partien funktionieren, und VERA20K hat schon Funktionen, die das Original nie hatte, etwa Formationsbefehle, Geländeverformung und einen RA2-Modus. Mods und Karten können außerdem mit [Wasm-Modulen](docs/en/wasm-modules/guide.md) eigenen Code mitbringen. Die Kampagnen sind noch nicht fertig. Als Nächstes wollen wir sie fertigstellen, große Schlachten auch auf älteren PCs flüssig laufen lassen und neue Spielmodi und Funktionen einbauen. Außerdem wollen wir Fehler beheben, den Zufallskartengenerator verbessern und die Oberfläche überarbeiten, vor allem für den Mehrspielermodus.
 
 ## Mitmachen
 
@@ -110,15 +110,15 @@ Einstellungen in `VERA.INI`. Die VERA-spezifischen Optionen stehen im Abschnitt 
 - **Mods:** Unter **Options → Mods** installiert **Add Mod** eine heruntergeladene Mod, und **New Mod** beginnt eine eigene. Jede Mod bekommt einen eigenen Ordner in `Mods`.
 - **Karten:** Lege `.map`-, `.mpr`- oder `.yrm`-Dateien in `Maps`, um sie im Gefecht zu spielen. Online heruntergeladene Karten landen ebenfalls dort.
 - **Musik:** Lege WAV- oder AUD-Dateien in `musics` und füge dort eine `music.ini` mit `enable=yes` unter `[Music]` hinzu. Dann laufen deine Lieder in Partien neben der Musik des Spiels; mit `ExclusiveMode=yes` nur deine.
-- **HD-Grafik:** Ein [HD-Grafikpaket](docs/hd-art.md) wird wie eine Mod installiert und ausgewählt. Schalte danach **HD art** unter **Options** ein.
+- **HD-Grafik:** Ein [HD-Grafikpaket](docs/en/hd-art.md) wird wie eine Mod installiert und ausgewählt. Schalte danach **HD art** unter **Options** ein.
 - **Sprachen:** Eine Datei `vera20k.<language>.ini` fügt eine Sprache hinzu oder ändert die Texte des Spiels. Siehe [Übersetzen](src/i18n/README.md).
 
 Lobby-Einstellungen, Mods und Karten können die Regeln einer Partie ändern. Mods und Karten können
-über ihre INI-Dateien unterstützte Funktionen von [Ares](docs/ares.md), [Phobos](docs/phobos.md) und [Kratos](docs/kratos.md)
+über ihre INI-Dateien unterstützte Funktionen von [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) und [Kratos](docs/en/kratos.md)
 aktivieren. Eine Mod kann Ares auch aktivieren, indem sie `ares.mix` mitliefert. Einige
 Phobos-Funktionen sind noch nicht im Spiel, weil sie erst noch portiert werden.
 
-Wie du deine eigene Mod erstellst, zeigt die [Modding-Anleitung](docs/modding.md).
+Wie du deine eigene Mod erstellst, zeigt die [Modding-Anleitung](docs/en/modding.md).
 
 ## Unterstützen
 
@@ -185,20 +185,20 @@ unterstützt.
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 **Lies den [rechtlichen Hinweis](LEGAL.md), bevor du VERA20K weitergibst, verkaufst oder forkst.**
 
 ## Dokumentation
 
-- [WebAssembly-Vorschau](docs/wasm.md): ein optionaler Einzelspieler-Build, der im Browser läuft.
-- [Modding-Anleitung](docs/modding.md): was Mods können und was nicht und worin sich VERA20K vom Originalspiel unterscheidet.
-- [INI-Profile](docs/ini-roots.md): Regel-, Grafik- und KI-Dateien auswählen.
-- [Ares](docs/ares.md), [Phobos](docs/phobos.md) und [NPatch](docs/npatch.md): Unterstützung der Erweiterungen und ihre Grenzen.
-- [Engine-Überblick](docs/index.md): Aufbau des Codes und wie die Teile der Engine zusammenspielen.
+- [WebAssembly-Vorschau](docs/en/wasm.md): ein optionaler Einzelspieler-Build, der im Browser läuft.
+- [Modding-Anleitung](docs/en/modding.md): was Mods können und was nicht und worin sich VERA20K vom Originalspiel unterscheidet.
+- [INI-Profile](docs/en/ini-roots.md): Regel-, Grafik- und KI-Dateien auswählen.
+- [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) und [NPatch](docs/en/npatch.md): Unterstützung der Erweiterungen und ihre Grenzen.
+- [Engine-Überblick](docs/en/index.md): Aufbau des Codes und wie die Teile der Engine zusammenspielen.
 - [Entwicklerwerkzeuge](tools/README.md): Builds, Tests und Untersuchung der Spieldaten.
 - [Kartentests](tools/map_observation.md): geskriptete Szenarien, Screenshots und Beobachtungen von Partien.
 - [Vergleiche mit dem Original](tools/native_oracle.md): Verhalten mit dem Originalspiel vergleichen.
-- [Ghidra-Arbeitsablauf](docs/ghidra-workflow.md): die ursprüngliche Engine untersuchen.
+- [Ghidra-Arbeitsablauf](docs/en/ghidra-workflow.md): die ursprüngliche Engine untersuchen.
 
 Übersetzung von [README.md](README.md); bitte mit der englischen Version synchron halten.

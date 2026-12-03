@@ -308,6 +308,11 @@ impl App {
         state
             .settings
             .note_movie_played(MovieCatalog::for_launch(), stem);
+        // A worker can hand back a movie request as device-loss recovery
+        // joins its tick. The recovery save finishes that frame without video.
+        if running_scenario && state.renderer.gpu.device_lost().is_some() {
+            return;
+        }
         // 0x005BED61..0x005BED6A: outside a campaign world Play_Movie
         // returns right after that note, with no video, audio hold or suspend,
         // so a skirmish or multiplayer map's movie action only moves on.
@@ -617,5 +622,82 @@ impl App {
                 Some(ClientStep::Now(Box::new(Self::resume_shell_after_match)))
             }
         }
+    }
+}
+
+#[cfg(all(test, tests_app, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::assets::bink_file::BinkFile;
+    use crate::render::batch::BatchRenderer;
+    use crate::render::bink_movie::BinkMovieSurface;
+    use winit::keyboard::KeyCode;
+
+    #[test]
+    #[ignore = "requires installed retail movies and an offscreen GPU adapter"]
+    fn fullscreen_movie_returns_on_eof_escape_and_playback_error() {
+        let (_, mut assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
+        assets.load_nested("MOVIES01.MIX").unwrap();
+        let bytes = assets.get_ref("A01_F04E.BIK").expect("ALL01 movie");
+        let gpu = GpuContext::new_offscreen((800, 600), wgpu::Backends::PRIMARY).unwrap();
+        let batch = BatchRenderer::new(&gpu);
+        let open = |bytes: Arc<[u8]>| {
+            BinkMovieSurface::from_bytes(
+                &gpu,
+                &batch,
+                bytes,
+                "MOVIES01.MIX".into(),
+                false,
+                wgpu::FilterMode::Linear,
+            )
+        };
+        let mut audio = AppAudioRuntime::new(Default::default(), None, None, false, false);
+        let settings = RetailOptionsProfile::default();
+        let mut player = MoviePlayer::default();
+        let playing = |surface| {
+            FullscreenMovie::new(
+                surface,
+                None,
+                1.0,
+                None,
+                MovieReturn::RunningScenario,
+                MovieActivity::Playing,
+                false,
+            )
+        };
+
+        assert!(open(Arc::from(&b"invalid Bink"[..])).is_err());
+        player.play(playing(open(Arc::from(bytes)).unwrap()));
+        App::fullscreen_movie_key(ModifiersState::empty(), &mut player, KeyCode::Escape, true);
+        assert!(App::advance_fullscreen_movie(&gpu, &mut player, &mut audio, &settings).is_none());
+        App::fullscreen_movie_key(ModifiersState::empty(), &mut player, KeyCode::Escape, false);
+        assert!(App::advance_fullscreen_movie(&gpu, &mut player, &mut audio, &settings).is_some());
+        assert!(!player.is_playing());
+
+        let mut surface = open(Arc::from(bytes)).unwrap();
+        surface.advance_frames(&gpu, surface.frame_count()).unwrap();
+        surface.resume_clock();
+        player.play(playing(surface));
+        let wait_for_return = |player: &mut MoviePlayer<MovieReturn>,
+                               audio: &mut AppAudioRuntime| {
+            let deadline = Instant::now() + std::time::Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if App::advance_fullscreen_movie(&gpu, player, audio, &settings).is_some() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("the fullscreen movie did not return to its caller");
+        };
+        wait_for_return(&mut player, &mut audio);
+
+        let parsed = BinkFile::parse(Arc::from(bytes)).unwrap();
+        assert!(parsed.header.num_audio_tracks > 0);
+        let bad_slot = parsed.frame_index[1].offset as usize;
+        let mut damaged = bytes.to_vec();
+        damaged[bad_slot..bad_slot + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        player.play(playing(open(damaged.into()).unwrap()));
+        wait_for_return(&mut player, &mut audio);
+        assert!(!player.is_playing());
     }
 }

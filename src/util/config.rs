@@ -102,7 +102,7 @@ impl PathsConfig {
         self.settings_dir.join("Maps")
     }
 
-    /// VERA's folder of mods, one subfolder each (docs/modding.md).
+    /// VERA's folder of mods, one subfolder each (docs/en/modding.md).
     pub fn mods_dir(&self) -> PathBuf {
         // The browser build keeps mods apart from the saved profile: its page
         // imports the one a launch plays (web.rs `import_mod_file`) and
@@ -724,13 +724,22 @@ impl std::fmt::Display for ConfigFileError {
 }
 
 /// Where [`GameConfig::load_from`] looks for config.toml, in order: the
-/// working directory, then beside the executable.
-fn config_candidates(working_dir: &Path, executable: &Path) -> Result<[PathBuf; 2]> {
+/// working directory, then beside the executable. Android adds the app's own
+/// data directory between them: a launcher's run directory is the working
+/// directory for one match and its config.toml wins, and a run directory
+/// without one plays the app's own imported game folder.
+fn config_candidates(working_dir: &Path, executable: &Path) -> Result<Vec<PathBuf>> {
     let root = retail_asset_root_from_executable(executable)?;
-    Ok([
-        working_dir.join(CONFIG_FILE_NAME),
-        root.join(CONFIG_FILE_NAME),
-    ])
+    let mut candidates = vec![working_dir.join(CONFIG_FILE_NAME)];
+    #[cfg(target_os = "android")]
+    if let Some(data_dir) = crate::util::platform_dir::get() {
+        let own = data_dir.join(CONFIG_FILE_NAME);
+        if !candidates.contains(&own) {
+            candidates.push(own);
+        }
+    }
+    candidates.push(root.join(CONFIG_FILE_NAME));
+    Ok(candidates)
 }
 
 /// Return the directory that retail `WinMain` makes its file-search root.

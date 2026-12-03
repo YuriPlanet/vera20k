@@ -708,7 +708,7 @@ fn power_plant_enhancer_distance(enhancer: &GameEntity, plant: &GameEntity) -> i
 /// ignores health; any other value follows the hook's binary64 formula and
 /// clamps at zero. Phobos is built with `/arch:SSE2` (`Phobos.props`), so its
 /// 1.0 product rounds to nearest where the stock product kept here chops; see
-/// the residuals in `docs/phobos-power-plant-enhancer.md`.
+/// the residuals in `docs/en/phobos-power-plant-enhancer.md`.
 #[cfg(feature = "phobos")]
 fn scaled_power_plant_output(
     power: i32,

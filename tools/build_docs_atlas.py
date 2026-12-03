@@ -1,0 +1,764 @@
+#!/usr/bin/env python3
+"""Rebuild the docs Atlas from the docs tree.
+
+The page keeps a compact metadata index in ``atlas-data.json`` and an embedded
+fallback. A document body is fetched from ``atlas-content/<id>.json`` only when
+it is opened, and the full-text search payload from ``atlas-search.json`` only
+on the first search. Translations live in the same body file as their canonical
+document, so a language switch does not fetch another copy.
+
+Run from the repository root with ``python -m tools.build_docs_atlas``.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+from collections import Counter
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(os.environ.get("VERA_DOCS_ROOT", Path(__file__).resolve().parent.parent / "docs"))
+TODAY = date.today().isoformat()
+BUILD_ID = ""
+HTML = ROOT / "docs-atlas.html"
+DATA = ROOT / "atlas-data.json"
+CONTENT_DIR = ROOT / "atlas-content"
+SEARCH = ROOT / "atlas-search.json"
+BASELINE = ROOT / "translation-baseline.json"
+REVIEW = ROOT / "review-state.json"
+SHELL = Path(__file__).resolve().parent / "docs_atlas_shell.json"
+REVIEW_STATUSES = {"todo", "ok", "issue", "fixed"}
+
+LANGS = ["de", "zh-CN", "ar", "ru", "sv", "th", "tr"]
+LANG_LABEL = {
+    "en": "English", "de": "Deutsch", "zh-CN": "简体中文", "ar": "العربية",
+    "ru": "Русский", "sv": "Svenska", "th": "ไทย", "tr": "Türkçe",
+}
+
+
+def translation_of(rel: str):
+    """Return (lang, canonical base rel, rel) for either translation layout."""
+    parts = rel.split("/")
+    if parts[0] == "en":
+        return None
+    if len(parts) > 1 and parts[0] in LANGS:
+        lang = parts[0]
+        base_parts = parts[1:]
+        name = base_parts[-1]
+        suffix = f".{lang}.md"
+        if name.endswith(suffix):
+            base_parts[-1] = name[:-len(suffix)] + ".md"
+        return lang, "/".join(base_parts), rel
+    name = parts[-1]
+    if name.endswith(".en.md"):
+        return "en", "/".join(parts[:-1] + [name[:-len(".en.md")] + ".md"]), rel
+    for lang in LANGS:
+        suffix = f".{lang}.md"
+        if name.endswith(suffix):
+            return lang, "/".join(parts[:-1] + [name[:-len(suffix)] + ".md"]), rel
+    return None
+
+
+def is_chinese_source(path: Path) -> bool:
+    """True when a canonical .md is written in Chinese (its .en.md is the translation)."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if m:
+        lang = re.search(r"^lang:\s*([A-Za-z-]+)\s*$", m.group(1), re.M)
+        if lang:
+            return lang.group(1) == "zh-CN"
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", text))
+    latin = len(re.findall(r"[A-Za-z]", text))
+    return cjk > 50 and cjk > latin * 0.3
+
+PILLARS = [
+    {"id": "extensions", "label": "扩展", "en": "EXTENSIONS", "color": "#f2a12a"},
+    {"id": "gameplay", "label": "玩法", "en": "GAMEPLAY", "color": "#45c9b8"},
+    {"id": "rules", "label": "规则与数据", "en": "RULES & DATA", "color": "#5aa9e6"},
+    {"id": "ui", "label": "界面", "en": "INTERFACE", "color": "#ef8354"},
+    {"id": "architecture", "label": "引擎与联机", "en": "ENGINE & NET", "color": "#6fcf97"},
+    {"id": "rfcs", "label": "设计提案", "en": "RFC", "color": "#e05d5d"},
+    {"id": "i18n", "label": "译文", "en": "I18N", "color": "#8496a1"},
+    {"id": "misc", "label": "入口", "en": "PORTAL", "color": "#b0bec5"},
+]
+
+RULES = [
+    # (prefix or exact stem, target dir, pillar)
+    (("ares-",), "extensions/ares", "extensions"),
+    (("phobos-",), "extensions/phobos", "extensions"),
+    (("npatch",), "extensions/npatch", "extensions"),
+    (("kratos",), "extensions/kratos", "extensions"),
+    (("verax",), "extensions/verax", "extensions"),
+    (("ts-",), "gameplay/tiberian-sun", "gameplay"),
+    (("ini-",), "rules", "rules"),
+    (("gui-",), "ui", "ui"),
+    (("jumpjet-", "terrain-deformation", "level-bridge-decks", "relation-colours"), "gameplay/world", "gameplay"),
+    (("ferry", "formation-line", "primary-rotation", "smart-command", "minimap-beacons"), "gameplay/orders", "gameplay"),
+    (("auto-repair", "health-bars", "color-vision-config", "convenience-help",
+      "sidebar-columns", "ra2-mode"), "gameplay/options", "gameplay"),
+    (("skirmish-cheats", "superweapon-limit", "ai-nearest-enemy", "random-map-extras"), "gameplay/skirmish", "gameplay"),
+    (("script-action-",), "gameplay/scripts", "gameplay"),
+    (("map-format", "campaign-manifest"), "formats", "rules"),
+    (("picture-model-",), "rules", "rules"),
+    (("autosave", "save-compression", "campaign-game-speed"), "gameplay/options", "gameplay"),
+    (("ai-mass-team-phase", "vera-ai", "guard-zone", "no-harvester-auto-attack"), "gameplay/skirmish", "gameplay"),
+    (("lightning-storm-concurrency",), "gameplay/world", "gameplay"),
+    (("movie-subtitles", "opus-audio", "widescreen", "hd-art", "zoom-one-pass"), "ui", "ui"),
+    (("replay-video",), "architecture", "architecture"),
+    (("behavior-rule-engine-roadmap",), "architecture", "architecture"),
+    (("modding", "dormant-stock-rules", "personal-rules"), "rules", "rules"),
+    (("interface-layout", "menu-reference", "skirmish-colors"), "ui", "ui"),
+    (("Networking", "lobby-protocol", "spawn", "android", "wasm", "wasm-net",
+      "wasm-modules", "aarch64-linux", "sim-thread", "save-compatibility",
+      "capabilities", "scale-benchmark", "ghidra-workflow"), "architecture", "architecture"),
+    (("rfcs",), "rfcs", "rfcs"),
+]
+
+PILLAR_ALIAS = {"formats": "rules", "multiplayer": "architecture"}
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def file_sha(path: Path) -> str:
+    """A text file's hash, with line endings normalized so a CRLF checkout
+    does not make an unchanged page look edited."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def target_of(rel: str):
+    """Return (target, pillar) for a canonical or translated path."""
+    if rel.startswith("en/"):
+        rel = rel[3:]
+    parts = rel.split("/")
+    if len(parts) > 1 and parts[0] in LANGS:
+        return f"i18n/{rel}", "i18n"
+    if len(parts) > 1 and parts[0] == "rfcs":
+        return f"rfcs/{parts[-1]}", "rfcs"
+    if len(parts) > 1 and parts[0] == "wasm-modules":
+        return f"architecture/wasm-modules/{parts[-1]}", "architecture"
+    stem = parts[-1][:-3]
+    if stem == "ares":
+        return "extensions/ares/index.md", "extensions"
+    if stem == "phobos":
+        return "extensions/phobos/index.md", "extensions"
+    for prefixes, tdir, pillar in RULES:
+        for p in prefixes:
+            if stem == p or stem.startswith(p):
+                return f"{tdir}/{parts[-1]}", pillar
+    if stem == "index":
+        return "index.md", "misc"
+    return f"misc/{parts[-1]}", "misc"
+
+
+ANCHOR = re.compile(r'<a\s+[^>]*id="([^"]+)"', re.I)
+FENCE = re.compile(r"^```", re.M)
+LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+HEAD = re.compile(r"^#{1,6}\s+", re.M)
+
+
+def strip_front(text: str) -> str:
+    if text.startswith("---\n"):
+        end = text.find("\n---", 4)
+        if end != -1:
+            return text[end + 4:]
+    return text
+
+
+def clean_inline(s: str) -> str:
+    s = re.sub(r"<[^>]+>", "", s)
+    s = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+    s = re.sub(r"[*_`]", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def plain_summary(md: str) -> str:
+    """The Atlas app's plainSummary(), used for translated row snippets."""
+    lines = md.replace("\r\n", "\n").split("\n")
+    parts = []
+    started = False
+    in_fence = False
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            if started:
+                break
+            continue
+        if line.startswith("```"):
+            if started:
+                break
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if not started:
+            if (re.match(r"^#{1,6}\s", line) or line.startswith("|")
+                    or line.startswith("![")):
+                continue
+            if re.match(r"^</?[a-z]", line):
+                continue
+            if re.match(r"^\*\*(?:English|Deutsch|简体中文|Français|Русский)\b", line,
+                        re.I):
+                continue
+            if re.match(r"^\*(?:本页由机器初译|Maschinelle Erstübersetzung|Machine first translation)(?:\*|[;；:]|$)",
+                        line):
+                continue
+            if re.fullmatch(r"[-*_]{3,}", line):
+                continue
+            started = True
+        if re.match(r"^#{1,6}\s", line):
+            break
+        s = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", line)
+        s = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", s)
+        s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+        s = re.sub(r"[*_~`]", "", s)
+        s = re.sub(r"<[^>]+>", "", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        if s:
+            parts.append(s)
+        if len(" ".join(parts)) > 220:
+            break
+    out = " ".join(parts)
+    if len(out) > 220:
+        out = out[:220]
+        out = re.sub(r"\s+\S*$", "", out) + "…"
+    return out
+
+
+def is_lang_line(line: str) -> bool:
+    s = line.strip()
+    if not s or len(s) > 300:
+        return False
+    labels = re.findall(r"\*\*([^*]+)\*\*|\[([^\]]+)\]\([^)]*\)", s)
+    if not labels:
+        return False
+    names = [a or b for a, b in labels]
+    known = {"English", "Englisch", "Deutsch", "简体中文", "العربية", "Русский",
+             "Svenska", "ไทย", "Türkçe", "日本語", "Français", "Español", "한국어"}
+    return bool(names) and all(n in known or re.fullmatch(r"[A-Za-z]{2,3}", n) for n in names)
+
+
+def analyse(path: Path):
+    text = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
+    body = strip_front(text)
+    lines = body.splitlines()
+    h1_idx = None
+    title = None
+    for i, ln in enumerate(lines):
+        m = re.match(r"^#\s+(.+)$", ln)
+        if m:
+            title = clean_inline(m.group(1))
+            h1_idx = i
+            break
+    content = body if h1_idx is None else "\n".join(lines[:h1_idx] + lines[h1_idx + 1:])
+    summary = ""
+    if h1_idx is not None:
+        para = []
+        for ln in lines[h1_idx + 1:]:
+            s = ln.strip()
+            if not s:
+                if para:
+                    break
+                continue
+            if is_lang_line(s):
+                continue
+            if s.startswith(("#", "-", "*", "|", ">", "```", "!", "---", "<!--")):
+                if para:
+                    break
+                continue
+            para.append(s)
+            if len(" ".join(para)) > 420:
+                break
+        summary = clean_inline(" ".join(para))
+    if len(summary) > 280:
+        summary = summary[:277].rstrip() + "…"
+    return {
+        "title": title or path.stem,
+        "summary": summary,
+        "content": content.strip("\n"),
+        "bytes": len(path.read_bytes()),
+        "lines": len(text.splitlines()),
+        "words": len(body.split()),
+        "headings": len(HEAD.findall(body)),
+        "fences": len(FENCE.findall(body)),
+        "ids": set(ANCHOR.findall(text)),
+        "langline": any(is_lang_line(l) for l in lines[:40]),
+        "machine": ("Maschinelle Erstübersetzung" in text) or ("机器翻译" in text)
+                   or ("machine translation" in text.lower()),
+        "fm": text.startswith("---\n"),
+    }
+
+
+def check_links(path: Path, text: str, base: Path):
+    broken = 0
+    bad_anchor = 0
+    for m in LINK.finditer(text):
+        href = m.group(2).strip()
+        if href.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        target, _, anchor = href.partition("#")
+        if not target:
+            continue
+        if not target.endswith(".md"):
+            continue
+        dest = (path.parent / target).resolve()
+        if not dest.exists():
+            broken += 1
+            continue
+        if anchor:
+            ids = set(ANCHOR.findall(dest.read_text(encoding="utf-8", errors="replace")))
+            if ids and anchor not in ids:
+                bad_anchor += 1
+    return broken, bad_anchor
+
+
+def main():
+    global BUILD_ID
+    files = sorted(p for p in ROOT.rglob("*.md")
+                   if not ({"images", "examples"} & set(p.parts))
+                   and p.relative_to(ROOT).as_posix() != "index.md")
+
+    # A content digest keeps unchanged rebuilds byte-identical, while a docs or
+    # generator change gets a new cache key for every served asset.
+    digest = hashlib.sha256()
+    for p in files:
+        digest.update(p.relative_to(ROOT).as_posix().encode("utf-8") + b"\0")
+        digest.update(p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    for extra in (SHELL, Path(__file__), BASELINE, REVIEW):
+        if extra.exists():
+            digest.update(extra.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    BUILD_ID = digest.hexdigest()[:16]
+    baseline = {}
+    if BASELINE.exists():
+        baseline = json.loads(BASELINE.read_text(encoding="utf-8")).get("translations", {})
+
+    canon = []
+    translations = {}
+    translation_family = {}
+    for p in files:
+        rel = p.relative_to(ROOT).as_posix()
+        info = translation_of(rel)
+        if info:
+            lang, base, _ = info
+            translations.setdefault(base, {})[lang] = rel
+            translation_family[rel] = base
+            continue
+        canon.append((rel, p))
+
+    # canonical docs
+    docs = []
+    by_rel = {}
+    for rel, p in canon:
+        meta = analyse(p)
+        target, pillar = target_of(rel)
+        broken, bad_anchor = check_links(p, p.read_text(encoding="utf-8", errors="replace"), ROOT)
+        base = rel[3:] if rel.startswith("en/") else rel
+        src_lang = "zh-CN" if is_chinese_source(p) else "en"
+        langs = {}
+        if src_lang != "en":
+            langs[src_lang] = rel
+        en_alt = translations.get(base, {}).get("en")
+        if en_alt:
+            langs["en"] = en_alt
+        for lang in LANGS:
+            alt = translations.get(base, {}).get(lang)
+            if alt:
+                langs[lang] = alt
+        if src_lang == "en":
+            langs["en"] = rel
+        doc = {
+            "id": len(docs),
+            "path": rel,
+            "base": base,
+            "target": target,
+            "pillar": pillar,
+            "title": meta["title"],
+            "summary": meta["summary"],
+            "bytes": meta["bytes"],
+            "lines": meta["lines"],
+            "words": meta["words"],
+            "headings": meta["headings"],
+            "outlinks": 0,
+            "content": meta["content"] if pillar != "i18n" else None,
+            "inbound": 0,
+            "inboundFrom": [],
+            "langs": langs,
+            "defaultLang": src_lang,
+        }
+        docs.append(doc)
+        by_rel[rel] = doc
+
+    # inbound graph
+    for rel, p in canon:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        src = by_rel.get(rel)
+        if not src:
+            continue
+        outs = set()
+        for m in LINK.finditer(text):
+            href = m.group(2).strip()
+            if href.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            tgt = href.partition("#")[0]
+            if not tgt.endswith(".md"):
+                continue
+            resolved = os.path.normpath(os.path.join(os.path.dirname(rel), tgt)).replace("\\", "/")
+            if resolved in by_rel and resolved != rel:
+                outs.add(resolved)
+                by_rel[resolved]["inbound"] += 1
+                by_rel[resolved]["inboundFrom"].append(src["id"])
+        src["outlinks"] = len(outs)
+
+    translated_paths = [p for langs in translations.values() for p in langs.values()]
+    en_by_rel = {(rel[3:] if rel.startswith("en/") else rel): p for rel, p in canon}
+    lang_content = {}
+
+    # translation docs: one entry per translated file so the i18n pillar is complete
+    for rel in sorted(translated_paths):
+        p = ROOT / rel
+        meta = analyse(p)
+        lang = translation_of(rel)[0]
+        base = translation_family[rel]
+        base_path = ROOT / "en" / base
+        base_meta = analyse(base_path) if base_path.exists() else None
+        base_is_zh = base_path.exists() and is_chinese_source(base_path)
+        family = dict(translations[base])
+        if base_is_zh:
+            family["zh-CN"] = base
+        elif base in en_by_rel:
+            family["en"] = "en/" + base
+        en_meta = analyse(en_by_rel[base]) if base in en_by_rel else None
+        docs.append({
+            "id": len(docs), "path": rel, "target": f"i18n/{rel}", "pillar": "i18n",
+            "title": meta["title"], "summary": meta["summary"],
+            "enTitle": en_meta["title"] if en_meta else None,
+            "enSummary": en_meta["summary"] if en_meta else None,
+            "zhTitle": base_meta["title"] if base_is_zh else None,
+            "zhSummary": base_meta["summary"] if base_is_zh else None,
+            "bytes": meta["bytes"], "lines": meta["lines"], "words": meta["words"],
+            "headings": meta["headings"], "outlinks": 0, "content": None,
+            "inbound": 0, "inboundFrom": [], "langs": family, "defaultLang": lang,
+        })
+        by_rel[rel] = docs[-1]
+
+    # drop the earlier translation-only duplicates (kept above as full i18n entries)
+    seen = set()
+    dedup = []
+    for d in docs:
+        if d["path"] in seen and d["pillar"] == "i18n":
+            continue
+        seen.add(d["path"])
+        dedup.append(d)
+    for i, d in enumerate(dedup):
+        d["id"] = i
+    docs = dedup
+    by_rel = {d["path"]: d for d in docs}
+
+    # langContent for every translated file (and escaped English variants)
+    for rel in sorted(translated_paths):
+        p = ROOT / rel
+        meta = analyse(p)
+        lang_content[rel] = {
+            "title": meta["title"], "summary": plain_summary(meta["content"]),
+            "content": meta["content"],
+            "bytes": meta["bytes"], "lines": meta["lines"],
+            "headings": meta["headings"], "words": meta["words"],
+        }
+
+    # per-file audit records
+    records = []
+    for p in files:
+        rel = p.relative_to(ROOT).as_posix()
+        text = p.read_text(encoding="utf-8", errors="replace")
+        meta = analyse(p)
+        broken, bad_anchor = check_links(p, text, ROOT)
+        info = translation_of(rel)
+        lang = info[0] if info else "en"
+        if p.name.endswith(".en.md"):
+            lang = "en"
+        doc = by_rel.get(rel)
+        doc_id = doc["id"] if doc else None
+        src_meta = None
+        src_path = None
+        if lang != "en" and info:
+            cand = en_by_rel.get(info[1])
+            if cand:
+                src_path, src_p = info[1], cand
+                src_meta = analyse(src_p)
+        struct_detail = []
+        if src_meta:
+            if meta["headings"] != src_meta["headings"]:
+                struct_detail.append(f"标题 {meta['headings']}→{src_meta['headings']}")
+            if meta["fences"] != src_meta["fences"]:
+                struct_detail.append(f"代码块 {meta['fences']}→{src_meta['fences']}")
+        entry = baseline.get(rel) if lang != "en" else None
+        stale = False
+        if entry and src_path:
+            src_file = ROOT / "en" / src_path
+            stale = entry.get("sourceHash") not in (sha(src_file), file_sha(src_file))
+        issues = []
+        if not meta["fm"]:
+            issues.append("无 front matter")
+        if broken:
+            issues.append(f"断链 {broken}")
+        if bad_anchor:
+            issues.append(f"失效锚点 {bad_anchor}")
+        if stale:
+            issues.append("源文已更新")
+        records.append({
+            "path": rel,
+            "family": p.name,
+            "lang": lang,
+            "title": meta["title"],
+            "bytes": meta["bytes"],
+            "lines": meta["lines"],
+            "headings": meta["headings"],
+            "fileHash": file_sha(p),
+            "role": "canonical" if lang == "en" else "translation",
+            "docId": doc_id,
+            "docLang": None,
+            "health": {
+                "fm": meta["fm"],
+                "h1": bool(meta["title"]) and meta["title"] != p.stem,
+                "langline": meta["langline"],
+                "machine": meta["machine"],
+                "anchor": bad_anchor,
+                "broken": broken,
+                "struct": bool(struct_detail),
+                "structDetail": struct_detail,
+                "stale": stale,
+                "baseline": bool(entry),
+                "sourceHash": entry.get("sourceHash", "") if entry else "",
+                "warnStruct": False,
+                "issues": issues,
+                "issueCount": len(issues),
+            },
+        })
+
+    record_hashes = {r["path"]: r["fileHash"] for r in records}
+    review_files = {}
+    if REVIEW.exists():
+        state = json.loads(REVIEW.read_text(encoding="utf-8"))
+        raw = state.get("files") or state.get("statuses") or {}
+        if isinstance(raw, dict):
+            for path, rec in raw.items():
+                if path not in record_hashes or not isinstance(rec, dict):
+                    continue
+                status = rec.get("status")
+                if status not in REVIEW_STATUSES:
+                    continue
+                review_files[path] = {
+                    "status": status,
+                    "note": str(rec.get("note") or ""),
+                    "hash": str(rec.get("hash") or ""),
+                    "updated": str(rec.get("updated") or ""),
+                }
+
+    total_bytes = sum(d["bytes"] for d in docs)
+    canonical = [d for d in docs if d["pillar"] != "i18n"]
+    dirs = sorted({str(Path(d["target"]).parent).replace("\\", "/") for d in docs})
+
+    # The index keeps metadata only. Bodies are split by canonical document and
+    # include every language variant, so switching language is a local read.
+    content_by_path = {d["path"]: d.get("content") or "" for d in canonical}
+    content_by_path.update({path: meta.get("content") or "" for path, meta in lang_content.items()})
+    for d in canonical:
+        d["contentId"] = d["id"]
+    for d in docs:
+        if d["pillar"] != "i18n":
+            continue
+        owner = next((c for c in canonical if d["path"] in (c.get("langs") or {}).values()), None)
+        d["contentId"] = owner["id"] if owner else None
+
+    if CONTENT_DIR.exists():
+        shutil.rmtree(CONTENT_DIR)
+    CONTENT_DIR.mkdir(parents=True, exist_ok=True)
+    for d in canonical:
+        contents = {}
+        for path in (d.get("langs") or {}).values():
+            if path in content_by_path:
+                contents[path] = content_by_path[path]
+        if not contents:
+            continue
+        pack = {"version": BUILD_ID, "id": d["id"], "contents": contents}
+        (CONTENT_DIR / f"{d['id']}.json").write_text(
+            json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+    # A translation without a canonical owner still needs its own body file.
+    for d in docs:
+        if d["pillar"] != "i18n" or d["contentId"] is not None:
+            continue
+        content = content_by_path.get(d["path"])
+        if content is None:
+            continue
+        d["contentId"] = d["id"]
+        pack = {"version": BUILD_ID, "id": d["id"], "contents": {d["path"]: content}}
+        (CONTENT_DIR / f"{d['id']}.json").write_text(
+            json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+    search_docs = [[d["id"], content_by_path[d["path"]]]
+                   for d in canonical if content_by_path.get(d["path"])]
+    SEARCH.write_text(
+        json.dumps({"version": BUILD_ID, "docs": search_docs},
+                   ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8")
+
+    for d in docs:
+        d.pop("content", None)
+
+    lang_meta = {
+        path: {key: value for key, value in meta.items() if key != "content"}
+        for path, meta in lang_content.items()
+    }
+
+    payload = {
+        "generated": TODAY,
+        "version": BUILD_ID,
+        "contentBase": "atlas-content",
+        "searchUrl": "atlas-search.json",
+        "docs": docs,
+        "langMeta": lang_meta,
+        "stats": {
+            "total": len(docs),
+            "canonical": len(canonical),
+            "translated": len(docs) - len(canonical),
+            "bytes": total_bytes,
+            "bytesLabel": f"{total_bytes/1048576:.2f} MB",
+            "rootFlat": sum(1 for d in docs if "/" not in d["path"]),
+            "dirCount": len(dirs),
+            "moves": sum(1 for d in docs if d["target"] != d["path"]),
+            "groups": dirs,
+        },
+        "pillars": PILLARS,
+        "files": records,
+        "review": {"version": 1, "generated": TODAY, "files": review_files},
+        "reviewMeta": {
+            "total": len(records),
+            "english": sum(1 for r in records if r["lang"] == "en"),
+            "translations": sum(1 for r in records if r["lang"] != "en"),
+            "stale": sum(1 for r in records if r["health"]["stale"]),
+            "baseline": TODAY,
+            "baselineEntries": len(baseline),
+        },
+    }
+
+    DATA.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                    encoding="utf-8")
+
+    # Compact fallback: metadata only. file:// keeps the index browsable and
+    # reports that a served copy is needed for document bodies.
+    compact = payload
+    compact["fallback"] = True
+
+    shell_path = SHELL
+    if not shell_path.exists():
+        raise SystemExit(f"missing Atlas shell: {shell_path}")
+    shell = json.loads(shell_path.read_text(encoding="utf-8"))
+    head, app = shell["head"], shell["app"]
+    if "atlas-fallback" not in app:
+        app = app.replace(
+        "const DATA = JSON.parse(document.getElementById('atlas-data').textContent);",
+        "const DATA = window.__ATLAS_DATA__ || JSON.parse(document.getElementById('atlas-fallback').textContent);",
+        1,
+    )
+    assert "window.__ATLAS_DATA__" in app
+
+    repl = [
+        ("2026-11-29", TODAY),
+        ("'快照 · {date}<br>{n} 个文件 · {size}<br>静态索引 · 不联网'",
+         "'数据 · {date}<br>{n} 个文件 · {size}<br>联网时读取 atlas-data.json'"),
+        ("'SNAPSHOT · {date}<br>{n} FILES · {size}<br>STATIC INDEX · NO FETCH'",
+         "'DATA · {date}<br>{n} FILES · {size}<br>FETCHES ATLAS-DATA.JSON WHEN SERVED'"),
+        ("'STAND · {date}<br>{n} DATEIEN · {size}<br>STATISCHER INDEX · KEIN ABRUF'",
+         "'DATEN · {date}<br>{n} DATEIEN · {size}<br>LÄDT ATLAS-DATA.JSON BEIM AUSLIEFERN'"),
+        ("'top.snapshot': '快照'", "'top.snapshot': '数据'"),
+        ("'top.snapshot': 'SNAPSHOT'", "'top.snapshot': 'DATA'"),
+        ("'top.snapshot': 'STAND'", "'top.snapshot': 'DATEN'"),
+        ("NPatch / Kratos / VeraX / NPBUG", "NPatch / Kratos / VeraX"),
+    ]
+    for old, new in repl:
+        assert old in app, old
+        app = app.replace(old, new)
+    app = re.sub(r",\s*\['NPBUG',[^\]]*\]", "", app)
+    app = app.replace(
+        "const MOVES = DOCS.filter(d => d.target !== d.path);",
+        "const MOVES = DOCS.filter(d => d.pillar !== 'i18n' && d.target !== d.path);",
+        1,
+    )
+    assert "d.pillar !== 'i18n' && d.target !== d.path" in app
+    old_lang = "${k === 'zh-CN' ? '中文' : k === 'de' ? 'DE' : 'EN'}"
+    new_lang = "${({ 'zh-CN': '中文', 'de': 'DE', 'en': 'EN', 'ar': 'AR', 'ru': 'RU', 'sv': 'SV', 'th': 'TH', 'tr': 'TR' })[k] || k.toUpperCase()}"
+    assert old_lang in app
+    app = app.replace(old_lang, new_lang)
+    head = head.replace("2026-11-29", TODAY)
+    lang_counts = Counter(r["lang"] for r in records)
+    other_count = sum(lang_counts[k] for k in ("ar", "ru", "sv", "th", "tr"))
+    head = head.replace(
+        "REVIEW WORKSPACE · 461 FILES · 148 EN / 313 TRANSLATIONS",
+        f"REVIEW WORKSPACE · {len(records)} FILES · {lang_counts['en']} EN / {len(records) - lang_counts['en']} TRANSLATIONS",
+    )
+    head = head.replace('<i id="nav-review">461</i>', f'<i id="nav-review">{len(records)}</i>')
+    head = head.replace("0 / 461", f"0 / {len(records)}")
+    head = head.replace("全部语言 · 461", f"全部语言 · {len(records)}")
+    head = head.replace("English · 148", f"English · {lang_counts['en']}")
+    head = head.replace("简体中文 · 150", f"简体中文 · {lang_counts['zh-CN']}")
+    head = head.replace("Deutsch · 148", f"Deutsch · {lang_counts['de']}")
+    head = head.replace("其他语种 · 15", f"其他语种 · {other_count}")
+
+    loader = """
+<style>
+#atlas-status{max-width:1180px;margin:18px auto;padding:10px 16px;border:1px solid #2b3a44;border-radius:8px;color:#9fb3bd;font:13px/1.6 system-ui,sans-serif}
+#atlas-status b{color:#e8eef1}
+</style>
+<div id="atlas-status">正在读取 <b>atlas-data.json</b> …</div>
+<script type="application/json" id="atlas-fallback">__COMPACT__</script>
+<script id="atlas-app" type="text/plain">__APP__</script>
+<script>
+(async function () {
+  const status = document.getElementById('atlas-status');
+  let data = null;
+  let live = false;
+  try {
+    const res = await fetch('atlas-data.json?v=__VERSION__', { cache: 'force-cache' });
+    if (res.ok) { data = await res.json(); live = true; }
+  } catch (e) {}
+  if (!data) {
+    try { data = JSON.parse(document.getElementById('atlas-fallback').textContent); } catch (e) {}
+  }
+  if (!data) { status.textContent = '读取失败：atlas-data.json 与离线快照均不可用'; return; }
+  window.__ATLAS_DATA__ = data;
+  if (status) {
+    status.textContent = live ? '数据：atlas-data.json（索引；正文按需读取）'
+                              : '数据：内置索引快照（用本地服务器打开可读取正文）';
+    setTimeout(() => status.remove(), live ? 2500 : 6000);
+  }
+  const s = document.createElement('script');
+  s.textContent = document.getElementById('atlas-app').textContent;
+  document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>
+"""
+    body = loader
+    body = body.replace("__VERSION__", BUILD_ID)
+    body = body.replace("__COMPACT__", json.dumps(compact, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
+    body = body.replace("__APP__", app.replace("</script", "<\\/script"))
+    HTML.write_text(head + body, encoding="utf-8")
+
+    print(f"docs {len(docs)} canonical {len(canonical)} translations {len(docs)-len(canonical)}")
+    print(f"files {len(records)} stale {payload['reviewMeta']['stale']} baseline {len(baseline)}")
+    print(f"index {DATA.stat().st_size/1048576:.2f} MB, html {HTML.stat().st_size/1048576:.2f} MB, "
+          f"search {SEARCH.stat().st_size/1024/1024:.2f} MB, "
+          f"bodies {sum(p.stat().st_size for p in CONTENT_DIR.glob('*.json'))/1024/1024:.2f} MB")
+    c = Counter(d["pillar"] for d in docs)
+    print(dict(c))
+    unmapped = [d["path"] for d in docs if d["pillar"] == "misc" and d["path"] != "index.md"]
+    print("misc:", len(unmapped), unmapped[:10])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,4 @@
-//! Wasm extension modules in the simulation ([RFC 0001](../../docs/rfcs/0001-wasm-extension-modules.md)).
+//! Wasm extension modules in the simulation ([RFC 0001](../../docs/en/rfcs/0001-wasm-extension-modules.md)).
 //!
 //! Minimal first step. A loaded `rules.wasm` runs in the module phase, which
 //! sits at the end of the Triggers step (open question 8), mod first, then

@@ -29,7 +29,7 @@ pub(in crate::app::shell_wol::live_service) struct RequestOwner(u32);
 impl RequestOwner {
     fn new(service_url: Option<&str>) -> anyhow::Result<Self> {
         // Built-in online play shares the gateway's origin; an external launch
-        // names its match API origin (docs/spawn.md).
+        // names its match API origin (docs/en/spawn.md).
         open(crate::net::udp::browser_proxy_url(), service_url)
             .map(Self)
             .map_err(|_| anyhow::anyhow!("could not initialize the browser lobby transport"))

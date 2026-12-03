@@ -88,7 +88,7 @@ impl DepthTarget {
 
     /// Draw against the zoom pass's `depth` until [`Self::end_zoomed_frame`]:
     /// the game draws its composition at the window's pixels with the depth
-    /// of the frame's rect in the window (`docs/zoom-one-pass.md`).
+    /// of the frame's rect in the window (`docs/en/zoom-one-pass.md`).
     pub(crate) fn begin_zoomed_frame(&mut self, depth: wgpu::TextureView) {
         self.zoomed = Some(depth);
     }
@@ -450,7 +450,7 @@ impl RendererState {
 
     /// The match composition's size: the frame's rect in the window, which
     /// the battlefield and the frame's interface are drawn at
-    /// (`docs/zoom-one-pass.md`); the frame itself without a zoom.
+    /// (`docs/en/zoom-one-pass.md`); the frame itself without a zoom.
     pub(crate) fn composition_size(&self, screen: &GameScreen) -> (u32, u32) {
         self.tactical_zoom(screen)
             .map_or_else(|| self.render_size(screen), |zoom| zoom.frame_size())

@@ -15,7 +15,7 @@ use crate::ui::sidebar::SidebarTheme;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// The folder of wide pictures in a mod's folder (docs/widescreen.md).
+/// The folder of wide pictures in a mod's folder (docs/en/widescreen.md).
 const MOD_FOLDER: &str = "widescreen";
 
 /// The selected mod's own wide pictures ([`MOD_FOLDER`]). None where it

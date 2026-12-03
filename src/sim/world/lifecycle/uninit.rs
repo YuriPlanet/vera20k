@@ -1579,12 +1579,28 @@ impl Simulation {
         game_state: i32,
         started: bool,
     ) {
+        let next = self.drain_pending_delete_from(rules, effects, game_state, started, None);
+        debug_assert!(next.is_none(), "a movie hold belongs to the running frame");
+    }
+
+    /// A destructor can raise a movie trigger. Its ticket was removed before
+    /// the call, so the frame returns to the same live list index afterwards.
+    pub(in crate::sim::world) fn drain_pending_delete_from(
+        &mut self,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+        game_state: i32,
+        started: bool,
+        resume: Option<usize>,
+    ) -> Option<usize> {
         #[cfg(any(test, feature = "test-support"))]
-        trace_lifecycle_for_test(
-            &mut self.lifecycle_test_events,
-            LifecycleTestEvent::PendingDeleteDrainStarted,
-        );
-        let mut index = 0;
+        if resume.is_none() {
+            trace_lifecycle_for_test(
+                &mut self.lifecycle_test_events,
+                LifecycleTestEvent::PendingDeleteDrainStarted,
+            );
+        }
+        let mut index = resume.unwrap_or(0);
         while let Some(ticket) = self.substrate.pending_delete.ticket(index) {
             if !pending_ticket_is_ready(
                 &self.substrate.logic,
@@ -1612,12 +1628,16 @@ impl Simulation {
                 LifecycleTestEvent::DeferredDeleteSelected { ticket },
             );
             self.dispatch_pending_delete(ticket, rules, effects, game_state, started);
+            if self.trigger_movie_waiting() {
+                return Some(index);
+            }
         }
         finish_pending_delete_drain(
             &mut self.substrate.anims,
             &mut self.substrate.pending_delete,
             &mut self.alpha_shapes,
         );
+        None
     }
 }
 

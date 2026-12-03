@@ -5,7 +5,7 @@
 //! `SpawnsTiberium=yes` resets the animation and emits ore at its midpoint.
 //! Under the Phobos capability, `SpawnsTiberium.CellsPerAnim/Type/Range/
 //! GrowthStage/Particle` replace that single emission; see
-//! [docs/phobos-ore-spawners.md](../../docs/phobos-ore-spawners.md).
+//! [docs/en/phobos-ore-spawners.md](../../docs/en/phobos-ore-spawners.md).
 //!
 //! ## Animation model
 //! Two-phase: roll succeeds -> start at frame 0 -> advance one frame every

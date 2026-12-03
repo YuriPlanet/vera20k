@@ -769,7 +769,7 @@ impl Storage {
 
 /// Status templates over the battlefield (`client_status`): bars, pip rows,
 /// icons and numbers at every object this player sees, in the keys of a
-/// `veraui.ini` `[VeraStatus.<name>]` section (docs/wasm-modules/status-templates.md).
+/// `veraui.ini` `[VeraStatus.<name>]` section (docs/en/wasm-modules/status-templates.md).
 pub struct StatusTemplates;
 
 impl StatusTemplates {

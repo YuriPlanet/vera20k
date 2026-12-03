@@ -1,4 +1,4 @@
-//! The external launch (docs/spawn.md): what a CnCNet `-SPAWN` or browser
+//! The external launch (docs/en/spawn.md): what a CnCNet `-SPAWN` or browser
 //! launch keeps from its start to its report, and the local result of its
 //! match or of an online lobby match. The launch begins, fails, observes its
 //! match and runs its scripted actions through the operations here; the
@@ -8,7 +8,7 @@ use crate::app::rules_parts::RulesParts;
 use crate::app::spawn_frame_cost::{FrameCost, Sample, Span};
 use crate::util::time::Instant;
 
-/// How an external launch ended for the local player (docs/spawn.md). The
+/// How an external launch ended for the local player (docs/en/spawn.md). The
 /// first decided value wins: a defeat followed by EXIT stays `Lost`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExternalMatchResult {
@@ -17,7 +17,7 @@ pub(crate) enum ExternalMatchResult {
     /// Reserved by the contract; no current end-of-match owner decides it.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "docs/spawn.md reserves exit code 12 for a draw")
+        expect(dead_code, reason = "docs/en/spawn.md reserves exit code 12 for a draw")
     )]
     Draw,
     Disconnected,
@@ -35,7 +35,7 @@ impl ExternalMatchResult {
         }
     }
 
-    /// The desktop process exit status for this result (docs/spawn.md).
+    /// The desktop process exit status for this result (docs/en/spawn.md).
     /// `Quit` keeps the 0 every completed spawn used to return.
     pub(crate) const fn exit_code(self) -> i32 {
         match self {
@@ -63,7 +63,7 @@ pub(crate) struct ExternalLaunchProgress {
     pub(crate) mode: ExternalLaunchMode,
     pub(crate) match_id: Option<String>,
     pub(crate) source_index: Option<usize>,
-    /// A watcher's launch (docs/spawn.md "Watching"): no source and no
+    /// A watcher's launch (docs/en/spawn.md "Watching"): no source and no
     /// result of its own.
     pub(crate) watch: bool,
     /// First and latest frame service with the match on screen.
@@ -77,7 +77,7 @@ pub(crate) struct ExternalLaunchProgress {
     /// Every opposing playing participant had left or disconnected while
     /// the local player was still in the match (see `cncnet::opponents_left`).
     pub(crate) opponents_left: bool,
-    /// Scripted actions (docs/spawn.md "Scripted leave and resign") waiting
+    /// Scripted actions (docs/en/spawn.md "Scripted leave and resign") waiting
     /// to run, and which desktop test switches already fired.
     pub(crate) pending_actions: Vec<SpawnAction>,
     #[cfg_attr(
@@ -88,7 +88,7 @@ pub(crate) struct ExternalLaunchProgress {
 }
 
 /// A scripted in-match action of an external multiplayer launch
-/// (docs/spawn.md "Scripted leave and resign"): the abort-box press a player
+/// (docs/en/spawn.md "Scripted leave and resign"): the abort-box press a player
 /// would make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpawnAction {
@@ -196,10 +196,10 @@ pub(crate) struct ExternalLaunch {
     /// rules parts, which the launch report names.
     rules_mismatch: Option<RulesParts>,
     /// The external launch's or online lobby match's local result, first
-    /// decided wins (docs/spawn.md); see `App::record_match_result`.
+    /// decided wins (docs/en/spawn.md); see `App::record_match_result`.
     result: Option<ExternalMatchResult>,
     /// The decided network match's winners still in it, for the online
-    /// lobby's `finish` (docs/lobby-protocol.md).
+    /// lobby's `finish` (docs/en/lobby-protocol.md).
     winners: Option<Vec<String>>,
     /// VERA: when `result` was decided, for the online lobby's `finish`
     /// (`ended_ago`), which the score screen holds back.
@@ -255,7 +255,7 @@ impl ExternalLaunch {
 
     /// Record the result `decide` reads from the running match, with its
     /// winners, unless a result already stands: the first decision wins
-    /// (docs/spawn.md), so a later one changes nothing until
+    /// (docs/en/spawn.md), so a later one changes nothing until
     /// [`Self::clear_result`]. `decide` runs only while none stands; its
     /// `None` records nothing.
     pub(crate) fn record_result(
@@ -307,7 +307,7 @@ impl ExternalLaunch {
     /// The launch's match is on screen at simulation frame `frame`, and
     /// every opposing participant has left it (`opponents_left`) or not
     /// (`App::poll_external_launch_progress`): frames, time on screen and
-    /// opponent departure for the launch report (docs/spawn.md).
+    /// opponent departure for the launch report (docs/en/spawn.md).
     pub(crate) fn observe_frame(&mut self, frame: u32, opponents_left: bool) {
         let progress = &mut self.progress;
         let now = Instant::now();

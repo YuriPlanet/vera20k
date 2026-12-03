@@ -100,7 +100,7 @@ enum ModeHolder {
     World,
 }
 
-/// Also each row of the online options' `vacancies` (docs/lobby-protocol.md),
+/// Also each row of the online options' `vacancies` (docs/en/lobby-protocol.md),
 /// whose lobby refuses any other value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -196,7 +196,7 @@ pub(crate) struct PeerChoicesChange {
 
 /// Decoded full-options fields5E4F97..5E513F. Filename remains solely in
 /// the launch; player_capacity is rawA8BB0C, not effective831700 row capacity.
-/// Online it is the options' `map_metadata` (docs/lobby-protocol.md), whose
+/// Online it is the options' `map_metadata` (docs/en/lobby-protocol.md), whose
 /// lobby refuses any other key.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NetworkMapMetadata {

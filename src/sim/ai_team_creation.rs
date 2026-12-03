@@ -192,7 +192,7 @@ pub(crate) fn update_team_creation(
     }
     if let Some(house) = sim.houses.get_mut(&owner) {
         // VERA improvement: a house that plays VERA AI restarts on VERA AI's
-        // own `TeamDelays=` (docs/vera-ai.md).
+        // own `TeamDelays=` (docs/en/vera-ai.md).
         let delay = house.difficulty_value(house.ai_rules(rules).team_delays());
         // A commander's `TeamDelayPercent=` re-paces every round after the
         // first. Reading it here instead of caching it on the house keeps the
@@ -287,7 +287,7 @@ pub(crate) fn select_team_types_with(
     let ratio = house.team_creation().ratio;
     let triggers_active = house.ai_activation().ai_triggers_active;
     // VERA improvement: VERA AI's own caps for a house that plays it
-    // (docs/vera-ai.md).
+    // (docs/en/vera-ai.md).
     let ai = house.ai_rules(rules);
     let team_cap = house.difficulty_value(ai.total_ai_team_cap());
     let max_defensive = house.difficulty_value(ai.maximum_ai_defensive_teams());
@@ -553,7 +553,7 @@ fn is_eligible(
         enemy.is_some(),
         rules.general.use_min_defense_rule,
         defense_teams,
-        // VERA improvement: VERA AI's own floor (docs/vera-ai.md).
+        // VERA improvement: VERA AI's own floor (docs/en/vera-ai.md).
         house.difficulty_value(house.ai_rules(rules).minimum_ai_defensive_teams()),
         base_defense,
         defense_full,

@@ -796,7 +796,7 @@ pub(crate) struct AnimTypeReferences {
     /// longer reads: Firestorm 2.0's AnimTypeClass::Read_INI reads them after
     /// `StartSound=` the way StopSound= is read here (`0x00419181..
     /// 0x00419216`, AnimType +180/+184, constructor -1). See
-    /// docs/ts-anim-sounds.md.
+    /// docs/en/ts-anim-sounds.md.
     #[serde(default)]
     pub(super) bounce_sound: Option<String>,
     #[serde(default)]

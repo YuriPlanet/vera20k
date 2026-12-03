@@ -1,4 +1,4 @@
-//! VERA-only, experimental model art (`Model=`, `docs/picture-model-art.md`):
+//! VERA-only, experimental model art (`Model=`, `docs/en/picture-model-art.md`):
 //! declared glTF models drawn by the GPU every frame.
 //!
 //! While the frame's pieces are built, each object that draws a declared
@@ -41,7 +41,7 @@
 //! its game-pixel rectangle times the camera zoom (wheel zoom times the
 //! Options scale, at least 1), so the blitters, which give each game pixel
 //! `zoom` target pixels, read one page texel per target pixel, as a mesh
-//! under a 3D camera is drawn (`docs/zoom-one-pass.md`). The rectangle, its
+//! under a 3D camera is drawn (`docs/en/zoom-one-pass.md`). The rectangle, its
 //! anchor and everything native rules take from it (Z, Display order,
 //! shadow crop) stay in game pixels; only the page's resolution follows the
 //! camera. At zoom 1 or below the page is drawn at game pixels.
@@ -133,7 +133,7 @@ pub(crate) struct ModelPose {
     pub light: ModelLight,
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): how a pose is
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): how a pose is
 /// lit, as the VXL it stands in for is lit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ModelLight {
@@ -163,7 +163,7 @@ pub(crate) struct ModelShadow {
     pub nodes: ModelNodes,
 }
 
-/// VERA-only, experimental (`docs/picture-model-art.md`): which nodes a
+/// VERA-only, experimental (`docs/en/picture-model-art.md`): which nodes a
 /// pose draws, and at which of its three matrices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ModelNodes {
@@ -705,7 +705,7 @@ impl ModelFrame {
     }
 
     /// [`Self::request`] for a pose that draws `nodes`: a building's guns,
-    /// a projectile or a debris piece (`docs/picture-model-art.md`).
+    /// a projectile or a debris piece (`docs/en/picture-model-art.md`).
     pub(crate) fn request_nodes(
         &mut self,
         pose: ModelPose,
@@ -1602,7 +1602,7 @@ impl GpuModel {
         let model = &declared.model;
         // Sidecar files beside the model replace its embedded images:
         // NAME.texture.png the base colour, NAME.normals.png the normal map,
-        // NAME.mask.png the house-colour mask (docs/picture-model-art.md),
+        // NAME.mask.png the house-colour mask (docs/en/picture-model-art.md),
         // each else its WebP twin, as any picture is found.
         let stem = declared
             .decl

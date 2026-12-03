@@ -499,7 +499,7 @@ fn intersects(a: [u32; 4], b: [u32; 4]) -> bool {
 
 /// Bounds of combat_light.wgsl's light surface, after its existing integer
 /// world projection. Zoom moves the centre and scales the 256x128 world-pixel
-/// mask by `zoom` target pixels per mask texel (`docs/zoom-one-pass.md`).
+/// mask by `zoom` target pixels per mask texel (`docs/en/zoom-one-pass.md`).
 fn light_copy_bounds(center: [i32; 2], camera: &CameraUniform, target: [u32; 2]) -> [u32; 4] {
     let full = [0, 0, target[0], target[1]];
     // Restrict this optimisation to normal finite presentation inputs. The

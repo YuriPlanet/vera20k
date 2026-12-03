@@ -3,6 +3,54 @@
 use super::*;
 use crate::render::picture_atlas::PictureSources;
 
+/// The decoded game-pixel frames of the picture files drawn together, at
+/// most, on Android: a file group's decoded frames are held while its sprites
+/// are drawn, then released. Each is 5 bytes a canvas pixel and the cache
+/// holds a whole map's worth otherwise (docs/en/android.md, "Memory at match
+/// start"). Elsewhere every file is one group.
+#[cfg(target_os = "android")]
+const PICTURE_DECODE_CHUNK_BYTES: u64 = 192 << 20;
+#[cfg(not(target_os = "android"))]
+const PICTURE_DECODE_CHUNK_BYTES: u64 = u64::MAX;
+
+/// Split files whose decoded frames take `bytes` each into consecutive groups
+/// of at most `budget` bytes (a file larger than the budget is a group of its
+/// own), as ranges of file indices.
+fn picture_decode_chunks(bytes: &[u64], budget: u64) -> Vec<std::ops::Range<usize>> {
+    let mut chunks = Vec::new();
+    let (mut start, mut total) = (0, 0u64);
+    for (index, &size) in bytes.iter().enumerate() {
+        if index > start && total.saturating_add(size) > budget {
+            chunks.push(start..index);
+            (start, total) = (index, 0);
+        }
+        total = total.saturating_add(size);
+    }
+    if start < bytes.len() {
+        chunks.push(start..bytes.len());
+    }
+    chunks
+}
+
+#[cfg(test)]
+mod chunk_tests {
+    use super::picture_decode_chunks;
+
+    #[test]
+    fn files_group_up_to_the_budget_and_never_split() {
+        assert_eq!(
+            picture_decode_chunks(&[], 10),
+            Vec::<std::ops::Range<usize>>::new()
+        );
+        assert_eq!(picture_decode_chunks(&[4, 4, 4], u64::MAX), [0..3]);
+        assert_eq!(
+            picture_decode_chunks(&[4, 4, 4, 4, 4], 10),
+            [0..2, 2..4, 4..5]
+        );
+        assert_eq!(picture_decode_chunks(&[30, 4, 40], 10), [0..1, 1..2, 2..3]);
+    }
+}
+
 pub(crate) fn prepare_sprite_atlas(
     max_texture_dimension_2d: u32,
     entities: &crate::sim::entity_store::EntityStore,
@@ -45,7 +93,7 @@ pub(crate) fn prepare_sprite_atlas(
         .cloned()
         .collect();
     let mut needed: HashSet<ShpSpriteKey> = HashSet::new();
-    // VERA-only, experimental (docs/picture-model-art.md): None unless some
+    // VERA-only, experimental (docs/en/picture-model-art.md): None unless some
     // art section declares Picture=.
     let mut picture_routes = PictureRoutes::new(art, rules, asset_manager, theater_name);
     let browser_pictures = cfg!(all(
@@ -90,7 +138,7 @@ pub(crate) fn prepare_sprite_atlas(
             shp_files.insert((*kind, key), source.found_name.clone());
         }
     }
-    // VERA-only, experimental (docs/picture-model-art.md): a picture object's
+    // VERA-only, experimental (docs/en/picture-model-art.md): a picture object's
     // physical frame count is its picture's.
     if let Some(routes) = picture_routes.as_mut() {
         for (type_id, _) in &new_objects {
@@ -104,7 +152,7 @@ pub(crate) fn prepare_sprite_atlas(
     // Reuse the decoded-source owner for both registration and rendering.
     needed.extend(additional_keys.iter().cloned());
     for key in additional_keys {
-        // VERA-only, experimental (docs/picture-model-art.md): a picture key
+        // VERA-only, experimental (docs/en/picture-model-art.md): a picture key
         // counts its picture's frames; its SHP is never opened.
         if let Some(routes) = picture_routes.as_mut()
             && let Some(source) = routes.key(key)
@@ -241,7 +289,7 @@ pub(crate) fn prepare_sprite_atlas(
             }
             // BibShape: ground-level pad SHP (e.g., refinery dock GAREFNBB).
             // Use bib name directly as atlas key so render can look it up.
-            // VERA-only, experimental (docs/picture-model-art.md): a bib named
+            // VERA-only, experimental (docs/en/picture-model-art.md): a bib named
             // beside a declared Picture= counts its picture's frames; its SHP
             // is never opened.
             if let Some(ref bib) = entry.bib_shape
@@ -327,7 +375,7 @@ pub(crate) fn prepare_sprite_atlas(
     let mut building_type_bounds = previous_atlas
         .map(|atlas| atlas.building_type_bounds.clone())
         .unwrap_or_default();
-    // VERA-only, experimental (docs/picture-model-art.md): the body, Buildup
+    // VERA-only, experimental (docs/en/picture-model-art.md): the body, Buildup
     // and bib pictures the bounds below fold, decoded side by side.
     if !browser_pictures && let Some(routes) = picture_routes.as_ref() {
         let sources: Vec<PictureSource> = new_objects
@@ -360,7 +408,7 @@ pub(crate) fn prepare_sprite_atlas(
         else {
             continue;
         };
-        // VERA-only, experimental (docs/picture-model-art.md): the same union
+        // VERA-only, experimental (docs/en/picture-model-art.md): the same union
         // over the body, Buildup and bib pictures' drawn frame rectangles.
         if let Some(routes) = picture_routes.as_ref()
             && let Some(body) = routes.object(type_id)
@@ -446,7 +494,7 @@ pub(crate) fn prepare_sprite_atlas(
             };
             for name in entry.factory_door.names() {
                 let upper = name.to_ascii_uppercase();
-                // VERA-only, experimental (docs/picture-model-art.md): a door
+                // VERA-only, experimental (docs/en/picture-model-art.md): a door
                 // named beside a declared Picture= counts its picture's
                 // frames; its SHP is never opened.
                 let picture = picture_routes.as_mut().and_then(|routes| {
@@ -490,7 +538,7 @@ pub(crate) fn prepare_sprite_atlas(
     // Step 1c'': Firestorm's `[AudioVisual] WebbedInfantry=` image, every
     // frame, for each infantry type with a `Struggle=` record: Firestorm 2.0
     // `InfantryClass::Get_Image_Data` 0x004D9030 draws a struggling man from
-    // it (docs/ts-webs.md). Absent without webs.
+    // it (docs/en/ts-webs.md). Absent without webs.
     if let Some(webbed) = rules.and_then(|rules| rules.general.webbed_infantry.as_deref()) {
         let upper = webbed.to_ascii_uppercase();
         for (type_id, color) in &new_objects {
@@ -506,7 +554,7 @@ pub(crate) fn prepare_sprite_atlas(
             if !struggles {
                 continue;
             }
-            // VERA-only, experimental (docs/picture-model-art.md): a
+            // VERA-only, experimental (docs/en/picture-model-art.md): a
             // declared picture counts its frames, and the SHP is not opened.
             let picture = object_shp_frame_counts
                 .get(&upper)
@@ -608,7 +656,7 @@ pub(crate) fn prepare_sprite_atlas(
         };
         let required_cell_drawer = *kind == ShpImageKind::Animation
             && cell_drawer_type_ids.contains(&name.to_ascii_uppercase());
-        // VERA-only, experimental (docs/picture-model-art.md): a type that
+        // VERA-only, experimental (docs/en/picture-model-art.md): a type that
         // declares Picture= counts the frames rules binding read from its
         // picture, and its SHP is never opened.
         let picture = art.is_some_and(|art| art.declares_picture(name));
@@ -707,7 +755,7 @@ pub(crate) fn prepare_sprite_atlas(
             format!("{}.shp", shp_name.to_ascii_lowercase()),
             format!("{}.SHP", shp_name),
         ];
-        // VERA-only, experimental (docs/picture-model-art.md): an AnimType
+        // VERA-only, experimental (docs/en/picture-model-art.md): an AnimType
         // that declares Picture= counts its picture's frames and draws from
         // it; its SHP is not opened.
         let found = match picture_routes
@@ -853,7 +901,7 @@ pub(crate) fn prepare_sprite_atlas(
         .cloned()
         .collect();
     new_keys.sort_unstable_by(|a, b| sprite_key_order(a).cmp(&sprite_key_order(b)));
-    // VERA-only, experimental (docs/picture-model-art.md): the picture each
+    // VERA-only, experimental (docs/en/picture-model-art.md): the picture each
     // new key is drawn from, if any; such a key reads no SHP. Its palette
     // choice still decides its house remap (`key_house_remap`).
     let key_pictures: Vec<Option<PictureSource>> =
@@ -1005,7 +1053,7 @@ pub(crate) fn prepare_sprite_atlas(
     let mut prepared_pictures = crate::render::picture_atlas::PreparedPictures::default();
     let mut picture_batches = std::collections::VecDeque::new();
     let mut picture_unrenderable = Vec::new();
-    // VERA-only, experimental (docs/picture-model-art.md): each picture key's
+    // VERA-only, experimental (docs/en/picture-model-art.md): each picture key's
     // frame, one the atlas holds or one drawn here, once for every key that
     // draws it; the key's own house colour, offsets and Z shape are its
     // entry's. Its frame is chosen from its picture's frame count as
@@ -1068,7 +1116,7 @@ pub(crate) fn prepare_sprite_atlas(
                 // Retail building bodies and Buildup frames are stored with
                 // the extended format bit, so BUILDNGZ shapes their Z
                 // (`0x00490B90`, `0x0043D290`); a building's pictures keep
-                // that Z shape (docs/picture-model-art.md).
+                // that Z shape (docs/en/picture-model-art.md).
                 extended: shp_key_is_building_body(key, rules),
                 house,
             });
@@ -1078,28 +1126,84 @@ pub(crate) fn prepare_sprite_atlas(
                 PictureBatch::plan(new_frames, asset_manager, PictureBatch::DECODE_BUDGET);
         } else {
             // The new frames' pictures, decoded side by side, then the frames
-            // drawn side by side.
-            pictures.prefetch(
-                new_frames.iter().map(|(_, source)| *source),
-                art,
-                asset_manager,
-                theater_name,
-            );
-            let drawn = crate::sim::parallel::map(&new_frames, |(frame, source)| {
-                let house = if frame.deferred {
-                    HouseColor::Deferred
-                } else {
-                    HouseColor::Own
-                };
-                pictures.frame(source, frame.frame, house)
-            });
-            // VERA-only, experimental (docs/zoom-one-pass.md): what streams each
+            // drawn side by side: a file group at a time, each group's decoded
+            // pictures released once its frames are drawn
+            // (`PICTURE_DECODE_CHUNK_BYTES`). Without a bound the group is
+            // every file.
+            let mut file_order: Vec<crate::render::picture_atlas::PictureFile> = Vec::new();
+            let mut file_frames: HashMap<_, Vec<usize>> = HashMap::new();
+            let mut file_bytes: Vec<u64> = Vec::new();
+            for (index, (frame, source)) in new_frames.iter().enumerate() {
+                let file = (frame.file.clone(), frame.size);
+                if let Some(frames) = file_frames.get_mut(&file) {
+                    frames.push(index);
+                    continue;
+                }
+                // A picture's decoded frames at game pixels: the canvas as
+                // declared (192 square when it is not), 5 bytes a pixel.
+                let canvas = source
+                    .decl
+                    .size
+                    .map_or([192, 192], |size| size.map(i32::unsigned_abs));
+                let count = routes.frame_count(source).map_or(1, u64::from);
+                file_bytes.push(
+                    count
+                        .saturating_mul(u64::from(canvas[0]))
+                        .saturating_mul(u64::from(canvas[1]))
+                        .saturating_mul(5),
+                );
+                file_frames.insert(file.clone(), vec![index]);
+                file_order.push(file);
+            }
+            let chunks = picture_decode_chunks(&file_bytes, PICTURE_DECODE_CHUNK_BYTES);
+            let mut drawn: Vec<Option<crate::render::picture_atlas::PictureFrame>> =
+                (0..new_frames.len()).map(|_| None).collect();
+            // VERA-only, experimental (docs/en/zoom-one-pass.md): what streams each
             // new frame's file at its own resolution, for a camera zoomed in.
+            let mut hd_by_file = HashMap::new();
+            for range in &chunks {
+                let files = &file_order[range.clone()];
+                let mut indices: Vec<usize> = files
+                    .iter()
+                    .flat_map(|file| file_frames[file].iter().copied())
+                    .collect();
+                indices.sort_unstable();
+                pictures.prefetch(
+                    indices.iter().map(|&index| new_frames[index].1),
+                    art,
+                    asset_manager,
+                    theater_name,
+                );
+                let chunk_drawn = crate::sim::parallel::map(&indices, |&index| {
+                    let (frame, source) = &new_frames[index];
+                    let house = if frame.deferred {
+                        HouseColor::Deferred
+                    } else {
+                        HouseColor::Own
+                    };
+                    pictures.frame(source, frame.frame, house)
+                });
+                for (&index, frame) in indices.iter().zip(chunk_drawn) {
+                    drawn[index] = frame;
+                }
+                for file in files {
+                    let first = file_frames[file][0];
+                    if let Some(hd) = pictures.hd_source(new_frames[first].1) {
+                        hd_by_file.insert(file.clone(), hd);
+                    }
+                }
+                if chunks.len() > 1 {
+                    pictures.release(
+                        indices.iter().map(|&index| new_frames[index].1),
+                        files.iter().collect(),
+                    );
+                }
+            }
             let mut hd_files = HashSet::new();
-            for (frame, source) in &new_frames {
+            for (frame, _) in &new_frames {
                 let file = (frame.file.clone(), frame.size);
                 if hd_files.insert(file.clone())
-                    && let Some(hd) = pictures.hd_source(source)
+                    && let Some(hd) = hd_by_file.remove(&file)
                 {
                     prepared_pictures.hd_sources.push((file, hd));
                 }
@@ -1132,13 +1236,21 @@ pub(crate) fn prepare_sprite_atlas(
     }
     // The decoded pictures are done with; freeing a map's worth of them takes
     // a while, so a worker does it.
+    // On Android they go now, and the allocator's freed pages with them: the
+    // atlas upload that follows must not stack on this stage's memory.
+    #[cfg(target_os = "android")]
+    {
+        drop(pictures);
+        crate::util::android_memory::release_free_memory();
+    }
+    #[cfg(not(target_os = "android"))]
     if prepared_pictures.frames.is_empty() {
         drop(pictures);
     } else {
         crate::sim::parallel::drop_on_pool(pictures);
     }
     for (index, (key, palette_choice)) in new_keys.into_iter().zip(palette_choices).enumerate() {
-        // VERA-only, experimental (docs/picture-model-art.md): a key whose
+        // VERA-only, experimental (docs/en/picture-model-art.md): a key whose
         // art declares Picture= draws from its picture, never from an SHP.
         if art.is_some() && picture_of(index).is_some() {
             continue;

@@ -404,6 +404,7 @@ pub(crate) struct MasterFrameOutput {
     network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     network_waiting: bool,
     outcome_waiting: bool,
+    trigger_movie_waiting: bool,
 }
 
 impl MasterFrameOutput {
@@ -430,6 +431,30 @@ enum FrameContinuation {
     Interrupted(NetworkInterruptionContinuation),
     Waiting(NetworkWaitContinuation),
     Outcome(HouseOutcomeContinuation),
+    // The movie owns the in-progress frame. The device-loss recovery save
+    // finishes it before writing, as the tactical save paths do at rest.
+    #[serde(skip)]
+    TriggerMovie(TriggerMovieContinuation),
+}
+
+#[derive(Clone)]
+struct TriggerMovieContinuation {
+    resume: TriggerMovieResume,
+    tick_ms: u32,
+    tube_turns: std::collections::BTreeSet<u64>,
+    frame: FrameCompletion,
+}
+
+#[derive(Clone)]
+enum TriggerMovieResume {
+    Logic {
+        step: usize,
+        finish_trigger_modules: bool,
+    },
+    HouseOutcome(house_defeat::HouseOutcomeCursor),
+    BeforeQueue,
+    BeforeCommit,
+    PendingDelete(usize),
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -470,6 +495,7 @@ enum FrameTailResult {
     Interrupted(NetworkInterruption),
     Waiting(NetworkQueueContext),
     OutcomeWait(house_defeat::HouseOutcomeCursor),
+    TriggerMovie(TriggerMovieResume),
 }
 
 /// One authoritative frame plus the transient facts emitted while producing it.
@@ -484,6 +510,7 @@ pub struct SimFrameOutput {
     /// House4F860F/4F8736 is waiting for the process-owned Vox drain.
     /// No frame commit, later House visit or presentation frame ran yet.
     pub outcome_waiting: bool,
+    pub trigger_movie_waiting: bool,
     /// Post-Logic suspension at Execute_DoList64CC61. Earlier effects stand;
     /// acknowledge the client modal, then resume the remaining frame tail once.
     pub network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
@@ -951,7 +978,7 @@ fn every_frame() -> Forked<Option<std::num::NonZeroU64>> {
 /// `Clone` serves exactly one copy, through [`Simulation::presentation_copy`]:
 /// the world without its objects that drawing reads beside the presentation
 /// frame's records while a tick runs on the simulation thread
-/// (docs/sim-thread.md). No authority is copied: gameplay owns the one live
+/// (docs/en/sim-thread.md). No authority is copied: gameplay owns the one live
 /// world.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Simulation {
@@ -1098,7 +1125,7 @@ pub struct Simulation {
     #[serde(skip)]
     mission_spawned_entities: Forked<bool>,
     /// What the frame's end owes navigation: an ice run's Recalc_Ice changed
-    /// land (`ice`, docs/ts-ice.md), a damage commit destroyed a structure, or
+    /// land (`ice`, docs/en/ts-ice.md), a damage commit destroyed a structure, or
     /// a bridge changed state. The frame tail rebuilds or publishes once.
     /// Derived frame output, like `mission_spawned_entities`.
     #[serde(skip)]

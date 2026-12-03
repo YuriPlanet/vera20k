@@ -1,4 +1,4 @@
-//! A retained-mode, game-agnostic GUI (docs/gui-library-api.md).
+//! A retained-mode, game-agnostic GUI (docs/en/gui-library-api.md).
 //!
 //! The host owns the window, the GPU and the game; this crate owns the node
 //! tree, input routing, the dialog stack and widget state. The host reads the

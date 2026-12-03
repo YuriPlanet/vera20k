@@ -1,18 +1,19 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K 橫幅" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <strong>繁體中文</strong> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
+  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <strong>繁體中文</strong> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.md" lang="en">English</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="加入 Discord" height="23" align="middle"></a>
   <img src="https://img.shields.io/badge/VERA20K_QQ-1097193563-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ 群 (VERA20K)" height="23" align="middle">
   <img src="https://img.shields.io/badge/RA20K.com_QQ-319832195-1EBAFC?style=flat&amp;logo=qq&amp;logoColor=white" alt="QQ 群 (RA20K.com)" height="23" align="middle">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-00A1D6?style=flat&amp;logo=bilibili&amp;logoColor=white" alt="嗶哩嗶哩上的 VERA20K" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="嗶哩嗶哩上的 VERA20K" height="23" align="middle"></a>
+  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="嗶哩嗶哩上的 Rust红警" height="23" align="middle"></a>
 </p>
 
 # VERA20K
 
-VERA20K 是《紅色警戒2：尤里的復仇》的全新引擎。玩起來和原版一樣，單位、地圖和畫面都相同，可在 Windows、macOS 和 Linux 上執行。它支援更大規模的戰鬥，一張地圖最多可容納 20,000 個單位。離線遭遇戰最多有 120 個玩家席位，區域網路與線上對戰最多有 30 個。
+VERA20K 是一個由社群主導、對原版引擎 `gamemd.exe` 進行重寫的專案。無論是開發還是遊玩，都請自行準備一份《紅色警戒2：尤里的復仇》。
 
 VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
@@ -30,7 +31,7 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 ## 現況
 
-遭遇戰、區域網路與線上對戰都已經能玩，VERA20K 還有不少原版沒有的功能，例如陣型指令、地形變形和 RA2 模式。模組和地圖還可以用 [Wasm 模組](docs/wasm-modules/guide.zh-CN.md)加入自己的程式碼。戰役還沒做完。接下來我們想把戰役做完，讓大規模戰鬥在舊電腦上也能流暢執行，再加入新的遊戲模式和功能。我們還想修正 bug、改進隨機地圖產生器，並把介面做得更好，尤其是多人遊戲的介面。
+遭遇戰、區域網路與線上對戰都已經能玩，VERA20K 還有不少原版沒有的功能，例如陣型指令、地形變形和 RA2 模式。模組和地圖還可以用 [Wasm 模組](docs/en/wasm-modules/guide.zh-CN.md)加入自己的程式碼。戰役還沒做完。接下來我們想把戰役做完，讓大規模戰鬥在舊電腦上也能流暢執行，再加入新的遊戲模式和功能。我們還想修正 bug、改進隨機地圖產生器，並把介面做得更好，尤其是多人遊戲的介面。
 
 ## 參與貢獻
 
@@ -105,12 +106,12 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
 - **模組：** 在 **Options → Mods** 中，**Add Mod** 可以安裝你下載的模組，**New Mod** 可以開始製作你自己的模組。每個模組在 `Mods` 中都有自己的資料夾。
 - **地圖：** 把 `.map`、`.mpr` 或 `.yrm` 檔案放進 `Maps`，即可在遭遇戰中遊玩。線上下載的地圖也會儲存在這裡。
 - **音樂：** 把 WAV 或 AUD 檔案放進 `musics`，並在其中加入 `music.ini`，在 `[Music]` 下寫入 `enable=yes`。你的音樂會在對局中與遊戲音樂一起播放；設定 `ExclusiveMode=yes` 則只播放你的音樂。
-- **高畫質美術：** [高畫質美術包](docs/hd-art.md)的安裝和選擇方式與模組相同。之後在 **Options** 中開啟 **HD art**。
+- **高畫質美術：** [高畫質美術包](docs/en/hd-art.md)的安裝和選擇方式與模組相同。之後在 **Options** 中開啟 **HD art**。
 - **語言：** `vera20k.<language>.ini` 檔案可以加入語言或修改遊戲文字。參見[翻譯指南](src/i18n/README.md)。
 
-大廳設定、模組和地圖都能改變對局規則。模組和地圖可以通過 INI 檔案啟用 VERA20K 支援的 [Ares](docs/ares.md)、[Phobos](docs/phobos.md) 和 [Kratos](docs/zh-CN/kratos.md) 功能。模組也可以通過附帶 `ares.mix` 來啟用 Ares。部分 Phobos 功能尚未移植，遊戲中暫時沒有。
+大廳設定、模組和地圖都能改變對局規則。模組和地圖可以通過 INI 檔案啟用 VERA20K 支援的 [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md) 和 [Kratos](docs/zh-CN/kratos.md) 功能。模組也可以通過附帶 `ares.mix` 來啟用 Ares。部分 Phobos 功能尚未移植，遊戲中暫時沒有。
 
-想製作自己的模組，可以從[模組製作指南](docs/modding.md)開始。
+想製作自己的模組，可以從[模組製作指南](docs/en/modding.md)開始。
 
 ## 支援專案
 
@@ -172,20 +173,20 @@ VERA20K 與 Electronic Arts 無隸屬關係，也未獲其認可。
 
 This product includes software developed by the [Ares Contributors](LICENSES/Ares.txt).
 
-This product includes software developed by the [Phobos Developers](docs/phobos.md#original-project-and-authors).
+This product includes software developed by the [Phobos Developers](docs/en/phobos.md#original-project-and-authors).
 
 **在分享、出售或復刻（fork）VERA20K 之前，請先閱讀[法律宣告](LEGAL.md)。**
 
 ## 文件
 
 - [WebAssembly 預覽版](docs/wasm.zh-CN.md)：在瀏覽器中執行的可選單人版本。
-- [模組製作指南](docs/modding.md)：模組能做什麼、不能做什麼，以及 VERA20K 與原版遊戲的區別。
-- [INI 配置方案](docs/ini-roots.md)：選擇規則、美術和 AI 檔案。
-- [Ares](docs/ares.md)、[Phobos](docs/phobos.md) 和 [NPatch](docs/npatch.md)：擴充套件的支援情況與限制。
-- [引擎概覽](docs/index.md)：程式碼結構以及引擎各部分如何協同工作。
+- [模組製作指南](docs/en/modding.md)：模組能做什麼、不能做什麼，以及 VERA20K 與原版遊戲的區別。
+- [INI 配置方案](docs/en/ini-roots.md)：選擇規則、美術和 AI 檔案。
+- [Ares](docs/en/ares.md)、[Phobos](docs/en/phobos.md) 和 [NPatch](docs/en/npatch.md)：擴充套件的支援情況與限制。
+- [引擎概覽](docs/en/index.md)：程式碼結構以及引擎各部分如何協同工作。
 - [開發者工具](tools/README.md)：構建、測試和資源檢查。
 - [地圖測試](tools/map_observation.md)：指令碼化場景、截圖和對局觀察。
 - [原版對比](tools/native_oracle.md)：將行為與原版遊戲進行對比。
-- [Ghidra 工作流程](docs/ghidra-workflow.md)：分析原版引擎。
+- [Ghidra 工作流程](docs/en/ghidra-workflow.md)：分析原版引擎。
 
 本檔案譯自 [README.md](README.md)，請與英文版保持同步。

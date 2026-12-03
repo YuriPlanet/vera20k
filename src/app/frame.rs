@@ -173,18 +173,18 @@ fn apply_screen_shake(
 }
 
 impl App {
-    /// Move the simulation's pending radar-terrain marks into the minimap's
-    /// backlog before a draw. While a tick runs on the simulation thread the
+    /// Move the simulation's pending radar marks into the minimap's backlog
+    /// before a draw. While a tick runs on the simulation thread the
     /// marks stay with it: that tick's tail hands them over
-    /// ([`sim_tick::drain_radar_terrain_marks`]) with the frame they belong
+    /// ([`sim_tick::drain_radar_marks`]) with the frame they belong
     /// to, and taking them here would wait for the tick.
-    fn drain_radar_terrain_marks(match_state: &mut MatchState) {
+    fn drain_radar_marks(match_state: &mut MatchState) {
         if !match_state.sim_runtime.is_lent() {
-            sim_tick::drain_radar_terrain_marks(match_state);
+            sim_tick::drain_radar_marks(match_state);
         }
     }
 
-    /// docs/sim-thread.md: once a pass finds back the tick that held the
+    /// docs/en/sim-thread.md: once a pass finds back the tick that held the
     /// window events, finish that tick and replay them in order, so they act
     /// on its world before the pass services the next frame.
     pub(super) fn release_held_events(&mut self, event_loop: &ActiveEventLoop) {
@@ -295,7 +295,7 @@ impl App {
             return RuntimeServiceResult::default();
         }
         // No pass waits for a tick still on the simulation thread
-        // (docs/sim-thread.md). This one admits no frame and takes nothing
+        // (docs/en/sim-thread.md). This one admits no frame and takes nothing
         // from the world: the camera and the presentation services run as in
         // a pass the pacer does not admit, and it draws the frame published
         // for that tick. No Input, so the screen shake stands as last
@@ -2017,6 +2017,7 @@ impl App {
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
+                    let _ = sim_tick::resume_trigger_movie_frame(state);
                 }
                 if state.movie_player.is_playing() {
                     crate::app::frontend::movies_credits_render::render_fullscreen_movie(
@@ -2529,7 +2530,7 @@ impl App {
                 //53B460 copies the already-composed surface, before this
                 //frame's world replaces it. The effect owns the retained copy.
                 //The composition is at the window's pixels
-                //(`docs/zoom-one-pass.md`), and so is the battlefield's rect.
+                //(`docs/en/zoom-one-pass.md`), and so is the battlefield's rect.
                 let chrono_tactical = state.renderer.frame_to_composition(
                     &state.frontend.screen,
                     crate::app::input::camera::tactical_viewport_px(
@@ -2577,9 +2578,9 @@ impl App {
                     crate::app::presentation::tactical_composite::CompositeCadence::PerMainTick
                 };
                 // Drawing reads the simulation and never writes it: the
-                // minimap keeps its own radar-terrain backlog, so the frame
+                // minimap keeps its own radar backlogs, so the frame
                 // moves the simulation's newly marked cells there first.
-                Self::drain_radar_terrain_marks(&mut state.match_state);
+                Self::drain_radar_marks(&mut state.match_state);
                 #[cfg(feature = "video")]
                 let (hide_ui, hide_cursor) = (
                     state.renderer.video.hides_ui(),
@@ -2590,7 +2591,7 @@ impl App {
                 let game_output = if let Some(up) = state.renderer.upscale_pass.as_ref() {
                     // The frame's rect in the window: the game draws its
                     // composition at the window's pixels with that rect's
-                    // depth (`docs/zoom-one-pass.md`), which the zoom pass
+                    // depth (`docs/en/zoom-one-pass.md`), which the zoom pass
                     // then puts between the bars.
                     let game_depth = up.depth_view().clone();
                     state.renderer.depth_target.begin_zoomed_frame(game_depth);

@@ -1,6 +1,6 @@
 //! Process-wide record that this launch plays original Red Alert 2 mode.
 //!
-//! VERA-only (docs/ra2-mode.md). Two things turn it on for a launch: the
+//! VERA-only (docs/en/ra2-mode.md). Two things turn it on for a launch: the
 //! `-ra2` switch, which [`configure`] reads from argv before any config load,
 //! and the player's saved edition (`[VERA] RA2Mode=yes` in VERA.INI), which
 //! startup reads with VERA.INI (`GameConfig::use_ra2_mode`). Like a mod, the

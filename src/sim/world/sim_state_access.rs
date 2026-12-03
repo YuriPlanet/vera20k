@@ -1907,7 +1907,7 @@ impl Simulation {
     /// simulation continues from that same cursor in its own generator.
     /// App orchestration must first cancel the outgoing playback callbacks.
     ///
-    /// Residual (sim-scale deviation, docs/sim-thread.md): gamemd's one Main
+    /// Residual (sim-scale deviation, docs/en/sim-thread.md): gamemd's one Main
     /// RNG serves the logic's sounds and the interface alike; here the
     /// simulation thread and the app each draw their own copy from the
     /// install on. Main is outside saves and the state hash, so only which
@@ -1922,7 +1922,7 @@ impl Simulation {
 /// simulation continues from that same cursor in its own generator.
 /// App orchestration must first cancel the outgoing playback callbacks.
 ///
-/// Residual (sim-scale deviation, docs/sim-thread.md): gamemd's one Main
+/// Residual (sim-scale deviation, docs/en/sim-thread.md): gamemd's one Main
 /// RNG serves the logic's sounds and the interface alike; here the
 /// simulation thread and the app each draw their own copy from the
 /// install on. Main is outside saves and the state hash, so only which
