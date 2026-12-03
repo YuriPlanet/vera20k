@@ -122,8 +122,18 @@ pub(crate) enum AiFireArm {
 
 impl AiFireArm {
     /// `ares` is [`RuleSet::ares`]: when Ares plays, UnitDelivery takes the
-    /// GroundRallyPoint arm; otherwise it has no arm.
-    const fn of(kind: SuperWeaponKind, ares: bool) -> Self {
+    /// GroundRallyPoint arm; otherwise it has no arm. game.exe's switch
+    /// (`AI_TryFireSW @ 0x004F3910`, RA2 Mode: `ra2`) has only the
+    /// MultiMissile, LightningStorm and two ParaDrop arms.
+    const fn of(kind: SuperWeaponKind, ares: bool, ra2: bool) -> Self {
+        if ra2 {
+            return match kind {
+                SuperWeaponKind::MultiMissile => Self::MultiMissile,
+                SuperWeaponKind::LightningStorm => Self::LightningStorm,
+                SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop => Self::GroundRallyPoint,
+                _ => Self::None,
+            };
+        }
         match kind {
             SuperWeaponKind::MultiMissile => Self::MultiMissile,
             SuperWeaponKind::LightningStorm => Self::LightningStorm,
@@ -282,7 +292,7 @@ pub(crate) fn try_fire(
             }
             continue;
         }
-        let arm = AiFireArm::of(sw.kind, ares);
+        let arm = AiFireArm::of(sw.kind, ares, rules.ra2());
         #[cfg(any(test, feature = "test-support"))]
         if matches!(
             arm,
@@ -1398,7 +1408,8 @@ struct RallyEntry {
     /// (`0x0050CF44..0x0050CF6E`).
     cell: (i16, i16),
     /// `MapClass::IsCellInPlayfield(cell, 1) @ 0x00578460`; off it the value
-    /// is 0. The Ion Cannon walk has no playfield test and is always true.
+    /// is 0. The Ion Cannon walk and game.exe's (`0x004F65A0`, RA2 Mode)
+    /// have no playfield test and are always true.
     in_playfield: bool,
     /// CloakState (`+0x220`) 2, or a Building faded out (`+0x6ED` 15,
     /// `0x0050CF99..0x0050CFA8`): the value becomes a Scenario draw.
@@ -1461,6 +1472,7 @@ fn rally_entry(
         value,
         cell,
         in_playfield: ladder == RallyLadder::IonCannon
+            || rules.ra2()
             || crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query(
                 (i32::from(cell.0), i32::from(cell.1)),
                 playfield_bounds,
@@ -1484,6 +1496,10 @@ fn rally_entry(
 ///   HoverPad= (Helipad); in `[AI] BuildTech=` (TechCenter); else 4.
 /// - Infantry (type `+0x6C0`): Engineer= (`+0xEC3`); VehicleThief= (`+0xEC6`,
 ///   Thief); else 2.
+///
+/// game.exe's (`AI_FindBestRallyTarget @ 0x004F65A0`, RA2 Mode) takes any
+/// UnitType factory as a WarFactory (`0x004F672A`) and has no TechCenter
+/// step (`0x004F67DB`).
 fn rally_value(
     category: EntityCategory,
     ty: Option<&ObjectType>,
@@ -1511,7 +1527,7 @@ fn rally_value(
         EntityCategory::Unit => 2,
         EntityCategory::Structure => match ty.factory_type() {
             Some(FactoryType::BuildingType) => value(&values.con_yard),
-            Some(FactoryType::UnitType) if !ty.naval => value(&values.war_factory),
+            Some(FactoryType::UnitType) if !ty.naval || rules.ra2() => value(&values.war_factory),
             // `Power=` as the reader stores it (`0x00461080..0x0046109A`):
             // the bonus when not negative, else the negated drain.
             _ if ty.power.max(0) > ty.power_drain() => value(&values.power),
@@ -1519,7 +1535,7 @@ fn rally_value(
             _ if ty.is_plug => value(&values.plug),
             _ if ty.is_temple => value(&values.temple),
             _ if ty.hover_pad => value(&values.helipad),
-            _ if rules.is_build_tech(&ty.id) => value(&values.tech_center),
+            _ if !rules.ra2() && rules.is_build_tech(&ty.id) => value(&values.tech_center),
             _ => 4,
         },
         EntityCategory::Infantry if ty.engineer => value(&values.engineer),
