@@ -46,6 +46,15 @@ The computer players then fight the humans only.
 - **Equal anger.** When several houses hold the same highest anger, the one
   with the nearer base centre becomes the enemy instead of the earlier one.
 
+Both measure the distance the original's search means to: each house's base
+centre cell (the alternate base centre a trigger set, else the primary) is
+taken at its centre point, at the height of its ground, and the distance
+between two such points is the game's approximate square root of the summed
+squared differences, cut to whole leptons. Houses whose distances cut to the
+same number are equally near. A house without a base centre stands at the
+map's origin point; a searching house without one does not search, and
+finds every house equally near when anger is equal.
+
 Higher anger still wins: a computer player turns on whoever hurts it most,
-and returns to its nearest enemy as that anger fades. A house without a base
-centre counts as the farthest. No random draw is spent.
+and returns to its nearest enemy as that anger fades. No random draw is
+spent.
