@@ -883,6 +883,32 @@ pub(crate) fn build_software_cursor(
     })
 }
 
+/// RA2's startup and MouseClass load MOUSE.SHP (game.exe 0x511F7D, 0x59F4FA).
+/// The shell uses the default arrow; the gameplay action table is independent.
+pub(crate) fn build_ra2_shell_cursor(
+    gpu: &GpuContext,
+    batch: &BatchRenderer,
+    assets: &AssetManager,
+) -> Option<SoftwareCursor> {
+    let shp = ShpFile::from_bytes(assets.get_ref("mouse.shp")?).ok()?;
+    let palette = Palette::from_bytes(assets.get_ref("mousepal.pal")?).ok()?;
+    let art = MouseArt {
+        canvas: [u32::from(shp.width), u32::from(shp.height)],
+        frames: shp.frames.len(),
+        pixels: MousePixels::Shp { shp, palette },
+    };
+    let &(_, start, count, interval, hotspot) =
+        CURSOR_DEFS.iter().find(|entry| entry.0 == CursorId::Default)?;
+    let sequence = build_cursor_sequence(gpu, batch, &art, start, count, interval, hotspot)?;
+    Some(SoftwareCursor {
+        sequences: HashMap::from([(CursorId::Default, sequence)]),
+        planning_badges: [None, None],
+        ares: false,
+        art,
+        art_id: next_art_id(),
+    })
+}
+
 pub(crate) use ares::{build_ares_software_cursor, vanilla_row};
 
 #[path = "cursor_atlas_ares.rs"]
