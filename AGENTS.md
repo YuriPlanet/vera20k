@@ -21,6 +21,11 @@ After each fetch, fast-forward the main checkout (`merge --ff-only origin/main`)
 is on `main` with no tracked changes and no Cargo run from it: sessions load this
 contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
 
+## PR validation
+
+Before opening a PR, run only focused tests that cover the change. When validation
+needs a build, `--profile fast` is sufficient and keeps compile times down.
+
 ## Critic review
 
 Run one independent, read-only critic after validation and before merging each PR.
