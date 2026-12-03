@@ -36,6 +36,7 @@ and executes the saved command before it accepts the fixture.
 | `main-0b918d053.sav` | `0b918d053` (Wasm client modules on the control points) | `skirmish` |
 | `main-c3609b58a.sav` | `c3609b58a` (per-house driver policy, PR #4576) | `skirmish` |
 | `main-a17a144ca.sav` | `a17a144ca` (shared Chronosphere and Temporal warp-out flag) | `temporal` |
+| `main-47a33c58a.sav` | `47a33c58a` (switch: pre-sparse save conversion, layout `0xF1729CC0`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
