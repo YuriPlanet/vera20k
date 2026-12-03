@@ -43,6 +43,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -190,6 +192,9 @@ class VeraActivity : GameActivity() {
             // such metadata.
             System.loadLibrary("vera20k_android")
         }
+
+        /** The manifest meta-data naming an embedding app's `GameHudFactory` (GameHud.kt). */
+        const val HUD_FACTORY_KEY = "org.vera20k.HUD_FACTORY"
 
         /** Unique within this activity; "VR" in ASCII. */
         const val REQUEST_PICK_FOLDER = 0x5652
@@ -449,6 +454,50 @@ class VeraActivity : GameActivity() {
     }
 
     /**
+     * The run directory a launcher asked this launch to play in, read once
+     * ([RunDir], `docs/en/android.md` "Launching a match from a launcher").
+     *
+     * Empty when this is an ordinary launch. Otherwise `dir:<absolute path>`
+     * for an [RunDir.ACTION_SPAWN] intent whose [RunDir.EXTRA_RUN_DIR] passed
+     * [RunDir.validate], or [RunDir.REJECTED] when it did not: the engine must
+     * not fall back to the menu for a launcher that asked for a match. Only an
+     * explicit intent to this activity counts, and the extra is removed so a
+     * later launch from the same task does not repeat it.
+     */
+    fun takeRunDir(): String {
+        val current = intent ?: return ""
+        if (current.action != RunDir.ACTION_SPAWN) return ""
+        val raw = current.getStringExtra(RunDir.EXTRA_RUN_DIR)
+        current.removeExtra(RunDir.EXTRA_RUN_DIR)
+        val explicit = current.component != null
+        val dir = if (explicit) RunDir.validate(raw, filesDir) else null
+        if (dir == null) {
+            android.util.Log.w("Vera20k", "refused the SPAWN launch: explicit=$explicit dir=$raw")
+            return RunDir.REJECTED
+        }
+        return "dir:${dir.path}"
+    }
+
+    /**
+     * Ends a launcher-started match: the result is [RESULT_OK] with
+     * [RunDir.EXTRA_EXIT_CODE], then the activity finishes. Called from the
+     * game thread just before the process ends; it waits for the UI thread to
+     * post the result, because the process is gone right after this returns.
+     */
+    fun finishWithExitCode(code: Int) {
+        val posted = CountDownLatch(1)
+        runOnUiThread {
+            try {
+                setResult(RESULT_OK, Intent().putExtra(RunDir.EXTRA_EXIT_CODE, code))
+                finish()
+            } finally {
+                posted.countDown()
+            }
+        }
+        posted.await(2, TimeUnit.SECONDS)
+    }
+
+    /**
      * Opens the system folder picker. Called from Rust on the UI thread
      * (`ui::asset_import::choose`); the result arrives in
      * [onActivityResult].
@@ -515,6 +564,7 @@ class VeraActivity : GameActivity() {
         super.onResume()
         touchHudForeground = true
         touchHud?.setForeground(true)
+        externalHud?.setForeground(true)
         stylusInput.register()
         gestureHandler.post(gesturePoll)
     }
@@ -579,6 +629,7 @@ class VeraActivity : GameActivity() {
     override fun onPause() {
         touchHudForeground = false
         touchHud?.setForeground(false)
+        externalHud?.setForeground(false)
         stylusInput.pause()
         gestureHandler.removeCallbacks(gesturePoll)
         super.onPause()
@@ -586,7 +637,7 @@ class VeraActivity : GameActivity() {
 
     override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
         if (event != null && stylusInput.isHardwarePointer(event)) {
-            if (touchHud?.ownsHardwarePress(event) == true) return super.dispatchTouchEvent(event)
+            if (touchHud?.ownsHardwarePress(event) == true || externalHud?.ownsHardwarePress(event) == true) return super.dispatchTouchEvent(event)
             stylusInput.forward(event)
             return true
         }
@@ -596,18 +647,61 @@ class VeraActivity : GameActivity() {
     private var touchHudForeground = false
     private var touchHud: TouchHud? = null
 
+    /** The embedding app's HUD (`GameHud`), when its manifest names a factory; then the built-in one is not installed. */
+    private var externalHud: GameHud? = null
+
+    /** The embedding app's HUD factory, from the `org.vera20k.HUD_FACTORY` meta-data of this activity; null when none. */
+    private fun externalHudFactory(): GameHudFactory? {
+        val name = try {
+            packageManager.getActivityInfo(ComponentName(this, VeraActivity::class.java), PackageManager.GET_META_DATA)
+                .metaData?.getString(HUD_FACTORY_KEY)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return try {
+            Class.forName(name).getDeclaredConstructor().newInstance() as GameHudFactory
+        } catch (e: Exception) {
+            android.util.Log.e("Vera20k", "HUD factory $name cannot be created; the built-in HUD is used", e)
+            null
+        }
+    }
+
     /** Called by the game thread after it registers the HUD's JNI methods. */
     fun installTouchHud() = runOnUiThread {
-        if (isDestroyed || touchHud != null) return@runOnUiThread
+        if (isDestroyed || touchHud != null || externalHud != null) return@runOnUiThread
+        val factory = externalHudFactory()
+        val external = factory?.let {
+            try {
+                it.create(this, object : GameHudBridge {
+                    override fun state() = nativeHudState()
+                    override fun command(json: String) = nativeHudCommand(json)
+                    override fun picture(id: String) = nativeHudPicture(id)
+                })
+            } catch (e: Exception) {
+                android.util.Log.e("Vera20k", "The app's HUD cannot be created; the built-in HUD is used", e)
+                null
+            }
+        }
+        if (external != null) {
+            attachHud(external.view)
+            externalHud = external
+            nativeHudReady()
+            external.setForeground(touchHudForeground)
+            return@runOnUiThread
+        }
         val hud = TouchHud(this, ::nativeHudState, ::nativeHudCommand, ::nativeHudPicture)
+        attachHud(hud)
+        touchHud = hud
+        nativeHudReady()
+        hud.setForeground(touchHudForeground)
+    }
+
+    private fun attachHud(view: android.view.View) {
         val content = findViewById<android.view.ViewGroup>(android.R.id.content)
         // Give the whole touch stream to its initial target. A second finger
         // over a HUD button must still reach the battlefield during a pinch.
         content.isMotionEventSplittingEnabled = false
-        window.addContentView(hud, android.widget.FrameLayout.LayoutParams(-1, -1))
-        touchHud = hud
-        nativeHudReady()
-        hud.setForeground(touchHudForeground)
+        window.addContentView(view, android.widget.FrameLayout.LayoutParams(-1, -1))
     }
 
     private external fun nativeHudReady()
@@ -1004,6 +1098,9 @@ class VeraActivity : GameActivity() {
         val other = if (veraIcon) LAUNCHER_RETAIL else LAUNCHER_VERA
         val wantedName = ComponentName(this, wanted)
         val otherName = ComponentName(this, other)
+        // Embedded in a launcher APK the aliases are not declared (they belong
+        // to the stand-alone engine's manifest): there is no icon to switch.
+        if (!iconSwitchAvailable(isDeclared(wantedName), isDeclared(otherName))) return
         val enabled = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         val disabled = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         // Already in effect: touching the components would still tear down the
@@ -1027,6 +1124,15 @@ class VeraActivity : GameActivity() {
         // the foreground.
         finishAndRemoveTask()
         Process.killProcess(Process.myPid())
+    }
+
+    /** Whether this package's manifest declares [alias]. */
+    private fun isDeclared(alias: ComponentName): Boolean = try {
+        @Suppress("DEPRECATION") // the ComponentInfoFlags overload needs API 33
+        packageManager.getActivityInfo(alias, PackageManager.MATCH_DISABLED_COMPONENTS)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
     }
 
     /** Whether the launcher lists [alias] now. */
@@ -1326,6 +1432,10 @@ class VeraActivity : GameActivity() {
         } ?: throw IOException("cannot list $documentId")
     }
 }
+
+/** The icon can be switched only when both launcher aliases are declared. */
+internal fun iconSwitchAvailable(wantedDeclared: Boolean, otherDeclared: Boolean): Boolean =
+    wantedDeclared && otherDeclared
 
 /**
  * Whether a launcher entry is listed, from its `PackageManager` [setting]: the

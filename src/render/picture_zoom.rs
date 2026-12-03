@@ -234,3 +234,18 @@ pub(crate) fn page_texture(
 ) -> BatchTexture {
     PictureHdPage::new(device, queue, page).texture(device, batch)
 }
+
+/// Android: submit what the page uploads queued, wait for the GPU to take it,
+/// and hand the allocator's freed pages back. `queue.write_texture` stages a
+/// copy of every level it writes, and wgpu frees the staging buffers only
+/// once a submission that carried them has finished: without this, every
+/// page's staging copy (as large as the page again) stays alive until the
+/// frame's first submit.
+#[cfg(target_os = "android")]
+pub(crate) fn retire_page_upload(device: &wgpu::Device, queue: &wgpu::Queue) {
+    queue.submit(std::iter::empty());
+    if let Err(error) = device.poll(wgpu::PollType::wait_indefinitely()) {
+        log::warn!("Picture page upload could not wait for the GPU: {error}");
+    }
+    crate::util::android_memory::release_free_memory();
+}
