@@ -1311,7 +1311,9 @@ fn append_perimeter_run(
 /// house's `GDIPowerPlant=`, the side 2 house's `ThirdPowerPlant=`, any other
 /// side's `NodAdvancedPower=` when `0x00505360` admits it, else
 /// `NodRegularPower=`. In a game read the Ares way, [`ares_power_plant`]
-/// chooses instead.
+/// chooses instead. Original RA2 (game.exe `AI_Choose_Building @
+/// 0x004E9660`, `0x004E9985..0x004E9A95`) has neither the blackout nor the
+/// drained-building gate, and every side but 0 takes the Nod branch.
 ///
 /// [`PowerState::power_surplus`]: crate::sim::power_system::PowerState::power_surplus
 fn power_plant_to_splice(
@@ -1342,8 +1344,9 @@ fn power_plant_to_splice(
     if !short
         || ty.build_const_eligible()
         || drain <= 0
-        || power.blackout_remaining(session.binary_frame()) > 0
-        || power.has_drained_power_source()
+        || (!rules.ra2()
+            && (power.blackout_remaining(session.binary_frame()) > 0
+                || power.has_drained_power_source()))
     {
         return None;
     }
@@ -1369,7 +1372,7 @@ fn power_plant_to_splice(
         // A missing plant is dereferenced natively (module residual): no splice.
         match side {
             0 => index(plants.gdi_power_plant.as_deref()),
-            2 => index(plants.third_power_plant.as_deref()),
+            2 if !rules.ra2() => index(plants.third_power_plant.as_deref()),
             // `0x004FE7A7..0x004FE85D`: the list handed to `0x00505360` holds
             // the house's BuildingClass objects (`+0x6C`, reversed) where the
             // helper compares BuildingTypes, so a prerequisite never matches
