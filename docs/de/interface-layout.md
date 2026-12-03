@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Mod kann den Spielbildschirm mit einer Datei namens `veraui.ini` gestalten: Platzieren Sie die Seitenleiste an einem beliebigen Rand des Bildschirms, platzieren Sie die Befehlsleiste oben oder lassen Sie sie weg, verschieben Sie die Teile der Seitenleiste, lassen Sie Teile weg, ändern Sie, wie viele Spalten mit Build-Bildern sie hat und wie groß sie ist, platzieren Sie die Nachrichten, die Timer, das Banner und die Tooltips und fügen Sie eigene Schaltflächen und Texte hinzu. Ohne die Datei sieht das Spiel genauso aus wie das Original.
+Ein Mod kann den Spielbildschirm mit einer Datei namens `veraui.ini` gestalten: Die Seitenleiste lässt sich an jedem Rand des Bildschirms unterbringen, die Befehlsleiste oben oder gar nicht, die Teile der Seitenleiste lassen sich verschieben oder weglassen, und die Zahl der Spalten mit Bau-Bildern und ihre Größe sind einstellbar. Ebenso lassen sich Nachrichten, Timer, Banner und Tooltips platzieren sowie eigene Schaltflächen und Texte hinzufügen. Ohne die Datei sieht das Spiel genauso aus wie das Original. Ohne die Datei sieht das Spiel genauso aus wie das Original.
 
 Ein Spieler kann auch [die Teile im Spiel ziehen](#a-players-own-layout) und dort behalten, wo er sie platziert hat, über dem Layout eines beliebigen Mods.
 
