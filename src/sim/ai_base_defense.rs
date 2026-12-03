@@ -36,7 +36,7 @@
 //! Original RA2 (`-ra2`, [`RuleSet::ra2`]) plays game.exe's
 //! `AI_ChooseNextProduction @ 0x004F1190` instead, the same body but for:
 //! - the values: those game.exe derives from each base defense's Primary
-//!   weapon (`0x0045EAA0`, `RuleSet::derive_ra2_base_defense_values`);
+//!   weapon (`0x0045EAA0`, after every Rules pass, `native_processing::ra2_base_defense`);
 //! - the coverage values: each building's getter (`0x00451710`,
 //!   `0x00451760`, `0x004517B0`, [`Category::building_value`]) reads its
 //!   type's value when positive, else the first of its three upgrades'
