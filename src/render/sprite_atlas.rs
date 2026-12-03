@@ -3516,7 +3516,7 @@ impl ShpAtlasUpload {
 /// SHPStruct::GetFrameBounds69E7E0 reads signed header rectangles; center
 /// only by the main canvas.
 /// Shared ordered union retains the native strict-maximum-edge +1 behavior.
-fn building_type_render_bounds(
+pub(crate) fn building_type_render_bounds(
     main: Option<&[u8]>,
     buildup: Option<&[u8]>,
     bib: Option<&[u8]>,

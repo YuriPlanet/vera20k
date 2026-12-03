@@ -1376,13 +1376,14 @@ pub(super) fn dispatch_draw_passes(
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         )))]
-        let hud_area: Option<(u32, u32, u32, u32)> = None;
+        let hud_area: Option<crate::ui::sidebar::Rect> = None;
         match hud_area {
             #[cfg(any(
                 target_os = "android",
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
             ))]
             Some(area) => surface.composite_area(
+                renderer.gpu.queue(),
                 &mut pass,
                 renderer.frame_scale(&frontend.screen),
                 (target_width, target_height),
