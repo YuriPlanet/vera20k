@@ -261,7 +261,11 @@ fn run_with(
     // never both write VERA.INI on quit. Capture modes are automation-only and
     // are deliberately left ungated so parallel captures still run —
     // VERA-internal exemption, native has no capture mode.
+    // VERA test switch: `VERA20K_ALLOW_SECOND_COPY=1` skips the gate, for side-by-side
+    // comparisons where each copy has its own settings folder (LOCALAPPDATA).
+    let second_copy = std::env::var_os("VERA20K_ALLOW_SECOND_COPY").is_some_and(|v| v == "1");
     let _instance_guard = match &launch_mode {
+        _ if second_copy => None,
         AppLaunchMode::Interactive(_) | AppLaunchMode::Spawn(_) | AppLaunchMode::Replay(_) => {
             match crate::util::single_instance::acquire(crate::app::WINDOW_TITLE) {
                 crate::util::single_instance::SingleInstance::Acquired(guard) => Some(guard),
