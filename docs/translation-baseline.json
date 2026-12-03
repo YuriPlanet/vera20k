@@ -1630,7 +1630,7 @@
     "zh-CN/wasm-modules/status-templates.md": {
       "source": "en/wasm-modules/status-templates.md",
       "sourceHash": "e18c2674b8546fdd98072b3d13ef8873fc8ce13530e5595ab7e2164ff437fd61",
-      "translationHash": "ae01255e5dde0e7eea53ac4e5fdef7e9194b799e68fe7eb3dc30cbe95f337ff1"
+      "translationHash": "d43374532acee06f296a6b4d9586ff41f6375ece7399fce9cd703937e661122a"
     },
     "zh-CN/wasm-modules/ts-sdk.md": {
       "source": "en/wasm-modules/ts-sdk.md",

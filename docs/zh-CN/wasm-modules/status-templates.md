@@ -53,7 +53,7 @@ Element2=Number,18,-34,Var:Energy,#FFFFFF
 
 图片按文件名查找，包括扩展名（`pips.shp`、`mtnkicon.shp`、`mylogo.pcx`），和模块节点的 `Art` 一样：游戏能找到的任何 SHP 或 PCX，用侧边栏调色板绘制（第 0 帧）。
 
-数量：`Health`（按 `Strength=`）、`Shield`（Phobos 护盾）、`Ammo`（按 `Ammo=`）、`Passengers`（按 `Passengers=`）、`Rank`（0、1、2 中的 2），以及 `Var:<name>`，即对象作用域的模块变量，`/<max>` 可以是数字或 `Var:<name>` 表示其最大值。变量只在此玩家可读取的地方显示：任何可见对象的 `Public` 和 `InSight`，自身对象及双向结盟所属方对象的 `Allies`，自身对象的 `Private`。不带 `mod.` 或 `map.` 的变量名是模板来源自己的。对象没有的数量会隐藏读取它的内容。
+数量：`Health`（按 `Strength=`）、`Shield`（Phobos 护盾）、`Ammo`（按 `Ammo=`）、`Passengers`（按 `Passengers=`）、`Rank`（取值为 0、1 或 2，最大值为 2），以及 `Var:<name>`，即对象作用域的模块变量，`/<max>` 可以是数字或 `Var:<name>` 表示其最大值。变量只在此玩家可读取的地方显示：任何可见对象的 `Public` 和 `InSight`，自身对象及双向结盟所属方对象的 `Allies`，自身对象的 `Private`。不带 `mod.` 或 `map.` 的变量名是模板来源自己的。对象没有的数量会隐藏读取它的内容。
 
 ## 限制
 
