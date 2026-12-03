@@ -19,11 +19,12 @@ What it is for, in the order that decides when two of these pull apart:
 1. **It works.** No crash, no desync, and a match that starts. A fault players hit in
    a released build comes before other work.
 2. **It plays like the original.** With nothing turned on, a player sees and gets what
-   `gamemd.exe` gives: native code and retail data establish what to reproduce, through
-   a Rust-native architecture.
+   `gamemd.exe` gives, apart from improvements the maintainer makes the default: native
+   code and retail data establish what to reproduce, through a Rust-native architecture.
 3. **It adds to the original.** Ares and Phobos features, and new ones only VERA has,
    are wanted: extensions switch on from a mod's or map's data, VERA's own features
-   from INI files or the Options screen. The original stays the default.
+   from INI files or the Options screen. The original stays the default unless the
+   maintainer makes an improvement the default; the original then stays one switch away.
 4. **Playing online is easy.** A match starts from inside the game, and an older
    version is told plainly when it can no longer join.
 
@@ -98,9 +99,11 @@ VeraX) is in every build and switches on from the game's data (its keys, or a mo
 ships it); its code reads its keys or its switch (`RuleSet::ares`, `phobos`, `npatch`,
 `kratos`). Code still behind the `phobos` or `verax` feature may stay; VeraX's first
 run-time code adds its switch. Document a VERA feature's INI keys under `docs/`. A bug
-gamemd has stays unless the maintainer asks for an opt-in fix (NPatch's NPExt fix
-chains). A change in or beside a [capability](docs/capabilities.md) compiles with it
-on and off.
+gamemd has stays unless the maintainer asks for a fix (NPatch's NPExt fix chains). An
+improvement the maintainer makes the default is still a switch: off, gamemd's path runs
+unchanged. Mark its code `VERA improvement` beside that path. Take ideas from other
+projects freely; take their files or code only under a compatible license, with credit.
+A change in or beside a [capability](docs/capabilities.md) compiles with it on and off.
 
 An extension behavior is a hook into gamemd: cite the hook address, the stock
 instructions it replaces and where it resumes, with the extension's source. Stock code
