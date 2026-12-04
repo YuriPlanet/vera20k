@@ -2030,17 +2030,30 @@ pub(crate) fn object_seen_by(
             session.game_options().fog_of_war,
             terrain,
         );
-    shown
-        && screen_visual_character_for(
-            interner,
-            session,
-            fog,
-            alliances,
-            entity,
-            rules,
-            Some(viewer),
-            own,
-        ) != 5
+    shown && object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
+}
+
+/// The viewer can see the object itself once its cell is in sight. A computer
+/// house tracks sight from its own units and has no client shroud plane.
+pub(crate) fn object_visible_on_known_cell(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: &RuleSet,
+    viewer: crate::sim::intern::InternedId,
+) -> bool {
+    screen_visual_character_for(
+        interner,
+        session,
+        fog,
+        alliances,
+        entity,
+        rules,
+        Some(viewer),
+        entity.owner() == viewer,
+    ) != 5
 }
 
 /// `TechnoClass::AI_Update @ 0x006FA9D8..0x006FAAEF`, after the spawn manager

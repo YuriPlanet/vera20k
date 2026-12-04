@@ -308,6 +308,18 @@ pub fn initialize_skirmish_launch_houses(
     sim.session
         .install_game_options(session.options.to_game_options(session.ai_player_count));
     populate_launch_houses(sim, &slots, rules);
+    for (index, opponent) in session.opponents.iter().enumerate() {
+        if session
+            .previous_vera_slots
+            .contains(&opponent.raw_slot_index)
+            && let Some(owner) = sim
+                .interner
+                .get(&crate::skirmish_launch::computer_house_name(index))
+            && let Some(house) = sim.houses.get_mut(&owner)
+        {
+            house.keep_team_ai();
+        }
+    }
     // 688109 installs the original participant-array index0. These normalized
     // slots retain that launch identity; later MCV placement/viewer choice
     // cannot clear or replace the current house.

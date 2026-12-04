@@ -211,6 +211,7 @@ pub(crate) fn choose(
     }
     let fill_earliest_percent =
         house.difficulty_value(&rules.general.fill_earliest_team_probability);
+    let commander = house.plays_commander();
     let choice = match matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::NavalUnit)
         .then(|| harvester_choice(interner, type_tech_levels, session, &*houses, rules, owner))
         .flatten()
@@ -222,6 +223,23 @@ pub(crate) fn choose(
                 .type_array_at(ObjectCategory::Vehicle, index)
                 .is_some_and(|ty| ty.naval == (kind == UnitChoiceKind::NavalUnit)))
         .then_some(index),
+        // VERA improvement: VERA AI's commander chooses instead of the
+        // teams (`sim::vera_commander`).
+        None if commander => commander_choice(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            &mut *rng,
+            &*houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            kind,
+        ),
         None => {
             let candidates = candidates(
                 entities,
@@ -251,6 +269,102 @@ pub(crate) fn choose(
     {
         *house.ai_unit_choices_mut().slot_mut(kind) = index;
     }
+}
+
+/// VERA improvement: the first type of VERA AI's commander's plan for
+/// `kind` the house can build and pay for (`sim::vera_commander`); none
+/// leaves the factory waiting. Of the plan's choices about equally good,
+/// one at random it can pay for, drawn from the match's RNG. Where war
+/// factory and naval yard share the Unit choice (no NPatch), the plan says
+/// whether a ship goes first.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the chooser's inputs, kept explicit"
+)]
+fn commander_choice(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    kind: UnitChoiceKind,
+) -> Option<i32> {
+    let plan = houses.get(&owner)?.vera_commander()?.plan();
+    let lists: [Option<UnitChoiceKind>; 2] = match kind {
+        UnitChoiceKind::Unit if !rules.npatch() && plan.naval_first => {
+            [Some(UnitChoiceKind::NavalUnit), Some(UnitChoiceKind::Unit)]
+        }
+        UnitChoiceKind::Unit if !rules.npatch() => {
+            [Some(UnitChoiceKind::Unit), Some(UnitChoiceKind::NavalUnit)]
+        }
+        _ => [Some(kind), None],
+    };
+    // The factories leave the credits the base's next building needs, but
+    // never for the construction yard a house without one rebuilds.
+    let money = crate::sim::credit_income::available_money(houses, owner);
+    let category = kind.category();
+    let payable = |index: i32| {
+        let reserve = if rules.type_array_at(category, index).is_some_and(|object| {
+            object
+                .deploys_into
+                .as_deref()
+                .and_then(|name| rules.object(name))
+                .is_some_and(|building| building.construction_yard)
+        }) {
+            0
+        } else {
+            plan.reserve
+        };
+        rules.type_array_at(category, index).is_some_and(|object| {
+            crate::sim::vera_commander::player_can_build(
+                entities,
+                interner,
+                type_tech_levels,
+                production,
+                session,
+                debug_tools,
+                houses,
+                triggers,
+                ext_modules,
+                rules,
+                owner,
+                object,
+            ) && cost_of(interner, houses, owner, object, rules) <= money.saturating_sub(reserve)
+        })
+    };
+    for list_kind in lists.into_iter().flatten() {
+        let list = plan.choices(list_kind);
+        let (lead, near) = plan.spread(list_kind);
+        if let Some(&index) = list.iter().take(lead).find(|&&index| payable(index)) {
+            return Some(index);
+        }
+        let close: Vec<i32> = list
+            .iter()
+            .skip(lead)
+            .take(near)
+            .copied()
+            .filter(|&index| payable(index))
+            .collect();
+        match close.len() {
+            0 => {}
+            1 => return Some(close[0]),
+            count => {
+                let at = rng.next_range_i32_inclusive(0, count as i32 - 1);
+                return close.get(at as usize).copied();
+            }
+        }
+        if let Some(&index) = list.iter().skip(lead + near).find(|&&index| payable(index)) {
+            return Some(index);
+        }
+    }
+    None
 }
 
 /// The Unit chooser's harvester branch (see [`choose`]): the vehicle index

@@ -249,20 +249,26 @@ pub(crate) fn use_software_cursor(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> bool {
+    let in_game_shell = || {
+        crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
+            platform,
+            renderer,
+            shell_art,
+            frontend,
+            match_state,
+            rules,
+            settings,
+        )
+    };
     platform.owns_pointer()
         && !(frontend.screen == crate::ui::game_screen::GameScreen::MainMenu
             && frontend.main_menu_shell_error.is_some())
-        && match_state.match_presentation.software_cursor.is_some()
+        && (match_state.match_presentation.software_cursor.is_some()
+            || (match_state.match_presentation.ra2_shell_cursor.is_some()
+                && (frontend.screen != crate::ui::game_screen::GameScreen::InGame
+                    || in_game_shell())))
         && (!match_state.paused()
-            || crate::app::frontend::skirmish_shell_render::native_in_game_shell_active(
-                platform,
-                renderer,
-                shell_art,
-                frontend,
-                match_state,
-                rules,
-                settings,
-            )
+            || in_game_shell()
             || match_state
                 .match_presentation
                 .in_game_menu

@@ -240,6 +240,7 @@ pub(crate) mod ai_build_need;
 pub mod ai_buildable;
 pub(crate) mod ai_team_creation;
 pub(crate) mod ai_unit_choice;
+pub(crate) mod vera_commander;
 pub(crate) mod naval_base_placement;
 pub mod replay;
 #[cfg(all(test, tests_sim_p_s))]

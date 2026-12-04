@@ -560,6 +560,11 @@ fn is_eligible(
     if global && session.ignore_global_ai_triggers() {
         return false;
     }
+    // VERA improvement: VERA AI's commander leads the house's army in place
+    // of the global AI teams (`sim::vera_commander`).
+    if global && house.plays_commander() {
+        return false;
+    }
     if !trigger.enabled {
         return false;
     }

@@ -643,6 +643,16 @@ impl ProcessAssets {
         self.media_archive_mode
     }
 
+    /// The process's fixed art INI supplies PictureSize for the menu cursor.
+    pub(crate) fn shell_cursor_picture_sizes(
+        &self,
+    ) -> crate::render::interface_picture::PictureSizes<'_> {
+        use crate::render::interface_picture::PictureSizes;
+        self.native_rules().map_or(PictureSizes::None, |rules| {
+            PictureSizes::Ini(rules.fixed_art())
+        })
+    }
+
     pub(crate) fn has_native_rules(&self) -> bool {
         self.native_rules.is_some()
     }

@@ -3581,10 +3581,11 @@ pub(crate) fn refresh_ai_base_after_deploy(
         let country_name = house
             .country()
             .map(|country| interner.resolve(country).to_owned());
-        let (side_index, difficulty, profile, tech_level) = (
+        let (side_index, difficulty, profile, commander, tech_level) = (
             house.side_index(),
             house.difficulty(),
             house.ai_profile(),
+            house.plays_commander(),
             house.tech_level(),
         );
         match country_name {
@@ -3610,6 +3611,7 @@ pub(crate) fn refresh_ai_base_after_deploy(
                     side_index,
                     difficulty,
                     profile,
+                    commander,
                     tech_level,
                     session.game_options().super_weapons,
                     &mut *rng,

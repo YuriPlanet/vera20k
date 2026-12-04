@@ -133,14 +133,12 @@ pub(super) fn run_state_machine(
     }
 }
 
-/// UpdateAdjacentBridges outside a state machine: both CABHUT fallback twins
-/// call the concrete 576770 (0x005745B4, 0x005751D0). Its clears reach
-/// BlowUpBridge; returns whether one ran.
-pub(super) fn update_adjacent_bridges(
+/// The CABHUT fallback refreshes the rim at 5745B4/5751D0. Its 5745CC
+/// base connectivity flood also preserves the existing hierarchy.
+pub(super) fn finish_hut_fallback(
     sim: &mut Simulation,
     rules: &RuleSet,
-    input: CellCoord,
-    family: Family,
+    extra: HutFallbackExecution,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let mut host = LivePublication {
@@ -149,8 +147,15 @@ pub(super) fn update_adjacent_bridges(
         collapsed: false,
         frame_effects: frame_effects.reborrow(),
     };
-    rim_publication::update(&mut host, input, family);
-    host.collapsed
+    if let Some(ramp) = extra.rim_cell {
+        rim_publication::update(&mut host, ramp, Family::High);
+    }
+    if extra.zones_dirty
+        && let Err(error) = host.update_bridge_connectivity(true)
+    {
+        log::error!("bridge hut connectivity failed: {error}");
+    }
+    extra.zones_dirty || host.collapsed
 }
 
 struct LivePublication<'a> {
@@ -176,6 +181,33 @@ impl LivePublication<'_> {
                 Some((cell.rx, cell.ry))
             }
             Cell::Dummy => None,
+        }
+    }
+
+    fn publish_current_bridge_path(&mut self, cell: Cell) -> Result<(), String> {
+        let Cell::Real(index) = cell else {
+            return Ok(());
+        };
+        let map = &mut self.sim.map;
+        let terrain = map.resolved_terrain.as_ref().expect("live bridge terrain");
+        let resolved = &terrain.cells()[index];
+        let blocked = map
+            .structure_navigation_cells
+            .contains((resolved.rx, resolved.ry));
+        crate::sim::world::navigation::publish_current_path_cell(
+            &mut map.path_grid,
+            terrain,
+            map.overlay_grid.as_ref(),
+            resolved,
+            blocked,
+        )
+    }
+
+    /// The next mover or recursive bridge callback can read these writes immediately.
+    fn retain_bridge_path_write(&mut self, cell: Cell) {
+        self.retain_real_write(cell);
+        if let Err(error) = self.publish_current_bridge_path(cell) {
+            log::error!("bridge path cell {cell:?} could not be published: {error}");
         }
     }
 
@@ -230,7 +262,7 @@ impl BridgePublicationHost for LivePublication<'_> {
             .as_mut()
             .unwrap()
             .write_native_cell_flags(cell, flags);
-        self.retain_real_write(cell);
+        self.retain_bridge_path_write(cell);
     }
     fn write_state(&mut self, cell: Cell, state: u8) {
         match self.real_coord(cell) {
@@ -244,7 +276,7 @@ impl BridgePublicationHost for LivePublication<'_> {
                 .shared_cell_dummy()
                 .write_overlay_state(state),
         }
-        self.retain_real_write(cell);
+        self.retain_bridge_path_write(cell);
     }
     fn write_anchor(&mut self, cell: Cell, anchor: Option<Cell>) {
         self.sim
@@ -267,7 +299,7 @@ impl BridgePublicationHost for LivePublication<'_> {
                 .shared_cell_dummy()
                 .write_overlay_identity(-1),
         }
-        self.retain_real_write(cell);
+        self.retain_bridge_path_write(cell);
     }
     fn corrected_deck_at(&self, (x, y): CellCoord) -> Option<i16> {
         let terrain = self.terrain();
@@ -369,23 +401,9 @@ impl BridgePublicationHost for LivePublication<'_> {
         rim_publication::update(self, coord, family);
     }
     fn zones(&mut self, query: CellCoord) {
-        let _ = invalidate_bridge_zones(
-            &self.sim.map.resolved_terrain,
-            &mut self.sim.map.bridge_state,
-            query,
-        );
-        publish_bridge_navigation(
-            self.sim.playfield_bounds(),
-            &self.sim.substrate.entities,
-            &self.sim.interner,
-            &mut self.sim.map.zone_grid,
-            &mut self.sim.map.path_grid,
-            &mut self.sim.map.structure_navigation_cells,
-            self.sim.map.resolved_terrain.as_ref(),
-            self.sim.map.bridge_state.as_ref(),
-            self.sim.map.overlay_grid.as_ref(),
-            self.rules,
-        );
+        if let Err(error) = self.invalidate_bridge_zones(query) {
+            log::error!("bridge collapse at {query:?} could not update navigation: {error}");
+        }
     }
     fn tile(&self, cell: Cell) -> i32 {
         LivePublication::tile(self, cell)

@@ -309,6 +309,11 @@ impl HouseAiProduction {
     }
 
     /// `BuildingClass::Factory_AI`'s refused naval building (`0x00450220`).
+    /// Whether the house still chooses naval buildings.
+    pub(crate) const fn naval_allowed(&self) -> bool {
+        self.naval_allowed
+    }
+
     pub(crate) fn forbid_naval(&mut self) {
         self.naval_allowed = false;
     }
@@ -953,7 +958,8 @@ pub(crate) fn choose_building(
 
 /// VERA improvement (docs/en/vera-ai.md): the war factory a house that plays
 /// VERA AI plans as its next building, and the plan index it goes in at (the
-/// first node not standing, after node 0, the Construction Yard's). Each war
+/// first node not standing, after node 0, the Construction Yard's, and after
+/// the war factories it plans). Each war
 /// factory builds the house's vehicles alongside the others, and each past
 /// the first makes them come out sooner (`MultipleFactory=`), so money the
 /// house cannot spend turns into units, as much as the map and the match give
@@ -984,7 +990,7 @@ fn vera_extra_factory(
         CanBuild, can_build, npatch_ai_limit_reached, owns_prerequisites,
     };
     let house = houses.get(&owner)?;
-    let ai_rules = rules.ai_rules(house.ai_profile());
+    let ai_rules = house.ai_rules(rules);
     let credits = house.difficulty_value(ai_rules.vera_extra_factory_credits()?);
     let most = house.difficulty_value(ai_rules.vera_war_factory_counts()?);
     if house.economy().available_money() < credits {
@@ -1036,12 +1042,25 @@ fn vera_extra_factory(
     {
         return None;
     }
+    // At the first node not standing, but after the war factories it plans,
+    // so one that finds no site is known as the extra one
+    // ([`vera_extra_factory_node`]) and waits at the end of the plan.
+    let after_factories = planned_after(nodes, factory.base_plan_type_index);
     let at = nodes
         .iter()
         .position(|node| !stands(node))
         .unwrap_or(nodes.len())
-        .max(1);
+        .max(1)
+        .max(after_factories);
     Some((at, factory.base_plan_type_index))
+}
+
+/// The plan index after the last node of `type_index`, 0 without one.
+fn planned_after(nodes: &[BasePlanNode], type_index: i32) -> usize {
+    nodes
+        .iter()
+        .rposition(|node| node.type_or_control == type_index)
+        .map_or(0, |index| index + 1)
 }
 
 /// VERA improvement: whether plan node `index` is an extra war factory of a
@@ -1056,7 +1075,7 @@ fn vera_extra_factory_node(
     let Some(house) = houses.get(&owner) else {
         return false;
     };
-    let counts = rules.ai_rules(house.ai_profile()).vera_war_factory_counts();
+    let counts = house.ai_rules(rules).vera_war_factory_counts();
     if counts.is_none_or(|counts| house.difficulty_value(counts) <= 1) {
         return false;
     }
@@ -1550,6 +1569,30 @@ pub(crate) fn exit_building(
         ty,
         node,
     );
+    // VERA improvement (docs/en/vera-ai.md): where the retail search finds no
+    // site, a house VERA AI's commander plays takes an open one
+    // ([`open_site`]), so the building it built still goes up.
+    let commander = sim
+        .houses
+        .get(&owner)
+        .is_some_and(|house| house.plays_commander());
+    let site = match (site, commander) {
+        ((0, 0), true) => match open_site(sim, rules, owner, ty) {
+            Some(open) => {
+                if let Some(index) = node
+                    && let Some(house) = sim.houses.get_mut(&owner)
+                {
+                    house.base_plan_mut().assign_site(
+                        index,
+                        pack_base_plan_cell(i32::from(open.0), i32::from(open.1)),
+                    );
+                }
+                open
+            }
+            None => site,
+        },
+        _ => site,
+    };
     let flush = flush_for_placement(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -1601,6 +1644,113 @@ pub(crate) fn exit_building(
             BuildingExit::Placed
         }
     }
+}
+
+/// VERA improvement (docs/en/vera-ai.md): the cells out from its plan centre
+/// that a house VERA AI's commander plays looks for an open site.
+const OPEN_SITE_REACH: i32 = 20;
+
+/// VERA improvement (docs/en/vera-ai.md): where the retail search found no site
+/// for `ty`, the site nearest the plan centre, ring by ring out to
+/// `OPEN_SITE_REACH` cells, where the house's player could place it by hand
+/// (within its build area, `Simulation::is_within_build_area`, on ground that
+/// takes it, `can_place_building_at`), with a ring of one cell round the
+/// foundation free of buildings and terrain objects for units to pass, and
+/// within two levels of the centre as the retail search keeps it. The retail
+/// search also keeps its border clear of slopes, overlays and the cells the
+/// base plan reserves, and tries only sites off the base's edge; this one
+/// does not, so on a cramped or hilly base a big building still finds room.
+/// None for a naval type.
+fn open_site(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> Option<(i16, i16)> {
+    if ty.naval {
+        return None;
+    }
+    let house = sim.houses.get(&owner)?;
+    let center = match house.base_plan_center() {
+        (0, 0) => house.base_origin(),
+        center => center,
+    };
+    if center == (0, 0) {
+        return None;
+    }
+    let terrain = sim.map.resolved_terrain.as_ref()?;
+    let level = |x: i32, y: i32| {
+        i32::from(crate::sim::cell_rect::get_cellclass_fallback(Some(terrain), x, y).signed_level())
+    };
+    let center = (i32::from(center.0), i32::from(center.1));
+    let center_level = level(center.0, center.1);
+    let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
+    let name = sim.interner.resolve(owner);
+    for reach in 0..=OPEN_SITE_REACH {
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                if dx.abs().max(dy.abs()) != reach {
+                    continue;
+                }
+                let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
+                let (Ok(sx), Ok(sy), Ok(ux), Ok(uy)) = (
+                    i16::try_from(x),
+                    i16::try_from(y),
+                    u16::try_from(x),
+                    u16::try_from(y),
+                ) else {
+                    continue;
+                };
+                if (sx, sy) == (0, 0) || (level(x, y) - center_level).abs() >= 3 {
+                    continue;
+                }
+                if !can_place_building_at(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    Some(terrain),
+                    sim.map.overlay_grid.as_ref(),
+                    rules,
+                    Some(rules.overlay_registry()),
+                    ty,
+                    (sx, sy),
+                    Some(owner),
+                    None,
+                    None,
+                ) {
+                    continue;
+                }
+                // The ring round the foundation holds no building or terrain
+                // object, so units pass between it and its neighbours.
+                let ring_free = (x - 1..=x + width).all(|cx| {
+                    (y - 1..=y + height).all(|cy| {
+                        let inner = (x..x + width).contains(&cx) && (y..y + height).contains(&cy);
+                        let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
+                            return true;
+                        };
+                        inner
+                            || sim
+                                .substrate
+                                .occupancy
+                                .first_building_on_layer(cx, cy, MovementLayer::Ground)
+                                .is_none()
+                                && !sim.terrain_objects.cell_index().contains_key(&(cx, cy))
+                    })
+                });
+                if ring_free && sim.is_within_build_area(rules, name, ty, ux, uy) {
+                    return Some((sx, sy));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// `0x00444F65..0x004451AA`: the node's cell when it has one and
@@ -1819,6 +1969,10 @@ fn place_building(
     true
 }
 
+/// VERA improvement: the failures to find a site after which a house VERA
+/// AI's commander plays moves the node to the end of its plan.
+const COMMANDER_SITE_TRIES: i32 = 3;
+
 /// `0x004454E6..0x00445611`: after a failure, a wall or gate node
 /// (`+0x1571`, `+0x16B7`) is removed; any other node's site is forgotten by
 /// every node that holds it. Without a node nothing changes.
@@ -1847,9 +2001,22 @@ fn forget_failed_site(
     }
     let extra_factory = vera_extra_factory_node(houses, rules, owner, index);
     if let Some(house) = houses.get_mut(&owner) {
+        // VERA improvement (docs/en/vera-ai.md): a house VERA AI's commander
+        // plays counts the node's failures, and after `COMMANDER_SITE_TRIES`
+        // builds the rest of its plan before it tries such a building again,
+        // instead of building it over and over where it fits nowhere.
+        let commander = house.plays_commander();
         let plan = house.base_plan_mut();
         plan.clear_failed_site(pack_base_plan_cell(i32::from(site.0), i32::from(site.1)));
-        if extra_factory {
+        if commander {
+            plan.count_failed_site(index);
+        }
+        let given_up = commander
+            && plan
+                .nodes()
+                .get(index)
+                .is_some_and(|node| node.retry_count >= COMMANDER_SITE_TRIES);
+        if extra_factory || given_up {
             plan.move_to_end(index);
         }
     }

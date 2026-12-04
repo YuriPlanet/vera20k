@@ -866,7 +866,7 @@ pub(crate) use techno_ai::greatest_threat_represented;
 pub(crate) use techno_ai::infantry_idle_guard_pick_for_test;
 pub(crate) use techno_ai::note_disguise_blink_started;
 pub(crate) use techno_ai::object_ai_post_movement_promote_one;
-pub(crate) use techno_ai::object_seen_by;
+pub(crate) use techno_ai::{object_seen_by, object_visible_on_known_cell};
 pub(crate) use techno_ai::selected_weapon_fire_error;
 pub(crate) use techno_ai::target_check;
 pub(crate) use terrain_deformation::dig_meteor_craters;
