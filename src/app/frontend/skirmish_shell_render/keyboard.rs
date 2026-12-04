@@ -59,6 +59,17 @@ pub(crate) fn render_keyboard_shell(
         )
         .expect("active A3 frame")
     });
+    #[cfg(target_os = "horizon")]
+    if let Some(page) = frontend.controller_dialog.as_ref() {
+        let leaving = frontend.shell_exit.is_some();
+        if !leaving {
+            platform.window.request_redraw();
+            return super::controller::render(
+                platform, renderer, frontend, match_state, persistence, encoder, destination,
+                shell.map(|shell| (shell.width, shell.height)), page,
+            );
+        }
+    }
     let (width, height) = shell.map_or(
         (
             renderer.render_width(&frontend.screen) as i32,
@@ -320,8 +331,21 @@ pub(crate) fn render_keyboard_shell(
     // every control and text.
     paint.drain_lane(Material::Side, &mut art);
     let popup = paint.take_lane(Material::Popup);
-    let controls = paint.take_lane(Material::Controls);
+    #[allow(unused_mut)]
+    let mut controls = paint.take_lane(Material::Controls);
     let (mut texts, popup_texts) = (paint.texts, paint.popup_texts);
+    #[cfg(target_os = "horizon")]
+    if !sliding {
+        use crate::render::shell_text::{TextRect, draw_in_rect_scaled};
+        use crate::ui::shell::geom::ShellAlign;
+        let rect = crate::app::input::controller::keyboard_link(layout);
+        super::chrome::push_solid_rect(&mut controls, atlas, rect, [0.085, 0.14, 0.17], 0.45);
+        texts.push(draw_in_rect_scaled(
+            bit_font, &crate::i18n::tr("VERA:Controller"), TextRect::of(rect), [0.93, 0.96, 0.96],
+            ShellAlign::H_CENTER | ShellAlign::V_CENTER | ShellAlign::SINGLE_LINE,
+            [0.0; 2], 0.2, layout.scale.factor(),
+        ));
+    }
     // The status line is a family static like the heading: it scales with the
     // page, as on every other family page.
     let status = status_label.map(PanelStatic::status);

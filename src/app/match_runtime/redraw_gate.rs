@@ -19,7 +19,10 @@
 //! draw waits the loop keeps probing, so the match service holds its cadence.
 //! A probing loop also wakes when the match's next frame comes due
 //! ([`RedrawGate::probe_wake`]): each frame then ticks and draws on time, not
-//! up to a service interval late.
+//! up to a service interval late. Horizon has no hardware cursor plane, so
+//! pointer motion can present the completed battlefield plus a fresh cursor
+//! without moving the next battlefield deadline. If motion changes the scene,
+//! the full draw follows that deadline.
 //!
 //! The battlefield stands only while nothing on it moves by itself. Effects
 //! that step inside the tactical composite or read its clock (electric
@@ -66,7 +69,11 @@ fn screen_picture_interval(
     monitor_rate: impl FnOnce() -> Option<u32>,
 ) -> Duration {
     if cfg!(target_os = "horizon") {
-        let fps = if profile.high_refresh_rate_in_battle { 60 } else { 30 };
+        let fps = if profile.high_refresh_rate_in_battle {
+            60
+        } else {
+            30
+        };
         return Duration::from_nanos(1_000_000_000 / fps);
     }
     if !profile.high_refresh_rate_in_battle && !(profile.vsync && scrolling) {
@@ -142,6 +149,7 @@ pub(crate) fn still_frame(
     capture: bool,
     shake_px: Option<[i32; 2]>,
     clock: PictureClock,
+    cursor_draw: bool,
 ) -> Option<StillFrame> {
     let (modal, page) = crate::app::input::precedence::presented(
         platform,
@@ -221,7 +229,9 @@ pub(crate) fn still_frame(
                 // Ares' FPS counter line shows each new sample's average.
                 || (presentation.ares_fps_counter
                     && crate::app::state::active_rules(frontend, match_state).is_some_and(crate::rules::ruleset::RuleSet::ares))
-                || (crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, persistence) && input.software_cursor_step_due())
+                || (!cursor_draw
+                    && crate::app::state::use_software_cursor(platform, renderer, frontend, match_state, persistence)
+                    && input.software_cursor_step_due())
                 || crate::app::presentation::super_timers::blink_due(diag, match_state);
             (!moving).then(|| StillFrame::Battlefield {
                 revision,
@@ -427,6 +437,62 @@ pub(crate) enum StillFrame {
     },
 }
 
+/// State that a pointer move can change outside the software cursor layer.
+#[cfg(target_os = "horizon")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PointerScene {
+    window: [u32; 2],
+    zoom: Option<crate::ui::main_menu_dialogs::options::ZoomGeometry>,
+    hover: Option<crate::app::input::entity_pick::HoverObject>,
+    chrome_hover: Option<vera20k_gui::NodeId>,
+}
+
+#[cfg(target_os = "horizon")]
+impl PointerScene {
+    pub(crate) fn read(
+        state: &crate::app::AppState,
+        hover: Option<crate::app::input::entity_pick::HoverObject>,
+    ) -> Option<Self> {
+        let renderer = &state.renderer;
+        let screen = &state.frontend.screen;
+        let input = &state.match_state.input;
+        let presentation = &state.match_state.match_presentation;
+        use crate::app::input::{camera, layout_edit};
+        if !state.match_state.sim_runtime.is_installed()
+            || state.match_state.sim_runtime.is_lent()
+            || state.platform.window_events_held
+            || presentation.in_game_menu.is_open()
+            || layout_edit::active(presentation)
+            || input.formation_line.drawing()
+            || input.selection_state.is_band_box_active()
+            || input.armed_building_type().is_some()
+            || input.armed_super_weapon_type().is_some()
+            || !camera::camera_input_idle(renderer, screen, input)
+            || state.platform.window.horizon_camera_pan().velocity != (0.0, 0.0)
+            || !camera::cursor_over_battlefield(
+                &state.platform,
+                renderer,
+                screen,
+                &state.match_state,
+                &state.persistence,
+            )
+        {
+            return None;
+        }
+        let gui = presentation.dialog_ui.gui();
+        let chrome_hover = presentation
+            .in_game_chrome
+            .nodes(gui)
+            .and_then(|nodes| gui.hovered_in(nodes.layer));
+        Some(Self {
+            window: [renderer.gpu.config.width, renderer.gpu.config.height],
+            zoom: renderer.upscale_pass.as_ref().map(|up| up.geometry()),
+            hover,
+            chrome_hover,
+        })
+    }
+}
+
 /// What `about_to_wait` should run next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NextPass {
@@ -455,6 +521,7 @@ pub(crate) enum ProbeVerdict {
 
 #[derive(Debug, Clone, Copy)]
 struct LastDraw {
+    /// Start of the most recent full or pointer-only draw, for the cursor limit.
     started: Instant,
     limits: DrawLimits,
     /// The earliest the next draw of a changed picture may start. Under the
@@ -492,6 +559,10 @@ pub(crate) struct RedrawGate {
     redraw_held: bool,
     /// The last presented picture, when it may stay on screen.
     presented: Option<StillFrame>,
+    /// A motion draw found that the battlefield itself needs redrawing.
+    pointer_waits_for_picture: bool,
+    #[cfg(target_os = "horizon")]
+    pointer_scene: Option<PointerScene>,
     last_draw: Option<LastDraw>,
     /// No probe runs before this: pointer events can wake the loop far more
     /// often than the match needs its service.
@@ -579,6 +650,7 @@ impl RedrawGate {
     ) {
         self.input_since_present = false;
         self.pointer_since_present = false;
+        self.pointer_waits_for_picture = false;
         self.redraw_held = false;
         self.presented = still;
         let picture_due = next_picture_due(self.last_draw, started, limits);
@@ -592,12 +664,68 @@ impl RedrawGate {
     /// Input draws at once, and so does pointer motion past its limit.
     fn input_draw_due(&self, now: Instant) -> bool {
         self.input_since_present
-            || (self.pointer_since_present
-                && self.last_draw.is_none_or(|last| {
-                    last.limits
-                        .pointer
-                        .is_none_or(|limit| now >= last.started + limit)
-                }))
+            || (self.pointer_draw_due(now)
+                && (!self.pointer_waits_for_picture || !self.inside_picture_limit(now)))
+    }
+
+    fn pointer_draw_due(&self, now: Instant) -> bool {
+        self.pointer_since_present
+            && self.last_draw.is_none_or(|last| {
+                last.limits
+                    .pointer
+                    .is_none_or(|limit| now >= last.started + limit)
+            })
+    }
+
+    #[cfg(any(target_os = "horizon", all(test, tests_app_match)))]
+    pub(crate) fn motion_draw_due(&self, now: Instant) -> bool {
+        !self.input_since_present && self.input_draw_due(now)
+    }
+
+    #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+    pub(crate) fn pointer_moved(&self) -> bool {
+        self.pointer_since_present
+    }
+
+    /// Reuse only a battlefield composed by the last full draw, with the
+    /// same world, view and hover-dependent surfaces.
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn can_reuse_picture(&self, current: Option<StillFrame>) -> bool {
+        !self.auditing()
+            && !self.redraw_held
+            && !self.pointer_waits_for_picture
+            && matches!(current, Some(StillFrame::Battlefield { .. }))
+            && current == self.presented
+            && self.pointer_scene.is_some()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn set_pointer_scene(&mut self, scene: Option<PointerScene>) {
+        self.pointer_scene = scene;
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn pointer_scene_matches(&self, scene: PointerScene) -> bool {
+        self.pointer_scene == Some(scene)
+    }
+
+    /// If motion requires updating the scene, keep to the battlefield
+    /// deadline. A click, key or other input can still draw immediately.
+    #[cfg(any(target_os = "horizon", all(test, tests_app_match)))]
+    pub(crate) fn hold_failed_pointer_draw(&mut self, now: Instant) -> bool {
+        let hold = self.inside_picture_limit(now);
+        self.pointer_waits_for_picture = hold;
+        hold
+    }
+
+    /// A cursor present consumes pointer motion and starts its next interval.
+    /// The battlefield retains its own deadline and last composed picture.
+    #[cfg(any(target_os = "horizon", all(test, tests_app_match)))]
+    pub(crate) fn record_pointer_presented(&mut self, started: Instant) {
+        self.pointer_since_present = false;
+        if let Some(last) = self.last_draw.as_mut() {
+            last.started = started;
+        }
     }
 
     fn inside_picture_limit(&self, now: Instant) -> bool {
@@ -882,10 +1010,60 @@ mod tests {
         gate.record_presented(None, start, limits);
         gate.note_pointer_motion();
 
-        assert_eq!(gate.next_pass(start + Duration::from_millis(4)), NextPass::Probe);
+        assert_eq!(
+            gate.next_pass(start + Duration::from_millis(4)),
+            NextPass::Probe
+        );
         assert_eq!(gate.next_pass(start + PICTURE_INTERVAL), NextPass::Draw);
         gate.record_presented(None, start, limits);
         assert_eq!(gate.next_pass(start + PICTURE_INTERVAL), NextPass::Probe);
+    }
+
+    #[test]
+    fn cursor_present_keeps_the_battlefield_deadline() {
+        let start = Instant::now();
+        let limits = DrawLimits {
+            picture: Duration::from_millis(33),
+            pointer: Some(Duration::from_millis(16)),
+        };
+        let shown = battlefield(120, 480.0, 7, true);
+        let changed = battlefield(121, 480.0, 8, true);
+        let cursor_at = start + Duration::from_millis(20);
+        let picture_at = start + limits.picture;
+        let mut gate = RedrawGate::default();
+        gate.record_presented(Some(shown), start, limits);
+        gate.note_pointer_motion();
+        assert!(gate.motion_draw_due(cursor_at));
+        gate.record_pointer_presented(cursor_at);
+        assert_eq!(
+            gate.probe_verdict(Some(shown), cursor_at, false),
+            ProbeVerdict::Stands
+        );
+        gate.note_pointer_motion();
+        assert!(!gate.motion_draw_due(picture_at));
+        assert_eq!(
+            gate.probe_verdict(Some(changed), picture_at, false),
+            ProbeVerdict::Draw
+        );
+    }
+
+    #[test]
+    fn pointer_only_fallback_keeps_the_picture_limit_and_a_click_bypasses_it() {
+        let start = Instant::now();
+        let limits = DrawLimits {
+            picture: Duration::from_millis(33),
+            pointer: Some(Duration::from_millis(16)),
+        };
+        let cursor_at = start + Duration::from_millis(20);
+        let mut gate = RedrawGate::default();
+        gate.record_presented(None, start, limits);
+        gate.note_pointer_motion();
+        assert!(gate.motion_draw_due(cursor_at));
+        assert!(gate.hold_failed_pointer_draw(cursor_at));
+        assert_eq!(gate.next_pass(cursor_at), NextPass::Probe);
+        assert_eq!(gate.next_pass(start + limits.picture), NextPass::Draw);
+        gate.note_input();
+        assert_eq!(gate.next_pass(cursor_at), NextPass::Draw);
     }
 
     #[test]
@@ -970,7 +1148,14 @@ mod tests {
     #[test]
     fn menus_battles_and_loads_have_their_own_limits() {
         let limits = |page, status_step, os_cursor| {
-            page_limits(page, status_step, os_cursor, Some(48.0), PICTURE_INTERVAL, None)
+            page_limits(
+                page,
+                status_step,
+                os_cursor,
+                Some(48.0),
+                PICTURE_INTERVAL,
+                None,
+            )
         };
         assert_eq!(
             limits(ScreenPage::MainMenu, false, true),
@@ -997,7 +1182,15 @@ mod tests {
         );
         assert_eq!(limits(ScreenPage::Battlefield, false, false).pointer, None);
         assert_eq!(
-            page_limits(ScreenPage::Battlefield, false, true, None, PICTURE_INTERVAL, None).pointer,
+            page_limits(
+                ScreenPage::Battlefield,
+                false,
+                true,
+                None,
+                PICTURE_INTERVAL,
+                None
+            )
+            .pointer,
             Some(FRAME_BUCKET * 2),
             "unlimited speed has no game frame to wait for"
         );

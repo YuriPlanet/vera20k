@@ -74,7 +74,13 @@ pub(crate) fn render_pause_menu_shell(
                     PauseMenuButton::Resume if shared_pause.is_some() => {
                         crate::i18n::tr("VERA:ReturnToGame")
                     }
-                    PauseMenuButton::Keyboard => caption(KEYBOARD_LABEL),
+                    PauseMenuButton::Keyboard => {
+                        #[cfg(target_os = "horizon")]
+                        if !crate::app::input::controller::keyboard_present() {
+                            return Some(crate::i18n::tr("VERA:Controller"));
+                        }
+                        caption(KEYBOARD_LABEL)
+                    }
                     _ => caption(template.control(button)?.caption()),
                 });
             }

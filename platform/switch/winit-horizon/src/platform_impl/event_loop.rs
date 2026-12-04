@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ffi::c_char;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::dpi::PhysicalPosition;
@@ -19,6 +19,8 @@ use super::{
     DeviceId, KeyEventExtra, MonitorHandle, PlatformSpecificEventLoopAttributes, WindowId,
 };
 
+use crate::platform::horizon::{Output, PadSample, PadSettings};
+
 unsafe extern "C" {
     fn platform_running() -> bool;
     fn platform_buttons() -> u64;
@@ -32,6 +34,7 @@ unsafe extern "C" {
         buttons: *mut u32,
         pressed_buttons: *mut u32,
         released_buttons: *mut u32,
+        history: *mut MouseHistory,
     ) -> bool;
     fn platform_keyboard(keys: *mut u64) -> u64;
     fn platform_sticks(lx: *mut i32, ly: *mut i32, rx: *mut i32, ry: *mut i32);
@@ -42,6 +45,83 @@ unsafe extern "C" {
         output: *mut c_char,
         output_size: usize,
     ) -> u32;
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct MouseHistory {
+    samples: u32,
+    moving: u32,
+    overwritten: u64,
+}
+
+struct MouseReport {
+    started: Instant,
+    last_motion: Option<Instant>,
+    motion_polls: u64,
+    observed_samples: u64,
+    moving_samples: u64,
+    overwritten: u64,
+    max_batch: u32,
+    interval_sum: Duration,
+    interval_max: Duration,
+    intervals: u32,
+}
+
+impl MouseReport {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            last_motion: None,
+            motion_polls: 0,
+            observed_samples: 0,
+            moving_samples: 0,
+            overwritten: 0,
+            max_batch: 0,
+            interval_sum: Duration::ZERO,
+            interval_max: Duration::ZERO,
+            intervals: 0,
+        }
+    }
+
+    fn observe(&mut self, history: MouseHistory) {
+        self.overwritten += history.overwritten;
+        if history.moving != 0 {
+            let now = Instant::now();
+            self.motion_polls += 1;
+            self.observed_samples += u64::from(history.samples);
+            self.moving_samples += u64::from(history.moving);
+            self.max_batch = self.max_batch.max(history.moving);
+            if let Some(last) = self.last_motion.replace(now) {
+                let interval = now.duration_since(last);
+                // Exclude idle breaks between distinct cursor gestures.
+                if interval <= Duration::from_millis(250) {
+                    self.interval_sum += interval;
+                    self.interval_max = self.interval_max.max(interval);
+                    self.intervals += 1;
+                }
+            }
+        }
+        if (self.motion_polls != 0 || self.overwritten != 0)
+            && self.started.elapsed() >= Duration::from_secs(4)
+        {
+            let avg = self
+                .interval_sum
+                .checked_div(self.intervals)
+                .unwrap_or_default();
+            log::info!(
+                "Switch mouse: motion_polls={} samples={} moving={} peak_batch={} overwritten={} poll_gap_avg_ms={:.2} poll_gap_max_ms={:.2}",
+                self.motion_polls,
+                self.observed_samples,
+                self.moving_samples,
+                self.max_batch,
+                self.overwritten,
+                avg.as_secs_f64() * 1000.0,
+                self.interval_max.as_secs_f64() * 1000.0,
+            );
+            *self = Self::new();
+        }
+    }
 }
 
 #[repr(C)]
@@ -70,6 +150,7 @@ impl Default for VeraTouchState {
 
 pub struct Shared {
     pub redraw: AtomicBool,
+    pub(crate) pad: Mutex<PadInput>,
     pub window_created: AtomicBool,
     pub cursor_position: Mutex<PhysicalPosition<f64>>,
     pub touch_pan: Mutex<TouchPan>,
@@ -149,6 +230,7 @@ impl<T> EventLoop<T> {
     pub fn new(_: &mut PlatformSpecificEventLoopAttributes) -> Result<Self, EventLoopError> {
         let shared = Arc::new(Shared {
             redraw: AtomicBool::new(false),
+            pad: Mutex::new(PadInput::default()),
             window_created: AtomicBool::new(false),
             cursor_position: Mutex::new(PhysicalPosition::new(640.0, 360.0)),
             touch_pan: Mutex::new(TouchPan::default()),
@@ -411,6 +493,15 @@ fn show_soft_keyboard(shared: &Shared) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[derive(Default)]
+pub(crate) struct PadInput {
+    pub settings: PadSettings,
+    pub diagnostic: bool,
+    pub sample: PadSample,
+    pub pressed: u64,
+    pub released: u64,
+}
+
 struct Input {
     pointer_buttons: u32,
     keyboard: [u64; 4],
@@ -421,6 +512,9 @@ struct Input {
     position: PhysicalPosition<f64>,
     focused: bool,
     last_stick_sample: Instant,
+    pad_needs_release: bool,
+    pad_menu_was_held: bool,
+    mouse_report: Option<MouseReport>,
 }
 
 impl Input {
@@ -435,6 +529,11 @@ impl Input {
             position: PhysicalPosition::new(640.0, 360.0),
             focused: unsafe { platform_focused() },
             last_stick_sample: Instant::now(),
+            pad_needs_release: false,
+            pad_menu_was_held: false,
+            mouse_report: std::env::var_os("NVK_SWITCH_PERF_LOG")
+                .is_some()
+                .then(MouseReport::new),
         }
     }
 
@@ -471,54 +570,64 @@ impl Input {
             0
         };
         let ime_allowed = focused && shared.ime_allowed.load(Ordering::Acquire);
-        // ZL and ZR are chord prefixes rather than keys of their own: with one
-        // of them held, all four face buttons send the team keys, and A and B
-        // stop being the mouse buttons. R keeps its Ctrl (force fire and force
-        // move stay on its clicks) and turns X and Y into the scatter and guard
-        // keys. Held alone, X and Y are the sell and repair cursors.
-        let pad_r = held & (1 << 7) != 0;
-        let pad_zl = held & (1 << 8) != 0;
-        let pad_zr = held & (1 << 9) != 0;
-        // Merge physical keys before computing edges so releasing a controller
-        // modifier cannot clear the same modifier still held on a USB keyboard.
-        {
-            let mut merge = |button: u64, hid_key: u16| {
-                // An active edit owns controller Plus. Clearing only the edge
-                // frame would synthesize Escape on the next poll while it is held.
-                if ime_allowed && button == 10 {
-                    return;
-                }
-                if held & (1 << button) != 0 {
-                    keyboard[usize::from(hid_key / 64)] |= 1 << (hid_key % 64);
-                }
-            };
-            merge(6, 225); // L: Shift, and the pointer's speed-up.
-            merge(7, 224); // R: Ctrl, for the click's force fire and force move.
-            merge(10, 41); // Plus: Escape.
-            merge(11, 67); // Minus: F10.
-            merge(12, 73); // D-pad Left: Type Select (Insert's own identity).
-            merge(13, 72); // D-pad Up: Deploy.
-            merge(14, 71); // D-pad Right: Guard.
-            merge(15, 83); // D-pad Down: Planning Mode, held until release.
-            if pad_zl {
-                // A, B, X, Y create teams 1-4 (F17-F20).
-                merge(0, 108);
-                merge(1, 109);
-                merge(2, 110);
-                merge(3, 111);
-            } else if pad_zr {
-                // A, B, X, Y select teams 1-4 (F21-F24).
-                merge(0, 112);
-                merge(1, 113);
-                merge(2, 114);
-                merge(3, 115);
-            } else {
-                // F13/F14 on their own; F15/F16 while R holds Ctrl.
-                merge(2, if pad_r { 106 } else { 104 });
-                merge(3, if pad_r { 107 } else { 105 });
-            }
+        let (mut lx, mut ly, mut rx, mut ry) = (0, 0, 0, 0);
+        if focused {
+            unsafe { platform_sticks(&mut lx, &mut ly, &mut rx, &mut ry) };
         }
-        let face_is_team_key = pad_zl || pad_zr;
+        let (pad_clicks, fast_pointer, menu_held, stick, camera) = {
+            let mut pad = shared.pad.lock().unwrap();
+            let held = held & crate::platform::horizon::BUTTON_MASK;
+            if pad.diagnostic {
+                pad.pressed |= held & !pad.sample.held;
+                pad.released |= pad.sample.held & !held;
+                pad.sample = PadSample {
+                    held,
+                    sticks: [[lx, ly], [rx, ry]],
+                };
+            }
+            // Let the button used to leave diagnostics come up before the
+            // configured gameplay bindings or an analog camera can resume.
+            if pad.diagnostic || !focused {
+                self.pad_needs_release = true;
+            } else if held == 0 {
+                self.pad_needs_release = false;
+            }
+            let mut clicks = 0;
+            let mut fast = false;
+            let mut menu = false;
+            let mut stick = (0.0, 0.0);
+            let mut camera = (0.0, 0.0);
+            if !self.pad_needs_release && !pad.diagnostic {
+                // Merge mapped and physical keys before computing edges, so a
+                // pad modifier cannot clear the one still held on a keyboard.
+                let mut merge = |key: u16| {
+                    keyboard[usize::from(key / 64)] |= 1 << (key % 64);
+                };
+                if held != 0 {
+                    for output in pad.settings.resolve(held) {
+                        match output {
+                            Output::Key(41) if ime_allowed => menu = true,
+                            Output::Key(key) => merge(key),
+                            Output::Speed => {
+                                merge(225);
+                                fast = true;
+                            }
+                            Output::Click(button) => clicks |= button,
+                        }
+                    }
+                }
+                stick = (pad.settings.filter(0, lx), -pad.settings.filter(0, ly));
+                camera = (pad.settings.filter(1, rx), -pad.settings.filter(1, ry));
+            }
+            (clicks, fast, menu, stick, camera)
+        };
+        // Plus has a reserved software-keyboard role inside an active edit,
+        // even after an Escape mapping change. Releasing it has no side effect.
+        let menu_held =
+            menu_held || (ime_allowed && !self.pad_needs_release && held & (1 << 10) != 0);
+        let menu_pressed =
+            menu_held && (!self.pad_menu_was_held || pressed_buttons & (1 << 10) != 0);
+        self.pad_menu_was_held = menu_held;
         // Modifiers precede ordinary keys and mouse edges in this poll, so
         // Ctrl+click and Shift+hotkey also work when pressed in the same sample.
         let caps_lock = keyboard_modifiers & (1 << 8) != 0;
@@ -588,6 +697,12 @@ impl Input {
         let (mut mouse_dx, mut mouse_dy, mut wheel_x, mut wheel_y, mut mouse_buttons) =
             (0, 0, 0, 0, 0);
         let (mut mouse_pressed, mut mouse_released) = (0, 0);
+        let mut mouse_history = MouseHistory::default();
+        let mouse_history_ptr = if self.mouse_report.is_some() {
+            &mut mouse_history
+        } else {
+            std::ptr::null_mut()
+        };
         let mouse_present = focused
             && unsafe {
                 platform_mouse(
@@ -598,21 +713,20 @@ impl Input {
                     &mut mouse_buttons,
                     &mut mouse_pressed,
                     &mut mouse_released,
+                    mouse_history_ptr,
                 )
             };
+        if let Some(report) = self.mouse_report.as_mut() {
+            report.observe(mouse_history);
+        }
         if !mouse_present {
             mouse_buttons = 0;
             mouse_pressed = 0;
             mouse_released = 0;
         }
-        let (mut lx, mut ly, mut rx, mut ry) = (0, 0, 0, 0);
-        if focused {
-            unsafe { platform_sticks(&mut lx, &mut ly, &mut rx, &mut ry) };
-        }
         {
             let now = Instant::now();
             let mut position = shared.cursor_position.lock().unwrap();
-            let stick = (stick_axis(lx), -stick_axis(ly));
             let mouse_moved = focused && (mouse_dx != 0 || mouse_dy != 0);
             if touched || mouse_moved || stick == (0.0, 0.0) {
                 self.last_stick_sample = now;
@@ -629,7 +743,7 @@ impl Input {
                 if elapsed >= Duration::from_millis(4) {
                     self.last_stick_sample = now;
                     let dt = elapsed.as_secs_f64().min(0.05);
-                    let speed = pointer_speed(held);
+                    let speed = pointer_speed(fast_pointer);
                     position.x = (position.x + stick.0 * speed * dt).clamp(0.0, 1279.0);
                     position.y = (position.y + stick.1 * speed * dt).clamp(0.0, 719.0);
                 }
@@ -643,16 +757,11 @@ impl Input {
             }
         }
         let velocity = if camera_input_allowed {
-            (
-                (stick_axis(rx) * 850.0) as f32,
-                (-stick_axis(ry) * 850.0) as f32,
-            )
+            ((camera.0 * 850.0) as f32, (camera.1 * 850.0) as f32)
         } else {
             (0.0, 0.0)
         };
         *shared.camera_pan.lock().unwrap() = CameraPan { velocity };
-        // While a team chord owns the face buttons they are keys, not clicks.
-        let pad_clicks = if face_is_team_key { 0 } else { held as u32 & 3 };
         let synthetic_buttons = pad_clicks | u32::from(touch_left);
         for (button, state) in pointer_button_edges(
             self.pointer_buttons,
@@ -679,7 +788,7 @@ impl Input {
         let requested = ime_allowed
             && !touch_pan.active
             && shared.ime_open_requested.swap(false, Ordering::AcqRel);
-        if ime_allowed && (requested || pressed_buttons & (1 << 10) != 0) {
+        if ime_allowed && (requested || menu_pressed) {
             if let Some(text) = show_soft_keyboard(shared) {
                 events.push(WindowEvent::Ime(Ime::Commit(text)));
             }
@@ -775,24 +884,11 @@ fn pointer_button_edges(
     events
 }
 
-fn stick_axis(value: i32) -> f64 {
-    let axis = (f64::from(value) / 32767.0).clamp(-1.0, 1.0);
-    if axis.abs() <= 0.15 {
-        0.0
-    } else {
-        axis.signum() * (axis.abs() - 0.15) / 0.85
-    }
-}
-
-/// `HidNpadButton_L`. Holding it doubles the pointer's speed for the coarse
-/// moves the stick is slow at; the camera keeps its own speed.
-const PAD_L: u64 = 1 << 6;
-
 /// Pixels per second the left stick sweeps the pointer at full deflection.
 const POINTER_SPEED: f64 = 850.0;
 
-fn pointer_speed(held: u64) -> f64 {
-    if held & PAD_L != 0 {
+fn pointer_speed(fast: bool) -> f64 {
+    if fast {
         POINTER_SPEED * 1.8
     } else {
         POINTER_SPEED
@@ -1081,10 +1177,8 @@ mod tests {
 
     #[test]
     fn holding_l_speeds_the_pointer_up_without_touching_the_camera() {
-        assert_eq!(pointer_speed(0), POINTER_SPEED);
-        assert_eq!(pointer_speed(PAD_L), POINTER_SPEED * 1.8);
-        // The camera's own speed stays out of the pointer's.
-        assert_eq!(pointer_speed(1 << 7), POINTER_SPEED);
+        assert_eq!(pointer_speed(false), POINTER_SPEED);
+        assert_eq!(pointer_speed(true), POINTER_SPEED * 1.8);
     }
 
     #[derive(Default)]
@@ -1142,6 +1236,7 @@ mod tests {
         buttons: *mut u32,
         pressed: *mut u32,
         released: *mut u32,
+        _history: *mut MouseHistory,
     ) -> bool {
         DEVICES.with(|d| {
             let mut devices = d.borrow_mut();
@@ -1300,7 +1395,12 @@ mod tests {
 
         // The app enables IME on focus and requests a keyboard on click.
         window.set_ime_allowed(true);
-        assert!(!input.poll(shared).iter().any(|e| matches!(e, WindowEvent::Ime(_))));
+        assert!(
+            !input
+                .poll(shared)
+                .iter()
+                .any(|e| matches!(e, WindowEvent::Ime(_)))
+        );
         DEVICES.with(|d| assert_eq!(d.borrow().keyboard_calls, 0));
         window.request_ime_open();
         let events = input.poll(shared);
@@ -1355,7 +1455,7 @@ mod tests {
         for (mask, key) in [
             (1 << 12, KeyCode::Insert),
             (1 << 13, KeyCode::Pause),
-            (1 << 14, KeyCode::ScrollLock),
+            (1 << 14, KeyCode::F16),
             (1 << 15, KeyCode::NumLock),
         ] {
             for (held, expected) in [
@@ -1409,11 +1509,18 @@ mod tests {
             ] {
                 DEVICES.with(|d| d.borrow_mut().held = mask);
                 let events = input.poll(shared);
-                assert!(!events.iter().any(|e| matches!(e, WindowEvent::MouseInput { .. })));
-                let keys: Vec<_> = events.into_iter().filter_map(|event| match event {
-                    WindowEvent::KeyboardInput { event, .. } => Some(event),
-                    _ => None,
-                }).collect();
+                assert!(
+                    !events
+                        .iter()
+                        .any(|e| matches!(e, WindowEvent::MouseInput { .. }))
+                );
+                let keys: Vec<_> = events
+                    .into_iter()
+                    .filter_map(|event| match event {
+                        WindowEvent::KeyboardInput { event, .. } => Some(event),
+                        _ => None,
+                    })
+                    .collect();
                 assert_eq!(keys.len(), 1);
                 assert_eq!(keys[0].physical_key, PhysicalKey::Code(physical));
                 assert_eq!(keys[0].logical_key, Key::Named(logical));
@@ -1453,6 +1560,38 @@ mod tests {
             input.poll(shared);
             assert!(!input.modifiers.control_key());
         }
+    }
+
+    #[test]
+    fn diagnostic_poll_reports_raw_edges_without_gameplay_and_waits_for_release() {
+        DEVICES.with(|d| *d.borrow_mut() = Devices::default());
+        let event_loop = EventLoop::<()>::new(&mut PlatformSpecificEventLoopAttributes).unwrap();
+        let shared = &event_loop.active.p.shared;
+        let mut input = Input::new();
+        let gameplay_event = |event: &WindowEvent| {
+            matches!(
+                event,
+                WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. }
+            )
+        };
+        let held = 1 | (1 << 8);
+        shared.pad.lock().unwrap().diagnostic = true;
+        DEVICES.with(|d| d.borrow_mut().held = held);
+        assert!(!input.poll(shared).iter().any(gameplay_event));
+        {
+            let pad = &mut *shared.pad.lock().unwrap();
+            assert_eq!(pad.sample.held, held);
+            assert_eq!(pad.pressed, held);
+            pad.diagnostic = false;
+        }
+        assert!(!input.poll(shared).iter().any(gameplay_event));
+        DEVICES.with(|d| d.borrow_mut().held = 0);
+        assert!(!input.poll(shared).iter().any(gameplay_event));
+        DEVICES.with(|d| d.borrow_mut().held = 1);
+        assert_eq!(
+            buttons(&mut input, shared),
+            [(MouseButton::Left, ElementState::Pressed)]
+        );
     }
 
     #[test]
@@ -1597,9 +1736,11 @@ mod tests {
         );
         assert!(events[1].text.is_none());
         let released = keyboard_edges(&keys, &[0; 4], false);
-        assert!(released
-            .iter()
-            .all(|event| event.state == ElementState::Released && event.text.is_none()));
+        assert!(
+            released
+                .iter()
+                .all(|event| event.state == ElementState::Released && event.text.is_none())
+        );
     }
 
     #[test]

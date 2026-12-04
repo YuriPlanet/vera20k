@@ -13,6 +13,8 @@ pub(crate) mod chat_hint;
 pub(crate) mod commands;
 pub(crate) mod intro_play;
 pub(crate) mod options;
+#[cfg(target_os = "horizon")]
+pub(crate) mod controller;
 pub(crate) mod options_profile;
 #[cfg(feature = "phobos")]
 pub(crate) mod phobos_settings;

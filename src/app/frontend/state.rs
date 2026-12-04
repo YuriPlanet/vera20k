@@ -135,6 +135,8 @@ pub(crate) struct FrontendState {
     pub(crate) options_reopen_at: Option<crate::ui::main_menu_dialogs::options::Category>,
     /// Shared A3 child, reached from launcher Options or paused Game Controls.
     pub(crate) keyboard_dialog: Option<crate::ui::shell::keyboard::KeyboardState>,
+    #[cfg(target_os = "horizon")]
+    pub(crate) controller_dialog: Option<crate::app::input::controller::ControllerPage>,
     /// Movie list `0x129` instance while `ShellRoute::MovieList` is shown.
     pub(crate) movie_list: Option<crate::ui::movies_credits_shell::MovieListState>,
     /// `DAT_00825C80`: the list row last played, retained for the process

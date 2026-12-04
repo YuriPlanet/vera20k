@@ -317,9 +317,15 @@ uint32_t platform_touches(VeraTouchState *output) {
     output->count = count;
     return count;
 }
+typedef struct {
+    uint32_t samples;
+    uint32_t moving;
+    uint64_t overwritten;
+} VeraMouseHistory;
+
 bool platform_mouse(int32_t *delta_x, int32_t *delta_y, int32_t *wheel_x,
                     int32_t *wheel_y, uint32_t *buttons, uint32_t *pressed_buttons,
-                    uint32_t *released_buttons) {
+                    uint32_t *released_buttons, VeraMouseHistory *history) {
     static uint64_t last_sample;
     static uint32_t last_buttons;
     // Handheld mode allows a USB or Bluetooth mouse too, so the display mode
@@ -340,7 +346,16 @@ bool platform_mouse(int32_t *delta_x, int32_t *delta_y, int32_t *wheel_x,
     // history collected between slower rendered frames.
     size_t available = last_sample ? count : 1;
     while (available && states[available - 1].sampling_number <= last_sample) --available;
+    if (history) {
+        history->samples = (uint32_t)available;
+        history->moving = 0;
+        history->overwritten = (available && last_sample
+                                && states[available - 1].sampling_number > last_sample + 1)
+                                   ? states[available - 1].sampling_number - last_sample - 1
+                                   : 0;
+    }
     for (size_t index = 0; index < available; ++index) {
+        if (history && (states[index].delta_x || states[index].delta_y)) ++history->moving;
         dx += states[index].delta_x;
         dy += states[index].delta_y;
         wx += states[index].wheel_delta_x;
@@ -379,12 +394,39 @@ bool platform_mouse(int32_t *delta_x, int32_t *delta_y, int32_t *wheel_x,
     if (released_buttons) *released_buttons = released_now;
     return true;
 }
+// USB HID boot keyboard descriptors allow idle attachment detection without
+// acquiring the interface from Horizon's HID driver. The app calls this
+// on the window thread while building the input settings entry.
+int platform_keyboard_presence(void) {
+    static bool initialized;
+    static uint64_t next_check;
+    static int presence = -1;
+    const uint64_t now = armGetSystemTick();
+    if (now < next_check) return presence;
+    next_check = now + armGetSystemTickFreq();
+
+    if (!initialized) {
+        if (R_FAILED(usbHsInitialize())) return -1;
+        initialized = true;
+    }
+    const UsbHsInterfaceFilter filter = {
+        .Flags = UsbHsInterfaceFilterFlags_bInterfaceClass
+                 | UsbHsInterfaceFilterFlags_bInterfaceProtocol,
+        .bInterfaceClass = 3,    // USB HID
+        .bInterfaceProtocol = 1, // Keyboard boot protocol
+    };
+    UsbHsInterface interfaces[8];
+    int32_t count = 0;
+    const Result rc = usbHsQueryAllInterfaces(&filter, interfaces, sizeof(interfaces), &count);
+    presence = R_SUCCEEDED(rc) ? (count > 0 ? 1 : 0) : -1;
+    return presence;
+}
+
 uint64_t platform_keyboard(uint64_t *keys) {
     HidKeyboardState state = {0};
     if (!keys) return 0;
     for (uint32_t index = 0; index < 4; ++index) keys[index] = 0;
-    if (appletGetOperationMode() != AppletOperationMode_Console ||
-        !hidGetKeyboardStates(&state, 1)) return 0;
+    if (!hidGetKeyboardStates(&state, 1)) return 0;
     for (uint32_t index = 0; index < 4; ++index) keys[index] = state.keys[index];
     return state.modifiers;
 }

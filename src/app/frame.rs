@@ -169,6 +169,42 @@ fn apply_screen_shake(
         .apply_offset_px(device, encoder, target, central_rect, offset_px);
 }
 
+/// Both full and pointer-only presents use the same window mapping,
+/// scissor and overlay order for the cursor and zoomed HUD.
+fn present_battlefield_layers(
+    state: &mut AppState,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &wgpu::Texture,
+    view: &wgpu::TextureView,
+    cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
+) {
+    let renderer = &mut state.renderer;
+    let screen = &state.frontend.screen;
+    if let Some(up) = renderer.upscale_pass.as_ref() {
+        up.present(encoder, renderer.game_frame_texture(), target);
+        crate::app::presentation::window_ui::draw_battlefield(
+            &state.platform,
+            renderer,
+            screen,
+            &state.match_state,
+            &state.persistence,
+            encoder,
+            view,
+            cursor,
+        );
+    } else {
+        renderer.copy_game_frame_to(encoder, target);
+        render::draw_software_cursor(
+            renderer,
+            screen,
+            &state.match_state.match_presentation,
+            encoder,
+            view,
+            cursor,
+        );
+    }
+}
+
 impl App {
     /// Move the simulation's pending radar-terrain marks into the minimap's
     /// backlog before a draw. While a tick runs on the simulation thread the
@@ -1402,15 +1438,26 @@ impl App {
             state.persistence.options_profile.render_interpolation,
             focus_frozen || shell_capture.is_some() || hidden_run.is_some(),
         );
-        let verdict = (pass == FramePass::Probe).then(|| {
-            let phase = motion_clock.map(|span| span.fraction(picture_clock.at));
-            let repeat_fits = motion_clock.is_some_and(|span| {
-                span.repeat_fits(
-                    state.platform.redraw_gate.picture_interval(),
-                    state.platform.frame_pacer.draw_work(),
-                )
-            });
-            state.platform.redraw_gate.probe_verdict(
+        #[cfg(target_os = "horizon")]
+        let motion_draw = state.platform.redraw_gate.motion_draw_due(picture_clock.at)
+            && state.platform.capture_client_size.is_none()
+            && shell_capture.is_none()
+            && hidden_run.is_none()
+            && !state.platform.redraw_gate.auditing()
+            && !state.match_state.input.retail_screenshot_requested
+            && !state.match_state.match_diagnostics.playback_capture_requested()
+            && !state.match_state.match_diagnostics.actor_presentation_observer_active()
+            && crate::app::input::precedence::presented(
+                &state.platform,
+                &state.renderer,
+                &state.frontend,
+                &state.match_state,
+                &state.persistence,
+            ) == (None, ScreenPage::Battlefield);
+        #[cfg(not(target_os = "horizon"))]
+        let motion_draw = false;
+        let current_picture = (pass == FramePass::Probe || motion_draw)
+            .then(|| {
                 crate::app::match_runtime::redraw_gate::still_frame(
                     &state.platform,
                     &state.renderer,
@@ -1418,19 +1465,67 @@ impl App {
                     &state.frontend,
                     &state.match_state,
                     &state.persistence,
-                    false,
+                    shell_capture.is_some() || hidden_run.is_some(),
                     runtime_pass.screen_shake_offset,
                     picture_clock,
-                ),
+                    motion_draw,
+                )
+            })
+            .flatten();
+        let phase = motion_clock.map(|span| span.fraction(picture_clock.at));
+        let unit_moved = (pass == FramePass::Probe || motion_draw)
+            && state
+                .match_state
+                .match_presentation
+                .unit_motion
+                .needs_redraw(motion_frame, phase);
+        #[cfg(target_os = "horizon")]
+        let pointer_targets = {
+            use crate::app::input::cursor::CursorTargets;
+            use crate::app::match_runtime::redraw_gate::PointerScene;
+            // Compare the scene first. Pick once only for the frames whose
+            // cached world and camera can already stand.
+            let targets = (motion_draw
+                && state
+                    .platform
+                    .redraw_gate
+                    .can_reuse_picture(current_picture)
+                && !unit_moved)
+                .then(|| CursorTargets::read(&state.platform, &state.frontend, &state.match_state))
+                .filter(|targets| {
+                    PointerScene::read(state, targets.hover).is_some_and(|scene| {
+                        state.platform.redraw_gate.pointer_scene_matches(scene)
+                    })
+                });
+            if motion_draw
+                && targets.is_none()
+                && state
+                    .platform
+                    .redraw_gate
+                    .hold_failed_pointer_draw(picture_clock.at)
+            {
+                return Ok(FrameRenderOutcome::Unchanged);
+            }
+            targets
+        };
+        #[cfg(target_os = "horizon")]
+        let pointer_only = pointer_targets.is_some();
+        #[cfg(not(target_os = "horizon"))]
+        let pointer_only = false;
+
+        let verdict = (pass == FramePass::Probe && !pointer_only).then(|| {
+            let repeat_fits = motion_clock.is_some_and(|span| {
+                span.repeat_fits(
+                    state.platform.redraw_gate.picture_interval(),
+                    state.platform.frame_pacer.draw_work(),
+                )
+            });
+            state.platform.redraw_gate.probe_verdict(
+                current_picture,
                 picture_clock.at,
                 // If a tick stalls, land on its confirmed endpoint even
                 // when intervening redraws exceeded the work budget.
-                (repeat_fits || phase.unwrap_or(1.) == 1.)
-                    && state
-                        .match_state
-                        .match_presentation
-                        .unit_motion
-                        .needs_redraw(motion_frame, phase),
+                (repeat_fits || phase.unwrap_or(1.) == 1.) && unit_moved,
             )
         });
         let unchanged = verdict == Some(ProbeVerdict::Stands);
@@ -1465,7 +1560,9 @@ impl App {
             return Ok(FrameRenderOutcome::Deferred);
         }
         let draw_started = Instant::now();
-        state.diag.frame_timer.sample(draw_started);
+        if !pointer_only {
+            state.diag.frame_timer.sample(draw_started);
+        }
         let picture_cost = crate::app::spawn_frame_cost::begin(&state.frontend.external_progress);
 
         // A finished teardown slide destroys its dialog and runs the result
@@ -1987,6 +2084,11 @@ impl App {
                     },
                 );
             }
+            #[cfg(target_os = "horizon")]
+            GameScreen::InGame if let Some(targets) = pointer_targets.as_ref() => {
+                let cursor = render::update_software_cursor(state, &mut encoder, targets);
+                present_battlefield_layers(state, &mut encoder, &output.texture, &view, cursor);
+            }
             GameScreen::InGame => {
                 // Sample after acquiring the surface: VSync may have waited
                 // nearly a refresh since the probe judged the picture.
@@ -2058,39 +2160,17 @@ impl App {
                     let saved_depth = std::mem::replace(&mut state.renderer.depth_view, game_depth);
                     let result = render::render_game(state, &mut encoder, times, cadence);
                     state.renderer.depth_view = saved_depth;
-                    let render_output = result?;
-                    let renderer = &state.renderer;
-                    renderer.upscale_pass.as_ref().unwrap().present(
-                        &mut encoder,
-                        renderer.game_frame_texture(),
-                        &output.texture,
-                    );
-                    crate::app::presentation::window_ui::draw_battlefield(
-                        &state.platform,
-                        &mut state.renderer,
-                        &state.frontend.screen,
-                        &state.match_state,
-                        &state.persistence,
-                        &mut encoder,
-                        &view,
-                        render_output.software_cursor,
-                    );
-                    render_output
+                    result?
                 } else {
-                    let render_output = render::render_game(state, &mut encoder, times, cadence)?;
-                    state
-                        .renderer
-                        .copy_game_frame_to(&mut encoder, &output.texture);
-                    render::draw_software_cursor(
-                        &state.renderer,
-                        &state.frontend.screen,
-                        &state.match_state.match_presentation,
-                        &mut encoder,
-                        &view,
-                        render_output.software_cursor,
-                    );
-                    render_output
+                    render::render_game(state, &mut encoder, times, cadence)?
                 };
+                present_battlefield_layers(
+                    state,
+                    &mut encoder,
+                    &output.texture,
+                    &view,
+                    game_output.software_cursor,
+                );
                 game_render_output = Some(game_output);
             }
             GameScreen::MissionResult { title, detail } => {
@@ -2195,7 +2275,7 @@ impl App {
             &state.match_state,
             &state.persistence,
             event_loop,
-            game_render_output.is_some(),
+            pointer_only || game_render_output.is_some(),
         );
 
         let entry_sequence_identity = match shell_capture.as_deref_mut() {
@@ -2372,7 +2452,13 @@ impl App {
         let submission = state.renderer.gpu.hand_off_frame(
             encoder,
             output,
-            screen_page == ScreenPage::Battlefield && game_render_output.is_some(),
+            #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
+            (screen_page == ScreenPage::Battlefield
+                && (pointer_only || game_render_output.is_some()))
+            .then(|| crate::horizon_match_profile::BattlefieldPresent {
+                pointer_only,
+                pointer_moved: state.platform.redraw_gate.pointer_moved(),
+            }),
         );
         let presented_at = Instant::now();
         crate::app::spawn_frame_cost::end_picture(
@@ -2501,11 +2587,13 @@ impl App {
             }
         }
         let battlefield = state.frontend.screen == GameScreen::InGame;
-        state.platform.frame_pacer.record_presented(
-            presented_at,
-            battlefield.then_some(draw_started),
-            screen_wait,
-        );
+        if !pointer_only {
+            state.platform.frame_pacer.record_presented(
+                presented_at,
+                battlefield.then_some(draw_started),
+                screen_wait,
+            );
+        }
         if battlefield {
             state
                 .match_state
@@ -2546,6 +2634,16 @@ impl App {
             } else {
                 [0, 0]
             });
+        #[cfg(target_os = "horizon")]
+        if pointer_only {
+            state
+                .platform
+                .redraw_gate
+                .record_pointer_presented(draw_started);
+            // The retained picture did not advance the world's paint or
+            // any shell transitions. The regular service above already ran.
+            return Ok(FrameRenderOutcome::Presented);
+        }
         // A family renderer that drew a timer-driven 0x71C frame this pass
         // advances it now that the frame reached the screen.
         state.frontend.shell_monitor.commit_presented();
@@ -2578,6 +2676,7 @@ impl App {
             shell_capture.is_some() || hidden_run.is_some(),
             runtime_pass.screen_shake_offset,
             picture_clock,
+            false,
         );
         let limits = crate::app::match_runtime::redraw_gate::draw_limits(
             &state.platform,
@@ -2587,6 +2686,17 @@ impl App {
             &state.persistence,
             status_step,
         );
+        #[cfg(target_os = "horizon")]
+        {
+            use crate::app::match_runtime::redraw_gate::{PointerScene, StillFrame};
+            let scene = match (still, game_render_output.as_ref()) {
+                (Some(StillFrame::Battlefield { .. }), Some(output)) => {
+                    PointerScene::read(state, output.cursor_hover)
+                }
+                _ => None,
+            };
+            state.platform.redraw_gate.set_pointer_scene(scene);
+        }
         state
             .platform
             .redraw_gate

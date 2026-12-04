@@ -743,13 +743,15 @@ impl GpuContext {
         &self,
         encoder: wgpu::CommandEncoder,
         frame: GpuFrame,
-        _match_frame: bool,
+        #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))] match_frame: Option<
+            crate::horizon_match_profile::BattlefieldPresent,
+        >,
     ) -> super::frame_handoff::FrameSubmission {
         let queue = (*self.queue).clone();
         let index = Arc::new(std::sync::OnceLock::new());
         let submitted = Arc::clone(&index);
         #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
-        let generation = if _match_frame && frame.surface.is_some() {
+        let generation = if match_frame.is_some() && frame.surface.is_some() {
             crate::horizon_match_profile::present_generation()
         } else {
             None
@@ -759,7 +761,9 @@ impl GpuContext {
             let submitting = generation.map(|_| std::time::Instant::now());
             let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
             #[cfg(all(target_os = "horizon", feature = "horizon-frame-profile"))]
-            if let (Some(generation), Some(started)) = (generation, submitting) {
+            if let (Some(generation), Some(started), Some(match_frame)) =
+                (generation, submitting, match_frame)
+            {
                 let submit = started.elapsed();
                 frame.present_with(&queue, |queue, surface| {
                     let presenting = std::time::Instant::now();
@@ -768,6 +772,7 @@ impl GpuContext {
                         generation,
                         submit,
                         presenting.elapsed(),
+                        match_frame,
                     );
                 });
                 return;

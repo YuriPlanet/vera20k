@@ -2022,6 +2022,8 @@ pub(crate) use chrome::type3_button_frames;
 #[cfg(target_os = "android")]
 pub(crate) use controls::push_new_edit;
 
+#[cfg(target_os = "horizon")]
+mod controller;
 mod keyboard;
 mod lan_lobby;
 mod shell_box;

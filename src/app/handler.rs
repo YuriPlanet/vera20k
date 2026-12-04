@@ -877,6 +877,10 @@ impl App {
         // extras ahead of the bindings. All are consumed before retail
         // key dispatch, but a key the Keyboard page is capturing goes
         // to the page.
+        #[cfg(target_os = "horizon")]
+        if frontend.controller_dialog.is_some() {
+            return false;
+        }
         let modifiers = platform.live_modifiers;
         let fixed = match event.physical_key {
             PhysicalKey::Code(KeyCode::ScrollLock) => Some(HotkeyCommand::LockCursor),
@@ -2655,7 +2659,10 @@ impl ApplicationHandler for App {
                 &mut state.persistence.options_profile,
             );
             #[cfg(target_os = "horizon")]
-            Self::apply_horizon_touch_pan(state);
+            {
+                Self::apply_horizon_touch_pan(state);
+                crate::app::input::controller::poll(state);
+            }
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.

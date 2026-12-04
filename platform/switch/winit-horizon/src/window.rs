@@ -495,6 +495,18 @@ impl Window {
         self.window.camera_pan()
     }
 
+    pub fn horizon_set_pad_diagnostic(&self, diagnostic: bool) {
+        self.window.update_pad(diagnostic);
+    }
+
+    pub fn horizon_set_pad_settings(&self, settings: crate::platform::horizon::PadSettings) {
+        self.window.set_pad_settings(settings);
+    }
+
+    pub fn horizon_take_pad_sample(&self) -> (crate::platform::horizon::PadSample, u64, u64) {
+        self.window.take_pad_sample()
+    }
+
     /// Create a new [`WindowAttributes`] which allows modifying the window's attributes before
     /// creation.
     #[inline]

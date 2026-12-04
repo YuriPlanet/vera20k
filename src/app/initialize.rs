@@ -607,6 +607,12 @@ impl App {
             window_attrs = window_attrs.with_canvas(Some(crate::web::canvas()));
         }
         let window: Arc<Window> = Arc::new(event_loop.create_window(window_attrs)?);
+        #[cfg(target_os = "horizon")]
+        if let Some(config) = &game_config {
+            window.horizon_set_pad_settings(crate::app::persistence::controller::load(
+                config.paths.settings_dir(),
+            ));
+        }
         // A windowed launch opens in the middle of the chosen screen, or of the
         // one the system picked when none is chosen. Full screen already covers
         // it from the attributes above.
@@ -1517,6 +1523,8 @@ impl App {
                 options_dialog: None,
                 options_reopen_at: None,
                 keyboard_dialog: None,
+                #[cfg(target_os = "horizon")]
+                controller_dialog: None,
                 movie_list: None,
                 movie_list_selection: -1,
                 fullscreen_movie: None,

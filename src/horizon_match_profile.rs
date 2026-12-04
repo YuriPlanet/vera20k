@@ -55,6 +55,12 @@ const PHASES: &[&str] = &[
     "present",
 ];
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BattlefieldPresent {
+    pub(crate) pointer_only: bool,
+    pub(crate) pointer_moved: bool,
+}
+
 struct Score {
     generation: u64,
     ticks: u32,
@@ -65,6 +71,9 @@ struct Score {
     stopped: bool,
     previous_present: Option<Instant>,
     presents: u64,
+    pointer_only_presents: u64,
+    previous_pointer_present: Option<Instant>,
+    pointer_cadence: [u64; OVERFLOW_MS + 1],
     cadence: [u64; OVERFLOW_MS + 1],
     phases: [Span; PHASES.len()],
 }
@@ -81,6 +90,9 @@ impl Score {
             stopped: false,
             previous_present: None,
             presents: 0,
+            pointer_only_presents: 0,
+            previous_pointer_present: None,
+            pointer_cadence: [0; OVERFLOW_MS + 1],
             cadence: [0; OVERFLOW_MS + 1],
             phases: [Span {
                 count: 0,
@@ -106,35 +118,62 @@ impl Score {
         }
     }
 
-    fn note_present(&mut self, generation: u64, now: Instant, submit: Duration, present: Duration) {
+    fn note_present(
+        &mut self,
+        generation: u64,
+        now: Instant,
+        submit: Duration,
+        present: Duration,
+        frame: BattlefieldPresent,
+    ) {
         if self.generation != generation || !self.active() {
             return;
         }
-        self.presents += 1;
-        if let Some(previous) = self.previous_present.replace(now) {
-            let micros = now.saturating_duration_since(previous).as_micros();
-            let bucket = micros.div_ceil(1_000).min(OVERFLOW_MS as u128) as usize;
-            self.cadence[bucket] += 1;
+        if frame.pointer_only {
+            self.pointer_only_presents += 1;
+        } else {
+            self.presents += 1;
+            if let Some(previous) = self.previous_present.replace(now) {
+                self.cadence[cadence_bucket(now, previous)] += 1;
+            }
+            // Keep the battlefield score comparable to runs measured before
+            // the cursor had its own presentation path.
+            self.phases[Phase::FinalSubmit as usize].note(submit);
+            self.phases[Phase::Present as usize].note(present);
         }
-        self.phases[Phase::FinalSubmit as usize].note(submit);
-        self.phases[Phase::Present as usize].note(present);
-    }
-
-    fn percentile_ms(&self, percent: u64) -> Option<usize> {
-        let total: u64 = self.cadence.iter().sum();
-        let rank = (total * percent).div_ceil(100);
-        if rank == 0 {
-            return None;
-        }
-        let mut seen = 0;
-        for (ms, count) in self.cadence.iter().enumerate() {
-            seen += count;
-            if seen >= rank {
-                return Some(ms);
+        if frame.pointer_moved
+            && let Some(previous) = self.previous_pointer_present.replace(now)
+        {
+            let bucket = cadence_bucket(now, previous);
+            // A quarter second without motion starts a fresh pointer stroke.
+            if bucket < OVERFLOW_MS {
+                self.pointer_cadence[bucket] += 1;
             }
         }
-        None
     }
+}
+
+fn cadence_bucket(now: Instant, previous: Instant) -> usize {
+    now.saturating_duration_since(previous)
+        .as_micros()
+        .div_ceil(1_000)
+        .min(OVERFLOW_MS as u128) as usize
+}
+
+fn percentile_ms(cadence: &[u64], percent: u64) -> Option<usize> {
+    let total: u64 = cadence.iter().sum();
+    let rank = (total * percent).div_ceil(100);
+    if rank == 0 {
+        return None;
+    }
+    let mut seen = 0;
+    for (ms, count) in cadence.iter().enumerate() {
+        seen += count;
+        if seen >= rank {
+            return Some(ms);
+        }
+    }
+    None
 }
 
 static SCORE: Mutex<Score> = Mutex::new(Score::new(0));
@@ -175,8 +214,13 @@ pub(crate) fn present_generation() -> Option<u64> {
     score.active().then_some(score.generation)
 }
 
-pub(crate) fn presented(generation: u64, submit: Duration, present: Duration) {
-    score().note_present(generation, Instant::now(), submit, present);
+pub(crate) fn presented(
+    generation: u64,
+    submit: Duration,
+    present: Duration,
+    frame: BattlefieldPresent,
+) {
+    score().note_present(generation, Instant::now(), submit, present, frame);
 }
 
 pub(crate) fn name_thread(name: &std::ffi::CStr) {
@@ -189,7 +233,18 @@ pub(crate) fn name_thread(name: &std::ffi::CStr) {
 /// Called by the existing memory monitor, with logging outside the lock.
 pub(crate) fn poll() {
     let now = Instant::now();
-    let (run, ticks, elapsed, final_sample, presents, percentiles, phases) = {
+    let (
+        run,
+        ticks,
+        elapsed,
+        final_sample,
+        presents,
+        pointer_only,
+        percentiles,
+        pointer_samples,
+        pointer_percentiles,
+        phases,
+    ) = {
         let mut score = score();
         let Some(started) = score.start else { return };
         let final_sample = score.end.is_some();
@@ -207,7 +262,10 @@ pub(crate) fn poll() {
             score.end.unwrap_or(now).saturating_duration_since(started),
             final_sample,
             score.presents,
-            [50, 95, 99].map(|p| score.percentile_ms(p)),
+            score.pointer_only_presents,
+            [50, 95, 99].map(|p| percentile_ms(&score.cadence, p)),
+            score.pointer_cadence.iter().sum::<u64>(),
+            [50, 95, 99].map(|p| percentile_ms(&score.pointer_cadence, p)),
             score.phases,
         )
     };
@@ -221,6 +279,9 @@ pub(crate) fn poll() {
     log::info!(target: "switch::perf",
         "Match score run={run} final={final_sample} ticks={ticks} wall_ms={:.3} presents={presents} fps={:.3} tps={:.3} p50_ms={p50} p95_ms={p95} p99_ms={p99}",
         seconds * 1_000.0, presents as f64 / seconds, ticks as f64 / seconds);
+    let [pointer_p50, pointer_p95, pointer_p99] = pointer_percentiles.map(percentile);
+    log::info!(target: "switch::perf",
+        "Match cursor run={run} final={final_sample} battlefield_full={presents} pointer_only={pointer_only} pointer_intervals_under_250ms={pointer_samples} pointer_p50_ms={pointer_p50} pointer_p95_ms={pointer_p95} pointer_p99_ms={pointer_p99}");
     let timings = PHASES
         .iter()
         .zip(phases)
@@ -238,17 +299,33 @@ mod tests {
     fn counts_only_presentations_in_this_runs_scoring_interval() {
         let now = Instant::now();
         let mut score = Score::new(2);
-        score.note_present(2, now, Duration::ZERO, Duration::ZERO);
+        let full = BattlefieldPresent {
+            pointer_moved: true,
+            ..BattlefieldPresent::default()
+        };
+        let pointer = BattlefieldPresent {
+            pointer_only: true,
+            pointer_moved: true,
+        };
+        score.note_present(2, now, Duration::ZERO, Duration::ZERO, full);
         for _ in 0..WARMUP {
             score.tick(now);
         }
-        score.note_present(1, now, Duration::ZERO, Duration::ZERO);
-        score.note_present(2, now, Duration::ZERO, Duration::ZERO);
+        score.note_present(1, now, Duration::ZERO, Duration::ZERO, pointer);
+        score.note_present(2, now, Duration::ZERO, Duration::ZERO, full);
         score.note_present(
             2,
             now + Duration::from_micros(26_100),
             Duration::ZERO,
             Duration::ZERO,
+            pointer,
+        );
+        score.note_present(
+            2,
+            now + Duration::from_millis(40),
+            Duration::ZERO,
+            Duration::ZERO,
+            full,
         );
         for _ in 0..SCORE_TICKS {
             score.tick(now + Duration::from_secs(60));
@@ -258,9 +335,12 @@ mod tests {
             now + Duration::from_secs(61),
             Duration::ZERO,
             Duration::ZERO,
+            pointer,
         );
         assert_eq!(score.presents, 2);
-        assert_eq!(score.percentile_ms(95), Some(27));
+        assert_eq!(score.pointer_only_presents, 1);
+        assert_eq!(percentile_ms(&score.cadence, 95), Some(40));
+        assert_eq!(percentile_ms(&score.pointer_cadence, 95), Some(27));
         assert_eq!(score.end, Some(now + Duration::from_secs(60)));
     }
 }

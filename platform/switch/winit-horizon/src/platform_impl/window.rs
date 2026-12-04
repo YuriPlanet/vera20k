@@ -215,6 +215,23 @@ impl Window {
     /// Two-finger midpoint movement in window pixels since the previous poll.
     /// `active` is true for the whole two-finger gesture, including the frame
     /// that started it, so the app can suppress the synthetic left click.
+    pub(crate) fn update_pad(&self, diagnostic: bool) {
+        let mut pad = self.shared.pad.lock().unwrap();
+        pad.diagnostic = diagnostic;
+        pad.sample = Default::default();
+        pad.pressed = 0;
+        pad.released = 0;
+    }
+
+    pub(crate) fn set_pad_settings(&self, settings: crate::platform::horizon::PadSettings) {
+        self.shared.pad.lock().unwrap().settings = settings;
+    }
+
+    pub(crate) fn take_pad_sample(&self) -> (crate::platform::horizon::PadSample, u64, u64) {
+        let mut pad = self.shared.pad.lock().unwrap();
+        (pad.sample, std::mem::take(&mut pad.pressed), std::mem::take(&mut pad.released))
+    }
+
     pub fn touch_pan(&self) -> TouchPan {
         *self.shared.touch_pan.lock().unwrap()
     }

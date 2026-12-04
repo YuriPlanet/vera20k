@@ -230,7 +230,7 @@ pub(crate) fn layout(
 
 /// [`layout`] and the pointer in its pixels: the active-game shell's in game,
 /// the window's on the front end.
-fn layout_and_pointer(
+pub(super) fn layout_and_pointer(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
@@ -438,6 +438,10 @@ pub(crate) fn open(
         )],
     ));
     refresh_title(frontend, process_assets);
+    #[cfg(target_os = "horizon")]
+    if !crate::app::input::controller::keyboard_present() {
+        crate::app::input::controller::open(platform, frontend);
+    }
     platform.window.request_redraw();
 }
 /// Resolve the open page's heading into its static, as it opens and after
@@ -472,6 +476,8 @@ pub(crate) enum KeyboardExit {
     Back,
     Cancel,
     PumpTerminated,
+    #[cfg(target_os = "horizon")]
+    ControllerBack,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BindingExit {
@@ -485,6 +491,8 @@ impl KeyboardExit {
             Self::Back => BindingExit::Save,
             Self::Cancel => BindingExit::Reload,
             Self::PumpTerminated => BindingExit::Retain,
+            #[cfg(target_os = "horizon")]
+            Self::ControllerBack => BindingExit::Retain,
         }
     }
     fn recreate_parent(self, parent: KeyboardParent) -> bool {
@@ -500,7 +508,7 @@ pub(crate) fn prepare_terminal_exit(state: &mut AppState) {
 }
 /// Back or Cancel. The front-end page slides out first (`0x005FBEF0`
 /// tears A3 down through `0x00622720`); the in-game page closes at once.
-fn close(state: &mut AppState, exit: KeyboardExit) {
+pub(super) fn close(state: &mut AppState, exit: KeyboardExit) {
     let launcher = state
         .frontend
         .keyboard_dialog
@@ -548,6 +556,10 @@ pub(crate) fn commit_close(
     persistence: &mut PersistenceState,
     exit: KeyboardExit,
 ) {
+    #[cfg(target_os = "horizon")]
+    if frontend.controller_dialog.take().is_some() {
+        platform.window.horizon_set_pad_diagnostic(false);
+    }
     let Some(dialog) = frontend.keyboard_dialog.take() else {
         return;
     };
@@ -709,16 +721,29 @@ fn pointer(state: &mut AppState, down: Option<bool>) {
 }
 
 pub(crate) fn cursor_moved(state: &mut AppState) {
+    #[cfg(target_os = "horizon")]
+    if state.frontend.controller_dialog.is_some() {
+        return;
+    }
     pointer(state, None);
 }
 
 pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
+    #[cfg(target_os = "horizon")]
+    if super::controller::mouse(state, button, pressed) {
+        return;
+    }
     if button == MouseButton::Left {
         pointer(state, Some(pressed));
     }
 }
 
 pub(crate) fn wheel(state: &mut AppState, lines: f32) {
+    #[cfg(target_os = "horizon")]
+    if let Some(page) = state.frontend.controller_dialog.as_mut() {
+        page.scroll(lines);
+        return;
+    }
     // A dialog's wheel goes to its hovered list; the point is the pointer's.
     let Some((layout, (x, y))) = layout_and_pointer(
         &state.platform,
@@ -747,6 +772,10 @@ pub(crate) fn wheel(state: &mut AppState, lines: f32) {
     apply(state, events);
 }
 pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
+    #[cfg(target_os = "horizon")]
+    if super::controller::key(state, event) {
+        return;
+    }
     let Some(dialog) = state.frontend.keyboard_dialog.as_mut() else {
         return;
     };

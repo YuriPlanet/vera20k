@@ -195,6 +195,8 @@ pub(crate) struct GameRenderOutput {
     /// The frame of this render's software cursor sprite, for a zoomed
     /// match's window pass (`window_ui::draw_battlefield`).
     pub software_cursor: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
+    #[cfg(target_os = "horizon")]
+    pub cursor_hover: Option<crate::app::input::entity_pick::HoverObject>,
 }
 
 impl GameRenderOutput {
@@ -1160,7 +1162,50 @@ pub(crate) fn render_game(
         particle_draws: world.particle_draws,
         phases,
         software_cursor: ui.software_cursor_draw,
+        #[cfg(target_os = "horizon")]
+        cursor_hover: cursor_targets.hover,
     })
+}
+
+fn cursor_in_view<'a>(
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &crate::app::input::state::MatchInputState,
+    cursor: &'a [crate::render::batch::SpriteInstance],
+) -> std::borrow::Cow<'a, [crate::render::batch::SpriteInstance]> {
+    match crate::app::presentation::window_ui::zoom_raster(renderer, screen, input) {
+        Some(raster) => cursor.iter().map(|quad| raster.quad(*quad)).collect(),
+        None => cursor.into(),
+    }
+}
+
+/// Refresh the cursor stream used by the retained battlefield's presenter.
+#[cfg(target_os = "horizon")]
+pub(crate) fn update_software_cursor(
+    state: &mut AppState,
+    encoder: &mut wgpu::CommandEncoder,
+    targets: &crate::app::input::cursor::CursorTargets,
+) -> Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw> {
+    let (cursor, draw) = crate::app::presentation::ui_overlays::build_software_cursor_instances(
+        &state.platform,
+        &state.renderer,
+        &state.frontend,
+        &mut state.match_state,
+        &state.persistence,
+        targets,
+    );
+    let renderer = &mut state.renderer;
+    let instances = cursor_in_view(
+        renderer,
+        &state.frontend.screen,
+        &state.match_state.input,
+        &cursor,
+    );
+    renderer
+        .instance_pool
+        .record_uploads(&renderer.gpu.device, encoder)
+        .upload("software_cursor", &instances);
+    draw
 }
 
 /// Upload the Z buffer's row 0, the tactical view's top, and the rows the Z
@@ -1461,19 +1506,12 @@ fn upload_to_gpu(
         None => quads,
     });
     // The software cursor follows them into the window, last.
-    let software_cursor: std::borrow::Cow<'_, [crate::render::batch::SpriteInstance]> =
-        match crate::app::presentation::window_ui::zoom_raster(
-            &state.renderer,
-            &state.frontend.screen,
-            &state.match_state.input,
-        ) {
-            Some(raster) => ui
-                .software_cursor
-                .iter()
-                .map(|quad| raster.quad(*quad))
-                .collect(),
-            None => ui.software_cursor.as_slice().into(),
-        };
+    let software_cursor = cursor_in_view(
+        &state.renderer,
+        &state.frontend.screen,
+        &state.match_state.input,
+        &ui.software_cursor,
+    );
 
     // BeaconClass::Draw's label boxes (`beacon_labels`), in frame pixels.
     let (beacon_label_fill, beacon_label_outline, beacon_label_text) =
