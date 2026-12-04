@@ -736,6 +736,16 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
     open_lobby(state, true);
 }
 
+pub(super) fn leave_match_for_replay(state: &mut AppState) {
+    state.match_state.session.take_network_room_return();
+    live_service::match_returned(
+        &mut state.frontend,
+        &state.external_launch,
+        &state.match_state.session,
+    );
+    App::return_from_wol(state);
+}
+
 impl App {
     /// State 2 (`0x0052DD57`) then `WOL_Main`: the lobby music takes over
     /// (`0x0077B2D7..0x0077B31D`) and `0x10E` is created after the empty

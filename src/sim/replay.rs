@@ -1204,10 +1204,33 @@ impl ReplayLog {
 
     /// Decode and bind the exact immutable bytes used by a rendered capture.
     pub fn load_bound(path: &Path) -> Result<(Self, String)> {
-        let bytes = std::fs::read(path)
-            .with_context(|| format!("Failed to read diagnostic log: {}", path.display()))?;
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        replay_reader(path)?.read_to_end(&mut bytes)?;
         let replay = Self::decode_json(&bytes)?;
         Ok((replay, crate::util::sha256::sha256_hex(&bytes)))
+    }
+
+    /// Read the list entry without allocating the recorded frame journal.
+    pub fn inspect(
+        path: &Path,
+    ) -> Result<(String, crate::sim::scenario_session::ScenarioGameMode)> {
+        #[derive(Deserialize)]
+        struct Inspection {
+            header: ReplayHeader,
+            startup: Option<ReplayStartup>,
+            ending: Option<serde::de::IgnoredAny>,
+        }
+
+        let file: Inspection =
+            serde_json::from_reader(std::io::BufReader::new(replay_reader(path)?))?;
+        let startup = file
+            .startup
+            .context("diagnostic log has no standalone startup")?;
+        startup.validate_header(&file.header)?;
+        file.ending
+            .context("diagnostic replay has no completed endpoint")?;
+        Ok((file.header.map_name, startup.game_mode()))
     }
 
     pub(crate) fn decode_json(bytes: &[u8]) -> Result<Self> {
@@ -1230,6 +1253,16 @@ impl ReplayLog {
             check_replay_version(startup.version, REPLAY_STARTUP_VERSION, "replay startup")?;
         }
         serde_json::from_slice(bytes).context("Failed to parse deterministic diagnostic JSON")
+    }
+}
+
+fn replay_reader(path: &Path) -> Result<Box<dyn std::io::Read>> {
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("Failed to open diagnostic log: {}", path.display()))?;
+    if path.extension().is_some_and(|ext| ext == "gz") {
+        Ok(Box::new(flate2::read::GzDecoder::new(file)))
+    } else {
+        Ok(Box::new(file))
     }
 }
 

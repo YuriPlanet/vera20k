@@ -420,6 +420,7 @@ impl App {
         });
         frontend.campaign_score_page = None;
         frontend.campaign_score_art = None;
+        frontend.result_replay = None;
         if frontend.score_art.is_none() {
             log::warn!("Could not prepare the score art; the result screen falls back");
         }
@@ -578,7 +579,8 @@ impl App {
             .score_page
             .as_ref()
             .is_some_and(|page| page.page_count() > 1);
-        let rect_of = |id| layout.node_rect(id, paged);
+        let has_replay = state.frontend.result_replay.is_some();
+        let rect_of = |id| layout.control_or_static(id, paged, has_replay);
         let dialog = score::SCORE_DIALOG;
         let mut sounds = UiSounds::default();
         let pressed = Self::screen_page_pointer(
@@ -606,6 +608,7 @@ impl App {
             sounds,
         );
         match pressed {
+            Some(score::WATCH_REPLAY) => Self::watch_result_replay(state),
             Some(score::CONTINUE_BUTTON) => Self::leave_shell_dialog(
                 state,
                 ShellSlideKind::Score,
@@ -713,6 +716,7 @@ impl App {
         Self::retire_finished_scenario(state);
         Self::persist_returned_session_toggles(&mut state.frontend, &state.match_state);
         state.frontend.score_page = None;
+        state.frontend.result_replay = None;
         state.frontend.campaign_score_page = None;
         // 0x0072D780 releases the score art.
         state.frontend.score_art = None;
@@ -732,7 +736,7 @@ impl App {
         // The accepted match owns the socket until either exit path returns
         // it to the visit's shared transport owner, including score Continue.
         crate::app::lan_service::return_transport(&mut state.frontend, &mut state.match_state);
-        crate::app::match_runtime::sim_tick::flush_replay_log(state);
+        let _ = crate::app::match_runtime::sim_tick::flush_replay_log(state);
         Self::capture_returned_multiplayer_scenario(
             &mut state.frontend,
             &state.match_state.sim_runtime,
@@ -2609,6 +2613,7 @@ impl App {
                 &mut state.dialogs,
                 &state.persistence.repository,
             ),
+            Action::Replays => Self::open_replays(state),
             Action::Options => Self::open_launcher_options_dialog(
                 &state.platform,
                 &state.renderer,

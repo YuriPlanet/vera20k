@@ -45,6 +45,7 @@ use crate::util::folder_picker::Pick;
 pub(crate) enum Action {
     Quit,
     BackToMenu,
+    WatchReplay,
     Resume,
     Abort,
     Leave,
@@ -65,6 +66,7 @@ impl Action {
             // game's string table.
             Self::Quit => return crate::i18n::tr("VERA:Quit").into(),
             Self::BackToMenu => return crate::i18n::tr("VERA:BackToMenu").into(),
+            Self::WatchReplay => return crate::i18n::tr("VERA:WatchReplay").into(),
             Self::ImportAssets => return crate::i18n::tr("VERA:ImportGameFiles").into(),
             Self::Choose(Pick::Folder) => return crate::i18n::tr("VERA:ChooseFolder").into(),
             Self::Choose(Pick::Zip) => return crate::i18n::tr("VERA:ChooseZip").into(),
@@ -93,6 +95,7 @@ impl Action {
             // A startup failure must not write defaults over the retail profile.
             Self::Quit => event_loop.exit(),
             Self::BackToMenu => App::leave_mission_result_screen(state),
+            Self::WatchReplay => App::watch_result_replay(state),
             Self::Resume => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,
@@ -213,6 +216,14 @@ impl Buttons {
     pub(crate) const MISSING_MENU: Self = Self(&[Action::Resume, Action::Abort]);
     pub(crate) const ABORT_CONFIRM: Self = Self(&[Action::Leave, Action::Resume]);
 
+    pub(crate) fn for_result(frontend: &FrontendState) -> Self {
+        if frontend.result_replay.is_some() {
+            Self(&[Action::WatchReplay, Action::BackToMenu])
+        } else {
+            Self::BACK_TO_MENU
+        }
+    }
+
     /// The card that takes input now: render draws the same card from the
     /// same decision (`input::precedence`).
     fn for_state<R>(
@@ -247,7 +258,7 @@ impl Buttons {
                 startup.asset_import(),
                 process_assets,
             )),
-            InputLayer::Screen(ScreenPage::ResultCard) => Some(Self::BACK_TO_MENU),
+            InputLayer::Screen(ScreenPage::ResultCard) => Some(Self::for_result(frontend)),
             InputLayer::Screen(ScreenPage::InGameCard) => Some(
                 if match_state.match_presentation.in_game_menu == InGameMenuState::AbortConfirm {
                     Self::ABORT_CONFIRM
