@@ -51,6 +51,7 @@ fn view(frame: u32, own: Vec<Own>, seen: Vec<Seen>) -> View {
         starts: Vec::new(),
         map_size: (200, 200),
         tech: Vec::new(),
+        neutral_garrisons: Vec::new(),
         huts: Vec::new(),
     }
 }
