@@ -1,12 +1,12 @@
 {
-  "version": "0.0.27",
-  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.27/vera20k-client.nro",
-  "sha256": "f0889bd64cf1427bdf4a4e2172f51dcc5f9d9cdb56ec9dc64a7b551401567831",
-  "size": 90104762,
+  "version": "0.0.28",
+  "url": "https://gitee.com/chumenzuoguai/vera20k-switch/releases/download/v0.0.28/vera20k-client.nro",
+  "sha256": "4392604f69424b7253bc53cfdc8c32b5204dd230eb9a9397acd87a80dad54763",
+  "size": 90076090,
   "notes": [
-    "转换完成后询问是否删除原存档：选「是」删除原件，选「否」保留；两种回答都会刷新列表并自动选中转换后的新存档。此前转换成功但界面毫无反馈，新存档与原存档同名，看起来像没有反应。",
-    "0.0.26 全部内容随包保留：0.0.25 及更早（v0.0.14 起）所有历史版本存档均可转换（迁移链覆盖 Switch 全部两代布局），帧提交在独立交接线程执行。",
-    "After a finished conversion the shell now asks whether to delete the original save; either answer refreshes the list and selects the converted save. Conversions previously completed silently with no on-screen feedback.",
-    "Carries all of 0.0.26: every historical save layout (back to v0.0.14) converts, and frame submission runs on the dedicated hand-off thread."
+    "新增手柄设置页：主菜单和暂停菜单里直接进入「按键测试 / 按键映射 / 摇杆死区」三页，无需连接键盘；连接键盘时原「键盘」入口保留并新增「手柄」按钮，映射与死区写入 VERA.INI [SwitchController]。",
+    "性能：光标移动时只重绘光标与战场叠加层，跳过整帧战场重绘；FrameHandoff 的 submit/present 屏障拆分、战场 acquire 延后、地形缓冲复用；对局 SHP 工作线程与上游稀疏化回移全部保留。",
+    "存档：写档改用 V2KC zlib 压缩容器（旧档无压缩头自动识别），存档列表刷新更及时；0.0.27 的转换后询问删除原存档功能保留，历史版本存档仍可转换。",
+    "Adds a gamepad settings page (button test / button mapping / stick deadzone) reachable from the main and pause menus without a keyboard; cursor movement now redraws only the cursor and battlefield overlays; saves are written through the V2KC zlib container; carries all of 0.0.27."
   ]
 }
