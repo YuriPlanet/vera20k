@@ -456,7 +456,7 @@ pub(crate) fn fire_coordinate(
         obj.alternate_fire_flh((-i64::from(weapon_index) - 1) as usize)
     } else {
         let record = if let Some(entity) = entities.get(snap.stable_id) {
-            super::combat_weapon::get_weapon_record(
+            super::combat_weapon::get_firing_weapon_record(
                 entity,
                 obj,
                 weapon_index,

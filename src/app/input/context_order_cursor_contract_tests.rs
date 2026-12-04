@@ -19,6 +19,40 @@ fn arena(rules: &RuleSet) -> Simulation {
 }
 
 #[test]
+fn phobos_only_lets_an_ag_no_building_force_fire_its_own_aircraft() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
+        &retail.processed_rules,
+        Some(&retail.fixed_art),
+    );
+    for (phobos, expected) in [(false, AttackAction::None), (true, AttackAction::Attack)] {
+        let mut rules = retail.rules.clone();
+        rules.set_phobos_for_test(phobos);
+        let mut sim = arena(&rules);
+        let actor = sim
+            .spawn_object("NASAM", "Americans", 16, 16, 64, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("ORCA", "Americans", 23, 16, 64, &rules)
+            .unwrap();
+        assert_eq!(
+            attack_action(
+                &sim,
+                &rules,
+                actor,
+                &TargetKind::Entity(target),
+                true,
+                Some(&registry),
+            ),
+            expected,
+            "AG=no building against its own aircraft, Phobos={phobos}"
+        );
+    }
+}
+
+#[test]
 fn retail_guard_cursor_and_click_share_alliance_admission() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

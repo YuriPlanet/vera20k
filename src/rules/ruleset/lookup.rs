@@ -895,6 +895,14 @@ impl RuleSet {
         self.phobos
     }
 
+    /// Test-only: flip the per-game Phobos answer without building a Rules
+    /// projection that holds a Phobos key. Client tests use this to compare
+    /// the stock and Phobos arms of a fix in one test binary.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_phobos_for_test(&mut self, on: bool) {
+        self.phobos = on;
+    }
+
     /// Whether Kratos plays in this game: its Rules, art, mode or map hold a
     /// key of a Kratos piece that runs in every build
     /// (`rules::kratos_switch`). Sim and presentation read this one answer.

@@ -1091,8 +1091,10 @@ pub fn can_fire_at_target_in_query(
     };
     // CanFireAt6F77B0 reads GetWeapon(index), not a Warhead pointer. Keep
     // selection's index even when the selected slot has no resolved warhead.
+    // A garrisoned building's shot is the firing occupant's GetWeapon(index),
+    // so its AA secondary contributes the range SelectWeapon just chose.
     let Some(weapon) =
-        combat_weapon::get_weapon(attacker, attacker_obj, index, entities, rules, interner)
+        combat_weapon::firing_weapon(attacker, attacker_obj, index, entities, rules, interner)
     else {
         return false;
     };

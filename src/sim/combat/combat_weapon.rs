@@ -784,8 +784,10 @@ fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -
             attacker.current_weapon_number
         });
     }
-    // B @ 0x006F337D: an occupied building always reports slot 0
-    // (`BuildingClass::GetWeapon` then substitutes the occupant weapon).
+    // B @ 0x006F337D: BuildingClass::What_Weapon_Should_I_Use answers 0 when
+    // occupied. A garrisoned building's fired shot is selected through its
+    // current occupant before this call; this stays the fallback when no
+    // occupant resolves.
     if attacker.is_occupied_building {
         return Some(0);
     }
@@ -1047,8 +1049,18 @@ pub(crate) fn resolve_selected_weapon<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> Option<SelectedWeapon<'a>> {
-    let index = what_weapon_should_i_use(rules, obj, attacker, target, |index| {
-        get_weapon(entity, obj, index, entities, rules, interner)
+    let (selection_entity, selection_obj, selection_facts) =
+        firing_attacker(entity, obj, attacker, entities, interner, rules);
+    let index = what_weapon_should_i_use(rules, selection_obj, &selection_facts, target, |index| {
+        get_firing_weapon_record(
+            selection_entity,
+            selection_obj,
+            index,
+            entities,
+            rules,
+            interner,
+        )
+        .and_then(|record| record.weapon(rules))
     });
     resolve_weapon_index(rules, entity, obj, index, entities, interner)
 }
@@ -1065,7 +1077,8 @@ pub(crate) fn resolve_weapon_index<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> Option<SelectedWeapon<'a>> {
-    let weapon = get_weapon(entity, obj, index, entities, rules, interner)?;
+    let weapon =
+        get_firing_weapon_record(entity, obj, index, entities, rules, interner)?.weapon(rules)?;
     Some(SelectedWeapon {
         weapon_id: &weapon.id,
         weapon,
@@ -1077,6 +1090,37 @@ pub(crate) fn resolve_weapon_index<'a>(
         },
         index,
     })
+}
+
+/// The entity whose SelectWeapon ladder a shot belongs to. A YR occupied
+/// building delegates to its current firing occupant; RA2 mode and every other
+/// attacker keep the object itself. The offset/owner of the shot stays with the
+/// building; only selection, GetWeapon and FLH follow the occupant.
+fn firing_attacker<'r>(
+    entity: &'r GameEntity,
+    obj: &'r ObjectType,
+    attacker: &AttackerFacts,
+    entities: &'r EntityStore,
+    interner: &StringInterner,
+    rules: &'r RuleSet,
+) -> (&'r GameEntity, &'r ObjectType, AttackerFacts) {
+    if attacker.is_occupied_building
+        && !rules.ra2()
+        && let Some(occupant_id) = firing_occupant_id(entity, obj)
+        && let Some(occupant) = entities.get(occupant_id)
+        && let Some(occupant_obj) = interner.object_type_in_category(
+            occupant.type_ref(),
+            crate::rules::object_type::ObjectCategory::Infantry,
+            rules,
+        )
+    {
+        return (
+            occupant,
+            occupant_obj,
+            attacker_facts(occupant, occupant_obj),
+        );
+    }
+    (entity, obj, *attacker)
 }
 
 /// `HouseClass::Is_Ally_ByObject @ 0x004F9A90` reduced to house identity:
@@ -1312,7 +1356,22 @@ pub(crate) fn select_weapon_index_against_in_query(
     cells: Option<&NativeCellQuery<'_>>,
     alliances: Option<&HouseAlliances>,
 ) -> Option<i32> {
-    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+    // A garrisoned building fires through its current occupant, not through
+    // BuildingClass::GetWeapon's building slots. SelectWeapon belongs to that
+    // occupant: FLAKT's arm V answers secondary (1) for a high aircraft, and
+    // only the occupant's own GetWeapon(1) resolves FlakGuyAAGun. Asking the
+    // building first would stop at target_independent_weapon_index's occupied
+    // arm and never reach the occupant's ladder. RA2 mode keeps its building
+    // gun (AlliedOccupyW/SovietOccupyW), so only YR delegates.
+    let (selection_entity, selection_obj, selection_facts) = firing_attacker(
+        attacker_entity,
+        attacker_obj,
+        attacker,
+        entities,
+        interner,
+        rules,
+    );
+    if let Some(index) = target_independent_weapon_index(selection_obj, &selection_facts) {
         return Some(index);
     }
     let terrain = cells.map(NativeCellQuery::terrain);
@@ -1364,13 +1423,13 @@ pub(crate) fn select_weapon_index_against_in_query(
     };
     Some(what_weapon_should_i_use(
         rules,
-        attacker_obj,
-        attacker,
+        selection_obj,
+        &selection_facts,
         target_facts.as_ref(),
         |index| {
             get_weapon(
-                attacker_entity,
-                attacker_obj,
+                selection_entity,
+                selection_obj,
                 index,
                 entities,
                 rules,
@@ -1381,30 +1440,50 @@ pub(crate) fn select_weapon_index_against_in_query(
 }
 
 /// The occupied arm of `BuildingClass::GetWeapon @ 0x004526F0`, which answers
-/// every index: the firing occupant's `EliteOccupyWeapon` (`+0xE20`) when it
-/// is elite, else its `OccupyWeapon` (`+0xE04`); when that names no weapon,
+/// every index with the firing occupant's `EliteOccupyWeapon` (`+0xE20`) when
+/// it is elite, else its `OccupyWeapon` (`+0xE04`); when that names no weapon,
 /// the occupant's own GetWeapon(0) (vt+0x3F8, `0x0070E140`) at its rank. An
 /// elite occupant without `EliteOccupyWeapon=` therefore fires its elite
 /// primary, never the normal `OccupyWeapon`. No target is read; whether the
-/// weapon may fire is GetFireError's.
+/// weapon may fire is GetFireError's. This is the building's own GetWeapon:
+/// the occupant's firing weapon is [`occupant_firing_weapon_record`].
 fn occupant_weapon_record(occupant: &ObjectType, veterancy: u16) -> Option<WeaponRecord<'_>> {
+    occupant_occupy_record(occupant, veterancy).or_else(|| weapon_for_index(occupant, veterancy, 0))
+}
+
+/// The firing occupant's own `TechnoClass::GetWeapon(index)` (`0x0070E140`):
+/// `OccupyWeapon`/`EliteOccupyWeapon` still answer every slot, as the native
+/// building arm does; without one, the occupant's normal weapon array keeps
+/// the selected `index`. This is the weapon an occupant fires from a
+/// building, which `BuildingClass::GetWeapon` itself cannot name: its occupied
+/// arm hard-codes GetWeapon(0), so FLAKT's secondary `FlakGuyAAGun` would
+/// never be read.
+fn occupant_firing_weapon_record(
+    occupant: &ObjectType,
+    veterancy: u16,
+    index: i32,
+) -> Option<WeaponRecord<'_>> {
+    occupant_occupy_record(occupant, veterancy)
+        .or_else(|| weapon_for_index(occupant, veterancy, index))
+}
+
+/// The `OccupyWeapon`/`EliteOccupyWeapon` record the native occupied arm
+/// answers for every index.
+fn occupant_occupy_record(occupant: &ObjectType, veterancy: u16) -> Option<WeaponRecord<'_>> {
     let elite = veterancy >= RANK_ELITE_U16;
     let occupy = if elite {
         occupant.elite_occupy_weapon.as_deref()
     } else {
         occupant.occupy_weapon.as_deref()
     };
-    if let Some(weapon_id) = occupy {
-        // InfantryType5236A0 clears E08/E0C/E10 and E24/E28/E2C;
-        // ReadINI5240A0 writes only the E04/E20 WeaponType pointers.
-        Some(WeaponRecord {
-            weapon_id: Some(weapon_id),
-            flh: crate::rules::flh::Flh::default(),
-            resolved: occupant.resolved_weapons().occupy(elite),
-        })
-    } else {
-        weapon_for_index(occupant, veterancy, 0)
-    }
+    let weapon_id = occupy?;
+    // InfantryType5236A0 clears E08/E0C/E10 and E24/E28/E2C;
+    // ReadINI5240A0 writes only the E04/E20 WeaponType pointers.
+    Some(WeaponRecord {
+        weapon_id: Some(weapon_id),
+        flh: crate::rules::flh::Flh::default(),
+        resolved: occupant.resolved_weapons().occupy(elite),
+    })
 }
 
 /// `BuildingClass::IsOccupied @ 0x00458DD0` (vt+0x400; every other class
@@ -1566,11 +1645,182 @@ pub(crate) fn get_weapon_record<'r>(
     Some(record)
 }
 
+/// The record a garrisoned building's shot actually fires: in YR its current
+/// occupant's own GetWeapon(index) ([`occupant_firing_weapon_record`]), not
+/// [`get_weapon_record`]'s native building arm. RA2 mode keeps the building
+/// gun and therefore the native record. FLH and weapon-range consumers that
+/// describe the shot use this owner; native `BuildingClass::GetWeapon` queries
+/// keep [`get_weapon_record`].
+pub(crate) fn get_firing_weapon_record<'r>(
+    entity: &GameEntity,
+    obj: &'r ObjectType,
+    index: i32,
+    entities: &EntityStore,
+    rules: &'r RuleSet,
+    interner: &StringInterner,
+) -> Option<WeaponRecord<'r>> {
+    if !rules.ra2()
+        && let Some(occupant_id) = firing_occupant_id(entity, obj)
+        && let Some(occupant) = entities.get(occupant_id)
+        && let Some(occupant_obj) = interner.object_type_in_category(
+            occupant.type_ref(),
+            crate::rules::object_type::ObjectCategory::Infantry,
+            rules,
+        )
+    {
+        return occupant_firing_weapon_record(occupant_obj, occupant.veterancy.rank(), index);
+    }
+    get_weapon_record(entity, obj, index, entities, rules, interner)
+}
+
+/// The weapon a shot at `index` fires, including a YR occupied building's
+/// firing occupant ([`get_firing_weapon_record`]). Public for input and range
+/// queries outside this crate; native `BuildingClass::GetWeapon` callers keep
+/// [`get_weapon`].
+pub fn firing_weapon<'r>(
+    entity: &GameEntity,
+    obj: &'r ObjectType,
+    index: i32,
+    entities: &EntityStore,
+    rules: &'r RuleSet,
+    interner: &StringInterner,
+) -> Option<&'r crate::rules::weapon_type::WeaponType> {
+    get_firing_weapon_record(entity, obj, index, entities, rules, interner)
+        .and_then(|record| record.weapon(rules))
+}
+
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::sim::world::Simulation;
+
+    #[test]
+    fn a_flak_occupant_selects_its_aa_secondary_against_high_aircraft() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=FLAKT\n\
+             [BuildingTypes]\n0=BUNK\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [FLAKT]\nStrength=125\nPrimary=GUN\nSecondary=AA\nSpeed=4\n\
+             [BUNK]\nStrength=800\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=5\n\
+             [ORCA]\nStrength=200\n\
+             [GUN]\nDamage=1\nRange=5\nProjectile=GroundProj\nWarhead=WH\n\
+             [AA]\nDamage=1\nRange=8\nProjectile=AirProj\nWarhead=WH\n\
+             [GroundProj]\nAA=no\nAG=yes\n\
+             [AirProj]\nAA=yes\nAG=no\n\
+             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        ))
+        .unwrap();
+        let bunk = rules.object("BUNK").unwrap();
+        let mut entities = EntityStore::new();
+        let mut building = GameEntity::test_default_of_category(
+            1,
+            "BUNK",
+            "Americans",
+            5,
+            5,
+            EntityCategory::Structure,
+        );
+        building
+            .passenger_role_mut_for_test()
+            .occupants_mut()
+            .add_for_test(2);
+        entities.insert(building);
+        let mut occupant = GameEntity::test_default_of_category(
+            2,
+            "FLAKT",
+            "Americans",
+            5,
+            5,
+            EntityCategory::Infantry,
+        );
+        occupant.set_passenger_role_for_test(
+            crate::sim::passenger::PassengerRole::inside_for_test(1, false),
+        );
+        entities.insert(occupant);
+        let mut aircraft = GameEntity::test_default_of_category(
+            3,
+            "ORCA",
+            "Russians",
+            10,
+            5,
+            EntityCategory::Aircraft,
+        );
+        aircraft.lifecycle.set_cell_marked_for_test(true);
+        aircraft.position.set_exact_z_leptons_for_test(Some(1500));
+        entities.insert(aircraft);
+
+        let interner = crate::sim::intern::test_interner();
+        let building = entities.get(1).unwrap();
+        let attacker = attacker_facts(building, bunk);
+        assert!(attacker.is_occupied_building);
+        let index = select_weapon_index_against_in_query(
+            &rules,
+            building,
+            bunk,
+            &attacker,
+            Some(&TargetKind::Entity(3)),
+            &entities,
+            &crate::sim::terrain_object::TerrainObjectStore::default(),
+            None,
+            0,
+            &interner,
+            None,
+            None,
+        );
+        assert_eq!(index, Some(1), "FLAKT's high-air arm selects Secondary");
+        assert_eq!(
+            resolve_weapon_index(&rules, building, bunk, 1, &entities, &interner)
+                .unwrap()
+                .weapon_id,
+            "AA",
+            "the fired shot follows the occupant's selected index"
+        );
+        assert_eq!(
+            get_weapon(building, bunk, 1, &entities, &rules, &interner)
+                .unwrap()
+                .id,
+            "GUN",
+            "BuildingClass::GetWeapon keeps its native occupant GetWeapon(0)"
+        );
+        assert_eq!(
+            get_weapon(building, bunk, 0, &entities, &rules, &interner)
+                .unwrap()
+                .id,
+            "GUN",
+            "the ground slot stays the occupant primary"
+        );
+        let target_obj = rules.object("ORCA").unwrap();
+        let high_air = TargetFacts::Techno {
+            obj: target_obj,
+            kind: TechnoKind::Aircraft,
+            flight: TargetFlight::Supplied { high: true },
+            on_bridge: false,
+            cell_land_type: LandType::Clear.as_index(),
+            submerged: false,
+            is_ally: false,
+            webbable: false,
+        };
+        let selected = resolve_selected_weapon(
+            &rules,
+            building,
+            bunk,
+            &attacker,
+            Some(&high_air),
+            &entities,
+            &interner,
+        )
+        .unwrap();
+        assert_eq!(
+            selected.weapon_id, "AA",
+            "Greatest_Threat's scorer sees the same occupant selection"
+        );
+        assert_eq!(
+            selected.weapon.range_leptons,
+            8 * 256,
+            "InRange measures the firing occupant secondary, not the building primary"
+        );
+    }
 
     #[test]
     fn installed_upgrade_records_select_per_index_and_follow_removal() {

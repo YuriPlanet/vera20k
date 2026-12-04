@@ -526,24 +526,33 @@ pub(in crate::app::input) fn attack_action_with(
         // takes no attack order either: Firestorm 2.0 `BuildingClass::
         // What_Action` tests `IsLimpetMine=` in the same list (object
         // `0x0042ECC6`, cell `0x0042EF65`; `sim::limpet`).
-        if action == AttackAction::Attack
-            && let Some(weapon) = crate::sim::combat::combat_weapon::get_weapon(
-                actor,
-                kind,
-                0,
-                sim.entities(),
-                rules,
-                sim.interner(),
-            )
-            && (rules
-                .weapon_projectile(weapon)
-                .is_some_and(|projectile| !projectile.ag)
+        // Phobos Build #34 gives a building whose Primary projectile has
+        // `AG=no` the attack cursor; stock keeps the native refusal. Gate only
+        // that one condition: EMP, limpet and Selling still refuse under
+        // Phobos, as they do in the native list.
+        if action == AttackAction::Attack {
+            let ag_refuses = !rules.phobos()
+                && crate::sim::combat::combat_weapon::get_weapon(
+                    actor,
+                    kind,
+                    0,
+                    sim.entities(),
+                    rules,
+                    sim.interner(),
+                )
+                .is_some_and(|weapon| {
+                    rules
+                        .weapon_projectile(weapon)
+                        .is_some_and(|projectile| !projectile.ag)
+                });
+            if ag_refuses
                 || kind.emp_pulse_cannon
                 || kind.is_limpet_mine
                 || actor.mission.current().known()
-                    == Some(crate::sim::mission::MissionType::Selling))
-        {
-            action = AttackAction::None;
+                    == Some(crate::sim::mission::MissionType::Selling)
+            {
+                action = AttackAction::None;
+            }
         }
         if action == AttackAction::Attack && target_is_immune(sim, rules, target) {
             // Object447512..447527; the Cell wrapper has no such target.
@@ -1005,7 +1014,7 @@ pub(crate) fn resolved_unit_in_range(
     ) else {
         return false;
     };
-    let Some(weapon) = crate::sim::combat::combat_weapon::get_weapon(
+    let Some(weapon) = crate::sim::combat::combat_weapon::firing_weapon(
         actor,
         object,
         index,
