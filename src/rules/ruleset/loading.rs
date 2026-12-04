@@ -51,18 +51,24 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
-        rules.ares = processed
-            .ares_inputs()
-            .decide(rules.general.ares_enabled, &reads);
-        rules.ares_kept_off = processed
-            .ares_inputs()
-            .kept_off(rules.general.ares_enabled, &reads);
-        rules.phobos = processed
-            .phobos_inputs()
-            .decide(rules.general.phobos_enabled, &reads);
-        rules.kratos = processed
-            .kratos_inputs()
-            .decide(rules.general.kratos_enabled, &reads);
+        // A save from before this PR's master switches has an empty
+        // `phobos_inputs` and no marker. It must keep the answer it was saved
+        // with: its keys still decide, but the new `[General] Ares/Kratos/
+        // Phobos` keys must not turn an extension on behind its back.
+        let has_master_switches = processed.phobos_inputs().saved_with_switches();
+        let ares_global = has_master_switches
+            .then_some(rules.general.ares_enabled)
+            .flatten();
+        let kratos_global = has_master_switches
+            .then_some(rules.general.kratos_enabled)
+            .flatten();
+        let phobos_global = has_master_switches
+            .then_some(rules.general.phobos_enabled)
+            .flatten();
+        rules.ares = processed.ares_inputs().decide(ares_global, &reads);
+        rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
+        rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);

@@ -388,6 +388,29 @@ impl RulesLayerStack {
         )
     }
 
+    /// Whether the Phobos image swap may act in this stack. The answer is
+    /// needed before the first pass because the swap changes the image a
+    /// later pass's ART reads and the load request it records. The launch
+    /// setting is the outer answer; under Auto, the final `[General] Phobos=`
+    /// master switch decides, and an absent one leaves the key itself to turn
+    /// Phobos on (the image swap is only read when its own key is on).
+    fn phobos_art_image_swap(&self) -> bool {
+        use crate::util::phobos_launch::PhobosSetting;
+        match self.phobos_setting {
+            PhobosSetting::On => true,
+            PhobosSetting::Off => false,
+            PhobosSetting::Auto => {
+                let master = self.layers.iter().rev().find_map(|layer| {
+                    layer
+                        .ini
+                        .section("General")
+                        .and_then(|section| section.read_bool_value("Phobos"))
+                });
+                master != Some(false)
+            }
+        }
+    }
+
     pub fn push(&mut self, kind: RulesLayerKind, ini: IniFile) {
         self.layers.push(RulesLayer { kind, ini });
     }
@@ -577,6 +600,7 @@ impl RulesLayerStack {
             };
         let _ares_way = crate::rules::ares_switch::read_ares_way(registry_state.reads_ares_way);
         let mut processor = RulesPassProcessor::with_registry_state(registry_state);
+        processor.set_phobos_art_image_swap(self.phobos_art_image_swap());
         processor.npatch_fixes = self.npatch_fixes();
         processor.image_theater = theater;
         let mut after_map_result = None;

@@ -504,11 +504,20 @@ impl AresInputs {
     }
 
     /// VERA: whether the player's Ares setting Off is what keeps Ares from
-    /// playing: no `[General] Ares=` decides, and the game holds a key that
-    /// turns Ares on under Auto. Such a game is another than the one a player
-    /// set to Auto plays from the same files; with no such key, or with the
-    /// data master switch answering, the two are the same game.
+    /// playing: no mounted mix plays it anyway, and either the data master
+    /// switch says yes (Auto would play Ares) or no master switch decides and
+    /// the game holds a key that turns Ares on under Auto. Such a game is
+    /// another than the one a player set to Auto plays from the same files;
+    /// with the master switch saying no, or with no key and no master yes,
+    /// the two answers agree.
     pub(crate) fn kept_off(&self, global: Option<bool>, projection: &KeyReads) -> bool {
-        self.keys_off && global.is_none() && self.deciding_key(projection).is_some()
+        if !self.keys_off || self.ships_ares {
+            return false;
+        }
+        match global {
+            Some(true) => true,
+            Some(false) => false,
+            None => self.deciding_key(projection).is_some(),
+        }
     }
 }

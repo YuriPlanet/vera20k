@@ -12,7 +12,7 @@
 use serde::Serialize;
 
 /// The object's form; a later form gets another number.
-pub(crate) const VERSION: u8 = 1;
+pub(crate) const VERSION: u8 = 2;
 /// The most bytes the serialized object takes: lists are cut to fit.
 pub(crate) const MAX_BYTES: usize = 8192;
 /// The most names one list holds before the cap needs fewer.
@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn the_digest_hashes_the_canonical_form_without_itself() {
         let parts = RulesParts::new(vec![file("rules", false)], settings(), None);
-        let canonical = r#"{"v":1,"files":[{"id":"rules","name":"rulesmd.ini","digest":"0123456789abcdef","source":"retail","changed":false}],"settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,"ini_roots_stock":true,"mod":null,"ini":{}},"mod_check":null}"#;
+        let canonical = r#"{"v":2,"files":[{"id":"rules","name":"rulesmd.ini","digest":"0123456789abcdef","source":"retail","changed":false}],"settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,"ini_roots_stock":true,"mod":null,"ini":{}},"mod_check":null}"#;
         assert_eq!(
             parts.digest,
             &crate::util::sha256::sha256_hex(canonical.as_bytes())[..16]
@@ -359,8 +359,8 @@ mod tests {
         assert_eq!(
             parts.json(),
             canonical.replacen(
-                r#""v":1,"#,
-                &format!(r#""v":1,"digest":"{}","#, parts.digest),
+                r#""v":2,"#,
+                &format!(r#""v":2,"digest":"{}","#, parts.digest),
                 1
             )
         );
@@ -384,6 +384,26 @@ mod tests {
         let ra2 = RulesParts::new(vec![file("rules", false)], ra2, None);
         assert_ne!(ra2.digest, parts.digest);
         assert!(ra2.json().contains(r#""ini_roots_stock":true,"ra2":true,"#));
+    }
+
+    /// The agreed INI is always present in production, defaults included, so
+    /// a launcher can copy the host's Phobos setting. It is part of the v2
+    /// form; a stock game with the setting left out still names it.
+    #[test]
+    fn the_production_ini_names_the_phobos_setting() {
+        let mut settings = settings();
+        settings.ini = agreed_ini(
+            crate::util::ares_launch::AresSetting::Auto,
+            crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::npatch_launch::NpatchSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
+            false,
+            &crate::rules::personal_rules::PersonalRules::default(),
+        );
+        let parts = RulesParts::new(Vec::new(), settings, None);
+        assert_eq!(parts.v, 2);
+        let value: serde_json::Value = serde_json::from_str(&parts.json()).unwrap();
+        assert_eq!(value["settings"]["ini"]["VERA"]["Phobos"], "Auto");
     }
 
     /// Each of the player's own rule switches (`PersonalRules`, which the

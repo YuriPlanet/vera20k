@@ -44,7 +44,7 @@ Der Moduskatalog ist standardmäßig `[Files] Modes` oder `MPModesMD.ini` des au
 `rules_parts`, neben `rules_digest` und in jeder `game_modes` Zeile, ist dieser Digest in Teilen, sodass ein Launcher sagen kann, was sich unterscheidet, wenn die Digests zweier Spieler dies tun. Ein Build, dem die Feldberichte fehlen, enthält nur die Zusammenfassung. Die Teile entscheiden nie über ein Spiel: Spiele spielen zusammen, wenn ihre `rules_digest`s einverstanden sind.
 
 ```json
-{"v":1,"digest":"<16 hex>",
+{"v":2,"digest":"<16 hex>",
  "files":[{"id":"rules","name":"rulesmd.ini","digest":"<16 hex>","source":"retail","changed":false},
           {"id":"art","name":"artmd.ini","digest":"<16 hex>","source":"loose","changed":true,
            "sections":["General","NUKE"],"sections_more":0}],

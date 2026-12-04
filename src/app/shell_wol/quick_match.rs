@@ -511,6 +511,7 @@ fn original_game_refusal(
         OriginalGameChange::IniRoots => "VERA:QuickMatchIniProfile",
         OriginalGameChange::Ares(_) => "VERA:QuickMatchAresSetting",
         OriginalGameChange::Kratos => "VERA:QuickMatchKratos",
+        OriginalGameChange::Phobos => "VERA:QuickMatchPhobos",
         OriginalGameChange::ChangedFiles(_) => CHANGED_FILES,
         OriginalGameChange::Unpatched => "VERA:QuickMatchUnpatched",
         OriginalGameChange::EditedOriginalFiles(_) => EDITED_FILES,

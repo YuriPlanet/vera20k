@@ -110,8 +110,8 @@ fn the_launch_setting_is_the_outer_answer_and_a_save_keeps_it() {
     let ares = RuleSet::from_processed_rules(&ares).unwrap();
     assert!(!ares.ares());
     assert!(
-        !ares.ares_kept_off(),
-        "the data master switch decides, so Auto and Off play the same game"
+        ares.ares_kept_off(),
+        "Off keeps Ares from the game Auto would play with [General] Ares=yes"
     );
 
     let processed = RulesLayerStack::new(IniFile::from_str("[General]\nPhobos=no\n"))
@@ -123,4 +123,83 @@ fn the_launch_setting_is_the_outer_answer_and_a_save_keeps_it() {
         RuleSet::from_processed_rules(&crate::util::save_codec::deserialize(&bytes).unwrap())
             .unwrap();
     assert!(restored.phobos(), "the save carries the launch setting");
+}
+
+/// A save from before the master switches has no marker in its
+/// `phobos_inputs`; the new `[General] Ares/Kratos/Phobos` keys must not turn
+/// an extension on behind its back. Its own keys still decide.
+#[test]
+fn an_old_save_keeps_its_old_master_switch_answer() {
+    let mut processed = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nAres=yes\nKratos=yes\nPhobos=yes\n",
+    ))
+    .process()
+    .unwrap();
+    processed
+        .phobos_inputs_mut_for_test()
+        .clear_saved_with_switches_for_test();
+    assert!(!processed.phobos_inputs().saved_with_switches());
+
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(!rules.ares(), "the old save did not save Ares on");
+    assert!(!rules.kratos(), "the old save did not save Kratos on");
+    assert!(!rules.phobos(), "the old save did not save Phobos on");
+
+    let fresh = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nAres=yes\nKratos=yes\nPhobos=yes\n",
+    ))
+    .process()
+    .unwrap();
+    let fresh = RuleSet::from_processed_rules(&fresh).unwrap();
+    assert!(fresh.ares());
+    assert!(fresh.kratos());
+    assert!(fresh.phobos());
+}
+
+/// The image swap is read per pass, before the projection that decides
+/// `RuleSet::phobos`. An Off setting or `[General] Phobos=no` must therefore
+/// keep the key from changing the image at all; On must still apply it.
+#[test]
+fn the_phobos_switch_keeps_art_image_swap_from_leaking_through() {
+    fn rules(source: &str, setting: PhobosSetting) -> RuleSet {
+        let art = IniFile::from_str("[SAPCX]\nImage=SAPC\nVoxel=yes\n");
+        let processed = RulesLayerStack::new(IniFile::from_str(source))
+            .with_phobos_setting(setting)
+            .process_with_fixed_art(&art)
+            .unwrap();
+        RuleSet::from_processed_rules(&processed).unwrap()
+    }
+
+    let source = |master: &str| {
+        format!(
+            "[General]\n{master}ArtImageSwap=yes\n\
+             [VehicleTypes]\n0=SAPCX\n\
+             [SAPCX]\nName=Subterranean APC\nStrength=500\nSpeed=6\n\
+             Image=SAPCX\nVoxel=yes\n"
+        )
+    };
+    for (source, setting) in [
+        (source("Phobos=no\n"), PhobosSetting::Auto),
+        (source(""), PhobosSetting::Off),
+    ] {
+        let rules = rules(&source, setting);
+        assert!(!rules.phobos());
+        assert_eq!(
+            rules.object("SAPCX").unwrap().voxel_image_load(),
+            Some("SAPCX"),
+            "the key must not rename the loaded voxel"
+        );
+        assert_eq!(
+            crate::rules::voxel_frame_catalog::voxel_image_id("SAPCX", Some(&rules)),
+            "SAPCX"
+        );
+    }
+
+    let on = rules(&source(""), PhobosSetting::On);
+    assert!(on.phobos());
+    assert_eq!(
+        on.object("SAPCX").unwrap().voxel_image_load(),
+        Some("SAPC"),
+        "On still plays the image swap"
+    );
 }

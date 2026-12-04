@@ -79,7 +79,7 @@ only the digest. The parts never decide a match: games play together when their 
 agree.
 
 ```json
-{"v":1,"digest":"<16 hex>",
+{"v":2,"digest":"<16 hex>",
  "files":[{"id":"rules","name":"rulesmd.ini","digest":"<16 hex>","source":"retail","changed":false},
           {"id":"art","name":"artmd.ini","digest":"<16 hex>","source":"loose","changed":true,
            "sections":["General","NUKE"],"sections_more":0}],
@@ -90,6 +90,10 @@ agree.
                             "TerrainDeformation":"no","WasmBudget":"0"}}},
  "mod_check":null}
 ```
+
+`v` is 2: the agreed INI always names `VERA.Phobos`, including when Phobos is off.
+A launcher that reads the fields (as `src/lib/rulesDiff.ts` does) needs no change;
+this is a later form, not a new decision.
 
 - `digest`: the first 16 hex digits of the SHA-256 of the object as compact JSON without `digest`,
   keys in the order shown. The same parts give the same digest on every platform.

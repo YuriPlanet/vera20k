@@ -1217,10 +1217,13 @@ Phobos follows the same rule, with its launch setting as well as its data answer
 The rules part is `settings.phobos` (Phobos plays in the startup rules), and
 `settings.ini.VERA.Phobos` carries the VERA.INI value a launcher copies. The part
 leaves `settings.phobos` out while Phobos is off, as for a game that had no
-switch; the agreed INI always names the setting. The answer itself comes from the
-same rules, mode and map every player loads, so one build reaches one answer
-without a new start field. A mixed room with a build that has no Phobos setting
-is refused by the build check, and a rollback reads its old data-only answer.
+switch; the agreed INI always names the setting. The startup changes header
+names `phobos: true` when the startup rules play it, and a mode or map that turns
+it on is named at the loaded match's start like Kratos. The answer itself comes
+from the same rules, mode and map every player loads, so one build reaches one
+answer without a new start field. A mixed room with a build that has no Phobos
+setting is refused by the build check, and a rollback reads its old data-only
+answer.
 
 [RA2 Mode](ra2-mode.md) (`[VERA] RA2Mode=` or `-ra2`) is not a room rule either: each
 game reads it at start, and it adds its own words to the rules digest

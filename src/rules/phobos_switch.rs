@@ -61,7 +61,11 @@ pub(crate) fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
 /// files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PhobosInputs {
-    /// `(section, key)` pairs only a Phobos reader of the passes found.
+    /// `(section, key)` pairs only a Phobos reader of the passes found. A save
+    /// made with this PR's master switches also carries
+    /// [`Self::CURRENT_SAVE_KEY`], so a save from before them (whose missing
+    /// field the migration fills with an empty set) is recognisable and does
+    /// not start reading the new `[General]` master switches.
     keys: BTreeSet<(String, String)>,
     /// The player's setting this game's rules were processed under
     /// (`AssetManager::phobos_setting`).
@@ -70,14 +74,40 @@ pub(crate) struct PhobosInputs {
 }
 
 impl PhobosInputs {
+    /// Not a Rules key: a section and key no INI reader accepts. It marks the
+    /// processed layers as made after the Ares/Kratos/Phobos master switches
+    /// were added; saves without it keep the pre-switch answer.
+    const CURRENT_SAVE_KEY: (&'static str, &'static str) = ("\0VERA", "\0current");
+
+    fn marker() -> (String, String) {
+        (
+            Self::CURRENT_SAVE_KEY.0.to_owned(),
+            Self::CURRENT_SAVE_KEY.1.to_owned(),
+        )
+    }
+
+    fn is_marker(section: &str, key: &str) -> bool {
+        (section, key) == Self::CURRENT_SAVE_KEY
+    }
+
     pub(crate) fn from_passes(reads: &KeyReads, setting: PhobosSetting) -> Self {
-        Self {
-            keys: reads
-                .phobos_only()
-                .map(|(section, key)| (section.to_owned(), key.to_owned()))
-                .collect(),
-            setting,
-        }
+        let mut keys: BTreeSet<(String, String)> = reads
+            .phobos_only()
+            .map(|(section, key)| (section.to_owned(), key.to_owned()))
+            .collect();
+        keys.insert(Self::marker());
+        Self { keys, setting }
+    }
+
+    /// Whether these layers were processed after the master switches existed.
+    /// A save from before them has no marker and keeps its old answer.
+    pub(crate) fn saved_with_switches(&self) -> bool {
+        self.keys.contains(&Self::marker())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clear_saved_with_switches_for_test(&mut self) {
+        self.keys.remove(&Self::marker());
     }
 
     /// Whether Phobos plays in the game whose passes and projection made these
@@ -88,6 +118,7 @@ impl PhobosInputs {
         let key = || {
             self.keys
                 .iter()
+                .filter(|(section, key)| !Self::is_marker(section, key))
                 .map(|(section, key)| (section.as_str(), key.as_str()))
                 .chain(projection.phobos_only())
                 .min()

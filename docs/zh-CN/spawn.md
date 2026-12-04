@@ -44,7 +44,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 `rules_parts` 位于 `rules_digest` 旁边，也出现在每个 `game_modes` 行中，是该摘要的分部形式，因此当两名玩家的摘要不一致时，启动器可以说明差异在哪里。缺少该字段的构建只报告摘要。这些部分从不决定比赛：只要 `rules_digest` 一致，游戏就能一起开局。
 
 ```json
-{"v":1,"digest":"<16 hex>",
+{"v":2,"digest":"<16 hex>",
  "files":[{"id":"rules","name":"rulesmd.ini","digest":"<16 hex>","source":"retail","changed":false},
           {"id":"art","name":"artmd.ini","digest":"<16 hex>","source":"loose","changed":true,
            "sections":["General","NUKE"],"sections_more":0}],
