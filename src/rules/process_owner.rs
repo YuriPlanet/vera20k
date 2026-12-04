@@ -37,9 +37,9 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{
     NativeRulesRegistryState, NativeTypeConstructionEvent, NativeTypeConstructionTrace,
     ProcessedRulesLayers, RulesLayerKind, RulesLayerStack, RulesProcessContext,
-    process_native_campaign_rules_prepass, process_native_noncampaign_rules_prepass,
-    process_native_rules_cold_start, read_native_multiplayer_country,
-    refresh_native_multiplayer_country_bodies,
+    phobos_art_image_swap_from_layers, process_native_campaign_rules_prepass,
+    process_native_noncampaign_rules_prepass, process_native_rules_cold_start,
+    read_native_multiplayer_country, refresh_native_multiplayer_country_bodies,
 };
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::personal_rules::PersonalRules;
@@ -149,6 +149,9 @@ struct NativeRulesSourceSnapshot {
     /// which decides `RuleSet::npatch` and `RuleSet::npatch_fixes` in every
     /// game this process loads.
     npatch_setting: crate::util::npatch_launch::NpatchSetting,
+    /// VERA: the player's Phobos setting (AssetManager::phobos_setting),
+    /// which decides RuleSet::phobos in every game this process loads.
+    phobos_setting: crate::util::phobos_launch::PhobosSetting,
 }
 
 impl NativeRulesSourceSnapshot {
@@ -388,6 +391,7 @@ impl NativeRulesProcessOwner {
             false,
             crate::util::kratos_launch::KratosSetting::Auto,
             crate::util::npatch_launch::NpatchSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
             false,
         )
     }
@@ -411,6 +415,7 @@ impl NativeRulesProcessOwner {
         ares_keys_off: bool,
         kratos_setting: crate::util::kratos_launch::KratosSetting,
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
+        phobos_setting: crate::util::phobos_launch::PhobosSetting,
         mod_rules: bool,
     ) -> Result<Self, RulesError> {
         let movies = crate::rules::movies::MovieRegistry::from_art(&fixed_art);
@@ -430,6 +435,7 @@ impl NativeRulesProcessOwner {
             ares_keys_off,
             kratos_setting,
             npatch_setting,
+            phobos_setting,
             mod_rules,
         };
         let cold_trace = sources.cold_registry()?;
@@ -473,6 +479,7 @@ impl NativeRulesProcessOwner {
             sources.ares_keys_off,
             sources.kratos_setting,
             sources.npatch_setting,
+            sources.phobos_setting,
             sources.mod_rules,
         )
         .expect("the same sources cold-started once already")
@@ -555,10 +562,11 @@ impl NativeRulesProcessOwner {
         files
     }
 
-    /// Rows consumed by the Ares weighted country picker: registry ID, Name,
-    /// Multiplay gate and both weights. Values come from the same retained
-    /// Country extension as the shell flag/status projection.
-    pub fn country_random_rows(&self) -> Vec<(&str, Option<&str>, bool, i32, i32)> {
+    /// Rows consumed by the Ares weighted country picker: native Country
+    /// sequence index, registry ID, Name, Multiplay gate and both weights.
+    /// Values come from the same retained Country extension as the shell
+    /// flag/status projection.
+    pub fn country_random_rows(&self) -> Vec<(u32, &str, Option<&str>, bool, i32, i32)> {
         let state = self
             .registry
             .as_ref()
@@ -566,9 +574,11 @@ impl NativeRulesProcessOwner {
             .registry_state();
         state
             .country_projection()
-            .map(|(id, body, _, _, _, country)| {
+            .enumerate()
+            .map(|(index, (id, body, _, _, _, country))| {
                 let presentation = country.presentation();
                 (
+                    u32::try_from(index).unwrap_or(u32::MAX),
                     id,
                     body.read_name("Name", 0x31),
                     body.read_bool("Multiplay", false),
@@ -582,23 +592,30 @@ impl NativeRulesProcessOwner {
     /// The live registry's SideExt for a side index: `None` for a negative or
     /// unallocated side, where the native hooks skip (`Scenario+0x34B8` < 0).
     /// The score shells read it before any match Rules projection exists.
-    /// Rules read the stock way have none.
+    /// A stock three-side game has none; sides 3 and later get the initialized
+    /// extra-side defaults without Ares.
     fn side_extension(
         &self,
         side: i32,
     ) -> Option<&crate::rules::ares_side_extension::AresSideExtension> {
-        self.registry
+        let extension = self
+            .registry
             .as_ref()
             .expect("Rules transition reentered")
             .registry_state()
             .side_projection()
             .nth(usize::try_from(side).ok()?)?
-            .1
+            .1;
+        extension.or_else(|| {
+            (side >= 3).then(
+                crate::rules::ares_side_extension::AresSideExtension::extra_side_defaults_shared,
+            )
+        })
     }
 
     /// The side's score theme, or `None` where gamemd pushes its literal
-    /// `SCORE` name (`0x0082FEBC`): Rules read the stock way or a side with
-    /// no SideExt.
+    /// `SCORE` name (`0x0082FEBC`): a side with no SideExt, which is only a
+    /// stock three-side game's sides 0-2.
     pub fn side_score_theme(
         &self,
         side: i32,
@@ -610,7 +627,7 @@ impl NativeRulesProcessOwner {
     /// The side's `DialogBackground.Image/.Palette` names for the shell dialog
     /// chrome ([`AresSideExtension::dialog_background`]), or `None` to keep
     /// the stock per-side backgrounds: a side with no SideExt, or one that
-    /// leaves either name unset.
+    /// leaves either name unset (including the extra-side defaults).
     ///
     /// [`AresSideExtension::dialog_background`]: crate::rules::ares_side_extension::AresSideExtension::dialog_background
     pub fn side_dialog_background(&self, side: i32) -> Option<(&str, &str)> {
@@ -619,10 +636,11 @@ impl NativeRulesProcessOwner {
 
     /// The side's seven score-screen file names (SideExt `+0x98..+0x158`).
     /// Rules read the stock way and a negative or unallocated side leave every
-    /// field `None`, so the callers keep their fixed tables.
+    /// field `None`, so the callers keep their fixed tables. Extra Sides read
+    /// the same Ares names whether Ares or NPatch is the active extension.
     pub fn side_score_art(&self, side: i32) -> crate::rules::ruleset::SideScoreArt<'_> {
         self.side_extension(side)
-            .map(|extension| extension.score_art())
+            .map(crate::rules::ares_side_extension::AresSideExtension::score_art)
             .unwrap_or_default()
     }
 
@@ -1331,7 +1349,11 @@ impl NativeRulesProcessOwner {
                 }
                 let npatch_fixes = crate::rules::npatch_switch::NPatchInputs::fixes_from_layers(
                     self.sources.npatch_setting,
-                    campaign_sources,
+                    campaign_sources.iter().copied(),
+                );
+                let phobos_art_image_swap = phobos_art_image_swap_from_layers(
+                    self.sources.phobos_setting,
+                    campaign_sources.iter().rev().copied(),
                 );
                 let trace = match process_native_campaign_rules_prepass(
                     state,
@@ -1340,6 +1362,7 @@ impl NativeRulesProcessOwner {
                     &self.sources.fixed_eva,
                     &self.sources.fixed_sounds,
                     npatch_fixes,
+                    phobos_art_image_swap,
                 ) {
                     Ok(trace) => trace,
                     Err(failure) => {
@@ -1450,7 +1473,8 @@ impl NativeRulesProcessOwner {
             .with_ares_mix(self.sources.ships_ares)
             .with_ares_keys_off(self.sources.ares_keys_off)
             .with_kratos_setting(self.sources.kratos_setting)
-            .with_npatch_setting(self.sources.npatch_setting);
+            .with_npatch_setting(self.sources.npatch_setting)
+            .with_phobos_setting(self.sources.phobos_setting);
         if let Some(langrule) = langrule {
             layers.push(RulesLayerKind::LangRule, langrule.clone());
         }

@@ -167,6 +167,8 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
+#[cfg(all(test, tests_sim_t_z))]
+pub(crate) use claims::claim_for_test;
 pub(crate) use claims::module_claims;
 pub(crate) use claims::seat_mod_ai_houses;
 pub(crate) use control::{module_decides_deploy, module_target_before};
@@ -3131,6 +3133,15 @@ mod ini_trigger_tests;
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_decide_tests.rs"]
 mod decide_tests;
+
+#[cfg(all(test, tests_sim_c_g, tests_sim_production))]
+pub(crate) fn veto_queued_type_for_test(handle: u32) -> Vec<u8> {
+    decide_tests::module(
+        vera20k_wasm_ext::decide::EVENT_PRODUCTION_QUEUED,
+        decide_tests::REFUSE,
+        type_ref(vera20k_wasm_ext::NAME_TECHNO_TYPE, handle),
+    )
+}
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_flight_tests.rs"]

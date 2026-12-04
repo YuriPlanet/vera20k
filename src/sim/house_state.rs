@@ -1650,12 +1650,32 @@ impl HouseState {
         self.ai_profile
     }
 
+    /// Whether computer infantry may acquire a civilian building for occupation and
+    /// turn its attack into a garrison order. A commander also assigns defenders directly.
+    pub(crate) fn garrisons_attack_targets(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        !self.plays_commander()
+            || self
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.garrison)
+    }
+
     /// VERA improvement: whether VERA AI's commander plays this house
     /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
     /// house's factories build and leads its army, and the house draws none
     /// of the match's global AI triggers.
     pub(crate) fn plays_commander(&self) -> bool {
         !self.is_human && self.vera_commander.is_some()
+    }
+
+    pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
+        policy.vera_commander_player_rules() && self.plays_commander()
+    }
+
+    /// Eligibility, prices and unit rules shared by a player and Brutal VERA.
+    /// The commander still owns its AI orders and never gains player control.
+    pub(crate) fn uses_player_rules(&self, policy: RulePolicy) -> bool {
+        self.is_controlled_by_human(policy) || self.commander_uses_player_rules(policy)
     }
 
     /// Select the controller when a new game seats this house. Loading a
@@ -2828,8 +2848,27 @@ impl HouseState {
         array_index: i32,
         frame: i32,
     ) {
-        use crate::util::native_x87::MaskedX87Chop53 as X;
         self.difficulty = difficulty;
+        let row = general.difficulty_rows[difficulty.table_index()];
+        self.set_difficulty_multipliers(difficulty, general, country, policy);
+        self.difficulty_biases.repair_delay = NativeF64Bits::from_bits(row.repair_delay.to_bits());
+        self.difficulty_biases.build_delay = NativeF64Bits::from_bits(row.build_delay.to_bits());
+        let team_delay = self
+            .difficulty_value(&general.team_delays)
+            .wrapping_add(Self::team_phase(general, array_index));
+        self.team_creation.restart(frame, team_delay);
+    }
+
+    /// The seven gameplay multipliers. AI decision timers use the selected
+    /// opponent difficulty independently of the row its units play with.
+    pub(crate) fn set_difficulty_multipliers(
+        &mut self,
+        difficulty: HouseDifficulty,
+        general: &crate::rules::ruleset::GeneralRules,
+        country: crate::rules::ruleset::CountryDifficultyBiases,
+        policy: RulePolicy,
+    ) {
+        use crate::util::native_x87::MaskedX87Chop53 as X;
         let row = general.difficulty_rows[difficulty.table_index()];
         let bits = |value: f64| NativeF64Bits::from_bits(value.to_bits());
         let bias = bits(general.game_speed_bias);
@@ -2851,13 +2890,8 @@ impl HouseState {
             rof: fold(row.rof, false, country.rof),
             cost: fold(row.cost, false, country.cost),
             build_time: fold(row.build_time, true, country.build_time),
-            repair_delay: bits(row.repair_delay),
-            build_delay: bits(row.build_delay),
+            ..self.difficulty_biases
         };
-        let team_delay = self
-            .difficulty_value(&general.team_delays)
-            .wrapping_add(Self::team_phase(general, array_index));
-        self.team_creation.restart(frame, team_delay);
     }
 
     /// `HouseClass::SetDifficulty`'s phase on the first team check: one

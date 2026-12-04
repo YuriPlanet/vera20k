@@ -12,7 +12,7 @@
 use serde::Serialize;
 
 /// The object's form; a later form gets another number.
-pub(crate) const VERSION: u8 = 1;
+pub(crate) const VERSION: u8 = 2;
 /// The most bytes the serialized object takes: lists are cut to fit.
 pub(crate) const MAX_BYTES: usize = 8192;
 /// The most names one list holds before the cap needs fewer.
@@ -99,6 +99,11 @@ pub(crate) struct RulesSettings {
     /// original parts.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) npatch_fixes: bool,
+    /// Phobos plays in the startup rules: a Phobos key, `[General] Phobos=yes`,
+    /// or the launch setting On. Left out while off, so stock games keep their
+    /// original parts.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) phobos: bool,
     /// The INI roots listed under `resources` and the theater suffix are all
     /// YR's (`ProcessAssets::stock_ini_roots`).
     pub(crate) ini_roots_stock: bool,
@@ -126,7 +131,8 @@ pub(crate) type AgreedIni =
     std::collections::BTreeMap<&'static str, std::collections::BTreeMap<&'static str, String>>;
 
 /// The VERA.INI keys whose values a launcher's network match plays and its
-/// rules digest covers: the launch settings (Ares, Kratos, NPatch, RA2 Mode)
+/// rules digest covers: the launch settings (Ares, Kratos, NPatch, Phobos, RA2
+/// Mode)
 /// and the player's own rule switches that match plays (`cncnet::start_spawn`,
 /// which leaves the Building Production Queue and Original AI off). A new
 /// VERA.INI setting that changes the digest is named here in the same change.
@@ -134,6 +140,7 @@ pub(crate) fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
     kratos: crate::util::kratos_launch::KratosSetting,
     npatch: crate::util::npatch_launch::NpatchSetting,
+    phobos: crate::util::phobos_launch::PhobosSetting,
     ra2: bool,
     personal: &crate::rules::personal_rules::PersonalRules,
 ) -> AgreedIni {
@@ -142,6 +149,7 @@ pub(crate) fn agreed_ini(
         ("Ares", ares.ini_value().to_owned()),
         ("Kratos", kratos.ini_value().to_owned()),
         ("NPatch", npatch.ini_value().to_owned()),
+        ("Phobos", phobos.ini_value().to_owned()),
         ("RA2Mode", yes_no(ra2)),
         ("TerrainDeformation", yes_no(personal.terrain_deformation())),
         ("SuperweaponLimit", personal.superweapon_limit().to_string()),
@@ -282,6 +290,7 @@ impl RulesParts {
                 kratos: false,
                 npatch: false,
                 npatch_fixes: false,
+                phobos: false,
                 ini_roots_stock: true,
                 ra2: false,
                 resources: None,
@@ -342,7 +351,7 @@ mod tests {
     #[test]
     fn the_digest_hashes_the_canonical_form_without_itself() {
         let parts = RulesParts::new(vec![file("rules", false)], settings(), None);
-        let canonical = r#"{"v":1,"files":[{"id":"rules","name":"rulesmd.ini","digest":"0123456789abcdef","source":"retail","changed":false}],"settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,"ini_roots_stock":true,"mod":null,"ini":{}},"mod_check":null}"#;
+        let canonical = r#"{"v":2,"files":[{"id":"rules","name":"rulesmd.ini","digest":"0123456789abcdef","source":"retail","changed":false}],"settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,"ini_roots_stock":true,"mod":null,"ini":{}},"mod_check":null}"#;
         assert_eq!(
             parts.digest,
             &crate::util::sha256::sha256_hex(canonical.as_bytes())[..16]
@@ -350,8 +359,8 @@ mod tests {
         assert_eq!(
             parts.json(),
             canonical.replacen(
-                r#""v":1,"#,
-                &format!(r#""v":1,"digest":"{}","#, parts.digest),
+                r#""v":2,"#,
+                &format!(r#""v":2,"digest":"{}","#, parts.digest),
                 1
             )
         );
@@ -365,12 +374,36 @@ mod tests {
         queue.building_production_queue = true;
         let queue = RulesParts::new(vec![file("rules", false)], queue, None);
         assert_ne!(queue.digest, parts.digest);
-        assert!(queue.json().contains(r#""superweapon_limit":0,"building_production_queue":true,"#));
+        assert!(
+            queue
+                .json()
+                .contains(r#""superweapon_limit":0,"building_production_queue":true,"#)
+        );
         let mut ra2 = settings();
         ra2.ra2 = true;
         let ra2 = RulesParts::new(vec![file("rules", false)], ra2, None);
         assert_ne!(ra2.digest, parts.digest);
         assert!(ra2.json().contains(r#""ini_roots_stock":true,"ra2":true,"#));
+    }
+
+    /// The agreed INI is always present in production, defaults included, so
+    /// a launcher can copy the host's Phobos setting. It is part of the v2
+    /// form; a stock game with the setting left out still names it.
+    #[test]
+    fn the_production_ini_names_the_phobos_setting() {
+        let mut settings = settings();
+        settings.ini = agreed_ini(
+            crate::util::ares_launch::AresSetting::Auto,
+            crate::util::kratos_launch::KratosSetting::Auto,
+            crate::util::npatch_launch::NpatchSetting::Auto,
+            crate::util::phobos_launch::PhobosSetting::Auto,
+            false,
+            &crate::rules::personal_rules::PersonalRules::default(),
+        );
+        let parts = RulesParts::new(Vec::new(), settings, None);
+        assert_eq!(parts.v, 2);
+        let value: serde_json::Value = serde_json::from_str(&parts.json()).unwrap();
+        assert_eq!(value["settings"]["ini"]["VERA"]["Phobos"], "Auto");
     }
 
     /// Each of the player's own rule switches (`PersonalRules`, which the
@@ -385,10 +418,8 @@ mod tests {
         all.wasm_budget = 1;
         all.automation_allowed = true;
         let settings = serde_json::to_value(&all).unwrap();
-        let personal = serde_json::to_value(
-            crate::rules::personal_rules::PersonalRules::default(),
-        )
-        .unwrap();
+        let personal =
+            serde_json::to_value(crate::rules::personal_rules::PersonalRules::default()).unwrap();
         for key in personal.as_object().unwrap().keys() {
             assert!(
                 settings.get(key).is_some(),

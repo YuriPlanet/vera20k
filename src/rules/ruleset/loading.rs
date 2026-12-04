@@ -51,10 +51,24 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
-        rules.ares = processed.ares_inputs().decide(&reads);
-        rules.ares_kept_off = processed.ares_inputs().kept_off(&reads);
-        rules.phobos = crate::rules::phobos_switch::decide(&reads);
-        rules.kratos = processed.kratos_inputs().decide(&reads);
+        // A save from before this PR's master switches has an empty
+        // `phobos_inputs` and no marker. It must keep the answer it was saved
+        // with: its keys still decide, but the new `[General] Ares/Kratos/
+        // Phobos` keys must not turn an extension on behind its back.
+        let has_master_switches = processed.phobos_inputs().saved_with_switches();
+        let ares_global = has_master_switches
+            .then_some(rules.general.ares_enabled)
+            .flatten();
+        let kratos_global = has_master_switches
+            .then_some(rules.general.kratos_enabled)
+            .flatten();
+        let phobos_global = has_master_switches
+            .then_some(rules.general.phobos_enabled)
+            .flatten();
+        rules.ares = processed.ares_inputs().decide(ares_global, &reads);
+        rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
+        rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
@@ -2183,12 +2197,30 @@ fn project_country_side_registry<'a>(
     let sides = sides.collect::<Vec<_>>();
     let side_ids: Vec<String> = sides.iter().map(|(id, _)| (*id).to_owned()).collect();
     // Every allocated Side owns its Ares extension when the Rules were read
-    // the Ares way, and none does when they were read the stock way.
-    let side_extensions = sides
-        .iter()
-        .map(|(_, extension)| extension.cloned())
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default();
+    // the Ares way. A game read the stock way still needs an extra Side's
+    // initialized defaults, so sides 3 and later get one here; the first
+    // three stay empty so their stock getters are unchanged. A stock
+    // three-side game keeps the vector empty, as before.
+    let side_extensions =
+        if sides.iter().any(|(_, extension)| extension.is_some()) || sides.len() > 3 {
+            sides
+                .iter()
+                .enumerate()
+                .map(|(index, (_, extension))| {
+                    extension.cloned().unwrap_or_else(|| {
+                    if index >= 3 {
+                        crate::rules::ares_side_extension::AresSideExtension::extra_side_defaults(
+                            index,
+                        )
+                    } else {
+                        crate::rules::ares_side_extension::AresSideExtension::default()
+                    }
+                })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     let mut side_indices = HashMap::with_capacity(side_ids.len());
     for (index, id) in side_ids.iter().enumerate() {
         side_indices

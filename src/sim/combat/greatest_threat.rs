@@ -865,6 +865,7 @@ impl<'a> ScanWorld<'a> {
         ScannerStanding {
             house,
             human: house.is_none_or(|house| house.is_controlled_by_human(policy)),
+            player_disguise_rules: house.is_none_or(|house| house.uses_player_rules(policy)),
             requires_player_discovery: campaign_discovery
                 && !self.session.execution_topology().is_lockstep(),
             respects_passive_houses: !campaign_discovery,
@@ -1267,6 +1268,9 @@ impl ScanContext<'_> {
             && candidate.owner() != self.attacker.owner;
         capture
             || (self.attacker_obj.occupier
+                // This exception is for entry. Without the matching mission conversion,
+                // an attack-moving Conscript would fire on an empty farmhouse.
+                && self.standing.house.is_none_or(|house| house.garrisons_attack_targets(self.rules))
                 && self.fire_world.is_some_and(|world| {
                     let Some(scanner) = self.entities.get(self.attacker.stable_id) else {
                         return false;
@@ -1330,6 +1334,8 @@ struct ScannerStanding<'a> {
     house: Option<&'a crate::sim::house_state::HouseState>,
     /// `HouseClass::IsControlledByHuman @ 0x0050B730` of the owner.
     human: bool,
+    /// Whose units use the player's disguise detection, including Brutal VERA.
+    player_disguise_rules: bool,
     /// The local player's discovery bytes may filter acquisition.
     requires_player_discovery: bool,
     /// Native passive-owner restrictions and their building exception.
@@ -1347,6 +1353,7 @@ impl<'a> ScannerStanding<'a> {
             return Self {
                 house: None,
                 human: true,
+                player_disguise_rules: true,
                 requires_player_discovery: false,
                 respects_passive_houses: true,
                 team: None,
@@ -3114,7 +3121,7 @@ fn evaluate_candidate(
         candidate_disguised_to_attacker,
         ctx.attacker_obj.detect_disguise,
         blink,
-        ctx.standing.human,
+        ctx.standing.player_disguise_rules,
     ) {
         crate::sim::cloak_disguise::DisguiseGateOutcome::Accept => {}
         crate::sim::cloak_disguise::DisguiseGateOutcome::Reject => {
@@ -3123,7 +3130,7 @@ fn evaluate_candidate(
             if candidate_disguised_to_attacker
                 && !ctx.attacker_obj.detect_disguise
                 && blink == 0
-                && !ctx.standing.human
+                && !ctx.standing.player_disguise_rules
             {
                 state.met_idle_disguise = true;
             }

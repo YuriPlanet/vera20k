@@ -1793,6 +1793,7 @@ fn recompute_wall_connectivity_target(
             // Never read here: the Ares answer decides only the
             // `requested == -1` query, and this one names its own overlay.
             false,
+            None,
         ) {
             crate::sim::cell_kernel::WallConnectionStep::Return(connected) => connected,
             crate::sim::cell_kernel::WallConnectionStep::Buildings(family) => match neighbor {

@@ -27,6 +27,11 @@ pub(super) enum MapIo {
         digest: String,
         total: usize,
     },
+    OfficialRulesChunk {
+        version: String,
+        digest: String,
+        offset: usize,
+    },
     MapChunk {
         resource: crate::map::source::TransferResource,
         seed_digest: String,
@@ -345,6 +350,7 @@ pub(super) enum Response {
         lobby_visits: bool,
         /// The lobby offers `campaign_rooms`.
         campaign_rooms: bool,
+        official_rulesets: bool,
     },
     LoginFailed {
         attempt: u64,
@@ -1351,6 +1357,7 @@ macro_rules! serial_driver {
                                 nickname: session.nickname,
                                 motd: session.motd,
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
+                                official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
                                 sign_in_token: session
                                     .sign_in_token

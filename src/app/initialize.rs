@@ -483,6 +483,15 @@ impl App {
                 npatch_setting.ini_value()
             );
         }
+        // The Phobos setting holds for the whole launch too; the rules the
+        // manager selects carry it into every game (`RuleSet::phobos`).
+        let phobos_setting = options_profile.phobos();
+        if phobos_setting != crate::util::phobos_launch::PhobosSetting::Auto {
+            log::info!(
+                "Phobos setting for this start: {}",
+                phobos_setting.ini_value()
+            );
+        }
         // Before the first CSF load below, which layers this language over it.
         crate::i18n::init(
             game_config
@@ -773,6 +782,7 @@ impl App {
                 ares_setting,
                 kratos_setting,
                 npatch_setting,
+                phobos_setting,
             )
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -804,6 +814,7 @@ impl App {
         ares_setting: crate::util::ares_launch::AresSetting,
         kratos_setting: crate::util::kratos_launch::KratosSetting,
         npatch_setting: crate::util::npatch_launch::NpatchSetting,
+        phobos_setting: crate::util::phobos_launch::PhobosSetting,
     ) -> Result<InitializationStep> {
         let crate::app::renderer_state::RendererParts {
             batch_renderer,
@@ -839,6 +850,7 @@ impl App {
         if let Some(assets) = &mut startup_asset_manager {
             assets.set_kratos_setting(kratos_setting);
             assets.set_npatch_setting(npatch_setting);
+            assets.set_phobos_setting(phobos_setting);
             assets.open_for_play();
         }
         // Native process startup seeds Scenario before the MPModes loader. The
@@ -962,7 +974,8 @@ impl App {
             .with_personal_rules(personal_rules)
             .with_ares_setting(ares_setting)
             .with_kratos_setting(kratos_setting)
-            .with_npatch_setting(npatch_setting);
+            .with_npatch_setting(npatch_setting)
+            .with_phobos_setting(phobos_setting);
             let strings = crate::app::strings::Strings::new(startup_csf);
             let (startup_rules, startup_rules_projection) = startup_asset_manager
                 .as_ref()

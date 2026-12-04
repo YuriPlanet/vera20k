@@ -22,6 +22,23 @@ pub struct GeneralRules {
     /// A plain read, not an `npatch_read`: the key selects the extension, so
     /// its mere presence must not turn it on.
     pub npatch_enabled: Option<bool>,
+    /// VERA's explicit Ares master switch, `[General] Ares=`: `Some(true)`
+    /// plays every Ares path with its default values even when no Ares-only
+    /// key is present; `Some(false)` keeps them off. `None` leaves the
+    /// per-game decision to [`AresInputs`](crate::rules::ares_switch::AresInputs).
+    /// A plain read, not an `ares_read`: the key selects the extension, so its
+    /// mere presence must not turn it on. A mounted `ares.mix` still plays
+    /// Ares: its INIs are already read the Ares way.
+    pub ares_enabled: Option<bool>,
+    /// VERA's explicit Kratos master switch, `[General] Kratos=`; the same
+    /// three answers as [`Self::ares_enabled`], decided by
+    /// [`KratosInputs`](crate::rules::kratos_switch::KratosInputs).
+    pub kratos_enabled: Option<bool>,
+    /// VERA's explicit Phobos master switch, `[General] Phobos=`; the same
+    /// three answers, decided by
+    /// [`PhobosInputs`](crate::rules::phobos_switch::PhobosInputs). The Phobos
+    /// pieces still behind the `phobos` build feature stay unbuilt here.
+    pub phobos_enabled: Option<bool>,
     /// `[General] MaxWaypointPathLength`, Rules+90. Constructor665725
     /// writes15; ReadGeneral671DB2..671DCC passes the prior signed value to
     /// ReadInteger5276D0 and stores it unchanged, without a clamp.
@@ -646,13 +663,11 @@ pub struct GeneralRules {
     /// `Valueable<ColorStruct>` (constructor `255,0,0`, `src/Ext/Rules/Body.h`):
     /// the RGB an airstrike beam and its target dot draw. A TechnoType's own
     /// `AirstrikeLineColor` overrides it (`Simulation::airstrike_line_color`).
-    #[cfg(feature = "phobos")]
     pub airstrike_line_color: [u8; 3],
     /// Phobos `[AudioVisual] AirstrikeLineZAdjust=`, `RulesExt`'s
     /// `Valueable<int>` (constructor 0): added to the smaller of the beam's two
     /// end depths, which `TechnoClass_DrawAirstrikeFlare_LineColor`
     /// (`0x007058F6`) then gives the whole beam.
-    #[cfg(feature = "phobos")]
     pub airstrike_line_z_adjust: i32,
     /// AudioVisual66B832..66B857, Rules+18A8; constructor6678B0=0.
     pub iron_curtain_color: i32,
@@ -1887,6 +1902,9 @@ impl Default for GeneralRules {
             );
         Self {
             npatch_enabled: None,
+            ares_enabled: None,
+            kratos_enabled: None,
+            phobos_enabled: None,
             max_waypoint_path_length: 15,
             talk_bubble_time: 300,
             flash_frame_time: 7,
@@ -2066,9 +2084,7 @@ impl Default for GeneralRules {
             idle_action_frequency: f64::from_bits(0x3fb5_3f7c_ed91_6873),
             force_shield_color: 0,
             laser_target_color: 0,
-            #[cfg(feature = "phobos")]
             airstrike_line_color: [255, 0, 0],
-            #[cfg(feature = "phobos")]
             airstrike_line_z_adjust: 0,
             iron_curtain_color: 0,
             berserk_color: 0,
@@ -2602,6 +2618,17 @@ impl GeneralRules {
         let npatch_enabled = ini
             .section("General")
             .and_then(|section| section.read_bool_value("NPatch"));
+        // VERA keys; absent keeps each extension's per-key detection. Plain
+        // reads, so writing one alone never turns its extension on.
+        let ares_enabled = ini
+            .section("General")
+            .and_then(|section| section.read_bool_value("Ares"));
+        let kratos_enabled = ini
+            .section("General")
+            .and_then(|section| section.read_bool_value("Kratos"));
+        let phobos_enabled = ini
+            .section("General")
+            .and_then(|section| section.read_bool_value("Phobos"));
         // AI IQ thresholds live in their own [IQ] read.
         let iq = ini.section_or_empty("IQ");
         // gamemd-derived: `RulesClass__ReadIQ @ 0x00674240` reads signed
@@ -2675,11 +2702,10 @@ impl GeneralRules {
         let extra_aircraft_light = defaults.extra_aircraft_light;
         // Phobos `RulesExt` reads these `[AudioVisual]` keys independently of
         // RulesClass's `[General]` gate.
-        #[cfg(feature = "phobos")]
-        let airstrike_line_color =
-            audio_visual.read_phobos_color("AirstrikeLineColor", defaults.airstrike_line_color);
-        #[cfg(feature = "phobos")]
-        let airstrike_line_z_adjust = crate::rules::ares_switch::not_ares_read(|| {
+        let airstrike_line_color = phobos_read(|| {
+            audio_visual.read_phobos_color("AirstrikeLineColor", defaults.airstrike_line_color)
+        });
+        let airstrike_line_z_adjust = phobos_read(|| {
             audio_visual.read_ares_int("AirstrikeLineZAdjust", defaults.airstrike_line_z_adjust)
         });
         let mut ice = defaults.ice.clone();
@@ -2719,9 +2745,7 @@ impl GeneralRules {
                 extra_unit_light,
                 extra_infantry_light,
                 extra_aircraft_light,
-                #[cfg(feature = "phobos")]
                 airstrike_line_color,
-                #[cfg(feature = "phobos")]
                 airstrike_line_z_adjust,
                 ..defaults
             };
@@ -2933,6 +2957,9 @@ impl GeneralRules {
             ai_mass_team_phase,
             vera_ai,
             npatch_enabled,
+            ares_enabled,
+            kratos_enabled,
+            phobos_enabled,
             // ReadGeneral 0x0066EDC5..0x0066EE83 reads these into their
             // fields with the current value as default (%-aware ReadDouble).
             hover_height: general.read_int("HoverHeight", defaults.hover_height),
@@ -3471,9 +3498,7 @@ impl GeneralRules {
             chrono_beam_color: defaults.chrono_beam_color,
             force_shield_color: defaults.force_shield_color,
             laser_target_color: defaults.laser_target_color,
-            #[cfg(feature = "phobos")]
             airstrike_line_color,
-            #[cfg(feature = "phobos")]
             airstrike_line_z_adjust,
             iron_curtain_color: defaults.iron_curtain_color,
             berserk_color: defaults.berserk_color,

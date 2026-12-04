@@ -115,6 +115,7 @@ fn huts_view(frame: u32, own: Vec<Own>, huts: Vec<(u64, (u16, u16))>) -> View {
         starts: Vec::new(),
         map_size: (200, 200),
         tech: Vec::new(),
+        neutral_garrisons: Vec::new(),
         huts,
     }
 }

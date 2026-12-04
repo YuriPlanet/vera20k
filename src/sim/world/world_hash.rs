@@ -1061,6 +1061,9 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
         // with Brutal VERA seats is caught by the startup hash check.
         if let Some(commander) = house.vera_commander() {
             b"house-vera-commander-v1".hash(hasher);
+            if house.commander_uses_player_rules(session.rule_policy()) {
+                b"vera-commander-player-rules-v1".hash(hasher);
+            }
             commander.hash(hasher);
         }
         // A sim-bench handicap (docs/en/vera-ai.md): no game a player starts

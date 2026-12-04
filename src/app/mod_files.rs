@@ -182,14 +182,32 @@ impl FileList {
     /// play together. Only what can be read as a file counts: a link to
     /// nothing, a pipe or a device is none of the mod's files.
     pub(crate) fn digest(&self) -> [u8; 32] {
+        self.digest_entries(|_| true).0
+    }
+
+    pub(crate) fn outside_room_inis(
+        &self,
+        shared: &std::collections::BTreeSet<String>,
+    ) -> Option<[u8; 32]> {
+        let (digest, any) = self.digest_entries(|key| !shared.contains(key));
+        any.then_some(digest)
+    }
+
+    fn digest_entries(&self, include: impl Fn(&str) -> bool) -> ([u8; 32], bool) {
         let mut all = crate::util::sha256::Sha256::new();
         all.update(b"VERA20k mod files v1\0");
-        for entry in self.entries.iter().filter(|entry| !only_shown(&entry.key)) {
+        let mut any = false;
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| !only_shown(&entry.key) && include(&entry.key))
+        {
+            any = true;
             all.update(&(entry.key.len() as u64).to_le_bytes());
             all.update(entry.key.as_bytes());
             all.update(&entry.digest);
         }
-        all.finalize()
+        (all.finalize(), any)
     }
 
     /// The start of [`FileList::digest`] in a form two players can read to
@@ -565,6 +583,21 @@ mod tests {
 
     fn checked(dir: &Path) -> Checked {
         check(dir, &AtomicBool::new(false)).unwrap()
+    }
+
+    #[test]
+    fn host_inis_replace_only_the_mod_files_the_room_supplies() {
+        let (root, write) = folder("room-rules");
+        let shared = ["RULESMD.INI".to_string()].into_iter().collect();
+        write("One/rulesmd.ini", b"host rules");
+        write("Two/RULESMD.INI", b"guest rules");
+        let remaining = |dir: &str| checked(&root.join(dir)).found.outside_room_inis(&shared);
+        assert_eq!(remaining("One"), None);
+        write("One/tank.vxl", b"host model");
+        assert_ne!(remaining("One"), remaining("Two"));
+        write("Two/tank.vxl", b"host model");
+        assert_eq!(remaining("One"), remaining("Two"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -13,20 +13,27 @@ VERA20K kann teilweise Rust-native Unterstützung für einige Phobos-Erweiterung
 <a id="the-phobos-switch"></a>
 ## Der Phobos-Schalter
 
-Jede unterstützte Erweiterung gehört in jeden Build, auch in den Release-Build, und spielt in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie es das Laden von Phobos.dll tun würde, und das Protokoll des Spiels benennt es, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher wird ein Retail-Spiel wie das Original abgespielt. Ein Speichern, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreicht die gleiche Antwort mit den gleichen Regeln, dem gleichen Modus und der gleichen Karte ([Networking](Networking.md)). Bereits auf diesem Weg aktiv:
+Sechs dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie das Laden von Phobos.dll es täte, und das Protokoll des Spiels benennt ihn, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der beiden Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher spielt ein Retail-Spiel wie das Original. Ein Speicherstand, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreichen dieselbe Antwort aus denselben Regeln, demselben Modus und derselben Karte ([Networking](Networking.md)). Die sechs sind:
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
+- Der Bildtausch (`[General] ArtImageSwap`)
+- [Airstrike flare](phobos-airstrike-flare.md)
 
-Der Rest gehört zum selben Unterstützungsumfang. Sein Code liegt noch hinter dem `phobos`-Build-Gate, während er in jeden Build wandert; mit diesem Gate spielt ein Build Phobos in jedem Spiel:
+Der Rest ist noch nicht portiert, daher hat ihn kein Build. Sein Code liegt weiterhin hinter `cfg(feature = "phobos")`, was keine Cargo-Funktion mehr ist; jedes Stück wandert beim Portieren in jeden Build hinter den Phobos-Schalter. Dieser Schalter hat die drei Ebenen von NPatch: die Schlüssel oben, den Datenhauptschalter des Spiels und die Starteinstellung.
 
-```sh
-cargo run --release --bin vera20k --features phobos
+```ini
+[General]
+Phobos=yes
 ```
 
-Die Funktion ist unabhängig von Ares und NPatch: Ein Phobos-Build benötigt keines von beiden. Jeder Build enthält Ares, das durch die Daten eines Spiels aktiviert wird ([Ares](ares.md)), und Phobos wird mit NPatch als `--features phobos,npatch` kombiniert. Jede implementierte Phobos-Kette muss weiterhin funktionieren, wenn Ares abgespielt wird oder die anderen Funktionen einkompiliert werden – die Kompatibilitätsregel und das Muster für zwei Erweiterungen, die eine native Site berühren, sind in [NPatch placeholder](npatch.md#cross-extension-compatibility).
+`[General] Phobos=` ist der Datenhauptschalter. `yes` spielt die Phobos-Stücke, die jeder Build enthält, einschließlich ihrer Standardwerte, auch wenn kein Phobos-Schlüssel vorhanden ist; `no` hält sie ausgeschaltet, auch wenn einer vorhanden ist; fehlt er, entscheiden die Schlüssel. Der Schlüssel wird nur gelesen; sein bloßes Vorhandensein schaltet Phobos nie ein, und das Protokoll benennt die entscheidende Eingabe.
+
+**Optionen → Spieloptionen → Erweiterungen → Phobos** (`[VERA] Phobos=` in VERA.INI) ist die stärkere äußere Antwort für einen ganzen Start: **Ein** spielt jedes solche Stück, seine Standardwerte eingeschlossen, **Aus** spielt keines, sodass ein Phobos-Mod wie das Originalspiel gelesen wird, und **Auto**, der Standard, überlässt die Antwort den Daten. Die verarbeiteten Regeln tragen die Einstellung und die Passlesung, sodass ein Speicherstand, eine Wiedergabe und jeder Peer dieselbe Antwort entscheiden, und der effektive Schalter ist Teil der Netzwerkvereinbarung (`settings.phobos`, `[VERA] Phobos=` in der vereinbarten INI). **Ein** erreicht nur die Stücke, die jeder Build kompiliert: Code, der noch hinter der Build-Funktion liegt, läuft ohne den Schalter zu fragen.
+
+Phobos ist unabhängig von Ares und NPatch und braucht keines von beiden, da beide in jedem Build enthalten sind und die Spieldaten sie einschalten ([Ares](ares.md), [NPatch](npatch.md)). Jede implementierte Phobos-Kette muss weiterhin funktionieren, wenn Ares oder NPatch spielt oder die anderen Funktionen einkompiliert sind – die Kompatibilitätsregel und das Muster für zwei Erweiterungen, die eine native Site berühren, stehen in [NPatch](npatch.md#cross-extension-compatibility).
 
 Phobos-Builds identifizieren sich im Fenstertitel, im Startprotokoll und in der Build-Beschreibung oben rechts in der taktischen Ansicht während eines Spiels. Diese Beschreibung ist der eigene Text von Phobos: Der Produktname, die Version und die Build-Typ-Warnung werden genau so abgeleitet, wie `Phobos.version.h` sie ableitet, sodass ein Phobos-Build gedruckt wird
 

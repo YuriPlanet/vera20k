@@ -427,14 +427,34 @@ fn the_team_block_matches_the_original() {
 
 #[test]
 fn ares_trigger_side_tokens_admit_any_registered_side() {
-    assert!(super::side_admits(0, 3, true), "token 0 is unrestricted");
     assert!(
-        super::side_admits(4, 3, true),
+        super::side_admits(0, 3, true, false),
+        "token 0 is unrestricted"
+    );
+    assert!(
+        super::side_admits(4, 3, true, false),
         "token 4 selects side index 3"
     );
-    assert!(!super::side_admits(4, 2, true));
-    assert!(!super::side_admits(1, 3, true));
-    assert!(super::side_admits(3, 2, true));
+    assert!(!super::side_admits(4, 2, true, false));
+    assert!(!super::side_admits(1, 3, true, false));
+    assert!(super::side_admits(3, 2, true, false));
+}
+
+#[test]
+fn npatch_uses_the_ares_side_mapping_without_ares() {
+    assert!(super::side_admits(4, 3, false, true));
+    assert!(!super::side_admits(4, 0, false, true));
+    assert!(!super::side_admits(4, 2, false, true));
+    assert!(super::side_admits(1, 0, false, true));
+    assert!(
+        super::side_admits(5, 4, false, true),
+        "NPatch uses the same token-to-side mapping for later sides"
+    );
+    assert!(!super::side_admits(5, 0, false, true));
+    assert!(
+        super::side_admits(4, 0, false, false),
+        "stock leaves the fourth token unrestricted"
+    );
 }
 
 /// A non-finite running weight, which only a damaged save can hold, counts

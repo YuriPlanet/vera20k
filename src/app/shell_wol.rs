@@ -321,6 +321,7 @@ pub(crate) struct WolVisit {
     /// VERA: the lobby takes Multiplayer Campaign rooms: its sign-in offered
     /// `campaign_rooms` and it has refused no campaign room's options since.
     lobby_campaign_rooms: bool,
+    lobby_official_rulesets: bool,
     /// `![0xB77DC0]`: connected to a server. A WOLAPI creation
     /// (`0x00786485`) and a failed login clear it, a connect sets it, and a
     /// lost connection outside a match clears it.
@@ -394,6 +395,7 @@ impl WolVisit {
             lobby_watches: None,
             lobby_visits: false,
             lobby_campaign_rooms: false,
+            lobby_official_rulesets: false,
             connected: false,
             disconnected: false,
             relogin: None,
@@ -514,6 +516,18 @@ pub(crate) fn chat_sent(wol: Option<&mut WolVisit>, line: &crate::ui::wol_chat::
 /// input, and its end reports the result instead of re-entering the lobby.
 pub(crate) fn spawned_visit(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.spawned.is_some())
+}
+
+pub(crate) fn host_start_rules_ready(
+    wol: Option<&WolVisit>,
+    session: &crate::app::match_runtime::session::MatchSession,
+    assets: &crate::app::process_assets::ProcessAssets,
+) -> bool {
+    let official = session.network_return_context()
+        == Some(crate::app::match_runtime::session::NetworkReturnContext::Wol)
+        && wol
+            .is_some_and(|visit| visit.provider == WolProvider::Online && visit.spawned.is_none());
+    !official || assets.official_start_inputs_active(session)
 }
 
 /// `[0xB77DC1]`: a WOL match runs.

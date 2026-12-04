@@ -2612,13 +2612,9 @@ fn computer_capture_building(
     // VERA improvement: the infantry of a house VERA AI's commander plays
     // garrisons no building it fires on, as a player's does not, and stays
     // with its army (`[VeraAIBrain] Garrison=`, docs/en/vera-ai.md).
-    let garrisons = houses.get(&entity.owner()).is_none_or(|house| {
-        !house.plays_commander()
-            || house
-                .ai_rules(rules)
-                .vera_brain_tuning()
-                .is_some_and(|tuning| tuning.garrison)
-    });
+    let garrisons = houses
+        .get(&entity.owner())
+        .is_none_or(|house| house.garrisons_attack_targets(rules));
     (object.infiltrate
         || ((object.occupier || object.assaulter)
             && garrisons

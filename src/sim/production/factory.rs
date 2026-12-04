@@ -53,14 +53,53 @@ pub const STEP_RATE_MAX: u16 = 255;
 /// start; completion, delivery retries, and cancellation operate on that same
 /// identity rather than constructing at completion.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "SavedPendingObject", into = "SavedPendingObject")]
 pub struct PendingObject {
     pub type_id: InternedId,
     pub entity_id: Option<u64>,
     /// Local completion notification belongs to the held object, not to each
     /// delivery attempt. A refused Unlimbo keeps this serialized latch; the next
     /// promoted object starts clear. Delivered score/history has its own owner.
-    #[serde(default)]
     pub completion_accounted: bool,
+    /// The commander places only products it ordered. A module uses the
+    /// same house queue and may claim or release production mid-build.
+    pub(in crate::sim) commander_order: bool,
+}
+
+/// Older saves stored the completion bool in one byte. Its low bit keeps
+/// that meaning. The next bit records who will deliver this product.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedPendingObject {
+    type_id: InternedId,
+    entity_id: Option<u64>,
+    delivery_flags: u8,
+}
+
+impl From<PendingObject> for SavedPendingObject {
+    fn from(object: PendingObject) -> Self {
+        Self {
+            type_id: object.type_id,
+            entity_id: object.entity_id,
+            delivery_flags: u8::from(object.completion_accounted)
+                | (u8::from(object.commander_order) << 1),
+        }
+    }
+}
+
+impl TryFrom<SavedPendingObject> for PendingObject {
+    type Error = &'static str;
+
+    fn try_from(saved: SavedPendingObject) -> Result<Self, Self::Error> {
+        if saved.delivery_flags > 3 {
+            return Err("invalid factory product delivery flags");
+        }
+        Ok(Self {
+            type_id: saved.type_id,
+            entity_id: saved.entity_id,
+            completion_accounted: saved.delivery_flags & 1 != 0,
+            commander_order: saved.delivery_flags & 2 != 0,
+        })
+    }
 }
 
 /// One queued (not-yet-active) build waiting behind the active object — the
@@ -262,6 +301,9 @@ impl Factory {
             Some(object) => {
                 1u8.hash(hasher);
                 object.type_id.hash(hasher);
+                if object.commander_order {
+                    b"commander-order".hash(hasher);
+                }
                 match object.entity_id {
                     Some(entity) => {
                         1u8.hash(hasher);
@@ -1264,7 +1306,7 @@ impl FactoryRegistry {
                 object: Some(PendingObject {
                     type_id,
                     entity_id: None,
-                    completion_accounted: false,
+                    ..PendingObject::default()
                 }),
                 insertion_seq,
                 changed: true,
@@ -1411,7 +1453,7 @@ impl FactoryRegistry {
             f.object = Some(PendingObject {
                 type_id,
                 entity_id: None,
-                completion_accounted: false,
+                ..PendingObject::default()
             });
             // StartProduction4C9D72 stops the new head until Resume.
             f.suspended = true;
@@ -1437,7 +1479,7 @@ impl FactoryRegistry {
                 object: Some(PendingObject {
                     type_id,
                     entity_id: None,
-                    completion_accounted: false,
+                    ..PendingObject::default()
                 }),
                 on_hold: false,
                 suspended: true,
@@ -1660,6 +1702,17 @@ impl FactoryEdit<'_> {
             factory.balance = seeded_balance(start_price);
         }
         object.entity_id
+    }
+
+    pub(super) fn mark_commander_order(&mut self, owner: InternedId, category: ProductionCategory) {
+        if let Some(object) = self
+            .registry
+            .factories
+            .get_mut(&FactoryHolder::House(owner, category))
+            .and_then(|factory| factory.object.as_mut())
+        {
+            object.commander_order = true;
+        }
     }
 
     /// Claim the local completion notification edge for the one active,
@@ -2611,7 +2664,7 @@ mod tests {
             object: Some(PendingObject {
                 type_id: a,
                 entity_id: None,
-                completion_accounted: false,
+                ..PendingObject::default()
             }),
             balance: 600,
             progress: 20,
@@ -2659,7 +2712,7 @@ mod tests {
             object: Some(PendingObject {
                 type_id: a,
                 entity_id: None,
-                completion_accounted: false,
+                ..PendingObject::default()
             }),
             balance: 600,
             progress: 20,

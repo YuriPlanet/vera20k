@@ -57,6 +57,10 @@ released_saves! {
     vera_commander_7c6657113: "vera-commander-7c6657113", 0xCB17_F74B, Skirmish;
     ra2_drop_640d23603: "ra2-drop-640d23603", 0xDD5A_65C7, Skirmish;
     ra2_drop_164fa3ba3: "ra2-drop-164fa3ba3", 0xBB2B_A4EA, Skirmish;
+    main_a37147b3f: "main-a37147b3f", 0xC6F9_1C13, Skirmish;
+    current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
+    brutal_queues_e54fc3786: "brutal-queues-e54fc3786", 0xCBE3_C4AD, Skirmish;
+    brutal_queues_a4464d4c8: "brutal-queues-a4464d4c8", 0x9528_E5DF, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -335,6 +339,27 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
         assert_eq!(sim.session().game_mode(), mode, "{release}");
         let player = sim.session().current_house().expect("fixture has a player");
         assert_eq!(sim.interner().resolve(player), "Americans", "{release}");
+        if release.starts_with("brutal-queues-") {
+            use crate::sim::production::{PRODUCTION_STEPS, ProductionCategory};
+
+            let owner = sim.interner().get("AIHouse").unwrap();
+            let factory = sim
+                .production()
+                .factories()
+                .view(owner, ProductionCategory::Vehicle)
+                .unwrap();
+            let product = factory.object.unwrap();
+            assert_eq!(sim.interner().resolve(product.type_id), "APC");
+            assert!(
+                sim.entities()
+                    .get(product.entity_id.unwrap())
+                    .unwrap()
+                    .lifecycle
+                    .in_limbo()
+            );
+            assert!((1..PRODUCTION_STEPS).contains(&factory.progress));
+            assert!((1..900).contains(&sim.houses()[&owner].economy().spent_credits()));
+        }
         if release == "main-a17a144ca" {
             let (tank_id, tank) = sim
                 .entities()
