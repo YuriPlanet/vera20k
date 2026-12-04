@@ -34,8 +34,8 @@ what Red Alert 2 reads:
 - Red Alert 2 reads no `AISuperDefenseProbability=`, so VERA AI keeps the
   match's.
 
-`[General] VeraAI=no` or the Original AI box gives every computer Red Alert
-2's own AI on the match's rules.
+Set `[General] VeraAI=no` in the match rules to use Red Alert 2's original AI.
+For an offline match, you can also select the Original AI box.
 
 ## Turning it off
 
