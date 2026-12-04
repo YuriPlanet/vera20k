@@ -1525,6 +1525,11 @@ impl ScenarioSession {
         self.game_mode.execution_topology()
     }
 
+    /// A fullscreen trigger movie can suspend only the local campaign session.
+    pub(crate) const fn can_suspend_for_campaign_movie(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Campaign)
+    }
+
     /// The original campaign uses PlayerPtr discovery for local physics.
     /// Offline Skirmish has its own vision path even though it runs locally.
     pub(crate) const fn uses_local_player_shroud(&self) -> bool {

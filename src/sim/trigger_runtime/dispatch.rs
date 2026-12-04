@@ -2,7 +2,6 @@
 //! raises, Tag6E53A0 dispatch, Spring7265C0, Scenario variables and
 //! Logic55AFB0's `advance_triggers` poll.
 
-use super::DefinitionReference;
 #[cfg(any(test, feature = "dev-overlays"))]
 use super::TriggerTraceEvent;
 use super::{
@@ -842,93 +841,98 @@ pub(super) fn trigger_action_context(
     }
 }
 
-impl Simulation {
-    pub(super) fn spring_live_trigger(
-        &mut self,
-        index: usize,
-        input: TagEventInput,
-        effects: &mut Vec<TriggerEffect>,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+/// Resources shared by a live Tag dispatch, its nested Force calls, and
+/// a dispatch resumed after a campaign movie.
+pub(super) struct TriggerDispatch<'a, 'frame> {
+    world: &'a mut Simulation,
+    effects: &'a mut Vec<TriggerEffect>,
+    rules: &'a crate::rules::ruleset::RuleSet,
+    overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+    frame_effects: &'a mut FrameEffects<'frame>,
+}
+
+impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
+    pub(super) fn new(
+        world: &'a mut Simulation,
+        effects: &'a mut Vec<TriggerEffect>,
+        rules: &'a crate::rules::ruleset::RuleSet,
+        overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &'a mut FrameEffects<'frame>,
+    ) -> Self {
+        Self {
+            world,
+            effects,
+            rules,
+            overlay_registry,
+            frame_effects,
+        }
+    }
+
+    fn spring_live_trigger(&mut self, index: usize, input: TagEventInput) -> bool {
         //7265C0 deliberately does not call RegisterEvent. Force22 springs
         // directly, but disabled/pending instances still reject it.
-        let Some(trigger) = self.trigger_runtime.trigger(index) else {
+        let Some(trigger) = self.world.trigger_runtime.trigger(index) else {
             return false;
         };
         if !trigger.enabled || trigger.pending {
             return false;
         }
-        if self.trigger_runtime.spring_depth >= MAX_TRIGGER_SPRING_DEPTH {
+        if self.world.trigger_runtime.spring_depth >= MAX_TRIGGER_SPRING_DEPTH {
             return false;
         }
         let type_index = trigger.type_index;
-        if self.trigger_runtime.spring_depth == 0 {
-            self.trigger_runtime.spring_actions_left = MAX_TRIGGER_SPRING_ACTIONS;
+        if self.world.trigger_runtime.spring_depth == 0 {
+            self.world.trigger_runtime.spring_actions_left = MAX_TRIGGER_SPRING_ACTIONS;
         }
-        self.trigger_runtime.spring_depth += 1;
+        self.world.trigger_runtime.spring_depth += 1;
         #[cfg(any(test, feature = "dev-overlays"))]
         let record = trace_spring(
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.trigger_runtime,
-            self.session.binary_frame(),
+            &self.world.substrate.entities,
+            &self.world.interner,
+            &mut self.world.trigger_runtime,
+            self.world.session.binary_frame(),
             index,
             type_index,
             input,
         );
-        let result = self.run_spring_actions(
-            SpringCursor {
-                index,
-                type_index,
-                input,
-                ordinal: 0,
-                result: false,
-                #[cfg(any(test, feature = "dev-overlays"))]
-                record,
-            },
-            effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        );
-        self.trigger_runtime.spring_depth -= 1;
+        let result = self.run_spring_actions(SpringCursor {
+            index,
+            type_index,
+            input,
+            ordinal: 0,
+            result: false,
+            #[cfg(any(test, feature = "dev-overlays"))]
+            record,
+        });
+        self.world.trigger_runtime.spring_depth -= 1;
         result
     }
 
-    fn run_spring_actions(
-        &mut self,
-        mut cursor: SpringCursor,
-        effects: &mut Vec<TriggerEffect>,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    fn run_spring_actions(&mut self, mut cursor: SpringCursor) -> bool {
         let SpringCursor {
             index,
             type_index,
             input,
             ..
         } = cursor;
-        let count = self.trigger_runtime.definitions.trigger_types[type_index]
+        let count = self.world.trigger_runtime.definitions.trigger_types[type_index]
             .actions
             .len();
         for ordinal in cursor.ordinal..count {
-            if self.trigger_runtime.spring_actions_left == 0 {
+            if self.world.trigger_runtime.spring_actions_left == 0 {
                 break;
             }
-            self.trigger_runtime.spring_actions_left -= 1;
+            self.world.trigger_runtime.spring_actions_left -= 1;
             //7265E7..726602 repeats the authored Country lookup for every
             //action and preserves Spring's incoming actor and packed Cell.
             let context = trigger_action_context(
-                &self.interner,
-                &self.houses,
-                &self.trigger_runtime,
+                &self.world.interner,
+                &self.world.houses,
+                &self.world.trigger_runtime,
                 type_index,
                 Some(index),
                 input,
-                rules,
+                self.rules,
             );
             // An owned copy: the action runs through `&mut self`, and the
             // Tag events it raises write the same definitions (each event's
@@ -936,25 +940,26 @@ impl Simulation {
             // the copy means moving `RuntimeEvent::retained_house` out of
             // `RuntimeDefinitions`, which changes the saved snapshot layout
             // and the order `hash_definitions` feeds the state hash.
-            let action =
-                self.trigger_runtime.definitions.trigger_types[type_index].actions[ordinal].clone();
+            let action = self.world.trigger_runtime.definitions.trigger_types[type_index].actions
+                [ordinal]
+                .clone();
             #[cfg(any(test, feature = "dev-overlays"))]
             if let (Some((_, seq)), Some(trace)) =
-                (cursor.record, self.trigger_runtime.trace.as_mut())
+                (cursor.record, self.world.trigger_runtime.trace.as_mut())
             {
                 trace.parents.push((seq, ordinal));
             }
-            let handled = self.apply_live_trigger_action(
+            let handled = self.world.apply_live_trigger_action(
                 &action,
                 context,
-                effects,
-                rules,
-                overlay_registry,
-                frame_effects,
+                self.effects,
+                self.rules,
+                self.overlay_registry,
+                self.frame_effects,
             );
             #[cfg(any(test, feature = "dev-overlays"))]
             if let (Some((record, _)), Some(trace)) =
-                (cursor.record, self.trigger_runtime.trace.as_mut())
+                (cursor.record, self.world.trigger_runtime.trace.as_mut())
             {
                 trace.parents.pop();
                 trace.springs[record]
@@ -962,66 +967,149 @@ impl Simulation {
                     .push((action.entry.kind, handled));
             }
             cursor.result |= handled;
-            if self.trigger_runtime.movie.waiting {
+            if self.world.trigger_runtime.movie.waiting {
                 cursor.ordinal = ordinal + 1;
                 let result = cursor.result;
-                self.trigger_runtime
+                self.world
+                    .trigger_runtime
                     .defer_for_movie(MovieContinuation::Spring(cursor));
                 return result;
             }
         }
         cursor.result
     }
-}
-
-impl Simulation {
-    pub(super) fn force_live_triggers(
-        &mut self,
-        reference: Option<DefinitionReference>,
-        effects: &mut Vec<TriggerEffect>,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if let Some(DefinitionReference::Trigger(target)) = reference {
-            self.run_forced_triggers(target, 0, effects, rules, overlay_registry, frame_effects);
-        }
-    }
-
-    fn run_forced_triggers(
-        &mut self,
-        target: usize,
-        mut ordinal: usize,
-        effects: &mut Vec<TriggerEffect>,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    pub(super) fn run_forced_triggers(&mut self, target: usize, mut ordinal: usize) {
         // Execute6DF0E7 passes a null object and the empty Cell. Re-read
         // registry length after each Spring, whose receipt Force22 ignores.
-        while ordinal < self.trigger_runtime.trigger_order.len() {
-            let live = self.trigger_runtime.trigger_order[ordinal];
+        while ordinal < self.world.trigger_runtime.trigger_order.len() {
+            let live = self.world.trigger_runtime.trigger_order[ordinal];
             ordinal += 1;
             if self
+                .world
                 .trigger_runtime
                 .trigger(live)
                 .is_some_and(|trigger| trigger.type_index == target)
             {
-                self.spring_live_trigger(
-                    live,
-                    TagEventInput::default(),
-                    effects,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                );
-                if self.trigger_runtime.movie.waiting {
-                    self.trigger_runtime
+                self.spring_live_trigger(live, TagEventInput::default());
+                if self.world.trigger_runtime.movie.waiting {
+                    self.world
+                        .trigger_runtime
                         .defer_for_movie(MovieContinuation::Force { target, ordinal });
                     break;
                 }
             }
         }
+    }
+
+    fn run_tag_dispatch(&mut self, mut cursor: TagCursor) -> bool {
+        let TagCursor {
+            index,
+            input,
+            repeat,
+            ..
+        } = cursor;
+        // Tag6E53A0 handles the repeat/attachment receipt after Spring
+        // returns, including one-shot triggers that have played a movie.
+        loop {
+            if let Some(trigger) = cursor.retire_trigger.take() {
+                Simulation::mark_live_trigger_for_delete(
+                    &mut self.world.substrate,
+                    &mut self.world.trigger_runtime,
+                    trigger,
+                );
+            }
+            // Action70 can immediately destroy this Tag through a nested
+            // Spring. A destroyed Tag has no next link or cleanup to visit.
+            let Some(tag) = self.world.trigger_runtime.tag(index) else {
+                return cursor.fired;
+            };
+            let Some(&trigger) = tag.triggers.get(cursor.position) else {
+                break;
+            };
+            cursor.position += 1;
+            if !register_live_trigger_event(
+                self.world.buildup_bypass_active(),
+                &self.world.substrate.entities,
+                &self.world.interner,
+                &self.world.session,
+                &mut self.world.scenario_rng,
+                &self.world.team_script_vm,
+                &self.world.houses,
+                self.world.map.resolved_terrain.as_ref(),
+                &self.world.power_states,
+                &mut self.world.trigger_runtime,
+                trigger,
+                input,
+                repeat == 2,
+                self.rules,
+            ) {
+                continue;
+            }
+            match repeat {
+                0 => {
+                    cursor.detach_attachment = true;
+                    cursor.detach_all = true;
+                    cursor.retire_trigger = Some(trigger);
+                }
+                1 if self
+                    .world
+                    .trigger_runtime
+                    .tag(index)
+                    .is_some_and(|tag| tag.refs == 1) =>
+                {
+                    cursor.detach_all = true;
+                    cursor.retire_trigger = Some(trigger);
+                }
+                1 => {
+                    // 0x006E5463 takes the next link without Spring when
+                    // more than one object still holds this repeat-on-all Tag.
+                    cursor.detach_attachment = true;
+                    continue;
+                }
+                2 => {}
+                _ => continue,
+            }
+            cursor.fired = true;
+            self.spring_live_trigger(trigger, input);
+            if self.world.trigger_runtime.movie.waiting {
+                self.world
+                    .trigger_runtime
+                    .defer_for_movie(MovieContinuation::Tag(cursor));
+                return true;
+            }
+        }
+        self.world.trigger_runtime.tags[index]
+            .as_mut()
+            .expect("the Tag was checked live just above")
+            .dispatch_guard = false;
+        let object = input.actor;
+        let cell = input.cell;
+        if cursor.detach_attachment {
+            if let Some(object) = object
+                && self
+                    .world
+                    .trigger_runtime
+                    .attachments
+                    .get(&TagAttachment::Object(object))
+                    == Some(&index)
+            {
+                self.world
+                    .trigger_runtime
+                    .replace_trigger_tag_attachment(TagAttachment::Object(object), None);
+            }
+            if cell != (0, 0) {
+                let identity =
+                    Simulation::trigger_cell_identity(&self.world.map.resolved_terrain, cell);
+                self.world
+                    .trigger_runtime
+                    .replace_cell_trigger_tag(identity, None);
+            }
+        }
+        if cursor.detach_all {
+            self.world.trigger_runtime.detach_live_tag(index);
+            self.world.substrate.pending_delete.queue_tag(index);
+        }
+        cursor.fired
     }
 }
 
@@ -1076,8 +1164,8 @@ impl Simulation {
             .as_mut()
             .expect("the Tag was read live just above")
             .dispatch_guard = true;
-        self.run_tag_dispatch(
-            TagCursor {
+        TriggerDispatch::new(self, effects, rules, overlay_registry, frame_effects)
+            .run_tag_dispatch(TagCursor {
                 index,
                 input,
                 repeat,
@@ -1086,131 +1174,7 @@ impl Simulation {
                 detach_attachment: false,
                 detach_all: false,
                 retire_trigger: None,
-            },
-            effects,
-            rules,
-            overlay_registry,
-            frame_effects,
-        )
-    }
-
-    fn run_tag_dispatch(
-        &mut self,
-        mut cursor: TagCursor,
-        effects: &mut Vec<TriggerEffect>,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let TagCursor {
-            index,
-            input,
-            repeat,
-            ..
-        } = cursor;
-        // Tag6E53A0 handles the repeat/attachment receipt after Spring
-        // returns, including one-shot triggers that have played a movie.
-        loop {
-            if let Some(trigger) = cursor.retire_trigger.take() {
-                Self::mark_live_trigger_for_delete(
-                    &mut self.substrate,
-                    &mut self.trigger_runtime,
-                    trigger,
-                );
-            }
-            // Action70 can immediately destroy this Tag through a nested
-            // Spring. A destroyed Tag has no next link or cleanup to visit.
-            let Some(tag) = self.trigger_runtime.tag(index) else {
-                return cursor.fired;
-            };
-            let Some(&trigger) = tag.triggers.get(cursor.position) else {
-                break;
-            };
-            cursor.position += 1;
-            if !register_live_trigger_event(
-                self.buildup_bypass_active(),
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &mut self.scenario_rng,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                &self.power_states,
-                &mut self.trigger_runtime,
-                trigger,
-                input,
-                repeat == 2,
-                rules,
-            ) {
-                continue;
-            }
-            match repeat {
-                0 => {
-                    cursor.detach_attachment = true;
-                    cursor.detach_all = true;
-                    cursor.retire_trigger = Some(trigger);
-                }
-                1 if self
-                    .trigger_runtime
-                    .tag(index)
-                    .is_some_and(|tag| tag.refs == 1) =>
-                {
-                    cursor.detach_all = true;
-                    cursor.retire_trigger = Some(trigger);
-                }
-                1 => {
-                    // 0x006E5463 takes the next link without Spring when
-                    // more than one object still holds this repeat-on-all Tag.
-                    cursor.detach_attachment = true;
-                    continue;
-                }
-                2 => {}
-                _ => continue,
-            }
-            cursor.fired = true;
-            self.spring_live_trigger(
-                trigger,
-                input,
-                effects,
-                rules,
-                overlay_registry,
-                frame_effects,
-            );
-            if self.trigger_runtime.movie.waiting {
-                self.trigger_runtime
-                    .defer_for_movie(MovieContinuation::Tag(cursor));
-                return true;
-            }
-        }
-        self.trigger_runtime.tags[index]
-            .as_mut()
-            .expect("the Tag was checked live just above")
-            .dispatch_guard = false;
-        let object = input.actor;
-        let cell = input.cell;
-        if cursor.detach_attachment {
-            if let Some(object) = object
-                && self
-                    .trigger_runtime
-                    .attachments
-                    .get(&TagAttachment::Object(object))
-                    == Some(&index)
-            {
-                self.trigger_runtime
-                    .replace_trigger_tag_attachment(TagAttachment::Object(object), None);
-            }
-            if cell != (0, 0) {
-                let identity = Self::trigger_cell_identity(&self.map.resolved_terrain, cell);
-                self.trigger_runtime
-                    .replace_cell_trigger_tag(identity, None);
-            }
-        }
-        if cursor.detach_all {
-            self.trigger_runtime.detach_live_tag(index);
-            self.substrate.pending_delete.queue_tag(index);
-        }
-        cursor.fired
+            })
     }
 
     /// The 50 Scenario global values, read as the campaign carry-over record
@@ -1442,34 +1406,17 @@ impl Simulation {
             std::mem::take(&mut self.trigger_runtime.movie.continuations).into_iter();
         while let Some((depth, continuation)) = continuations.next() {
             self.trigger_runtime.spring_depth = depth;
+            let mut dispatch =
+                TriggerDispatch::new(self, &mut effects, rules, overlay_registry, frame_effects);
             match continuation {
                 MovieContinuation::Spring(cursor) => {
-                    self.run_spring_actions(
-                        cursor,
-                        &mut effects,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    );
+                    dispatch.run_spring_actions(cursor);
                 }
                 MovieContinuation::Force { target, ordinal } => {
-                    self.run_forced_triggers(
-                        target,
-                        ordinal,
-                        &mut effects,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    );
+                    dispatch.run_forced_triggers(target, ordinal);
                 }
                 MovieContinuation::Tag(cursor) => {
-                    self.run_tag_dispatch(
-                        cursor,
-                        &mut effects,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    );
+                    dispatch.run_tag_dispatch(cursor);
                 }
                 MovieContinuation::Poll => {
                     self.trigger_runtime.logic_cursor =

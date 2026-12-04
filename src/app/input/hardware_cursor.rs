@@ -143,6 +143,15 @@ impl HardwareCursor {
     }
 }
 
+pub(crate) fn takes_shell_cursor(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &MatchInputState,
+) -> bool {
+    takes_cursor(platform, renderer, screen, input, CursorFrame::Shell)
+}
+
 /// Whether the window system shows the cursor frame this draw offers, so
 /// the draw paints no sprite for it. The offer is kept for [`show`].
 pub(crate) fn takes_cursor(
