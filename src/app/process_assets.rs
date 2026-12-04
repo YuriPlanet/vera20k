@@ -1638,6 +1638,54 @@ mod tests {
     use crate::assets::asset_manager::AssetManager;
 
     #[test]
+    fn host_inis_two_installations_play_one_room_then_restore_their_own_rules() {
+        use crate::assets::asset_manager::test_support::audio_test_install;
+        use crate::rules::{ini_parser::IniFile, process_owner::NativeScenarioRulesPrefix, retail_sources};
+        let build = |label: &str, value: i32| {
+            let installation = audio_test_install(label);
+            for (file, contents) in [
+                ("rulesmd.ini", format!("[AudioVisual]\nGravity={value}\n")),
+                ("artmd.ini", format!("[UNIT]\nFrames={value}\n")),
+                ("aimd.ini", format!("[AI]\nValue={value}\n")),
+                ("battle.ini", format!("[General]\nMaximumCheerRate={value}\n")),
+            ] {
+                std::fs::write(installation.path().join(file), contents).unwrap();
+            }
+            let assets = AssetManager::with_mod(installation.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+            process.initialize_sources_if_needed(&assets).unwrap();
+            process.return_from_loading(assets);
+            (installation, process)
+        };
+        let (_host_dir, mut host) = build("room-ini-host", 13);
+        let (guest_dir, mut guest) = build("room-ini-guest", 27);
+        let local = guest.multiplayer_match_rules_digest("battle.ini", true).unwrap();
+        let wanted = host.multiplayer_match_rules_digest("battle.ini", true).unwrap();
+        assert_ne!(wanted, local);
+        let pack = host.host_ini_pack("battle.ini", true).unwrap();
+        for process in [&mut host, &mut guest] {
+            process.install_room_inis(&pack.manifest, &pack.bytes, "battle.ini").unwrap();
+            let assets = process.manager().unwrap();
+            let ai = retail_sources::select_ai_ini(assets, retail_sources::AiFile::GameFolder).unwrap();
+            assert_eq!(ai.section("AI").unwrap().get_for_test("Value"), Some("13"));
+            let mode = retail_sources::select_mode_ini(assets, Some("battle.ini")).unwrap().unwrap();
+            assert_eq!(process.multiplayer_match_rules_digest("battle.ini", true).unwrap(), wanted);
+            let owner = process.native_rules_mut_with_tile_cache().0.unwrap();
+            assert_eq!(owner.fixed_art().section("UNIT").unwrap().get_for_test("Frames"), Some("13"));
+            owner.reset_for_network_match().unwrap();
+            let result = owner.load_scenario(NativeScenarioRulesPrefix::NonCampaign(Some(&mode)), &IniFile::empty()).unwrap();
+            assert_eq!(result.rules.general.gravity, 13);
+            assert_eq!(result.rules.general.maximum_cheer_rate(), 13);
+        }
+        let mut corrupt = pack.bytes.to_vec();
+        corrupt[0] ^= 1;
+        assert!(guest.install_room_inis(&pack.manifest, &corrupt, "battle.ini").is_err());
+        guest.clear_room_inis();
+        assert_eq!(guest.multiplayer_match_rules_digest("battle.ini", true).unwrap(), local);
+        assert!(std::fs::read_to_string(guest_dir.path().join("rulesmd.ini")).unwrap().contains("Gravity=27"));
+    }
+
+    #[test]
     fn original_game_ignores_langrule_while_mods_keep_its_rules_and_digest() {
         use crate::assets::asset_manager::test_support::{TestDirectory, audio_test_install};
 
