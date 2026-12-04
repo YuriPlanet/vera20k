@@ -141,6 +141,13 @@ decided instead of letting a master key in their saved INI turn an extension
 on. A saved world keeps the answer those decided (`RuleSet::phobos`), so a game
 resumed under a different `[VERA] Phobos=` keeps playing the one it saved.
 
+Layout `0xCBE3C4AD` records which controller ordered a factory product. A
+Brutal VERA commander can deliver its own order after a map script takes
+over production. A script can still place its building after it gives
+control back. Layout `0x9528E5DF` also stores the NPatch side rules from
+layout `0xE1B26E8B`. Both earlier layouts can resume their original factory
+orders and progress.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

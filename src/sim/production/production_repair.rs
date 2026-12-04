@@ -904,7 +904,7 @@ pub(crate) fn repair_step(
             && !rules.ares_repair_stop_on_insufficient_funds()
             && houses
                 .get(&owner)
-                .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+                .is_some_and(|house| house.uses_player_rules(session.rule_policy()));
         if !keeps_repairing && let Some(entity) = substrate.entities.get_mut(id) {
             entity.building.repairing.on = false;
         }

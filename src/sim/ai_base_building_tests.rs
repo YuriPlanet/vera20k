@@ -341,6 +341,46 @@ fn a_human_yard_places_nothing() {
     assert_eq!(node_state(&sim, owner), [((16, 16), 0)]);
 }
 
+#[test]
+fn brutal_vera_relocates_a_reserved_building_site_outside_the_players_build_area() {
+    let (mut sim, rules, owner, yard, product) = exit_fixture();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &rules, 0, 0);
+    house.set_base_center((12, 12));
+    house
+        .base_plan_mut()
+        .assign_site(0, pack_base_plan_cell(22, 22));
+    for x in 22..24 {
+        for y in 22..24 {
+            sim.substrate
+                .base_reservations
+                .reserve(sim.map.resolved_terrain.as_ref(), x, y, 0);
+        }
+    }
+    let before = sim.clone();
+    let building = rules.object("PLAIN").unwrap();
+    assert!(!before.player_build_area_admits(&rules, owner, building, (22, 22)));
+    assert_eq!(
+        exit_building(
+            &mut sim,
+            &rules,
+            yard,
+            product,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ),
+        BuildingExit::Placed
+    );
+    let pos = &sim.substrate.entities.get(product).unwrap().position;
+    assert!(before.player_build_area_admits(
+        &rules,
+        owner,
+        building,
+        (pos.rx() as i16, pos.ry() as i16)
+    ));
+}
+
 /// NPSE gives a naval producer its own vehicle choice: `0x4FBDAF -> 0xC2F130`
 /// reads `House+0x16130` while the producing building is `Naval=`, and
 /// `House+0x5650` otherwise. A stock game has no naval slot and keeps reading
@@ -609,23 +649,25 @@ fn a_vera_ai_house_plans_its_extra_war_factory_after_the_ones_it_has() {
     assert_eq!(types, [yard, yard, weap, weap]);
 }
 
-/// A computer house's CanBuild asks no build limit, so VERA AI plans no war
-/// factory past `BuildLimit=`, or past NPatch's `AIBuildLimit=` where NPatch
-/// plays: the house could not build it, and that node would stop its base
-/// building.
+/// A player's BuildLimit also limits Brutal VERA. NPatch's AI-only limit
+/// belongs to the legacy computer production rules.
 #[test]
-fn a_vera_ai_house_plans_no_war_factory_past_its_build_limit() {
+fn brutal_vera_plans_an_extra_war_factory_under_the_players_build_limit() {
     use crate::rules::vera_ai::AiProfile;
-    for limit in ["BuildLimit=1", "AIBuildLimit=1"] {
+    for (limit, expected) in [
+        ("BuildLimit=1", 1),
+        ("AIBuildLimit=1", 2),
+        ("BuildLimit=1\nAIBuildLimit=2", 1),
+    ] {
         let rules = war_factory_rules(limit);
-        assert_eq!(rules.npatch(), limit.starts_with("AI"), "{limit}");
+        assert_eq!(rules.npatch(), limit.contains("AIBuildLimit"), "{limit}");
         let credits = rules
             .ai_rules(AiProfile::Vera)
             .vera_extra_factory_credits()
             .unwrap()[0];
         assert_eq!(
             war_factories_planned(&rules, AiProfile::Vera, credits),
-            1,
+            expected,
             "{limit}"
         );
     }

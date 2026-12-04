@@ -219,7 +219,10 @@ fn ai_limit_fixture(general: &str, tank_tail: &str) -> (Fixture, u64, u64) {
         "[General]\nPlacementDelay=.05\nAIAlternateProductionCreditCutoff=10\n{general}\n{}",
         AI_LIMIT_RULES_TAIL.replace("{TAIL}", tank_tail)
     );
-    let mut f = fixture_with(&rules);
+    two_war_factories(fixture_with(&rules))
+}
+
+fn two_war_factories(mut f: Fixture) -> (Fixture, u64, u64) {
     let weap_1 = f
         .sim
         .spawn_object("WEAP", "AIHouse", 8, 8, 0, &f.rules)
@@ -344,6 +347,877 @@ fn without_the_switch_both_war_factories_clone_the_choice() {
     );
     ai_limit_visit(&mut f, weap_2);
     assert!(ai_limit_holds(&f, weap_2), "the second factory clones it");
+}
+
+fn brutal_factory_fixture() -> (Fixture, u64, u64) {
+    brutal_factory_fixture_with(&[])
+}
+
+fn brutal_factory_fixture_with(overrides: &[(&str, &str)]) -> (Fixture, u64, u64) {
+    let types = AI_LIMIT_RULES_TAIL
+        .replace("[WEAP]\n", "[WEAP]\nOwner=AIHouse\nTechLevel=1\n")
+        .replace("2=WEAP\n", "2=WEAP\n3=REF\n")
+        .replace("1=TANK2\n", "1=TANK2\n2=HARV\n")
+        .replace(
+            "Cost=100\n{TAIL}",
+            "Cost=900\nOwner=AIHouse\nTechLevel=1\nBuildLimit=1",
+        );
+    let mut ini = format!(
+        "[General]\nBuildSpeed=1\nMultipleFactory=.8\nHarvesterUnit=HARV\nAISlaveMinerNumber=3,3,3\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
+         [AI]\nBuildConst=YARD\n[IQ]\nHarvester=0\n[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}\n\
+         [HARV]\nOwner=AIHouse\nTechLevel=1\nHarvester=yes\nResourceGatherer=yes\nBuildLimit=1\nCost=100\nStrength=500\nSpeed=5\nLocomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\n\
+         [REF]\nStrength=500\nRefinery=yes\n[Tiberiums]\n0=Riparius\n[Riparius]\nValue=20\n"
+    );
+    for &(section, keys) in overrides {
+        let header = format!("[{section}]\n");
+        ini = ini.replacen(&header, &format!("{header}{keys}\n"), 1);
+    }
+    let mut f = fixture_with(&ini);
+    crate::sim::world::intern_rule_type_ids(&mut f.sim.interner, &f.rules);
+    f.sim.resolve_type_handles(&f.rules);
+    let house = f.sim.houses.get_mut(&f.owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &f.rules, 0, 0);
+    two_war_factories(f)
+}
+
+#[test]
+fn brutal_vera_uses_one_vehicle_queue_at_the_players_price_and_build_rate() {
+    let (mut f, first, second) = brutal_factory_fixture();
+    let player = f.sim.interner.intern("Player");
+    f.sim
+        .houses
+        .register(HouseState::new(player, 0, Some(f.owner), true, 1000, 10));
+    for y in [8, 12] {
+        f.sim
+            .spawn_object("WEAP", "Player", 20, y, 0, &f.rules)
+            .unwrap();
+    }
+    let tank = f.rules.object("TANK").unwrap();
+    assert_ne!(
+        tank.owner_mask(&f.rules) & f.rules.object("WEAP").unwrap().owner_mask(&f.rules),
+        0
+    );
+    assert!(
+        f.sim
+            .find_factory(&f.rules, player, tank, false, true, true)
+            .is_some(),
+        "the player's two completed war factories must be eligible to start the tank"
+    );
+    crate::sim::production::enqueue_by_type(
+        &mut f.sim,
+        &f.rules,
+        player,
+        "TANK",
+        &mut crate::sim::world::FrameEffects::default(),
+        false,
+    )
+    .unwrap();
+    let primary = f
+        .sim
+        .find_factory(
+            &f.rules,
+            f.owner,
+            f.rules.object("TANK").unwrap(),
+            false,
+            true,
+            true,
+        )
+        .unwrap();
+    let other = if primary == first { second } else { first };
+    ai_limit_visit(&mut f, other);
+    ai_limit_visit(&mut f, primary);
+    ai_limit_visit(&mut f, other);
+    assert!(!ai_limit_holds(&f, primary) && !ai_limit_holds(&f, other));
+    let factories = f.sim.production.factories();
+    let human = factories
+        .factory(FactoryHolder::House(
+            player,
+            crate::sim::production::ProductionCategory::Vehicle,
+        ))
+        .unwrap();
+    let ai = factories
+        .factory(FactoryHolder::House(f.owner, ProductionCategory::Vehicle))
+        .unwrap();
+    assert!(
+        human.step_rate_frames() > 1,
+        "the tank takes more than the minimum step rate"
+    );
+    assert_eq!(
+        (ai.balance(), ai.step_rate_frames()),
+        (human.balance(), human.step_rate_frames())
+    );
+}
+
+#[test]
+fn brutal_vera_obeys_the_players_build_limit() {
+    let (mut f, first, second) = brutal_factory_fixture();
+    f.sim
+        .spawn_object("TANK", "AIHouse", 20, 10, 0, &f.rules)
+        .unwrap();
+    ai_limit_visit(&mut f, first);
+    ai_limit_visit(&mut f, second);
+    assert!(
+        f.sim
+            .production
+            .factories()
+            .view(f.owner, ProductionCategory::Vehicle)
+            .is_none()
+    );
+    assert_eq!(
+        f.sim.houses[&f.owner]
+            .ai_unit_choices()
+            .get(UnitChoiceKind::Unit),
+        -1
+    );
+}
+
+#[test]
+fn brutal_vera_replaces_a_capped_harvester_with_the_next_legal_unit() {
+    let (mut f, first, second) = brutal_factory_fixture();
+    let harvester = f
+        .rules
+        .type_array_index(ObjectCategory::Vehicle, "HARV")
+        .unwrap();
+    let tank = f
+        .rules
+        .type_array_index(ObjectCategory::Vehicle, "TANK")
+        .unwrap();
+    f.sim
+        .spawn_object("HARV", "AIHouse", 20, 10, 0, &f.rules)
+        .unwrap();
+    let house = f.sim.houses.get_mut(&f.owner).unwrap();
+    house.stamp_computer_iq(5);
+    house
+        .ai_unit_choices_mut()
+        .set(UnitChoiceKind::Unit, harvester);
+    house.vera_commander_mut().unwrap().plan_mut_for_test().unit = vec![harvester, tank];
+    crate::sim::ai_unit_choice::choose(
+        &f.sim.substrate.entities,
+        &f.sim.interner,
+        &f.sim.type_tech_levels,
+        &f.sim.production,
+        &f.sim.session,
+        &f.sim.debug_tools,
+        &mut f.sim.scenario_rng,
+        &f.sim.team_script_vm,
+        &mut f.sim.houses,
+        &f.sim.trigger_runtime,
+        &f.sim.ext_modules,
+        &f.rules,
+        f.owner,
+        UnitChoiceKind::Unit,
+    );
+    assert_eq!(
+        f.sim.houses[&f.owner]
+            .ai_unit_choices()
+            .get(UnitChoiceKind::Unit),
+        tank
+    );
+    ai_limit_visit(&mut f, first);
+    ai_limit_visit(&mut f, second);
+    let order = f
+        .sim
+        .production
+        .factories()
+        .view(f.owner, ProductionCategory::Vehicle)
+        .unwrap()
+        .object
+        .unwrap();
+    assert_eq!(f.sim.interner.resolve(order.type_id), "TANK");
+}
+
+#[test]
+fn brutal_vera_finishes_its_partly_paid_tank_at_a_surviving_factory() {
+    let (mut f, first, second) = brutal_factory_fixture();
+    let tank = f.rules.object("TANK").unwrap();
+    let primary = f
+        .sim
+        .find_factory(&f.rules, f.owner, tank, false, true, true)
+        .unwrap();
+    let backup = if primary == first { second } else { first };
+    ai_limit_visit(&mut f, primary);
+    let holder = FactoryHolder::House(f.owner, ProductionCategory::Vehicle);
+    let order = f.sim.production.factories().factory(holder).unwrap();
+    let product = order.object().unwrap().entity_id.unwrap();
+    let half_frame = u32::from(order.step_rate_frames()) * 25;
+    for frame in 1..=half_frame {
+        f.sim
+            .production
+            .edit_factories()
+            .step_all(&mut f.sim.houses, frame);
+    }
+    let order = f.sim.production.factories().factory(holder).unwrap();
+    let (progress, balance) = (order.progress(), order.balance());
+    assert!(progress > 0 && progress < PRODUCTION_STEPS && balance > 0 && balance < 900);
+    let cash = f.sim.houses[&f.owner].economy().available_money();
+    f.sim.techno_limbo_with_rules(primary, &f.rules);
+    let order = f.sim.production.factories().factory(holder).unwrap();
+    assert_eq!(
+        (
+            order.progress(),
+            order.balance(),
+            order.object().unwrap().entity_id
+        ),
+        (progress, balance, Some(product))
+    );
+    assert_eq!(f.sim.houses[&f.owner].economy().available_money(), cash);
+    for frame in half_frame + 1..=half_frame + 2000 {
+        f.sim
+            .production
+            .edit_factories()
+            .step_all(&mut f.sim.houses, frame);
+    }
+    assert_eq!(
+        f.sim
+            .production
+            .factories()
+            .factory(holder)
+            .unwrap()
+            .progress(),
+        PRODUCTION_STEPS
+    );
+    ai_limit_visit(&mut f, backup);
+    assert!(
+        !f.sim
+            .substrate
+            .entities
+            .get(product)
+            .unwrap()
+            .lifecycle
+            .in_limbo()
+    );
+    assert_eq!(f.sim.houses[&f.owner].economy().spent_credits(), 900);
+}
+
+#[test]
+fn losing_a_prerequisite_refunds_only_the_commanders_own_active_order() {
+    for commander_order in [true, false] {
+        let (mut f, first, second) = brutal_factory_fixture_with(&[("TANK", "Prerequisite=PLAIN")]);
+        let lab = f
+            .sim
+            .spawn_object("PLAIN", "AIHouse", 20, 15, 0, &f.rules)
+            .unwrap();
+        let cash = f.sim.houses[&f.owner].economy().available_money();
+        if commander_order {
+            ai_limit_visit(&mut f, first);
+            ai_limit_visit(&mut f, second);
+        } else {
+            super::super::enqueue_by_type(
+                &mut f.sim,
+                &f.rules,
+                f.owner,
+                "TANK",
+                &mut FrameEffects::default(),
+                false,
+            )
+            .unwrap();
+        }
+        let category = ProductionCategory::Vehicle;
+        let holder = FactoryHolder::House(f.owner, category);
+        let order = f
+            .sim
+            .production
+            .factories()
+            .factory(holder)
+            .expect("the lab admits the tank");
+        let product = order.object().unwrap().entity_id.unwrap();
+        for frame in 1..=u32::from(order.step_rate_frames()) * 20 {
+            f.sim
+                .production
+                .edit_factories()
+                .step_all(&mut f.sim.houses, frame);
+        }
+        let paid = cash - f.sim.houses[&f.owner].economy().available_money();
+        assert!((1..900).contains(&paid));
+        assert_eq!(
+            f.rules
+                .object("TANK")
+                .unwrap()
+                .prerequisite
+                .as_slice()
+                .len(),
+            1
+        );
+        f.sim.uninit_with_rules(lab, &f.rules);
+        assert!(!super::super::owns_prerequisites(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.rules,
+            &f.sim.houses[&f.owner],
+            f.rules.object("TANK").unwrap()
+        ));
+        assert!(f.sim.houses[&f.owner].tech_recheck_pending());
+        assert!(
+            f.sim
+                .recheck_house_tech_tree(f.owner, &f.rules, &mut FrameEffects::default())
+                .is_empty()
+        );
+        let remaining = f
+            .sim
+            .production
+            .factories()
+            .view(f.owner, category)
+            .and_then(|f| f.object)
+            .and_then(|o| o.entity_id);
+        if commander_order {
+            assert!(remaining.is_none());
+            assert_eq!(f.sim.houses[&f.owner].economy().available_money(), cash);
+        } else {
+            assert_eq!(remaining, Some(product));
+            assert_eq!(
+                f.sim.houses[&f.owner].economy().available_money(),
+                cash - paid
+            );
+        }
+    }
+}
+
+#[cfg(tests_sim_c_g)]
+#[test]
+fn a_script_veto_advances_the_commander_to_a_permitted_order() {
+    let extra = [
+        (
+            "General",
+            "GDIPowerPlant=PLAIN\nNodRegularPower=PLAIN\nThirdPowerPlant=PLAIN",
+        ),
+        ("TANK2", "Owner=AIHouse\nTechLevel=1"),
+        ("PLAIN", "Owner=AIHouse\nTechLevel=1\nPower=1"),
+        ("YARD", "Owner=AIHouse\nTechLevel=1"),
+        ("WEAP", "Power=-100"),
+        ("REF", "Owner=AIHouse\nTechLevel=1"),
+    ];
+    for denied in ["TANK", "PLAIN"] {
+        let (mut f, first, second) = brutal_factory_fixture_with(&extra);
+        let handle = f.rules.type_handle(denied).unwrap().0;
+        f.sim
+            .install_ext_module(
+                &f.rules,
+                crate::sim::ext_modules::ModuleSource::Map,
+                &crate::sim::ext_modules::veto_queued_type_for_test(handle),
+            )
+            .unwrap();
+        f.sim
+            .run_ext_module_phase(&f.rules, None, &mut FrameEffects::default());
+        let (tank, next) = (
+            f.rules
+                .type_array_index(ObjectCategory::Vehicle, "TANK")
+                .unwrap(),
+            f.rules
+                .type_array_index(ObjectCategory::Vehicle, "TANK2")
+                .unwrap(),
+        );
+        let house = f.sim.houses.get_mut(&f.owner).unwrap();
+        if denied == "TANK" {
+            house.vera_commander_mut().unwrap().plan_mut_for_test().unit = vec![tank, next];
+            for factory in [first, second, first, second] {
+                ai_limit_visit(&mut f, factory);
+            }
+            let order = f
+                .sim
+                .production
+                .factories()
+                .view(f.owner, ProductionCategory::Vehicle)
+                .unwrap()
+                .object
+                .unwrap();
+            assert_eq!(f.sim.interner.resolve(order.type_id), "TANK2");
+        } else {
+            let plain = f.rules.building_type_index("PLAIN").unwrap();
+            let weap = f.rules.building_type_index("WEAP").unwrap();
+            let refinery = f.rules.building_type_index("REF").unwrap();
+            assert!(!house.build_const_order().is_empty());
+            assert!(f.rules.object("WEAP").unwrap().power_drain() > 0);
+            assert_eq!(
+                f.rules.general.building_types.gdi_power_plant.as_deref(),
+                Some("PLAIN")
+            );
+            house.base_plan_mut().set_nodes_for_test(
+                [weap, refinery]
+                    .into_iter()
+                    .map(|ty| BasePlanNode {
+                        type_or_control: ty,
+                        packed_cell: 0,
+                        filled: false,
+                        retry_count: 0,
+                    })
+                    .collect(),
+            );
+            let yard = f.yard;
+            // The first pass splices the missing plant ahead of the drain.
+            // Its veto must leave the refinery reachable through ordinary choices.
+            for _ in 0..5 {
+                let sim = &mut f.sim;
+                ai_base_building::choose_building(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.houses,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    &f.rules,
+                    f.owner,
+                    Some(f.rules.overlay_registry()),
+                );
+                ai_limit_visit(&mut f, yard);
+            }
+            let plan = f.sim.houses[&f.owner].base_plan().nodes();
+            assert_eq!(plan.len(), 3);
+            assert_eq!(
+                plan.iter()
+                    .filter(|node| node.type_or_control == plain)
+                    .count(),
+                1
+            );
+            let order = f
+                .sim
+                .production
+                .factories()
+                .view(f.owner, ProductionCategory::Building)
+                .expect("one refused plant cannot block the refinery")
+                .object
+                .unwrap();
+            assert_eq!(f.sim.interner.resolve(order.type_id), "REF");
+        }
+    }
+}
+
+#[test]
+fn finished_structures_use_the_stock_or_ares_ready_cameo_power_rule() {
+    for ares in [false, true] {
+        let _read_mode = crate::rules::ares_switch::read_ares_way(ares);
+        let marker = if ares { "ImmuneToAbduction=yes\n" } else { "" };
+        let types = RULES
+            .replace("[YARD]\n", "[YARD]\nOwner=AIHouse\nPower=-10\n")
+            .replace(
+                "[PLAIN]\n",
+                &format!("[PLAIN]\nOwner=AIHouse\nTechLevel=1\n{marker}"),
+            );
+        let mut f = fixture_with(&format!(
+            "[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}"
+        ));
+        assert_eq!(f.rules.ares_form(), ares);
+        f.sim.intern_rule_type_ids(&f.rules);
+        f.sim.resolve_type_handles(&f.rules);
+        let plain = f.rules.building_type_index("PLAIN").unwrap();
+        let house = f.sim.houses.get_mut(&f.owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &f.rules, 0, 0);
+        house.set_base_center((12, 12));
+        house.ai_production_mut().set_for_test(0, plain, true);
+        let yard = f.yard;
+        ai_limit_visit(&mut f, yard);
+        let product = f
+            .sim
+            .production
+            .factories()
+            .view(f.owner, ProductionCategory::Building)
+            .expect("online yard started the building")
+            .object
+            .unwrap()
+            .entity_id
+            .unwrap();
+        f.sim.production.edit_factories().complete_now(
+            &mut f.sim.houses,
+            f.sim.session.binary_frame(),
+            f.owner,
+            super::super::factory::ALL_FACTORY_KINDS,
+        );
+        assert!(
+            f.sim
+                .go_building_offline(yard, &f.rules, &mut FrameEffects::default())
+        );
+        ai_limit_visit(&mut f, yard);
+        assert_eq!(
+            f.sim
+                .substrate
+                .entities
+                .get(product)
+                .unwrap()
+                .lifecycle
+                .in_limbo(),
+            ares
+        );
+        if ares {
+            assert!(
+                f.sim
+                    .go_building_online(yard, &f.rules, &mut FrameEffects::default())
+            );
+            ai_limit_visit(&mut f, yard);
+            assert!(
+                !f.sim
+                    .substrate
+                    .entities
+                    .get(product)
+                    .unwrap()
+                    .lifecycle
+                    .in_limbo()
+            );
+        }
+    }
+}
+
+#[test]
+fn brutal_vera_retries_a_shipyard_and_uses_a_legal_shore() {
+    let mut f = fixture_with(
+        "[General]\nShipyard=PORT\n[AI]\nBuildConst=YARD\n[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n\
+         [BuildingTypes]\n0=YARD\n1=PLAIN\n2=PORT\n[YARD]\nStrength=1000\nConstructionYard=yes\nFactory=BuildingType\nOwner=AIHouse\n\
+         [PLAIN]\nStrength=1000\n[PORT]\nStrength=1000\nOwner=AIHouse\nTechLevel=1\nCost=100\nNaval=yes\nWaterBound=yes\n\
+         [Clear]\nFloat=0%\nBuildable=yes\n[Water]\nFloat=100%\nBuildable=no\n",
+    );
+    f.sim.intern_rule_type_ids(&f.rules);
+    f.sim.resolve_type_handles(&f.rules);
+    let port = f.rules.building_type_index("PORT").unwrap();
+    let house = f.sim.houses.get_mut(&f.owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &f.rules, 0, 0);
+    house.set_base_center((12, 12));
+    house.base_plan_mut().set_nodes_for_test(vec![BasePlanNode {
+        type_or_control: port,
+        packed_cell: 0,
+        filled: false,
+        retry_count: 0,
+    }]);
+    let yard = f.yard;
+    for shore in [false, true] {
+        if shore {
+            crate::sim::arena_fixture::flood(
+                &mut f.sim,
+                &f.rules,
+                32,
+                (15..30).flat_map(|x| (8..27).map(move |y| (x, y))),
+            );
+            // The plan's reserved water is too far from the yard. There is
+            // also water inside the player's actual construction radius.
+            f.sim
+                .houses
+                .get_mut(&f.owner)
+                .unwrap()
+                .base_plan_mut()
+                .assign_site(0, pack_base_plan_cell(22, 22));
+            f.sim.substrate.base_reservations.reserve(
+                f.sim.map.resolved_terrain.as_ref(),
+                22,
+                22,
+                0,
+            );
+        }
+        let house = f.sim.houses.get_mut(&f.owner).unwrap();
+        let allowed = house.ai_production().naval_allowed();
+        assert!(allowed);
+        house.ai_production_mut().set_for_test(0, port, allowed);
+        ai_limit_visit(&mut f, yard);
+        let category = ProductionCategory::Building;
+        let queued = f
+            .sim
+            .production
+            .factories()
+            .view(f.owner, category)
+            .unwrap()
+            .object
+            .unwrap()
+            .entity_id
+            .unwrap();
+        f.sim.production.edit_factories().complete_now(
+            &mut f.sim.houses,
+            f.sim.session.binary_frame(),
+            f.owner,
+            super::super::factory::ALL_FACTORY_KINDS,
+        );
+        let before = f.sim.clone();
+        ai_limit_visit(&mut f, yard);
+        assert!(f.sim.houses[&f.owner].ai_production().naval_allowed());
+        if shore {
+            let entity = f.sim.substrate.entities.get(queued).unwrap();
+            assert!(!entity.lifecycle.in_limbo());
+            let cell = (entity.position.rx() as i16, entity.position.ry() as i16);
+            assert!(cell.0 >= 15 && cell != (22, 22), "shipyard cell {cell:?}");
+            assert!(before.player_build_area_admits(
+                &f.rules,
+                f.owner,
+                f.rules.object("PORT").unwrap(),
+                cell
+            ));
+        } else {
+            assert!(
+                f.sim
+                    .production
+                    .factories()
+                    .view(f.owner, category)
+                    .is_none_or(|f| f.object.is_none())
+            );
+        }
+    }
+}
+
+#[test]
+fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
+    use super::super::{ProductionPlacement, place_production_with_overlays};
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    use crate::sim::world::SnapshotProcessState;
+
+    fn claim(f: &mut Fixture, bits: u8) {
+        assert_eq!(
+            crate::sim::ext_modules::claim_for_test(
+                &f.sim.substrate.occupancy,
+                &mut f.sim.substrate.entities,
+                &f.sim.interner,
+                &f.sim.houses,
+                f.sim.map.resolved_terrain.as_ref(),
+                &mut f.sim.ext_modules,
+                f.sim.session.binary_frame(),
+                "AIHouse",
+                bits,
+                &f.rules,
+            ),
+            vera20k_wasm_ext::Status::Ok
+        );
+    }
+
+    crate::test_fixture::on_game_stack(|| {
+        let types = RULES
+            .replace("[YARD]\n", "[YARD]\nOwner=AIHouse\n")
+            .replace("[PLAIN]\n", "[PLAIN]\nOwner=AIHouse\nTechLevel=1\n");
+        let mut f = fixture_with(&format!(
+            "[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}"
+        ));
+        f.sim.intern_rule_type_ids(&f.rules);
+        f.sim.resolve_type_handles(&f.rules);
+        *f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        let plain = f.rules.building_type_index("PLAIN").unwrap();
+        let house = f.sim.houses.get_mut(&f.owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Vera, &f.rules, 0, 0);
+        house.set_base_center((12, 12));
+        house.ai_production_mut().set_for_test(0, plain, true);
+        let yard = f.yard;
+        let current = |f: &Fixture| {
+            f.sim
+                .production
+                .factories()
+                .view(f.owner, ProductionCategory::Building)
+                .and_then(|factory| factory.object)
+                .and_then(|object| object.entity_id)
+        };
+        let finish = |f: &mut Fixture| {
+            f.sim.production.edit_factories().complete_now(
+                &mut f.sim.houses,
+                f.sim.session.binary_frame(),
+                f.owner,
+                super::super::factory::ALL_FACTORY_KINDS,
+            );
+        };
+        ai_limit_visit(&mut f, yard);
+        let ordered = current(&f).expect("commander ordered PLAIN");
+        let terrain = f.sim.map.resolved_terrain.as_ref().unwrap().clone();
+        let saved = GameSnapshot::save(&f.sim, 0, f.rules.simulation_config_hash(), "handoff", 0);
+        f.sim = GameSnapshot::load(&saved)
+            .unwrap()
+            .restore_player_world(
+                SnapshotProcessState::Live(&f.sim),
+                &f.rules,
+                terrain,
+                Default::default(),
+                PlayerSaveCells::FixtureBaseline,
+            )
+            .unwrap()
+            .0;
+        claim(&mut f, vera20k_wasm_ext::DOMAIN_PRODUCTION as u8);
+        finish(&mut f);
+        ai_limit_visit(&mut f, yard);
+        let placed = f.sim.substrate.entities.get(ordered).unwrap();
+        assert!(
+            !placed.lifecycle.in_limbo(),
+            "the commander finishes its earlier order"
+        );
+        let cell = (placed.position.rx(), placed.position.ry());
+        assert!(current(&f).is_none());
+        f.sim.techno_limbo_with_rules(ordered, &f.rules);
+
+        super::super::enqueue_by_type(
+            &mut f.sim,
+            &f.rules,
+            f.owner,
+            "PLAIN",
+            &mut FrameEffects::default(),
+            false,
+        )
+        .unwrap();
+        let scripted = current(&f).expect("module ordered PLAIN");
+        claim(&mut f, 0);
+        finish(&mut f);
+        ai_limit_visit(&mut f, yard);
+        assert_eq!(current(&f), Some(scripted));
+        assert!(
+            f.sim
+                .substrate
+                .entities
+                .get(scripted)
+                .unwrap()
+                .lifecycle
+                .in_limbo()
+        );
+        place_production_with_overlays(
+            &mut f.sim,
+            &f.rules,
+            f.owner,
+            ProductionPlacement::Building {
+                type_id: "PLAIN".into(),
+                cell,
+            },
+            None,
+            &mut FrameEffects::default(),
+        )
+        .expect("the explicit placement order delivers the module's building");
+        assert!(
+            !f.sim
+                .substrate
+                .entities
+                .get(scripted)
+                .unwrap()
+                .lifecycle
+                .in_limbo()
+        );
+    });
+}
+
+#[test]
+fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
+    use crate::sim::snapshot::{GameSnapshot, migration};
+    crate::test_fixture::on_game_stack(|| {
+        let mut frozen = crate::test_fixture::bytes(
+            "tools/save_compatibility/fixtures/vera-commander-7c6657113.sav",
+        )
+        .to_vec();
+        migration::migrate(&mut frozen).unwrap();
+        let recorded = GameSnapshot::load_with_resources(&frozen)
+            .unwrap()
+            .into_simulation_for_test();
+        let legacy = recorded.session.rule_policy();
+        assert!(!legacy.vera_commander_player_rules());
+
+        let (mut f, _, _) = brutal_factory_fixture();
+        *f.sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        f.sim.install_session_admission(
+            f.sim.session.game_mode(),
+            f.sim.session.multiplayer_mode_class(),
+            legacy,
+        );
+        let refinery = f
+            .sim
+            .spawn_object("REF", "AIHouse", 20, 12, 0, &f.rules)
+            .unwrap();
+        let factory = f
+            .sim
+            .spawn_object("WEAP", "AIHouse", 17, 19, 0, &f.rules)
+            .unwrap();
+        ai_limit_visit(&mut f, factory);
+        let order = f
+            .sim
+            .production
+            .factories()
+            .building_factory(factory)
+            .unwrap();
+        let product = order.object().unwrap().entity_id.unwrap();
+        let saved_frame = u32::from(order.step_rate_frames()) * 20;
+        for frame in 1..=saved_frame {
+            f.sim
+                .production
+                .edit_factories()
+                .step_all(&mut f.sim.houses, frame);
+        }
+        let progress = f
+            .sim
+            .production
+            .factories()
+            .building_factory(factory)
+            .unwrap()
+            .progress();
+        assert!(progress > 0 && progress < PRODUCTION_STEPS);
+        let terrain = f.sim.map.resolved_terrain.as_ref().unwrap().clone();
+        let saved = GameSnapshot::save(
+            &f.sim,
+            0,
+            f.rules.simulation_config_hash(),
+            "legacy-commander",
+            0,
+        );
+        f.sim = GameSnapshot::load(&saved)
+            .unwrap()
+            .restore_player_world(
+                crate::sim::world::SnapshotProcessState::Live(&f.sim),
+                &f.rules,
+                terrain,
+                Default::default(),
+                crate::sim::snapshot::PlayerSaveCells::FixtureBaseline,
+            )
+            .unwrap()
+            .0;
+        assert!(f.sim.houses[&f.owner].plays_commander());
+        assert_eq!(f.sim.session.rule_policy(), legacy);
+        assert_eq!(
+            f.sim
+                .production
+                .factories()
+                .building_factory(factory)
+                .unwrap()
+                .progress(),
+            progress
+        );
+        let money = f.sim.houses[&f.owner].economy().available_money();
+        crate::sim::miner::pay_refinery_owner(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.session,
+            &mut f.sim.houses,
+            &f.rules,
+            refinery,
+            crate::rules::tiberium_type::TiberiumTypeId(0),
+            8,
+        );
+        assert_eq!(
+            f.sim.houses[&f.owner].economy().available_money() - money,
+            320
+        );
+        for frame in saved_frame + 1..=saved_frame + 2000 {
+            f.sim
+                .production
+                .edit_factories()
+                .step_all(&mut f.sim.houses, frame);
+        }
+        let finished = f
+            .sim
+            .production
+            .factories()
+            .building_factory(factory)
+            .unwrap();
+        assert_eq!(finished.progress(), PRODUCTION_STEPS);
+        assert_eq!(finished.object().unwrap().entity_id, Some(product));
+        ai_limit_visit(&mut f, factory);
+        assert!(
+            !f.sim
+                .substrate
+                .entities
+                .get(product)
+                .expect("the restored factory delivered the same tank")
+                .lifecycle
+                .in_limbo()
+        );
+        assert!(!ai_limit_holds(&f, factory));
+    });
 }
 
 /// The rules of an Ares game (`ImmuneToAbduction=` is an Ares key) with
