@@ -48,6 +48,7 @@ and executes the saved command before it accepts the fixture.
 | `ra2-drop-640d23603.sav` | `640d23603` (RA2 deployment sound) | `skirmish` |
 | `ra2-drop-164fa3ba3.sav` | `164fa3ba3` (commander and RA2 deployment sound) | `skirmish` |
 | `main-a37147b3f.sav` | `a37147b3f` (extension switches, PR #5524) | `skirmish` |
+| `ra2-ai-171074ce0.sav` | `171074ce0` (RA2 Mode base defense values) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -103,7 +104,9 @@ plays, layout `0xE1C54EBA`. The commander writer at `7c6657113` uses layout
 The extension-switch writer at `a37147b3f` stores each processed rules
 layer’s Phobos key reads and the Phobos launch setting, layout `0xC6F91C13`.
 Older writers stored neither: their games played with Phobos decided by no
-key and the setting Auto, which the conversion restores.
+key and the setting Auto, which the conversion restores. The RA2 Mode AI
+writer `171074ce0` adds each BuildingType's base defense values, layout
+`0xCF1CB380`.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

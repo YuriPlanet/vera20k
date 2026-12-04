@@ -141,7 +141,7 @@ decided instead of letting a master key in their saved INI turn an extension
 on. A saved world keeps the answer those decided (`RuleSet::phobos`), so a game
 resumed under a different `[VERA] Phobos=` keeps playing the one it saved.
 
-The RA2 Mode AI writer's layout `0xCF1CB380` adds each BuildingType's base
+The `171074ce0` writer's layout `0xCF1CB380` adds each BuildingType's base
 defense values, which RA2 Mode derives from its weapons after every Rules
 pass (`ProcessedType::ra2_base_defense`, [RA2 Mode](ra2-mode.md)). Every older
 save converts with zeros, the values those games read. A build before this

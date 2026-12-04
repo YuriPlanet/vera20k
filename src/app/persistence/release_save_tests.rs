@@ -59,6 +59,7 @@ released_saves! {
     ra2_drop_164fa3ba3: "ra2-drop-164fa3ba3", 0xBB2B_A4EA, Skirmish;
     main_a37147b3f: "main-a37147b3f", 0xC6F9_1C13, Skirmish;
     current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
+    ra2_ai_171074ce0: "ra2-ai-171074ce0", 0xCF1C_B380, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
