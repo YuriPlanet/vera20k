@@ -172,6 +172,15 @@ pub(crate) struct MatchPresentationState {
     pub(crate) super_timer_next_flip_ms: Option<u64>,
     /// Local timer-list folding and scroll state, independent of simulation.
     pub(crate) super_timer_dock: crate::app::presentation::super_timers::TimerDock,
+    /// The touch HUD's open production drawer, as window fractions
+    /// `[x, y, w, h]`: the superweapon timer lines move left of it.
+    pub(crate) touch_hud_drawer: Option<[f32; 4]>,
+    /// The touch HUD's category dock, as window fractions `[x, y, w, h]`:
+    /// the timer lines stay above it when it is at the bottom.
+    pub(crate) touch_hud_dock: Option<[f32; 4]>,
+    /// The touch HUD's safe area, as window fractions `[x, y, w, h]`: the
+    /// timer lines' right and bottom when the dock is at the top.
+    pub(crate) touch_hud_safe: Option<[f32; 4]>,
     /// What the timer lines show this frame (`super_timers::update_super_timers`).
     pub(crate) super_timer_frame: crate::app::presentation::super_timers::TimerFrame,
     /// The outcome banner's drawing trees.
