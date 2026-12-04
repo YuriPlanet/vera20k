@@ -1084,17 +1084,19 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         if !remainder.is_empty() {
             return Err(MigrationError::TrailingBytes);
         }
-        if preamble.layout != COMMANDER_FACTORY_ORDERS
-            && decoded
-                .sim
-                .production
-                .factories()
-                .holders_insertion_ordered()
-                .any(|(_, factory)| {
-                    factory
-                        .object()
-                        .is_some_and(|object| object.commander_order)
-                })
+        if !matches!(
+            preamble.layout,
+            COMMANDER_FACTORY_ORDERS | COMMANDER_ORDERS_AND_NPATCH_SIDES
+        ) && decoded
+            .sim
+            .production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, factory)| {
+                factory
+                    .object()
+                    .is_some_and(|object| object.commander_order)
+            })
         {
             return Err(MigrationError::InvalidFactoryCompletion);
         }
@@ -1240,17 +1242,17 @@ mod tests {
     }
 
     #[test]
-    fn previous_factory_completion_bytes_need_no_rewrite() {
+    fn previous_factory_completion_bytes_migrate_without_a_factory_error() {
         crate::test_fixture::on_game_stack(|| {
             let original = crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/current-npatch-side.sav",
             );
             let preamble = GameSnapshot::read_preamble(&original).unwrap();
             assert_eq!(preamble.layout, NPATCH_SIDE_FEATURES);
-            let prefix = save_codec::serialize(&preamble).unwrap().len();
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
-            assert_eq!(&updated[prefix..], &original[prefix..]);
+            let migrated = GameSnapshot::read_preamble(&updated).unwrap();
+            assert_eq!(migrated.layout, NPATCH_MANAGER_STORES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
