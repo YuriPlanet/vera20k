@@ -196,6 +196,7 @@ pub(crate) fn sync_autofill(
         // Keep Register's virtual fields alive across the email-code Verify
         // step so Autofill still has the new credentials when sign-in commits.
         if form.kind == FormKind::Verify {
+            crate::util::android_autofill::await_authentication();
             return;
         }
         let Some(layout) = account_form_layout(frontend.wol.as_ref(), &renderer.gpu) else {

@@ -138,6 +138,10 @@ class VeraActivity : GameActivity() {
         runOnUiThread { autofillOverlay?.endFields(focused) }
     }
 
+    fun jniHoldAutofill() {
+        runOnUiThread { autofillOverlay?.holdSession() }
+    }
+
     fun jniCommitAutofill() {
         runOnUiThread { autofillOverlay?.commitSession() }
     }

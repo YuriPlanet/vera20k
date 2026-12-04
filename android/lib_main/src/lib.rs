@@ -563,6 +563,17 @@ fn autofill_end(focused: i32) {
     });
 }
 
+fn autofill_hold() {
+    let _ = with_activity(|env, activity| {
+        if env
+            .call_method(activity, "jniHoldAutofill", "()V", &[])
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
 fn autofill_commit() {
     let _ = with_activity(|env, activity| {
         if env
@@ -1106,6 +1117,7 @@ fn android_main(app: AndroidApp) {
         begin: autofill_begin,
         add: autofill_add,
         end: autofill_end,
+        hold: autofill_hold,
         commit: autofill_commit,
         cancel: autofill_cancel,
     });

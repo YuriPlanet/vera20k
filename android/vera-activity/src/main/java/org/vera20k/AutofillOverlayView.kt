@@ -49,6 +49,7 @@ internal data class AutofillSyncDiff(
 internal class AutofillVirtualState {
     private val fields = LinkedHashMap<Int, AutofillField>()
     private var staged: LinkedHashMap<Int, AutofillField>? = null
+    private var submitted = false
     var focusedId: Int = View.NO_ID
         private set
     private var focusedScreenBounds: AutofillRect? = null
@@ -136,8 +137,11 @@ internal class AutofillVirtualState {
         return AutofillSyncDiff(valueChanges, restartSession, exitedId, entered)
     }
 
+    fun canFill(id: Int): Boolean = !submitted && fields[id]?.visible == true
+
     fun updateFilledText(id: Int, text: String): Boolean {
-        val field = fields[id]?.takeIf { it.visible } ?: return false
+        if (!canFill(id)) return false
+        val field = fields.getValue(id)
         field.text = text
         return true
     }
@@ -150,7 +154,12 @@ internal class AutofillVirtualState {
     fun hasPasswordField(): Boolean =
         fields.values.any { it.visible && (it.hint == "password" || it.hint == "newPassword") }
 
+    fun hold() {
+        submitted = true
+    }
+
     fun clear() {
+        submitted = false
         staged = null
         fields.clear()
         focusedId = View.NO_ID
@@ -221,6 +230,8 @@ class AutofillOverlayView(
         }
     }
 
+    fun holdSession() = state.hold()
+
     fun commitSession() {
         if (state.hasPasswordField()) {
             manager?.commit()
@@ -268,6 +279,7 @@ class AutofillOverlayView(
 
     override fun autofill(values: SparseArray<AutofillValue>) {
         super.autofill(values)
+        if ((0 until values.size()).any { !state.canFill(values.keyAt(it)) }) return
         val ids = ArrayList<Int>(values.size())
         val texts = ArrayList<String>(values.size())
         for (i in 0 until values.size()) {

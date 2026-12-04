@@ -250,6 +250,8 @@ BACK 永远交给游戏；活动绝不因它结束任务。对局把它当作 Es
 
 同一套表单还通过覆盖在 GameActivity 表面上的透明 View（`AutofillOverlayView.kt`）暴露虚拟 Autofill 节点。`login::sync_autofill` 发布每个账号字段的 id、提示（username、password、仅在注册/重置时使用的 `newPassword`、email）、输入类型、矩形和文本。在创建账号（`FormKind::Register`）时，邮箱行与密码行相互隔离：聚焦邮箱时仅暴露 `emailAddress`（确保 Google 自动填充给出已存邮箱而非之前保存的 `org.vera20k` 用户名），聚焦密码/确认密码时仅暴露 `newUsername` + `newPassword` 而不包含邮箱，聚焦用户名时在密码未填写前隐藏 Autofill（生成或填写密码后则保持凭据会话活跃但不弹窗，以便修改用户名时通过 `notifyValueChanged` 同步更新）。`AutofillVirtualState` 会将每次更新原子暂存至 `endFields`，在可见的 `(id, hint)` 结构变化时重启 Autofill 会话（在 `notifyViewEntered` 之前调用 `cancel()`），文本变化时仅发 `notifyValueChanged`，仅在焦点或屏幕位置变化时发 `notifyViewExited`/`notifyViewEntered`，`autofill()` 则通过单次原子 JNI 批处理（`nativeAutofillBatch`）回填整组数据。这样 Google 密码管理器就能在创建账号时提供强密码生成而不污染邮箱行，并在邮箱验证码校验步骤期间保持注册字段存活，直到 `connect_succeeded` 时提交会话（仅在退出或登录失败时取消）。每个子节点按虚拟 id 升序通过 `ViewStructure.setDimens`（API 名称为 `setDimens`，而非 `setDims`）设置相对父视图的边界，`AutofillManager.notifyViewEntered` 则叠加覆盖层的 `getLocationOnScreen` 偏移，确保多窗口与分屏模式下弹窗对齐。
 
+切换表单或可见字段时，Android 会收到一组新的虚拟字段 ID。在同一表单中编辑文本时，ID 保持不变。这样即使自动填充结果延迟返回，也只会填入原来的表单。
+
 ## 触摸聊天
 
 开启[触摸控制](#touch-controls)时，点 **Chat**、输入一行、点 **Send**。关闭时，长按消息栏打开其编辑框，点栏发送。该编辑框的文本经 `util::android_ime` 来自平台输入法：winit 0.30 的 Android 后端不投递 `WindowEvent::Ime`，因此桥每帧读取平台文本状态，用聚焦的编辑框播种，并把变化交给该屏幕自己的输入路径。正在进行的组合由 GUI 库绘制：`GuiStyle::ime`（默认 `true`）为页面聚焦的 `Edit` 绘制，涵盖选择器的搜索行与设置房间的聊天。只有对局内消息栏——GUI 树之外的唯一编辑框——仍自绘。库的 `ImeEvent`（`Preedit`/`Commit`/`Enabled`、`focus_rect`）已规定但引擎尚未使用，待其所有者接线后将取代本桥。

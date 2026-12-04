@@ -567,6 +567,7 @@ impl WolLoginState {
             globals.nickname = name.to_owned();
         }
         build(cx.ui, LoginPolicy::Account);
+        crate::util::android_autofill::cancel();
         let form = WolAccountForm::sign_in(cx.ui, &cx.globals.nickname, remembered);
         if remembered.is_none() {
             crate::util::android_credentials::request();
@@ -654,6 +655,7 @@ impl WolLoginState {
             }
             AccountFormAction::Send(request) => Some(WolLoginAction::Send(request)),
             AccountFormAction::Close => {
+                crate::util::android_autofill::cancel();
                 self.close_account(cx.ui);
                 None
             }
@@ -778,6 +780,7 @@ impl WolLoginState {
             }
             _ => return None,
         };
+        crate::util::android_autofill::cancel();
         self.account = Some(form);
         None
     }

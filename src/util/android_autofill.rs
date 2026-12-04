@@ -14,58 +14,133 @@ pub struct Hooks {
     pub begin: fn(),
     pub add: fn(i32, &str, i32, i32, i32, i32, i32, bool, &str),
     pub end: fn(i32),
+    pub hold: fn(),
     pub commit: fn(),
     pub cancel: fn(),
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
-static BATCHES: Mutex<Vec<Vec<(i32, String)>>> = Mutex::new(Vec::new());
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Session {
-    Editing(Option<u64>),
-    AwaitingAuthentication,
+struct VirtualField {
+    form_id: i32,
+    hint: &'static str,
+    android_id: i32,
+}
+
+struct Session {
+    fields: Vec<VirtualField>,
+    next_android_id: i32,
+    last_signature: Option<u64>,
+    submitted: bool,
+    batches: Vec<Vec<(i32, String)>>,
 }
 
 impl Session {
-    fn publish(&mut self, signature: u64) -> bool {
-        let Self::Editing(last) = self else {
-            return false;
-        };
-        if *last == Some(signature) {
-            return false;
+    const fn new() -> Self {
+        Self {
+            fields: Vec::new(),
+            next_android_id: 1,
+            last_signature: None,
+            submitted: false,
+            batches: Vec::new(),
         }
-        *last = Some(signature);
-        true
+    }
+
+    fn publish(&mut self, snapshot: &EditableSnapshot, signature: u64) -> Option<Vec<i32>> {
+        if self.submitted {
+            return None;
+        }
+        let visible = || {
+            snapshot
+                .fields
+                .iter()
+                .filter(|field| field.autofill && field.visible)
+        };
+        let same_fields = self
+            .fields
+            .iter()
+            .map(|field| (field.form_id, field.hint))
+            .eq(visible().map(|field| (field.id, field.hint)));
+        if same_fields && self.last_signature == Some(signature) {
+            return None;
+        }
+        if !same_fields {
+            // Android can answer after a form switch. Never reuse its IDs for another
+            // form, even when both forms have the same username and password rows.
+            self.fields.clear();
+            self.batches.clear();
+            let first = self.next_android_id;
+            if let Some(end) = i32::try_from(visible().count())
+                .ok()
+                .and_then(|n| first.checked_add(n))
+            {
+                self.fields
+                    .extend(
+                        visible()
+                            .zip(first..end)
+                            .map(|(field, android_id)| VirtualField {
+                                form_id: field.id,
+                                hint: field.hint,
+                                android_id,
+                            }),
+                    );
+                self.next_android_id = end;
+            }
+        }
+        self.last_signature = Some(signature);
+        Some(self.fields.iter().map(|field| field.android_id).collect())
+    }
+
+    fn receive(&mut self, values: Vec<(i32, String)>) {
+        if self.submitted || values.is_empty() {
+            return;
+        }
+        let batch: Option<Vec<_>> = values
+            .into_iter()
+            .map(|(id, text)| {
+                self.fields
+                    .iter()
+                    .find(|field| field.android_id == id)
+                    .map(|field| (field.form_id, text))
+            })
+            .collect();
+        if let Some(batch) = batch {
+            self.batches.push(batch);
+        }
+    }
+
+    fn submit(&mut self) {
+        self.batches.clear();
+        self.submitted = true;
     }
 
     fn finish(&mut self) -> bool {
-        matches!(
-            std::mem::replace(self, Self::Editing(None)),
-            Self::AwaitingAuthentication
-        )
+        self.last_signature = None;
+        self.fields.clear();
+        self.batches.clear();
+        std::mem::take(&mut self.submitted)
     }
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session::Editing(None));
+static SESSION: Mutex<Session> = Mutex::new(Session::new());
 
 pub fn install(hooks: Hooks) {
     let _ = HOOKS.set(hooks);
 }
 
 pub fn is_editing() -> bool {
-    HOOKS.get().is_some()
-        && SESSION
-            .lock()
-            .is_ok_and(|session| matches!(*session, Session::Editing(_)))
+    HOOKS.get().is_some() && SESSION.lock().is_ok_and(|session| !session.submitted)
 }
 
 /// Keep the submitted fields while the login dialog closes and the lobby replies.
 pub fn await_authentication() {
-    if HOOKS.get().is_some()
-        && let Ok(mut session) = SESSION.lock()
-    {
-        *session = Session::AwaitingAuthentication;
+    let Some(hooks) = HOOKS.get() else { return };
+    if let Ok(mut session) = SESSION.lock() {
+        if session.submitted {
+            return;
+        }
+        session.submit();
     }
+    (hooks.hold)();
 }
 
 struct Fnv1a(u64);
@@ -119,19 +194,26 @@ pub fn sync(snapshot: &EditableSnapshot) {
         return;
     };
     let (signature, focused) = autofill_signature(snapshot);
-    if !SESSION
+    let Some(ids) = SESSION
         .lock()
-        .is_ok_and(|mut session| session.publish(signature))
-    {
+        .ok()
+        .and_then(|mut session| session.publish(snapshot, signature))
+    else {
         return;
-    }
+    };
     (hooks.begin)();
-    for field in &snapshot.fields {
-        if !field.autofill {
-            continue;
+    let mut android_focus = -1;
+    for (field, id) in snapshot
+        .fields
+        .iter()
+        .filter(|field| field.autofill && field.visible)
+        .zip(ids)
+    {
+        if field.id == focused {
+            android_focus = id;
         }
         (hooks.add)(
-            field.id,
+            id,
             field.hint,
             field.input_type,
             field.rect.left,
@@ -142,7 +224,7 @@ pub fn sync(snapshot: &EditableSnapshot) {
             &field.text,
         );
     }
-    (hooks.end)(focused);
+    (hooks.end)(android_focus);
 }
 
 pub fn commit() {
@@ -159,9 +241,6 @@ pub fn cancel() {
     if let Ok(mut session) = SESSION.lock() {
         session.finish();
     }
-    if let Ok(mut batches) = BATCHES.lock() {
-        batches.clear();
-    }
     if let Some(hooks) = HOOKS.get() {
         (hooks.cancel)();
     }
@@ -169,18 +248,15 @@ pub fn cancel() {
 
 /// One atomic Autofill dataset filled by the system into virtual fields.
 pub fn push_batch(batch: Vec<(i32, String)>) {
-    if batch.is_empty() {
-        return;
-    }
-    if let Ok(mut queue) = BATCHES.lock() {
-        queue.push(batch);
+    if let Ok(mut session) = SESSION.lock() {
+        session.receive(batch);
     }
 }
 
 pub fn take_batches() -> Vec<Vec<(i32, String)>> {
-    BATCHES
+    SESSION
         .lock()
-        .map(|mut queue| std::mem::take(&mut *queue))
+        .map(|mut session| std::mem::take(&mut session.batches))
         .unwrap_or_default()
 }
 
@@ -229,17 +305,37 @@ mod tests {
 
     #[test]
     fn submitted_fields_survive_the_popup_close_and_empty_connect_backdrop() {
-        let (form, _) = autofill_signature(&sample_snapshot(0, None, "typed"));
-        let (empty, _) = autofill_signature(&EditableSnapshot::empty());
-        let mut session = Session::Editing(None);
-        assert!(session.publish(form));
-        assert!(!session.publish(form));
-        session = Session::AwaitingAuthentication;
-        assert!(!session.publish(empty));
-        assert!(!session.publish(form));
+        let form = sample_snapshot(0, None, "typed");
+        let empty = EditableSnapshot::empty();
+        let mut session = Session::new();
+        assert!(
+            session
+                .publish(&form, autofill_signature(&form).0)
+                .is_some()
+        );
+        assert!(
+            session
+                .publish(&form, autofill_signature(&form).0)
+                .is_none()
+        );
+        session.submit();
+        assert!(
+            session
+                .publish(&empty, autofill_signature(&empty).0)
+                .is_none()
+        );
+        assert!(
+            session
+                .publish(&form, autofill_signature(&form).0)
+                .is_none()
+        );
         assert!(session.finish());
         assert!(!session.finish());
-        assert!(session.publish(form));
+        assert!(
+            session
+                .publish(&form, autofill_signature(&form).0)
+                .is_some()
+        );
     }
 
     #[test]
@@ -273,15 +369,28 @@ mod tests {
     }
 
     #[test]
-    fn batches_preserve_dataset_boundaries() {
-        let _ = take_batches();
-        push_batch(vec![]);
-        push_batch(vec![(2, "acct".into()), (3, "secret".into())]);
-        push_batch(vec![(2, "a@b.com".into())]);
-        let batches = take_batches();
-        assert_eq!(batches.len(), 2);
-        assert_eq!(batches[0], vec![(2, "acct".into()), (3, "secret".into())]);
-        assert_eq!(batches[1], vec![(2, "a@b.com".into())]);
-        assert!(take_batches().is_empty());
+    fn fills_belong_to_the_form_that_published_the_ids() {
+        let mut session = Session::new();
+        let mut form = sample_snapshot(0, None, "");
+        let first = session.publish(&form, autofill_signature(&form).0).unwrap()[0];
+        form.fields[0].text = "edit".into();
+        assert_eq!(
+            session.publish(&form, autofill_signature(&form).0).unwrap(),
+            [first]
+        );
+        session.receive(vec![(first, "queued".into())]);
+        session.finish();
+        let second = session.publish(&form, autofill_signature(&form).0).unwrap()[0];
+        assert_ne!(first, second);
+        session.receive(vec![(second, "mixed".into()), (first, "stale".into())]);
+        assert!(session.batches.is_empty());
+        session.receive(vec![(second, "current".into())]);
+        assert_eq!(session.batches, [vec![(3, "current".to_owned())]]);
+        form.fields[0].hint = crate::util::android_editable::HINT_NEW_PASSWORD;
+        let changed = session.publish(&form, autofill_signature(&form).0).unwrap()[0];
+        assert_ne!(second, changed);
+        assert!(session.batches.is_empty());
+        session.receive(vec![(second, "late".into())]);
+        assert!(session.batches.is_empty());
     }
 }

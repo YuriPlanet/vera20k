@@ -707,6 +707,8 @@ the password rows: focusing Email exposes only `emailAddress` (so Google
 Autofill offers the user's saved email addresses instead of a previously saved
 `org.vera20k` username), focusing Password/Confirm exposes `newUsername` +
 `newPassword` without Email, and focusing Username hides Autofill.
+Android gets fresh virtual IDs when the form or its visible fields change.
+Edits keep their IDs within a form, so a delayed fill can only reach the form that requested it.
 `AutofillVirtualState` stages each update atomically until `endFields`,
 restarts the Autofill session (`cancel()` before `notifyViewEntered`) whenever
 the visible `(id, hint)` schema changes, emits `notifyValueChanged` on text

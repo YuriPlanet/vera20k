@@ -71,13 +71,13 @@ pub(crate) fn poll(state: &mut AppState) -> Option<crate::util::time::Instant> {
         &state.renderer,
         &state.platform.window,
     );
+    login::sync_autofill(&state.frontend, &state.dialogs, &state.renderer);
     login::poll_autofill(
         &mut state.frontend,
         &mut state.dialogs,
         &state.renderer,
         &state.platform.window,
     );
-    login::sync_autofill(&state.frontend, &state.dialogs, &state.renderer);
     [
         service::poll_wait(state),
         {

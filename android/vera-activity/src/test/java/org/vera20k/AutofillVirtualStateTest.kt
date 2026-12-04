@@ -26,6 +26,9 @@ class AutofillVirtualStateTest {
         assertTrue(state.updateFilledText(1, "new user"))
         assertFalse(state.updateFilledText(2, "hidden"))
         assertFalse(state.updateFilledText(5, "invalid"))
+        state.hold()
+        assertFalse(state.updateFilledText(1, "late"))
+        assertTrue(state.hasPasswordField())
         state.clear()
         assertFalse(state.updateFilledText(1, "late"))
     }
