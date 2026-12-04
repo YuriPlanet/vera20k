@@ -481,8 +481,6 @@ pub fn placement_cell_draws(
             let frame = if marked { 1 } else { admission_frame(cell) };
             draws.push(PlacementCellDraw { cell, frame });
         }
-        // Preserve existing wall auto-fill admission and order; blocked-wall
-        // suppression remains an explicit separate residual.
         draws.extend(
             current
                 .wall_autofill_cells
