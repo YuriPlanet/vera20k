@@ -354,7 +354,7 @@ fn brutal_factory_fixture() -> (Fixture, u64, u64) {
 }
 
 fn brutal_factory_fixture_with(overrides: &[(&str, &str)]) -> (Fixture, u64, u64) {
-    let mut types = AI_LIMIT_RULES_TAIL
+    let types = AI_LIMIT_RULES_TAIL
         .replace("[WEAP]\n", "[WEAP]\nOwner=AIHouse\nTechLevel=1\n")
         .replace("2=WEAP\n", "2=WEAP\n3=REF\n")
         .replace("1=TANK2\n", "1=TANK2\n2=HARV\n")
@@ -362,16 +362,17 @@ fn brutal_factory_fixture_with(overrides: &[(&str, &str)]) -> (Fixture, u64, u64
             "Cost=100\n{TAIL}",
             "Cost=900\nOwner=AIHouse\nTechLevel=1\nBuildLimit=1",
         );
-    for &(section, keys) in overrides {
-        let header = format!("[{section}]\n");
-        types = types.replacen(&header, &format!("{header}{keys}\n"), 1);
-    }
-    let mut f = fixture_with(&format!(
+    let mut ini = format!(
         "[General]\nBuildSpeed=1\nMultipleFactory=.8\nHarvesterUnit=HARV\nAISlaveMinerNumber=3,3,3\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
-         [IQ]\nHarvester=0\n[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}\n\
+         [AI]\nBuildConst=YARD\n[IQ]\nHarvester=0\n[Countries]\n0=AIHouse\n[AIHouse]\nSide=Nod\n{types}\n\
          [HARV]\nOwner=AIHouse\nTechLevel=1\nHarvester=yes\nResourceGatherer=yes\nBuildLimit=1\nCost=100\nStrength=500\nSpeed=5\nLocomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\n\
          [REF]\nStrength=500\nRefinery=yes\n[Tiberiums]\n0=Riparius\n[Riparius]\nValue=20\n"
-    ));
+    );
+    for &(section, keys) in overrides {
+        let header = format!("[{section}]\n");
+        ini = ini.replacen(&header, &format!("{header}{keys}\n"), 1);
+    }
+    let mut f = fixture_with(&ini);
     crate::sim::world::intern_rule_type_ids(&mut f.sim.interner, &f.rules);
     f.sim.resolve_type_handles(&f.rules);
     let house = f.sim.houses.get_mut(&f.owner).unwrap();
@@ -676,9 +677,15 @@ fn losing_a_prerequisite_refunds_only_the_commanders_own_active_order() {
 #[test]
 fn a_script_veto_advances_the_commander_to_a_permitted_order() {
     let extra = [
+        (
+            "General",
+            "GDIPowerPlant=PLAIN\nNodRegularPower=PLAIN\nThirdPowerPlant=PLAIN",
+        ),
         ("TANK2", "Owner=AIHouse\nTechLevel=1"),
-        ("PLAIN", "Owner=AIHouse\nTechLevel=1"),
+        ("PLAIN", "Owner=AIHouse\nTechLevel=1\nPower=1"),
         ("YARD", "Owner=AIHouse\nTechLevel=1"),
+        ("WEAP", "Power=-100"),
+        ("REF", "Owner=AIHouse\nTechLevel=1"),
     ];
     for denied in ["TANK", "PLAIN"] {
         let (mut f, first, second) = brutal_factory_fixture_with(&extra);
@@ -718,8 +725,15 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
         } else {
             let plain = f.rules.building_type_index("PLAIN").unwrap();
             let weap = f.rules.building_type_index("WEAP").unwrap();
+            let refinery = f.rules.building_type_index("REF").unwrap();
+            assert!(!house.build_const_order().is_empty());
+            assert!(f.rules.object("WEAP").unwrap().power_drain() > 0);
+            assert_eq!(
+                f.rules.general.building_types.gdi_power_plant.as_deref(),
+                Some("PLAIN")
+            );
             house.base_plan_mut().set_nodes_for_test(
-                [plain, weap]
+                [weap, refinery]
                     .into_iter()
                     .map(|ty| BasePlanNode {
                         type_or_control: ty,
@@ -729,21 +743,54 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
                     })
                     .collect(),
             );
-            house.ai_production_mut().set_for_test(0, plain, true);
             let yard = f.yard;
-            ai_limit_visit(&mut f, yard);
+            // The first pass splices the missing plant ahead of the drain.
+            // Its veto must leave the refinery reachable through ordinary choices.
+            for _ in 0..5 {
+                let sim = &mut f.sim;
+                ai_base_building::choose_building(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &mut sim.houses,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    &f.rules,
+                    f.owner,
+                    Some(f.rules.overlay_registry()),
+                );
+                ai_limit_visit(&mut f, yard);
+            }
             let plan = f.sim.houses[&f.owner].base_plan().nodes();
+            assert_eq!(plan.len(), 3);
             assert_eq!(
-                (plan[0].type_or_control, plan[1].type_or_control),
-                (weap, plain)
+                plan.iter()
+                    .filter(|node| node.type_or_control == plain)
+                    .count(),
+                1
             );
-            assert!(
-                f.sim
-                    .production
-                    .factories()
-                    .view(f.owner, ProductionCategory::Building)
-                    .is_none()
-            );
+            let order = f
+                .sim
+                .production
+                .factories()
+                .view(f.owner, ProductionCategory::Building)
+                .expect("one refused plant cannot block the refinery")
+                .object
+                .unwrap();
+            assert_eq!(f.sim.interner.resolve(order.type_id), "REF");
         }
     }
 }

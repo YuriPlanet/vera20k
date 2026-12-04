@@ -60,6 +60,7 @@ released_saves! {
     main_a37147b3f: "main-a37147b3f", 0xC6F9_1C13, Skirmish;
     current_npatch_side: "current-npatch-side", 0xE1B2_6E8B, Skirmish;
     brutal_queues_e54fc3786: "brutal-queues-e54fc3786", 0xCBE3_C4AD, Skirmish;
+    brutal_queues_a4464d4c8: "brutal-queues-a4464d4c8", 0x9528_E5DF, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -338,7 +339,7 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
         assert_eq!(sim.session().game_mode(), mode, "{release}");
         let player = sim.session().current_house().expect("fixture has a player");
         assert_eq!(sim.interner().resolve(player), "Americans", "{release}");
-        if release == "brutal-queues-e54fc3786" {
+        if release.starts_with("brutal-queues-") {
             use crate::sim::production::{PRODUCTION_STEPS, ProductionCategory};
 
             let owner = sim.interner().get("AIHouse").unwrap();

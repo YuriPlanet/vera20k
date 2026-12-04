@@ -777,6 +777,7 @@ pub(crate) fn choose_building(
         return;
     }
     let naval_allowed = house.ai_production().naval_allowed;
+    let player_rules = house.commander_uses_player_rules(session.rule_policy());
     // VERA improvement: a VERA AI house with money to spare plans another war
     // factory as its next building ([`vera_extra_factory`]).
     if let Some((at, factory)) = vera_extra_factory(
@@ -939,6 +940,17 @@ pub(crate) fn choose_building(
         // `0x004FE893..0x004FE943`: the plant takes the node's index, the
         // node and the rest shift up.
         if let Some(house) = houses.get_mut(&owner) {
+            // A vetoed or capped plant stays in the plan for a later try.
+            // Leave the drain building behind it so other work can proceed.
+            if player_rules
+                && house.base_plan().nodes().iter().any(|existing| {
+                    existing.type_or_control == plant
+                        && !node_satisfied(substrate, overlays, rules, owner, existing, registry)
+                })
+            {
+                house.base_plan_mut().move_to_end(index);
+                return;
+            }
             house.base_plan_mut().insert(
                 index,
                 BasePlanNode {
@@ -952,9 +964,7 @@ pub(crate) fn choose_building(
         return;
     }
     // `0x004FEA3C..0x004FEA42`.
-    if houses
-        .get(&owner)
-        .is_some_and(|house| house.commander_uses_player_rules(session.rule_policy()))
+    if player_rules
         && crate::sim::production::player_factory_for_new_order(
             &substrate.entities,
             interner,
