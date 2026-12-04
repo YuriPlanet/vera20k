@@ -104,6 +104,7 @@ pub(crate) fn recalc_base_plan(
     side_index: i32,
     difficulty: HouseDifficulty,
     profile: AiProfile,
+    commander: bool,
     tech_level: i32,
     super_weapons: bool,
     scenario_rng: &mut SimRng,
@@ -338,10 +339,38 @@ pub(crate) fn recalc_base_plan(
             defense_count = defense_count.wrapping_sub(1);
         }
     }
+    // VERA improvement: a house VERA AI's commander plays (docs/en/vera-ai.md)
+    // plans its defenses after its first war factory, so its army comes
+    // first; the draws stay as they are.
+    let first_defense_slot = if commander {
+        final_values
+            .iter()
+            .position(|&index| {
+                rules.building_type_at(index).is_some_and(|ty| {
+                    rules
+                        .build_weapons_types
+                        .iter()
+                        .any(|id| id.eq_ignore_ascii_case(&ty.id))
+                })
+            })
+            .map_or(3, |index| index.max(3))
+    } else {
+        3
+    };
     for _ in 0..defense_count.clamp(0, BASE_PLAN_INSERT_LIMIT) {
         let insert_after = scenario_rng
             .next_range_u32_inclusive(3, final_values.len().wrapping_sub(1) as u32)
             as usize;
+        // The draw over the plan past the first war factory, spread as the
+        // draw spreads over the plan past its third node.
+        let last = final_values.len().saturating_sub(1);
+        let insert_after = if commander && first_defense_slot > 3 && last > 3 {
+            first_defense_slot
+                + insert_after.saturating_sub(3) * last.saturating_sub(first_defense_slot)
+                    / (last - 3)
+        } else {
+            insert_after
+        };
         // The draw's bounds swap for a list of three or fewer, where native
         // inserts past the vector's end; VERA appends there.
         final_values.insert((insert_after + 1).min(final_values.len()), -1);
@@ -548,6 +577,7 @@ mod tests {
             side,
             difficulty,
             AiProfile::Original,
+            false,
             10,
             true,
             &mut rng,
@@ -727,6 +757,7 @@ mod tests {
             0,
             HouseDifficulty::Hard,
             AiProfile::Original,
+            false,
             i32::MIN,
             true,
             &mut rng,

@@ -126,6 +126,11 @@ The `96902ab33` writer's layout `0xE1C54EBA` adds the AI each House plays
 (`HouseState::ai_profile`, [VERA AI](vera-ai.md)). Every older save converts
 with every House on Original AI, as those games played.
 
+The Battle Bunker air-target writer used layout `0xC85F82C5`. Its saved
+weapon selections carry over. Layout `0xCB17F74B` stores the Brutal VERA commander's memory and orders.
+Earlier saves resume their existing team AI. New Brutal VERA games resume
+scouting and production from the saved plan.
+
 Run the menu and compatibility tests with this command.
 
 ```sh

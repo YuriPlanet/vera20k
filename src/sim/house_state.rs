@@ -631,6 +631,16 @@ pub struct HouseState {
     /// reloads the same opponent.
     #[serde(default)]
     ai_profile: crate::rules::vera_ai::AiProfile,
+    /// VERA improvement: VERA AI's commander, for a house it plays
+    /// (`Brain=`, docs/en/vera-ai.md); default for every other house.
+    /// An older save has no commander and continues with its original teams.
+    #[serde(default)]
+    vera_commander: Option<Box<crate::sim::vera_commander::CommanderState>>,
+    /// VERA improvement, test only: what sim-bench takes from a computer
+    /// house in VERA AI's head-to-head runs ([`BenchHandicap`]). Default,
+    /// so it changes nothing, in every game a player starts.
+    #[serde(default)]
+    bench_handicap: BenchHandicap,
     /// Original House scalar difficulty fields. All seven biases begin at1.0
     /// and both delays at0.0; the shared SetDifficulty owner replaces them.
     #[serde(default)]
@@ -1640,12 +1650,84 @@ impl HouseState {
         self.ai_profile
     }
 
+    /// VERA improvement: whether VERA AI's commander plays this house
+    /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
+    /// house's factories build and leads its army, and the house draws none
+    /// of the match's global AI triggers.
+    pub(crate) fn plays_commander(&self) -> bool {
+        !self.is_human && self.vera_commander.is_some()
+    }
+
+    /// Select the controller when a new game seats this house. Loading a
+    /// save resumes the selection the writer persisted.
+    fn select_vera_commander(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+        let enabled = !self.is_human
+            && !self.bench_handicap.no_commander
+            && self
+                .ai_rules(rules)
+                .vera_brain()
+                .is_some_and(|brain| self.difficulty_value(brain) != 0);
+        if enabled {
+            self.vera_commander.get_or_insert_with(Default::default);
+        } else {
+            self.vera_commander = None;
+        }
+    }
+
+    /// Resume the VERA team controller used before the Brutal commander.
+    pub(crate) fn keep_team_ai(&mut self) {
+        self.vera_commander = None;
+    }
+
+    /// The handicap sim-bench put on this house ([`BenchHandicap`]).
+    pub const fn bench_handicap(&self) -> BenchHandicap {
+        self.bench_handicap
+    }
+
+    /// Puts `handicap` on this house for a sim-bench run, and takes its
+    /// income cut from the credits it starts with.
+    pub(crate) fn set_bench_handicap(
+        &mut self,
+        handicap: BenchHandicap,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        let handicap = BenchHandicap {
+            income_cut: handicap.income_cut.min(100),
+            ..handicap
+        };
+        let start = self.economy.available_money().max(0);
+        let cut = i32::try_from(i64::from(start) * i64::from(handicap.income_cut) / 100)
+            .unwrap_or(i32::MAX);
+        // Off the balance without counting as spent, as if the house had
+        // started with less.
+        self.economy.add_credits(-cut);
+        self.bench_handicap = handicap;
+        self.select_vera_commander(rules);
+    }
+
+    /// VERA AI's commander state (docs/en/vera-ai.md).
+    pub(crate) fn vera_commander(&self) -> Option<&crate::sim::vera_commander::CommanderState> {
+        self.vera_commander.as_deref()
+    }
+
+    pub(crate) fn vera_commander_mut(
+        &mut self,
+    ) -> Option<&mut crate::sim::vera_commander::CommanderState> {
+        self.vera_commander.as_deref_mut()
+    }
+
     /// The AI values this house reads: VERA AI's own where it plays VERA AI,
     /// else the match's rules.
     pub(crate) fn ai_rules<'r>(
         &self,
         rules: &'r crate::rules::ruleset::RuleSet,
     ) -> crate::rules::vera_ai::AiRules<'r> {
+        // A sim-bench seat's own VERA AI values (`BenchHandicap::vera_seat`).
+        if self.ai_profile == crate::rules::vera_ai::AiProfile::Vera
+            && let Some(vera) = crate::rules::vera_ai::seat_override(self.bench_handicap.vera_seat)
+        {
+            return crate::rules::vera_ai::AiRules::with_vera(rules, vera);
+        }
         rules.ai_rules(self.ai_profile)
     }
 
@@ -1664,6 +1746,7 @@ impl HouseState {
         frame: i32,
     ) {
         self.ai_profile = profile;
+        self.select_vera_commander(rules);
         if profile == crate::rules::vera_ai::AiProfile::Original {
             return;
         }
@@ -3119,6 +3202,8 @@ impl HouseState {
             difficulty_biases: HouseDifficultyBiases::default(),
             personality: None,
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
+            vera_commander: Default::default(),
+            bench_handicap: BenchHandicap::default(),
             multiplay_passive: false,
             retired_controller: Default::default(),
             retired_policy: Default::default(),
@@ -3370,10 +3455,52 @@ pub fn income_mult_for_owner(
     rules: &crate::rules::ruleset::RuleSet,
     owner: &str,
 ) -> crate::util::native_x87::NativeF32Bits {
-    house_state_for_owner(houses, owner, interner)
+    let house = house_state_for_owner(houses, owner, interner);
+    let mult = house
         .and_then(|h| h.country)
         .map(|c| rules.country_income_mult(interner.resolve(c)))
-        .unwrap_or(crate::util::native_x87::NativeF32Bits::ONE)
+        .unwrap_or(crate::util::native_x87::NativeF32Bits::ONE);
+    house.map_or(mult, |h| h.bench_handicap.income(mult))
+}
+
+/// VERA improvement, test only: what sim-bench takes from a computer house
+/// so VERA AI's head-to-head runs can test it against the AI it replaced,
+/// or on less money (docs/en/vera-ai.md). No game a player starts sets it.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct BenchHandicap {
+    /// The house plays VERA AI without its commander, as VERA AI played
+    /// before the commander came (`Brain=0`).
+    #[serde(default)]
+    pub no_commander: bool,
+    /// Percent taken from the credits the house starts with and from every
+    /// load its harvesters bring in.
+    #[serde(default)]
+    pub income_cut: u8,
+    /// A VERA AI house reads the VERA AI values sim-bench installed this
+    /// many'th (`--seat-vera-ai-ini`), from its next think, in place of the
+    /// built-in ones; 0: the built-in ones. What the house set up at the
+    /// start (`TeamDelays=`, `RepairDelay=`, its base plan) stays the
+    /// built-in values'.
+    #[serde(default)]
+    pub vera_seat: u8,
+}
+
+impl BenchHandicap {
+    /// The house's `IncomeMult` once the income cut is taken.
+    pub(crate) fn income(
+        self,
+        mult: crate::util::native_x87::NativeF32Bits,
+    ) -> crate::util::native_x87::NativeF32Bits {
+        if self.income_cut == 0 {
+            return mult;
+        }
+        let kept = f32::from(100 - self.income_cut.min(100)) / 100.0;
+        crate::util::native_x87::NativeF32Bits::from_bits(
+            (f32::from_bits(mult.bits()) * kept).to_bits(),
+        )
+    }
 }
 
 /// Map side name string to numeric index.

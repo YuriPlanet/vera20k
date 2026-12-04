@@ -2609,8 +2609,19 @@ fn computer_capture_building(
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
+    // VERA improvement: the infantry of a house VERA AI's commander plays
+    // garrisons no building it fires on, as a player's does not, and stays
+    // with its army (`[VeraAIBrain] Garrison=`, docs/en/vera-ai.md).
+    let garrisons = houses.get(&entity.owner()).is_none_or(|house| {
+        !house.plays_commander()
+            || house
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|tuning| tuning.garrison)
+    });
     (object.infiltrate
         || ((object.occupier || object.assaulter)
+            && garrisons
             && crate::sim::passenger::building_can_be_occupied_by(
                 playfield_bounds,
                 entities,

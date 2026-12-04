@@ -1244,6 +1244,12 @@ impl Simulation {
             if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, effects);
             }
+            // VERA improvement: VERA AI's commanders give their orders after
+            // the players' and the modules' (docs/en/vera-ai.md).
+            frame.spawned_entities |= self.run_vera_commanders(rules, effects);
+            if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
+                self.apply_world_follow_ups(rules, effects);
+            }
         }
         frame
             .commands

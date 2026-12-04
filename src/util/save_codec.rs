@@ -120,13 +120,13 @@ pub(crate) fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
     Ok((value, decoder.input))
 }
 
-/// Struct fields added since a particular player-save writer, and an enum
-/// variant that writer could not emit. An absent field reads as all-zero
+/// Struct fields and enum variants added since a particular player-save
+/// writer. An absent field reads as all-zero
 /// bytes: false, None, 0, an empty sequence or the first variant. A struct
 /// may be named in more than one entry, one per change that added fields.
 pub(crate) struct PreviousLayout {
     pub absent_fields: &'static [(&'static str, &'static [&'static str])],
-    pub absent_variant: Option<(&'static str, &'static str)>,
+    pub absent_variants: &'static [(&'static str, &'static str)],
 }
 
 /// Whether some entry of `absent_fields` names struct `owner`'s `field`.
@@ -654,12 +654,12 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de, '_> {
         variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        if let Some((old_enum, absent)) = self
-            .previous
-            .as_ref()
-            .and_then(|old| old.layout.absent_variant)
-            && old_enum == name
-        {
+        if let Some(&(_, absent)) = self.previous.as_ref().and_then(|old| {
+            old.layout
+                .absent_variants
+                .iter()
+                .find(|&&(old_enum, _)| old_enum == name)
+        }) {
             let tag = u32::from_le_bytes(*self.input.first_chunk().ok_or(Error::UnexpectedEnd)?);
             if variants.last() != Some(&absent) || variants.get(tag as usize) == Some(&absent) {
                 return Err(Error::Custom(format!(
