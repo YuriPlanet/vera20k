@@ -888,6 +888,26 @@ hold attack move or force fire to leave it armed. Tap **Base** or **Alert**
 to centre the map. The touch controls step aside for the in-game menu, and
 mouse and stylus still keep their existing battlefield input.
 
+On wide screens (`smallestScreenWidthDp >= 600`, re-evaluated across foldables
+and split-screen resizes), the category dock gains a drag grip (`⋮⋮`) on its
+left (`DockLayout.kt`): holding it for 250 ms drags the dock anchored at the
+grip's centre, and releasing in the upper or lower half snaps it below the top
+row or back to the bottom right (persisted in `SharedPreferences`), moving the
+production drawer below a top-docked row. Phones keep the bottom dock and hide
+the grip; observer and replay modes hide it as well, and aiming, menus or
+cancelled gestures abort a drag. On API 31+, `TouchHud.kt` also queries
+`WindowInsets.getRoundedCorner` alongside `displayCutout`: wide screens clear
+all four corners, while phones keep vertical insets to the cutout alone so
+corner radii do not eat drawer rows. After layout, the overlay reports its
+open `drawer`, `dock` and full `safe` rectangles as window fractions
+(`{"c":"drawer"}`, `{"c":"dock"}`, `{"c":"safe"}`, accepted through menu and
+replay filters and cleared when Touch Controls are off) so
+`app::presentation::super_timers` keeps superweapon timer lines left of an open
+drawer, above a bottom dock, or in the safe area's bottom right below a
+top-docked row; overlays that do not report rects (such as the browser touch
+HUD) fall back to a 52 dp bottom inset, and compact timer folding limits stay
+the same across platforms.
+
 Residuals:
 
 - The command bar's beacon, planning mode and cheer buttons have no touch
