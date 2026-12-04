@@ -105,6 +105,7 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn(".d-outline{padding:10px 30px;max-height:74px;flex-wrap:wrap", html)
             self.assertNotIn("h1 .cursor{display:none}", html)
             self.assertIn("h1 .cursor{display:inline-block", html)
+            self.assertIn("line-height:1.35;min-height:0", html)
 
 
 if __name__ == "__main__":
