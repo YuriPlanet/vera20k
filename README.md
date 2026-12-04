@@ -188,7 +188,7 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 
 ## Documentation
 
-- [Documentation Atlas](https://yuriplanet.github.io/vera20k/docs-atlas.html): browse all documentation by topic, language and review status.
+- [Documentation Atlas](https://yuriplanet.github.io/vera20k/docs-atlas.html): browse all documentation in the browser by topic — gameplay, extensions, build, rules, interface and multiplayer.
 - [WebAssembly preview](docs/en/wasm.md): an opt-in single-player build that runs in a browser.
 - [Modding guide](docs/en/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
 - [INI profiles](docs/en/ini-roots.md): choosing rules, art and AI files.

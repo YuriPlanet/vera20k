@@ -173,7 +173,7 @@ This product includes software developed by the [Phobos Developers](docs/en/phob
 
 ## เอกสาร
 
-- [แผนที่เอกสาร](https://yuriplanet.github.io/vera20k/docs-atlas.html): เรียกดูเอกสารทั้งหมดตามหัวข้อ ภาษา และสถานะการตรวจทาน
+- [แผนที่เอกสาร](https://yuriplanet.github.io/vera20k/docs-atlas.html): เรียกดูเอกสารทั้งหมดในเบราว์เซอร์ตามหัวข้อ: การเล่นเกม ส่วนขยาย การบิลด์ กฎ อินเทอร์เฟซ และการเล่นหลายผู้เล่น
 - [รุ่นทดลอง WebAssembly](docs/en/wasm.md): บิลด์สำหรับผู้เล่นคนเดียวแบบเลือกใช้ได้ ซึ่งทำงานในเบราว์เซอร์
 - [คู่มือการทำม็อด](docs/en/modding.md): สิ่งที่ม็อดทำได้และทำไม่ได้ และ VERA20K แตกต่างจากเกมต้นฉบับอย่างไร
 - [โปรไฟล์ INI](docs/en/ini-roots.md): การเลือกไฟล์กฎ ไฟล์ art และไฟล์ AI
